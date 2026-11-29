@@ -21,6 +21,7 @@ import {
   type RewardClaimRow,
   type RewardRow,
 } from "@/lib/rewards";
+import { Portal } from "@/lib/portal";
 
 /**
  * Achievement rewards picker — "Choose your reward".
@@ -160,14 +161,25 @@ export function RewardPickerModal({
     }
   }
 
+  // Portaled to document.body — same reason as Certificate: the
+  // Achievements section's `animate-fade-up` (fill `both`) keeps a
+  // transform on the section, which would make this `fixed` dialog
+  // position relative to the section instead of the viewport.
+  // Centering uses `m-auto` inside a `min-h-full` flex wrapper so
+  // a tall picker can never clip its top (`items-center` on a
+  // scrolling container clips the top when content overflows).
+  // Mobile stays a bottom sheet (`mt-auto`), desktop centers
+  // (`sm:m-auto`) — the previous `items-end sm:items-center`.
   return (
+    <Portal>
     <div
-      className="fixed inset-0 z-[60] flex items-end justify-center overflow-y-auto bg-ink-900/60 p-4 backdrop-blur-sm sm:items-center"
+      className="fixed inset-0 z-[60] overflow-y-auto bg-ink-900/60 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`Choose your reward for ${achievementTitle}`}
     >
-      <div className="w-full max-w-lg rounded-3xl bg-white p-5 shadow-lift sm:p-6">
+      <div className="flex min-h-full">
+      <div className="mt-auto w-full max-w-lg rounded-3xl bg-white p-5 shadow-lift sm:m-auto sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-ink-900">
@@ -333,6 +345,8 @@ export function RewardPickerModal({
           </div>
         )}
       </div>
+      </div>
     </div>
+    </Portal>
   );
 }
