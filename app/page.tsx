@@ -3084,10 +3084,16 @@ export default function Home() {
         prefill={tutorPrefill}
       />
 
+      {/* The subtitle names the generated guide only. Never fall back
+          to the raw topic-box input: before a guide exists that input
+          is whatever the student happened to type (e.g. "feedback"),
+          and echoing it makes the subtitle read "You're reviewing
+          feedback". With no guide, the modal stays generic. */}
       <FeedbackModal
         open={feedbackOpen}
         onClose={() => setFeedbackOpen(false)}
-        topic={result?.guideTitle ?? (inputText.trim() ? inputText.trim() : undefined)}
+        topic={result?.guideTitle}
+        userId={user?.id ?? null}
       />
 
       <WelcomeModal
