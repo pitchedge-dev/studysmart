@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, LogOut, User, X } from "lucide-react";
+import { Loader2, LogOut, ShieldCheck, User, X } from "lucide-react";
+import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 import {
   getProfileByUsername,
   getSupabase,
@@ -321,6 +322,14 @@ export default function AuthModal({
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               {mode === "signin" ? "Sign in" : "Create account"}
             </button>
+            {/* Same privacy promise as the welcome popup — shown only
+                on sign-up, at the moment the account is created. */}
+            {mode === "signup" && (
+              <p className="mt-3 flex items-start gap-1.5 text-xs leading-relaxed text-ink-500">
+                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                {PRIVACY_REASSURANCE}
+              </p>
+            )}
           </div>
         )}
 

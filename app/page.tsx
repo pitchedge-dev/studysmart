@@ -12,23 +12,18 @@ import {
   ChevronDown,
   ChevronUp,
   FileUp,
-  Globe,
   GraduationCap,
   ImagePlus,
-  Library,
   Lightbulb,
   Loader2,
   Menu,
   MessageSquareHeart,
   Moon,
-  NotebookPen,
   Pencil,
   RotateCcw,
   Sparkles,
   Sun,
   Swords,
-  TrendingUp,
-  Trophy,
   Upload,
   User,
   UserPlus,
@@ -56,6 +51,11 @@ import { computeAchievementStats, useAchievements } from "@/lib/achievements";
 import Achievements from "@/components/Achievements";
 import { dueCount as dueCountOf, loadAllErrors } from "@/lib/review";
 import {
+  isDropdownGroup,
+  NAV_GROUPS,
+  type SectionId,
+} from "@/lib/navGroups";
+import {
   hasEnrichment,
   requestEnrichment,
   type EnrichmentFields,
@@ -70,6 +70,7 @@ import {
 import ThemePicker from "@/components/ThemePicker";
 import StreakWidget from "@/components/StreakWidget";
 import CommandPalette, { type PaletteAction } from "@/components/CommandPalette";
+import SectionNav from "@/components/SectionNav";
 import ReviewQueue from "@/components/ReviewQueue";
 import FocusTimer from "@/components/FocusTimer";
 import TeachBack, { type TeachBackResult } from "@/components/TeachBack";
@@ -179,7 +180,8 @@ export type GenerateResult = {
   givenResources?: GivenResource[];
 };
 
-type Section = "generate" | "my-guides" | "browse" | "arena" | "homework" | "review" | "friends" | "achievements" | "progress";
+/** Section ids live in lib/navGroups.ts — the grouping is the nav bar. */
+type Section = SectionId;
 type ResultView = "guide" | "quiz";
 
 /** Keyboard shortcuts shown by the `?` help overlay — every one of
@@ -200,18 +202,9 @@ const SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: "Enter", description: "Continue to the next Review question" },
 ];
 
-/** The top nav bar is the section navigation — one section at a time. */
-const NAV_LINKS: { id: Section; label: string; icon: typeof Wand2 }[] = [
-  { id: "generate", label: "Generate", icon: Wand2 },
-  { id: "my-guides", label: "Your Study Guides", icon: Library },
-  { id: "browse", label: "Browse", icon: Globe },
-  { id: "arena", label: "Battle Arena", icon: Swords },
-  { id: "homework", label: "Homework Help", icon: NotebookPen },
-  { id: "review", label: "Review", icon: RotateCcw },
-  { id: "progress", label: "Progress", icon: TrendingUp },
-  { id: "friends", label: "Friends", icon: Users },
-  { id: "achievements", label: "Achievements", icon: Trophy },
-];
+/** The top nav bar is the section navigation — one section at a time.
+ *  Its headings and dropdowns live in lib/navGroups.ts (NAV_GROUPS)
+ *  and components/SectionNav.tsx. */
 
 type UploadedFile = {
   name: string;
@@ -1514,41 +1507,16 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Row 2 — section navigation. It lives on its own row because
-            the 8 links (~974px) plus the header controls (~900px) could
-            never fit on one row inside the 1024px container — the old
-            single row overflowed the page by ~1,100px at every width
-            from iPad portrait up. Shown where it fits (lg+); below that
-            the hamburger menu is the navigation. Horizontally scrollable
-            as a backstop so a few extra pixels never push the page
-            sideways again. */}
-        <nav
-          aria-label="Sections"
-          className="hidden border-t border-ink-100/80 lg:block"
-        >
-          <div className="mx-auto flex max-w-5xl items-center gap-1 overflow-x-auto px-4 py-1.5 sm:px-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {NAV_LINKS.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => goToSection(id)}
-                aria-current={section === id ? "page" : undefined}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-2.5 text-sm font-semibold transition ${
-                  section === id
-                    ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100"
-                    : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
-                }`}
-              >
-                <Icon className="h-4 w-4" /> {label}
-                {id === "review" && dueCount > 0 && (
-                  <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                    {dueCount}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        </nav>
+        {/* Row 2 — section navigation (SectionNav): a few main headings
+            with dropdown submenus, on its own row — the old nine-link
+            row overflowed the page at every width from iPad portrait
+            up. Shown where it fits (lg+); below that the hamburger
+            menu is the navigation. */}
+        <SectionNav
+          section={section}
+          goToSection={goToSection}
+          dueCount={dueCount}
+        />
 
         {menuOpen && (
           <nav
@@ -1567,25 +1535,40 @@ export default function Home() {
                 <UserPlus className="h-4 w-4" /> Make an account
               </button>
             )}
-            {NAV_LINKS.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => goToSection(id)}
-                aria-current={section === id ? "page" : undefined}
-                className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold transition ${
-                  section === id
-                    ? "bg-brand-50 text-brand-700"
-                    : "text-ink-600 hover:bg-ink-100/70"
-                }`}
+            {/* Same grouping as the desktop bar — the main heading
+                above its sub-items; single-item groups are just the
+                button, with no heading. */}
+            {NAV_GROUPS.map((group) => (
+              <div
+                key={group.id}
+                className={isDropdownGroup(group) ? "mt-3" : undefined}
               >
-                <Icon className="h-4 w-4" /> {label}
-                {id === "review" && dueCount > 0 && (
-                  <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                    {dueCount}
-                  </span>
+                {isDropdownGroup(group) && (
+                  <p className="px-3 text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
+                    {group.label}
+                  </p>
                 )}
-              </button>
+                {group.items.map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => goToSection(id)}
+                    aria-current={section === id ? "page" : undefined}
+                    className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold transition ${
+                      section === id
+                        ? "bg-brand-50 text-brand-700"
+                        : "text-ink-600 hover:bg-ink-100/70"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" /> {label}
+                    {id === "review" && dueCount > 0 && (
+                      <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                        {dueCount}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
             ))}
             <button
               type="button"

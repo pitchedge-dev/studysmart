@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
-import { Sparkles, Swords, X } from "lucide-react";
+import { ShieldCheck, Sparkles, Swords, X } from "lucide-react";
 import MeetYourBots from "./MeetYourBots";
+import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 
 /**
  * Welcome popup — shown the first time the app is opened, and reopenable
@@ -112,6 +113,22 @@ export default function WelcomeModal({
             Turn any topic into a study guide, a game, and a plan — made for
             you, in seconds.
           </p>
+
+          {/* Privacy promise — the first thing a new visitor reads, in
+              plain words: an account only exists so they can come back
+              to their work. Same wording as the sign-up form's
+              one-liner (lib/privacy.ts), so it cannot drift. */}
+          <div className="mt-4 flex gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4">
+            <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            <div>
+              <p className="text-sm font-bold tracking-tight text-ink-900">
+                Your data stays yours
+              </p>
+              <p className="mt-1 text-sm leading-relaxed text-ink-600">
+                {PRIVACY_REASSURANCE}
+              </p>
+            </div>
+          </div>
 
           <div className="mt-5 rounded-2xl border border-brand-100 bg-brand-50/60 p-4">
             <p className="text-sm font-bold tracking-tight text-ink-900">
