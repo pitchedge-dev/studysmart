@@ -207,6 +207,41 @@ export const CandidateSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
+// app/api/feedback/triage — AI triage of one user suggestion.
+// ---------------------------------------------------------------------------
+
+export const FeedbackTriageSchema = z.object({
+  verdict: z
+    .enum(["worth_doing", "not_worth_doing", "needs_more_info"])
+    .describe(
+      "worth_doing only when the suggestion is logical AND the person is serious AND it fits StudySMART's purpose AND it would help students or help the site grow; needs_more_info when the idea might fit but is too vague to judge; not_worth_doing when it is a joke, illogical, off-purpose, or would make the site worse."
+    ),
+  serious: z
+    .boolean()
+    .describe(
+      "Whether the person is seriously suggesting this, or just joking / messing around. False for jokes, memes, absurd requests, and 'lol' bait."
+    ),
+  fitsPurpose: z
+    .boolean()
+    .describe(
+      "Whether the suggestion fits what StudySMART is for: helping students study with on-demand guides, practice, games, friends, and achievements. False for things that belong in a different kind of app entirely."
+    ),
+  reasoning: z
+    .string()
+    .min(1)
+    .max(500)
+    .describe(
+      "One to three plain sentences: is it logical, is the person serious, does it fit, and would it help. Say plainly which of those failed when the verdict is not worth_doing."
+    ),
+  implementation: z
+    .string()
+    .max(500)
+    .describe(
+      "One concrete, short suggestion for how to build it — a single feature or change, in plain words. Empty string when the verdict is not_worth_doing."
+    ),
+});
+
+// ---------------------------------------------------------------------------
 // app/api/check-reasoning — handwritten reasoning grading (vision).
 // ---------------------------------------------------------------------------
 

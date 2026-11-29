@@ -7,6 +7,7 @@ import {
   type AchievementDef,
   type AchievementTier,
 } from "@/lib/achievements";
+import { Portal } from "@/lib/portal";
 
 /**
  * A fancy certificate for one earned achievement — ornate gold border,
@@ -128,27 +129,39 @@ export default function Certificate({
     }
   }
 
+  // Portaled to document.body: the Achievements section uses
+  // `animate-fade-up`, whose fill mode `both` keeps a
+  // `transform: translateY(0)` on the section forever — and any
+  // transformed ancestor makes `fixed` position relative to it,
+  // not the viewport. Without the portal this dialog rendered
+  // below the fold at scroll 0. Centering uses `m-auto` inside a
+  // `min-h-full` flex wrapper (never `items-center` on the
+  // scrolling container itself): with `items-center`, content
+  // taller than the viewport overflows equally top and bottom and
+  // the clipped top can never be scrolled to.
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Certificate for ${def.title}`}
-      className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-ink-900/60 p-4 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      {/* Print stylesheet: only the certificate prints. */}
-      <style>{`
-        @media print {
-          body * { visibility: hidden !important; }
-          .certificate-print-area, .certificate-print-area * { visibility: visible !important; }
-          .certificate-print-area { position: absolute !important; inset: 0 !important; margin: 0 !important; box-shadow: none !important; }
-        }
-      `}</style>
-
+    <Portal>
       <div
-        className="w-full max-w-2xl"
-        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Certificate for ${def.title}`}
+        className="fixed inset-0 z-[60] overflow-y-auto bg-ink-900/60 p-4 backdrop-blur-sm"
+        onClick={onClose}
       >
+        {/* Print stylesheet: only the certificate prints. */}
+        <style>{`
+          @media print {
+            body * { visibility: hidden !important; }
+            .certificate-print-area, .certificate-print-area * { visibility: visible !important; }
+            .certificate-print-area { position: absolute !important; inset: 0 !important; margin: 0 !important; box-shadow: none !important; }
+          }
+        `}</style>
+
+        <div className="flex min-h-full">
+          <div
+            className="m-auto w-full max-w-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
         <div className="certificate-print-area rounded-2xl bg-gradient-to-br p-1.5 shadow-lift sm:p-2 ${style.frame}">
           <div
             className={`relative overflow-hidden rounded-xl border-2 bg-white px-6 py-8 text-center sm:px-12 sm:py-10 ${style.innerBorder}`}
@@ -236,7 +249,9 @@ export default function Certificate({
             <X className="h-4 w-4" /> Close
           </button>
         </div>
+        </div>
       </div>
     </div>
+    </Portal>
   );
 }

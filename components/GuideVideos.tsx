@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink, GraduationCap, Loader2, Play, Search, Youtube } from "lucide-react";
+import type { ResolvedGuideVideos } from "@/lib/guideSources";
 
 type Video = {
   videoId: string;
@@ -27,10 +28,18 @@ export default function GuideVideos({
   topic,
   moduleTitles,
   guideKey,
+  /** Called with the resolved videos (or the fallback search links)
+   *  whenever they settle — the guide's Sources section lists the
+   *  same videos from this payload, so the two sections never
+   *  disagree. Optional; the videos section works unchanged without
+   *  it. Kept in a ref so the fetch effect's dependencies stay
+   *  [topic, guideKey]. */
+  onResolved,
 }: {
   topic: string;
   moduleTitles: string[];
   guideKey: string;
+  onResolved?: (resolved: ResolvedGuideVideos) => void;
 }) {
   const [videos, setVideos] = useState<Video[] | null>(null);
   const [searchLinks, setSearchLinks] = useState<SearchLink[]>([]);
@@ -38,6 +47,8 @@ export default function GuideVideos({
    *  YouTube AND published by Khan Academy). Null while loading. */
   const [khanVideos, setKhanVideos] = useState<Video[] | null>(null);
   const [khanSearchUrl, setKhanSearchUrl] = useState("");
+  const onResolvedRef = useRef(onResolved);
+  onResolvedRef.current = onResolved;
 
   function khanSearchFor(t: string) {
     return `https://www.khanacademy.org/search?page_search_query=${encodeURIComponent(
@@ -51,14 +62,19 @@ export default function GuideVideos({
     // skeleton.
     if (!topic.trim()) {
       setVideos([]);
-      setSearchLinks(
-        moduleTitles.filter(Boolean).slice(0, 4).map((label) => ({
-          label,
-          url: `https://www.youtube.com/results?search_query=${encodeURIComponent(
-            `${label} explained`
-          )}`,
-        }))
-      );
+      const fallbackLinks = moduleTitles.filter(Boolean).slice(0, 4).map((label) => ({
+        label,
+        url: `https://www.youtube.com/results?search_query=${encodeURIComponent(
+          `${label} explained`
+        )}`,
+      }));
+      setSearchLinks(fallbackLinks);
+      onResolvedRef.current?.({
+        videos: [],
+        khanVideos: [],
+        searchLinks: fallbackLinks,
+        khanSearchUrl: khanSearchFor(topic.trim()),
+      });
       return;
     }
     let cancelled = false;
@@ -86,30 +102,47 @@ export default function GuideVideos({
         khanSearchUrl?: string;
       }) => {
         if (cancelled) return;
-        setVideos(Array.isArray(data.videos) ? data.videos : []);
-        setKhanVideos(Array.isArray(data.khanVideos) ? data.khanVideos : []);
-        setSearchLinks(Array.isArray(data.searchLinks) ? data.searchLinks : []);
-        setKhanSearchUrl(
+        const resolvedVideos = Array.isArray(data.videos) ? data.videos : [];
+        const resolvedKhan = Array.isArray(data.khanVideos) ? data.khanVideos : [];
+        const resolvedLinks = Array.isArray(data.searchLinks) ? data.searchLinks : [];
+        const resolvedKhanUrl =
           typeof data.khanSearchUrl === "string" && data.khanSearchUrl
             ? data.khanSearchUrl
-            : khanSearchFor(topic.trim())
-        );
+            : khanSearchFor(topic.trim());
+        setVideos(resolvedVideos);
+        setKhanVideos(resolvedKhan);
+        setSearchLinks(resolvedLinks);
+        setKhanSearchUrl(resolvedKhanUrl);
+        onResolvedRef.current?.({
+          videos: resolvedVideos,
+          khanVideos: resolvedKhan,
+          searchLinks: resolvedLinks,
+          khanSearchUrl: resolvedKhanUrl,
+        });
       })
       .catch(() => {
         if (cancelled) return;
         // The lookup failed — fall back to plain YouTube search links,
         // built client-side, so the section still helps.
-        setVideos([]);
-        setKhanVideos([]);
-        setKhanSearchUrl(khanSearchFor(topic.trim()));
-        setSearchLinks(
-          [topic, ...moduleTitles].filter(Boolean).slice(0, 4).map((label) => ({
+        const fallbackLinks = [topic, ...moduleTitles]
+          .filter(Boolean)
+          .slice(0, 4)
+          .map((label) => ({
             label,
             url: `https://www.youtube.com/results?search_query=${encodeURIComponent(
               `${label} explained`
             )}`,
-          }))
-        );
+          }));
+        setVideos([]);
+        setKhanVideos([]);
+        setKhanSearchUrl(khanSearchFor(topic.trim()));
+        setSearchLinks(fallbackLinks);
+        onResolvedRef.current?.({
+          videos: [],
+          khanVideos: [],
+          searchLinks: fallbackLinks,
+          khanSearchUrl: khanSearchFor(topic.trim()),
+        });
       });
     return () => {
       cancelled = true;
