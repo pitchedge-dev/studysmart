@@ -727,21 +727,41 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["novita", "openai/gpt-oss-120b"],
     ],
     // Conversational tutor, short replies — latency is what matters.
-    // Primary Groq 20b: ~1,000 tok/s, first token ~0.24s. Then the
-    // no-key safety net Pollinations SECOND, Gemini Lite, Cohere,
-    // GitHub Models, then the fast/cheap small models and the rest
-    // in their old relative order (Zhipu Air, SiliconFlow Qwen3-8B,
-    // DashScope Qwen3-8B, Cerebras, Cloudflare, OpenRouter, NVIDIA,
-    // Hugging Face, then the four 2026-11-28 additions — AI21, Upstage,
-    // MiniMax, Sarvam — then Novita last). Moonshot, AIML, SambaNova and DeepSeek
-    // were REMOVED from this chain 2026-11-27 (billing-dead).
+    // Primary Groq 20b: ~1,000 tok/s, first token ~0.24s — WHEN a
+    // Groq key is set. With NO GROQ_API_KEY (the live state) Groq is
+    // skipped, so the EFFECTIVE lead is Gemini 3.5-flash-lite: it
+    // answers a short reply in seconds when healthy, and fails FAST
+    // (503 in 1-4s) when overloaded, so a down Gemini costs almost
+    // no budget. Then the no-key safety net Pollinations SECOND,
+    // Cohere, GitHub Models, then the fast/cheap small models and
+    // the rest in their old relative order (Zhipu Air, SiliconFlow
+    // Qwen3-8B, DashScope Qwen3-8B, Cerebras, Cloudflare, OpenRouter,
+    // NVIDIA, Hugging Face, then the 2026-11-28 additions — AI21,
+    // Upstage, MiniMax — then Novita last). Moonshot, AIML, SambaNova
+    // and DeepSeek were REMOVED from this chain 2026-11-27
+    // (billing-dead).
+    //
+    // 2026-11-29 (tutor reliability): Pollinations used to lead this
+    // chain, and that was the failure — it serves slowly (~10-12s
+    // even when it works) and is rate-limited to 1 reply / 45s per
+    // Vercel shared egress IP, so the first attempt usually ate the
+    // whole cap or hit the rate window, and the route's old
+    // retry-classifier gate (see app/api/chat/route.ts) then killed
+    // the chain on a 500/502/network error that matched no pattern.
+    // Gemini first fixes the order; the route fix stops the early
+    // abort. Sarvam was REMOVED from this chain the same day: zero
+    // proven serves anywhere in the app, sarvam-105b runs reasoning
+    // by default (slow first reply), and it sat 4th — ahead of the
+    // proven Gemini 3.1-lite / 3.8 — burning a full cap before they
+    // were tried. It stays in the guides chain; re-add here with
+    // one line after a proven Sarvam serve.
     chat: [
       ["groq", "openai/gpt-oss-20b"],
       ["groq", "openai/gpt-oss-120b"],
-      ["pollinations", "openai"],
       ["google", "gemini-3.5-flash-lite"],
       ["google", "gemini-3.1-flash-lite"],
       ["google", "gemini-3.8-flash"],
+      ["pollinations", "openai"],
       ["cohere", "command-a-03-2025"],
       ["github", "openai/gpt-4.1-mini"],
       ["zhipu", "glm-4.5-air"],
@@ -757,7 +777,6 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["ai21", "jamba-mini-2"],
       ["upstage", "solar-pro4"],
       ["minimax", "MiniMax-M2.7"],
-      ["sarvam", "sarvam-105b"],
       ["novita", "openai/gpt-oss-120b"],
     ],
     // Battle Arena games — short trivia, templates must return in seconds.
@@ -930,10 +949,10 @@ export const CATEGORY_ROUTING: Record<
     ],
   },
   chat: {
-    primary: "Groq (gpt-oss-20b)",
+    primary: "Groq (gpt-oss-20b, only with GROQ_API_KEY — live lead is Gemini 3.5-flash-lite)",
     backups: [
+      "Gemini (3.5-flash-lite, effective lead — answers in seconds, fails fast on overload)",
       "Pollinations (openai, no key — safety net, tried 2nd)",
-      "Gemini (3.5-flash-lite)",
       "Cohere (Command A)",
       "GitHub Models (gpt-4.1-mini, needs GITHUB_TOKEN — unverified)",
       "Zhipu (GLM-4.5-Air, fast/cheap)",
@@ -947,7 +966,6 @@ export const CATEGORY_ROUTING: Record<
       "AI21 (Jamba Mini 2, needs AI21_API_KEY)",
       "Upstage (Solar Pro 4, needs UPSTAGE_API_KEY)",
       "MiniMax (MiniMax-M2.7, needs MINIMAX_API_KEY)",
-      "Sarvam (sarvam-105b, needs SARVAM_API_KEY)",
       "Novita (gpt-oss-120b, $1 credit)",
     ],
   },
