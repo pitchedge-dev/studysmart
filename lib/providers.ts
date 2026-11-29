@@ -695,8 +695,11 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
     // exhausted / card required, Vercel logs 2026-11-26/27); their
     // definitions stay in this file, so re-adding one is a one-line
     // change. Resolved with the keys live in Vercel (Gemini +
-    // Cohere), the try order is: Gemini 3.8 → Pollinations → Cohere
-    // → Gemini 3.6 → Gemini 3.5-lite → Gemini 3.1-lite (GitHub
+    // Cohere + Sarvam), the try order is: Gemini 3.8 → Pollinations
+    // → Sarvam → Cohere → Gemini 3.6 → Gemini 3.5-lite → Gemini
+    // 3.1-lite (Sarvam moved ahead of Cohere 2026-11-29: Cohere
+    // times out on every full-shape guide, and Sarvam starved
+    // behind it — 0 attempts in the 2026-11-29 live probes. GitHub
     // Models slots in after Cohere once GITHUB_TOKEN is set; Groq
     // 120b slots in SECOND once GROQ_API_KEY is set — the retry is
     // pending, parent handles the signup; the no-key providers'
@@ -708,6 +711,7 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["google", "gemini-3.5-flash-lite"],
       ["google", "gemini-3.1-flash-lite"],
       ["pollinations", "openai"],
+      ["sarvam", "sarvam-105b"],
       ["cohere", "command-a-03-2025"],
       ["github", "openai/gpt-4.1-mini"],
       ["nvidia", "nvidia/nemotron-3-ultra-550b-a55b"],
@@ -723,7 +727,6 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["ai21", "jamba-mini-2"],
       ["upstage", "solar-pro4"],
       ["minimax", "MiniMax-M2.7"],
-      ["sarvam", "sarvam-105b"],
       ["novita", "openai/gpt-oss-120b"],
     ],
     // Conversational tutor, short replies — latency is what matters.
@@ -1435,8 +1438,8 @@ export function getModels(): LanguageModel[] {
  *  speed, then the Gemini Lite models, then the cheapest allowances —
  *  Cloudflare (300 RPM), Zhipu GLM-4.5-Air, SiliconFlow Qwen3-8B,
  *  DashScope Qwen3-8B — then Cerebras, HF, OpenRouter's most reliable
- *  free model + router, NVIDIA, then the four 2026-11-28 additions
- *  (AI21, Upstage, MiniMax, Sarvam), Cohere, Novita,
+ *  free model + router, NVIDIA, then the 2026-11-28 additions
+ *  (AI21, Upstage, MiniMax), Sarvam ahead of Cohere, Novita,
  *  Pollinations (no key), GitHub Models (unverified, last). AIML,
  *  Moonshot, SambaNova and DeepSeek were REMOVED from this list
  *  2026-11-27 (billing-dead). */
@@ -1452,6 +1455,7 @@ export function getLiteModels(): LanguageModel[] {
       ["pollinations", "openai"],
       ["google", "gemini-3.5-flash-lite"],
       ["google", "gemini-3.1-flash-lite"],
+      ["sarvam", "sarvam-105b"],
       ["cohere", "command-a-03-2025"],
       ["github", "openai/gpt-4.1-mini"],
       ["cloudflare", "@cf/openai/gpt-oss-120b"],
@@ -1466,7 +1470,6 @@ export function getLiteModels(): LanguageModel[] {
       ["ai21", "jamba-mini-2"],
       ["upstage", "solar-pro4"],
       ["minimax", "MiniMax-M2.7"],
-      ["sarvam", "sarvam-105b"],
       ["novita", "openai/gpt-oss-120b"],
     ],
     buildProviders()
