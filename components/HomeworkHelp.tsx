@@ -1,12 +1,45 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Eraser, Lightbulb, Loader2, RotateCcw, Send } from "lucide-react";
+import {
+  Bot,
+  Camera,
+  Eraser,
+  FileUp,
+  ImagePlus,
+  Lightbulb,
+  Loader2,
+  Paperclip,
+  RotateCcw,
+  Send,
+  X,
+} from "lucide-react";
 import Sketchpad from "./Sketchpad";
 import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY } from "@/lib/homeworkTutor";
 import { clientRetryDelayMs } from "@/lib/chatFallback";
+import {
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  processHomeworkFile,
+  type PreparedAttachment,
+} from "@/lib/homeworkUploads";
 
-type Message = { role: "user" | "assistant"; content: string };
+/** A message's attachments, for display only: name + kind, and the
+ *  image thumbnail while this session lasts. The image data and the
+ *  extracted file text are NEVER saved to localStorage (they travel
+ *  with the chat request only — see the privacy promise) and are
+ *  stripped before persisting. */
+type DisplayAttachment = {
+  name: string;
+  kind: "image" | "text" | "pdf";
+  /** Image thumbnail (resized data URL), in-memory only. */
+  thumb?: string;
+};
+
+type Message = {
+  role: "user" | "assistant";
+  content: string;
+  attachments?: DisplayAttachment[];
+};
 
 const MAX_STORED_MESSAGES = 50;
 
@@ -40,6 +73,13 @@ function loadMessages(): Message[] {
  * the student tried, explains the underlying principle first, then
  * gives one small hint at a time. There is no way to turn that off
  * from this screen.
+ *
+ * Attachments: the student can upload an image, take a photo, or
+ * attach a text file / PDF (see lib/homeworkUploads.ts). Images are
+ * resized in the browser and go to vision-capable models only; text
+ * files and PDFs are read in the browser and go as text. Attachments
+ * travel with the request only — image data and extracted file text
+ * are never saved to localStorage or to any server.
  */
 export default function HomeworkHelp({
   studyGuide,
@@ -54,15 +94,31 @@ export default function HomeworkHelp({
   /** True while the one automatic retry (see sendMessage) is running. */
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Attachments staged for the next message (not yet sent). */
+  const [pending, setPending] = useState<PreparedAttachment[]>([]);
+  /** Plain error for a file that could not be attached. */
+  const [attachError, setAttachError] = useState<string | null>(null);
+  /** The attach menu (upload image / take photo / upload file). */
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   /** Bumping this remounts the sketchpad blank for a new problem. */
   const [sketchResetKey, setSketchResetKey] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
+      // Persist the conversation — WITHOUT attachment data: image
+      // thumbnails and extracted file text travel with the request
+      // only and are never stored in this browser or on a server.
       window.localStorage.setItem(
         HOMEWORK_CHAT_KEY,
-        JSON.stringify(messages.slice(-MAX_STORED_MESSAGES))
+        JSON.stringify(
+          messages
+            .slice(-MAX_STORED_MESSAGES)
+            .map((m) => ({ role: m.role, content: m.content }))
+        )
       );
     } catch {
       // Storage unavailable — the conversation just won't persist.
@@ -74,14 +130,21 @@ export default function HomeworkHelp({
    *  `retryable` / `retryAfterMs` ride on the thrown error so the
    *  caller can decide whether an auto-retry could help (see
    *  clientRetryDelayMs in lib/chatFallback.ts). */
-  async function postChat(msgs: Message[]): Promise<string> {
+  async function postChat(
+    msgs: Message[],
+    attachments: PreparedAttachment[]
+  ): Promise<string> {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        messages: msgs,
+        messages: msgs.map((m) => ({ role: m.role, content: m.content })),
         studyGuide,
         homeworkMode: true,
+        // Attachments ride only on this request — the server sends
+        // images to vision-capable models only, and answers plainly
+        // when none can see them. Nothing is stored server-side.
+        ...(attachments.length > 0 ? { attachments } : {}),
       }),
     });
     const data = await res.json();
@@ -98,10 +161,65 @@ export default function HomeworkHelp({
     return data.reply as string;
   }
 
-  async function sendMessage(text: string) {
+  /** Stage one picked file: validate + read + (for images) resize
+   *  it, then add it to the pending attachments. A file that cannot
+   *  be used shows a plain error instead of being silently dropped.
+   *  Returns true when the file was staged. */
+  async function addFile(file: File): Promise<boolean> {
+    setAttachError(null);
+    const result = await processHomeworkFile(file);
+    if ("error" in result) {
+      setAttachError(result.error);
+      return false;
+    }
+    setPending((prev) => [...prev, result.attachment]);
+    return true;
+  }
+
+  async function onPickFiles(files: FileList | null) {
+    if (!files) return;
+    let staged = pending.length;
+    for (const file of Array.from(files)) {
+      if (staged >= MAX_ATTACHMENTS_PER_MESSAGE) {
+        setAttachError(
+          `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`
+        );
+        break;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      const ok = await addFile(file);
+      if (ok) staged += 1;
+    }
+    setAttachMenuOpen(false);
+  }
+
+  function removePending(index: number) {
+    setPending((prev) => prev.filter((_, i) => i !== index));
+    setAttachError(null);
+  }
+
+  async function sendMessage(text: string, attachments: PreparedAttachment[]) {
     setError(null);
-    const next: Message[] = [...messages, { role: "user", content: text }];
+    const displayAttachments: DisplayAttachment[] =
+      attachments.length > 0
+        ? attachments.map((a) => ({
+            name: a.name,
+            kind: a.kind,
+            ...(a.kind === "image" && a.dataUrl ? { thumb: a.dataUrl } : {}),
+          }))
+        : [];
+    const next: Message[] = [
+      ...messages,
+      {
+        role: "user",
+        content: text,
+        ...(displayAttachments.length > 0
+          ? { attachments: displayAttachments }
+          : {}),
+      },
+    ];
     setMessages(next);
+    setPending([]);
     setLoading(true);
     // One honest retry — but only when the server says a quick
     // retry could help. Retrying 2s after a failure is useless
@@ -130,7 +248,10 @@ export default function HomeworkHelp({
         await new Promise((r) => setTimeout(r, delayMs));
       }
       try {
-        reply = await postChat(next);
+        // The retry re-sends the SAME message with the SAME
+        // attachments — a failed first attempt must not lose the
+        // photo or file the question was about.
+        reply = await postChat(next, attachments);
       } catch (e) {
         lastError = e;
       }
@@ -150,15 +271,20 @@ export default function HomeworkHelp({
 
   async function send() {
     const text = input.trim();
-    if (!text || loading) return;
+    // A message can be text, attachments, or both — but not neither.
+    if ((!text && pending.length === 0) || loading) return;
+    const attachments = pending;
     setInput("");
-    await sendMessage(text);
+    await sendMessage(text, attachments);
   }
 
   /** Start a fresh problem: clears the chat and the sketchpad. */
   function newProblem() {
     setMessages([]);
     setError(null);
+    setPending([]);
+    setAttachError(null);
+    setAttachMenuOpen(false);
     try {
       window.localStorage.removeItem(HOMEWORK_CHAT_KEY);
       window.localStorage.removeItem(HOMEWORK_SKETCH_KEY);
@@ -176,9 +302,10 @@ export default function HomeworkHelp({
             Homework Help
           </h2>
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-500">
-            Paste your homework question, work it out on the sketchpad, and
-            the helper will guide you to the answer — explaining the idea
-            behind it, one hint at a time.
+            Paste your homework question — or snap a photo of it — work
+            it out on the sketchpad, and the helper will guide you to
+            the answer, explaining the idea behind it, one hint at a
+            time.
           </p>
         </div>
         <button
@@ -218,11 +345,11 @@ export default function HomeworkHelp({
           <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
             {messages.length === 0 && (
               <div className="rounded-xl bg-brand-50/70 p-4 text-sm leading-relaxed text-ink-600 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/50 dark:text-ink-200">
-                Paste your homework question below — and tell me what
-                you&apos;ve tried so far, even if it&apos;s just your first
-                idea. I&apos;ll start from the principle behind it, then
-                give you one hint at a time while you work it out on the
-                sketchpad.
+                Paste your homework question below — or attach a photo
+                of it — and tell me what you&apos;ve tried so far, even
+                if it&apos;s just your first idea. I&apos;ll start from
+                the principle behind it, then give you one hint at a
+                time while you work it out on the sketchpad.
               </div>
             )}
             {messages.map((m, i) => (
@@ -234,6 +361,28 @@ export default function HomeworkHelp({
                     : "bg-ink-100 text-ink-800 dark:bg-ink-700 dark:text-ink-100"
                 }`}
               >
+                {m.attachments && m.attachments.length > 0 && (
+                  <span className="mb-2 flex flex-wrap gap-2">
+                    {m.attachments.map((a, j) => (
+                      <span
+                        key={j}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-white/20 px-2 py-1 text-xs font-medium"
+                      >
+                        {a.kind === "image" && a.thumb ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={a.thumb}
+                            alt={a.name}
+                            className="h-8 w-8 rounded object-cover"
+                          />
+                        ) : (
+                          <Paperclip className="h-3.5 w-3.5" />
+                        )}
+                        <span className="max-w-[140px] truncate">{a.name}</span>
+                      </span>
+                    ))}
+                  </span>
+                )}
                 {m.content}
               </div>
             ))}
@@ -252,7 +401,85 @@ export default function HomeworkHelp({
           </div>
 
           <div className="border-t border-ink-100 bg-white p-3 dark:border-ink-700 dark:bg-ink-800">
+            {pending.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {pending.map((a, i) => (
+                  <span
+                    key={i}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-ink-100 px-2 py-1 text-xs font-medium text-ink-700 dark:bg-ink-700 dark:text-ink-100"
+                  >
+                    {a.kind === "image" && a.dataUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={a.dataUrl}
+                        alt={a.name}
+                        className="h-10 w-10 rounded object-cover"
+                      />
+                    ) : (
+                      <Paperclip className="h-3.5 w-3.5" />
+                    )}
+                    <span className="max-w-[140px] truncate">{a.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => removePending(i)}
+                      aria-label={`Remove ${a.name}`}
+                      className="rounded p-0.5 hover:bg-ink-200 dark:hover:bg-ink-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {attachError && (
+              <div className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                {attachError}
+              </div>
+            )}
             <div className="flex gap-2">
+              <div className="relative self-end">
+                <button
+                  type="button"
+                  onClick={() => setAttachMenuOpen((v) => !v)}
+                  disabled={loading}
+                  aria-label="Attach a photo or file"
+                  aria-expanded={attachMenuOpen}
+                  className="btn-secondary px-3 py-3"
+                >
+                  <Paperclip className="h-4 w-4" />
+                </button>
+                {attachMenuOpen && (
+                  <div className="absolute bottom-full left-0 z-10 mb-2 w-64 overflow-hidden rounded-xl border border-ink-100 bg-white shadow-lg dark:border-ink-700 dark:bg-ink-800">
+                    <button
+                      type="button"
+                      onClick={() => imageInputRef.current?.click()}
+                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
+                    >
+                      <ImagePlus className="h-4 w-4 shrink-0" /> Upload an
+                      image
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
+                    >
+                      <Camera className="h-4 w-4 shrink-0" /> Take a photo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
+                    >
+                      <FileUp className="h-4 w-4 shrink-0" /> Upload a file
+                      (.txt, .md, .pdf)
+                    </button>
+                    <p className="border-t border-ink-100 px-3 py-2 text-xs text-ink-400 dark:border-ink-700">
+                      Up to 3 files per message. Photos are resized
+                      before sending and never stored.
+                    </p>
+                  </div>
+                )}
+              </div>
               <textarea
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -269,13 +496,55 @@ export default function HomeworkHelp({
               <button
                 type="button"
                 onClick={send}
-                disabled={loading || !input.trim()}
+                disabled={loading || (!input.trim() && pending.length === 0)}
                 aria-label="Send to the homework helper"
                 className="btn-primary self-end px-4 py-3"
               >
                 <Send className="h-4 w-4" />
               </button>
             </div>
+            {/* Hidden pickers: images, camera (opens the camera on a
+                phone, behaves like the image picker on a computer),
+                and text/PDF files. */}
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(e) => {
+                void onPickFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(e) => {
+                void onPickFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".txt,.md,.pdf"
+              multiple
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(e) => {
+                void onPickFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
           </div>
         </div>
 

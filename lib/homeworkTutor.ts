@@ -40,6 +40,16 @@ Hard rules — follow them on every reply:
 7. Work only from the problem and material the student pasted. Never invent the problem, the numbers, or the student's working.
 8. Keep every reply short and clear, in plain words. Ask one question at a time.`;
 
+/** Extra rules for homework mode ONLY when the student attached an
+ *  image or a file. Appended to the system prompt for that request
+ *  only — text-only chats never see it, so their behaviour is
+ *  byte-identical to before. The tutor looks at what was attached,
+ *  still asks what the student tried, still explains the principle,
+ *  still gives one hint at a time, and never the answer. And when
+ *  it cannot see an attached image, it says so plainly instead of
+ *  guessing what the image shows. */
+export const HOMEWORK_ATTACHMENTS_PROMPT = `The student attached an image or a file to this message — look at it carefully and work from what it actually shows or says, together with what the student typed. Ask what they have tried on the problem in the attachment, explain the principle it turns on, then give exactly ONE small hint at a time — never the final answer. If you cannot see an attached image, say so plainly instead of guessing what it shows.`;
+
 /** The pre-existing hint-mode sentence for the general tutor
  *  (kept byte-identical so the tutor's behaviour does not change). */
 export const HINT_MODE_PROMPT = ` HINT MODE IS ON — be Socratic, never give the answer straight away: first ask what the student has already tried and what they think the first step is, then give exactly ONE small hint at a time and wait for the student to try it. Only reveal the full answer after the student has attempted it, or after they ask for it directly.`;
@@ -53,6 +63,8 @@ export interface ChatPromptInput {
   hintMode?: boolean;
   /** Homework Help: strict hint-first mode, always on there. */
   homeworkMode?: boolean;
+  /** The student attached an image or a file to this message. */
+  hasAttachments?: boolean;
 }
 
 /**
@@ -64,7 +76,11 @@ export interface ChatPromptInput {
 export function buildChatSystemPrompt(input: ChatPromptInput): string {
   const base = `You are StudySMART's AI Tutor, a patient and encouraging study assistant. ${input.guideContext}${input.extraContext} Answer clearly and accurately, grounded in the study guide and supplied context above. When asked to rewrite a section, return the rewritten section in Markdown. When explaining a wrong quiz answer, explain why the chosen answer is incorrect and why the correct answer is right, without simply restating the answer. Never invent study material or topics beyond what the user has supplied.`;
   if (input.homeworkMode) {
-    return `${base}\n\n${HOMEWORK_SYSTEM_PROMPT}`;
+    // The attachments addendum rides only on requests that carry
+    // one — text-only chats keep the exact prompt they always had.
+    return `${base}\n\n${HOMEWORK_SYSTEM_PROMPT}${
+      input.hasAttachments ? `\n\n${HOMEWORK_ATTACHMENTS_PROMPT}` : ""
+    }`;
   }
   return `${base}${input.hintMode ? HINT_MODE_PROMPT : ""}`;
 }

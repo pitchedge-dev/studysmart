@@ -168,6 +168,11 @@ export interface ChatAttemptRecord {
   kind: ChatFailureKind;
   status?: number;
   retryAfterMs: number;
+  /** True when this attempt could see an attached image (a
+   *  vision-capable model). Absent for text-only attempts and for
+   *  messages without images — so a failed image question is
+   *  attributable in the error body without Vercel logs. */
+  vision?: boolean;
 }
 
 /** Summarise a whole failed chain for the error body. `retryable`

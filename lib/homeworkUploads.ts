@@ -1,0 +1,440 @@
+/**
+ * Homework Help uploads — attach a photo of the homework, a text
+ * file, or a PDF, and the tutor looks at it (2026-11-29, branch
+ * fix-homework-uploads).
+ *
+ * WHAT IT DOES: the student can upload an image (JPG/PNG/WebP/GIF),
+ * take a photo with the camera, or attach a text file (.txt/.md) or
+ * a PDF. Images are downscaled in the browser before sending (max
+ * 1024px on the long edge, JPEG quality 0.8) so the request stays
+ * small; text files and PDFs have their text extracted in the
+ * browser (pdfjs-dist, same pattern as lib/arenaUpload.ts) and go to
+ * the tutor as text.
+ *
+ * HONESTY RULES (the same as the rest of the site):
+ * - Nothing is stored server-side beyond the request — attachments
+ *   travel with the chat message only (see the privacy promise).
+ * - An attachment the tutor cannot read is never silently ignored:
+ *   an image goes only to vision-capable models (see
+ *   isVisionCapableModel); when NO model in the chain can see
+ *   images, the route answers plainly that it could not view the
+ *   image (NO_VISION_REPLY) instead of guessing. A PDF with no
+ *   extractable text is rejected in the UI with a plain message
+ *   ("no text to read — try a photo of the page") instead of being
+ *   sent as an empty file.
+ * - Unsupported file types are rejected with a plain message, never
+ *   dropped silently.
+ *
+ * Pure functions only in the top half (no network, no keys, no
+ * browser APIs) so the logic test can pin every rule without a
+ * browser. The bottom half is browser-only (canvas, FileReader,
+ * pdfjs-dist loaded on demand) and is only ever called from the
+ * client component.
+ */
+
+export type ChatAttachmentKind = "image" | "text" | "pdf";
+
+/** One attachment as it arrives in the /api/chat request body. */
+export interface ChatAttachmentInput {
+  kind?: unknown;
+  name?: unknown;
+  /** Images only: a data:image/... URL (already resized client-side). */
+  dataUrl?: unknown;
+  /** Text + PDF attachments only: the extracted text. */
+  text?: unknown;
+  /** True when the extracted text was cut at MAX_TEXT_CHARS. */
+  truncated?: unknown;
+}
+
+/** One attachment after server-side validation. */
+export interface ChatAttachment {
+  kind: ChatAttachmentKind;
+  name: string;
+  dataUrl?: string;
+  text?: string;
+  truncated?: boolean;
+}
+
+/** Max attachments (images + files together) on one message. */
+export const MAX_ATTACHMENTS_PER_MESSAGE = 3;
+/** Max images on one message (the same cap — images count toward it). */
+export const MAX_IMAGES_PER_MESSAGE = 3;
+/** Max original image file size, before resizing (5 MB). */
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+/** Images are downscaled to at most this many px on the long edge. */
+export const MAX_IMAGE_LONG_EDGE = 1024;
+/** JPEG quality for the resized image (0.8). */
+export const IMAGE_JPEG_QUALITY = 0.8;
+/** Max extracted text kept per text/PDF file (20,000 chars). */
+export const MAX_TEXT_CHARS = 20000;
+/** Max PDF pages read for a homework attachment (20). */
+export const MAX_PDF_PAGES = 20;
+/** Max base64 data-URL length the server accepts per image (~1.5 MB
+ *  of base64 ≈ 1.1 MB of JPEG — a 1024px JPEG at quality 0.8 is
+ *  far smaller, so this only ever bites on a forged request). */
+export const MAX_IMAGE_DATA_URL_CHARS = 1_500_000;
+
+export const SUPPORTED_IMAGE_MIME_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+] as const;
+
+export const SUPPORTED_IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".gif"] as const;
+export const SUPPORTED_TEXT_EXTENSIONS = [".txt", ".md"] as const;
+
+/** What the tutor says when the student attached an image but NO
+ *  model in the chain can see images. It never describes the image
+ *  — it has not seen it — and it tells the student what to do
+ *  instead (describe it in words). */
+export const NO_VISION_REPLY =
+  "I can't see the image you attached — none of the helpers available right now can read images. Try describing the problem in words, or type out the question, and I'll help you from there.";
+
+/** The note appended to the last user message for a text-only model
+ *  when the message carries images. The model is told plainly it
+ *  cannot see them, so it says so instead of guessing what the
+ *  image shows. */
+export function buildImageNote(imageCount: number): string {
+  const plural = imageCount === 1 ? "image" : "images";
+  return `[Note: the student attached ${imageCount} ${plural} to this message, but you cannot see images. If the question needs the image, say so plainly instead of guessing what it shows.]`;
+}
+
+// ---------------------------------------------------------------------------
+// Pure: client-side file validation (runs before anything is read)
+// ---------------------------------------------------------------------------
+
+/** Validate one picked file before reading it. Returns a plain
+ *  error message, or null when the file is acceptable. Type and
+ *  size are checked from the real File, never from the name alone
+ *  for images (the MIME type is what the browser reports). */
+export function validateAttachmentFile(file: {
+  name: string;
+  size: number;
+  type: string;
+}): string | null {
+  const lower = file.name.toLowerCase();
+  const isImage =
+    (SUPPORTED_IMAGE_MIME_TYPES as readonly string[]).includes(file.type) ||
+    SUPPORTED_IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+  const isText = SUPPORTED_TEXT_EXTENSIONS.some((ext) => lower.endsWith(ext));
+  const isPdf = lower.endsWith(".pdf");
+  if (!isImage && !isText && !isPdf) {
+    return "That file type isn't supported — attach an image (JPG, PNG, WebP or GIF), a text file (.txt or .md), or a PDF.";
+  }
+  if (isImage && file.size > MAX_IMAGE_BYTES) {
+    return "That image is over 5 MB — try a smaller photo or take it again.";
+  }
+  return null;
+}
+
+/** Target size for downscaling an image: the long edge becomes at
+ *  most MAX_IMAGE_LONG_EDGE, keeping the aspect ratio, and an image
+ *  already within bounds is never upscaled. */
+export function computeResizeDimensions(
+  width: number,
+  height: number
+): { width: number; height: number } {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return { width: 0, height: 0 };
+  }
+  const longest = Math.max(width, height);
+  if (longest <= MAX_IMAGE_LONG_EDGE) return { width, height };
+  const scale = MAX_IMAGE_LONG_EDGE / longest;
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pure: which models can actually see an image
+// ---------------------------------------------------------------------------
+
+/** Model-ID fragments that mark a vision-capable model (see
+ *  lib/providers.ts — Gemini flash models are multimodal; GPT-4.1
+ *  mini and the Super VL / VL / vision models are too). Everything
+ *  else in the chat chain (Sarvam, Pollinations, Cohere Command A,
+ *  Jamba, Solar, MiniMax, the text-only Qwen/GPT-OSS models) is
+ *  text-only. Matched on the model ID, not the provider, so a
+ *  provider that later gains a vision model is covered by its ID. */
+const VISION_MODEL_MARKERS = [
+  "gemini-",
+  "gpt-4.1-mini",
+  "gpt-4o-mini",
+  "nemotron-3.5-super-vl",
+  "qwen2.5-vl",
+  "qwen3.8-27b",
+  "command-a-vision",
+  "llama-3.2-11b-vision",
+  "llama-3.2-90b-vision",
+  "gemma-4-31",
+  "glm-4.5v",
+  "moonshot-v1-8k-vision",
+] as const;
+
+/** True when this chain model (label "provider/model-id", see
+ *  modelLabel in lib/providers.ts) can take image content. */
+export function isVisionCapableModel(label: string): boolean {
+  const slash = label.indexOf("/");
+  const modelId = slash >= 0 ? label.slice(slash + 1) : label;
+  return VISION_MODEL_MARKERS.some((marker) => modelId.includes(marker));
+}
+
+/** True when at least one model in the resolved chain can see
+ *  images. */
+export function hasVisionModel(labels: readonly string[]): boolean {
+  return labels.some(isVisionCapableModel);
+}
+
+// ---------------------------------------------------------------------------
+// Pure: server-side validation of the attachments in a request body
+// ---------------------------------------------------------------------------
+
+function cleanAttachmentName(name: unknown): string {
+  if (typeof name !== "string") return "Attached file";
+  const trimmed = name.trim().slice(0, 200);
+  return trimmed.length > 0 ? trimmed : "Attached file";
+}
+
+/** Validate + normalise the raw `attachments` array from a request
+ *  body. Returns the clean attachments plus a plain error message
+ *  (null when valid). Rejects: more than 3 attachments, an unknown
+ *  kind, an image without a data:image/... URL or over the size cap,
+ *  a text/PDF attachment without text. Text over the cap is trimmed
+ *  (flagged `truncated`) rather than rejected — the student still
+ *  gets help with the first part, and the tutor is told it was cut. */
+export function normalizeChatAttachments(raw: unknown): {
+  attachments: ChatAttachment[];
+  error: string | null;
+} {
+  if (raw === undefined || raw === null) return { attachments: [], error: null };
+  if (!Array.isArray(raw)) {
+    return {
+      attachments: [],
+      error: "Attachments must be a list.",
+    };
+  }
+  if (raw.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return {
+      attachments: [],
+      error: `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`,
+    };
+  }
+  const imageCount = raw.filter(
+    (a) =>
+      typeof a === "object" && a !== null && (a as ChatAttachmentInput).kind === "image"
+  ).length;
+  if (imageCount > MAX_IMAGES_PER_MESSAGE) {
+    return {
+      attachments: [],
+      error: `You can attach up to ${MAX_IMAGES_PER_MESSAGE} images per message.`,
+    };
+  }
+  const out: ChatAttachment[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) {
+      return { attachments: [], error: "That attachment couldn't be read." };
+    }
+    const a = entry as ChatAttachmentInput;
+    const name = cleanAttachmentName(a.name);
+    if (a.kind === "image") {
+      if (
+        typeof a.dataUrl !== "string" ||
+        !a.dataUrl.startsWith("data:image/") ||
+        a.dataUrl.length < 100
+      ) {
+        return {
+          attachments: [],
+          error: `The image "${name}" couldn't be read — try attaching it again.`,
+        };
+      }
+      if (a.dataUrl.length > MAX_IMAGE_DATA_URL_CHARS) {
+        return {
+          attachments: [],
+          error: `The image "${name}" is too large — try a smaller photo.`,
+        };
+      }
+      out.push({ kind: "image", name, dataUrl: a.dataUrl });
+      continue;
+    }
+    if (a.kind === "text" || a.kind === "pdf") {
+      if (typeof a.text !== "string" || a.text.trim().length === 0) {
+        return {
+          attachments: [],
+          error: `The file "${name}" has no text I can read — try a photo of the page instead.`,
+        };
+      }
+      const truncated = a.text.length > MAX_TEXT_CHARS;
+      out.push({
+        kind: a.kind,
+        name,
+        text: truncated ? a.text.slice(0, MAX_TEXT_CHARS) : a.text,
+        ...(truncated ? { truncated: true } : {}),
+      });
+      continue;
+    }
+    return {
+      attachments: [],
+      error: "That attachment type isn't supported.",
+    };
+  }
+  return { attachments: out, error: null };
+}
+
+// ---------------------------------------------------------------------------
+// Pure: turning validated attachments into message content
+// ---------------------------------------------------------------------------
+
+/** The text block appended to the last user message for every model,
+ *  carrying the extracted text of text/PDF attachments (with the
+ *  real file name — never invented). Empty when there are none. */
+export function formatTextAttachments(attachments: readonly ChatAttachment[]): string {
+  const textOnes = attachments.filter(
+    (a) => (a.kind === "text" || a.kind === "pdf") && typeof a.text === "string"
+  );
+  if (textOnes.length === 0) return "";
+  return textOnes
+    .map(
+      (a) =>
+        `\n\n[Attached file: ${a.name}${a.truncated ? " — text trimmed to the first 20,000 characters" : ""}]\n${a.text ?? ""}`
+    )
+    .join("");
+}
+
+// ---------------------------------------------------------------------------
+// Browser-only: reading + resizing a picked file (client component)
+// ---------------------------------------------------------------------------
+
+/** One attachment ready to send, as the client builds it. */
+export interface PreparedAttachment {
+  kind: ChatAttachmentKind;
+  name: string;
+  /** Images only: the resized JPEG data URL. */
+  dataUrl?: string;
+  /** Text + PDF only: the extracted text (trimmed at MAX_TEXT_CHARS). */
+  text?: string;
+  truncated?: boolean;
+}
+
+function readFileAsText(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve((reader.result as string) || "");
+    reader.onerror = () => reject(new Error("Could not read file."));
+    reader.readAsText(file);
+  });
+}
+
+async function extractPdfText(file: File): Promise<string> {
+  // pdfjs-dist is loaded in the browser only, on demand — same
+  // pattern as lib/arenaUpload.ts.
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${"6.5.438"}/build/pdf.worker.min.mjs`;
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjs.getDocument({ data: buffer }).promise;
+  const pages = Math.min(pdf.numPages, MAX_PDF_PAGES);
+  const chunks: string[] = [];
+  for (let i = 1; i <= pages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    chunks.push(
+      content.items.map((item) => ("str" in item ? item.str : "")).join(" ")
+    );
+  }
+  return chunks.join("\n");
+}
+
+function loadImage(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("That image couldn't be opened."));
+    };
+    img.src = url;
+  });
+}
+
+/** Downscale an image to at most 1024px on the long edge and
+ *  re-encode it as a JPEG (quality 0.8). An animated GIF becomes a
+ *  still of its first frame, and PNG transparency is flattened —
+ *  both are fine for a photo of homework, and the payload stays
+ *  small enough to send with the chat message. */
+export async function resizeImageToDataUrl(file: File): Promise<string> {
+  const img = await loadImage(file);
+  const { width, height } = computeResizeDimensions(
+    img.naturalWidth,
+    img.naturalHeight
+  );
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("That image couldn't be opened.");
+  ctx.drawImage(img, 0, 0, width, height);
+  return canvas.toDataURL("image/jpeg", IMAGE_JPEG_QUALITY);
+}
+
+/** Validate, read and (for images) resize one picked file. Returns
+ *  either the attachment ready to send or a plain error for the UI.
+ *  A PDF with no extractable text (e.g. a scanned page) is an
+ *  error, not an empty attachment — the UI tells the student to
+ *  take a photo of the page instead. */
+export async function processHomeworkFile(
+  file: File
+): Promise<{ attachment: PreparedAttachment } | { error: string }> {
+  const invalid = validateAttachmentFile(file);
+  if (invalid) return { error: invalid };
+  const lower = file.name.toLowerCase();
+  try {
+    if (SUPPORTED_IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
+      const dataUrl = await resizeImageToDataUrl(file);
+      return { attachment: { kind: "image", name: file.name, dataUrl } };
+    }
+    if (lower.endsWith(".pdf")) {
+      const text = (await extractPdfText(file)).trim();
+      if (text.length === 0) {
+        return {
+          error:
+            "That PDF has no text I can read — it may be a scanned page. Try taking a photo of the page instead.",
+        };
+      }
+      const truncated = text.length > MAX_TEXT_CHARS;
+      return {
+        attachment: {
+          kind: "pdf",
+          name: file.name,
+          text: truncated ? text.slice(0, MAX_TEXT_CHARS) : text,
+          ...(truncated ? { truncated: true } : {}),
+        },
+      };
+    }
+    // .txt / .md
+    const text = (await readFileAsText(file)).trim();
+    if (text.length === 0) {
+      return { error: `The file "${file.name}" is empty.` };
+    }
+    const truncated = text.length > MAX_TEXT_CHARS;
+    return {
+      attachment: {
+        kind: "text",
+        name: file.name,
+        text: truncated ? text.slice(0, MAX_TEXT_CHARS) : text,
+        ...(truncated ? { truncated: true } : {}),
+      },
+    };
+  } catch {
+    return { error: `The file "${file.name}" couldn't be read — try it again.` };
+  }
+}

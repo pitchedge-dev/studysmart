@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateText } from "ai";
+import { generateText, type CoreMessage } from "ai";
 import {
   getModelsFor,
   isOverloadedError,
@@ -15,10 +15,64 @@ import {
   type ChatAttemptRecord,
 } from "@/lib/chatFallback";
 import { buildChatSystemPrompt } from "@/lib/homeworkTutor";
+import {
+  buildImageNote,
+  formatTextAttachments,
+  hasVisionModel,
+  isVisionCapableModel,
+  NO_VISION_REPLY,
+  normalizeChatAttachments,
+  type ChatAttachment,
+} from "@/lib/homeworkUploads";
 
 export const maxDuration = 60;
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
+
+/**
+ * Build the message list for ONE model in the chain.
+ *
+ * Attachments ride only on the LAST user message (they were sent
+ * with it). Text-file / PDF text is appended as a labelled block
+ * for every model — text is text. Images go in as image content
+ * ONLY for vision-capable models; for a text-only model the image
+ * is stripped and a plain note says it cannot see images, so it
+ * says so instead of guessing what the image shows. History
+ * messages are unchanged text.
+ */
+function messagesForModel(
+  messages: ChatMessage[],
+  attachments: ChatAttachment[],
+  seesImages: boolean
+): CoreMessage[] {
+  const images = attachments.filter((a) => a.kind === "image");
+  const textBlock = formatTextAttachments(attachments);
+  return messages.map((m, i) => {
+    const isLast = i === messages.length - 1;
+    if (m.role !== "user" || !isLast || attachments.length === 0) {
+      return { role: m.role, content: m.content } as CoreMessage;
+    }
+    const text =
+      m.content +
+      textBlock +
+      (images.length > 0 && !seesImages
+        ? `\n\n${buildImageNote(images.length)}`
+        : "");
+    if (images.length === 0 || !seesImages) {
+      return { role: "user", content: text } as CoreMessage;
+    }
+    return {
+      role: "user",
+      content: [
+        { type: "text", text },
+        ...images.map((img) => ({
+          type: "image" as const,
+          image: img.dataUrl as string,
+        })),
+      ],
+    } as CoreMessage;
+  });
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -31,6 +85,9 @@ export async function POST(req: NextRequest) {
       /** Homework Help: strict hint-first mode — never just gives the
        *  answer (see lib/homeworkTutor.ts). Wins over hintMode. */
       homeworkMode?: boolean;
+      /** Attachments sent with the last user message (images as
+       *  resized data URLs, text/PDF as extracted text). */
+      attachments?: unknown;
     };
 
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -39,6 +96,16 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    // Validate the attachments before any model is tried: a forged
+    // request with a huge data URL or a 4th file is a plain 400,
+    // not a chain that burns its budget on it.
+    const { attachments, error: attachmentsError } =
+      normalizeChatAttachments(body.attachments);
+    if (attachmentsError) {
+      return NextResponse.json({ error: attachmentsError }, { status: 400 });
+    }
+    const hasImages = attachments.some((a) => a.kind === "image");
 
     // Chat routes to the chat category (see CATEGORY_SPECS.chat in
     // lib/providers.ts): Groq first when its key is set, then
@@ -49,6 +116,16 @@ export async function POST(req: NextRequest) {
     const models = getModelsFor("chat");
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+    }
+
+    // Honest no-vision path: the student attached an image, but NO
+    // model in the chain can see images. Do not call any provider —
+    // a text-only model would have to guess what the image shows.
+    // Answer plainly as the tutor instead, and invite the student
+    // to describe the problem in words. (Text-only attachments do
+    // not need vision, so they never take this path.)
+    if (hasImages && !hasVisionModel(models.map((m) => modelLabel(m)))) {
+      return NextResponse.json({ reply: NO_VISION_REPLY });
     }
 
     const guideContext =
@@ -66,6 +143,7 @@ export async function POST(req: NextRequest) {
       extraContext,
       hintMode,
       homeworkMode,
+      hasAttachments: attachments.length > 0,
     });
 
     // Walk the model fallback chain — each model tried at most once.
@@ -104,15 +182,16 @@ export async function POST(req: NextRequest) {
       const remaining = CHAT_TOTAL_BUDGET_MS - (Date.now() - startedAt);
       if (remaining <= 0) break;
       const label = modelLabel(model);
+      // Vision-capable models get the image content; text-only
+      // models get the same message with the image stripped and a
+      // plain note that they cannot see it (see messagesForModel).
+      const seesImages = !hasImages || isVisionCapableModel(label);
       const attemptStartedAt = Date.now();
       try {
         const { text } = await generateText({
           model,
           system,
-          messages: messages.map((m) => ({
-            role: m.role === "assistant" ? ("assistant" as const) : ("user" as const),
-            content: m.content,
-          })),
+          messages: messagesForModel(messages, attachments, seesImages),
           maxTokens: 2048,
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(
@@ -129,6 +208,7 @@ export async function POST(req: NextRequest) {
           kind: classified.kind,
           status: classified.status,
           retryAfterMs: classified.retryAfterMs,
+          ...(hasImages ? { vision: seesImages } : {}),
         });
         console.error(
           `[/api/chat] attempt failed (${label}, ${classified.kind}${
