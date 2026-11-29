@@ -3,6 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import {
+  CLOSED_DROPDOWN,
+  dropdownClose,
+  dropdownHeadingClick,
+  dropdownHoverEnter,
+  dropdownHoverLeave,
+  dropdownOpenViaKeyboard,
+  type DropdownState,
+} from "@/lib/navDropdown";
+import {
   isDropdownGroup,
   NAV_GROUPS,
   type SectionId,
@@ -19,6 +28,16 @@ import {
  * heading opens the menu and focuses the first item; ArrowUp/Down
  * move between items; Escape closes and returns focus to the heading.
  *
+ * Open state is a small machine (lib/navDropdown.ts), not a bare
+ * string: it remembers HOW the menu was opened. Before the fix,
+ * hover opened the menu and the very next click closed it — the
+ * pointer must enter the heading before any click lands, so the
+ * click always read "already open" and toggled it shut, and a mouse
+ * user could never open a dropdown by clicking. Now a click on a
+ * hover-opened menu pins it open instead of closing it, a click on
+ * a closed menu opens it, and a second click closes it; leaving the
+ * heading only closes a hover-opened menu, never a pinned one.
+ *
  * The grouping is presentation only — sections keep their ids, so
  * keyboard shortcuts (G then X), the command palette, and the mobile
  * menu all still address them directly.
@@ -32,7 +51,11 @@ export default function SectionNav({
   goToSection: (next: SectionId) => void;
   dueCount: number;
 }) {
-  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  // Open state is the lib/navDropdown.ts machine: it remembers HOW
+  // the menu was opened (hover / click / keyboard), so a click can
+  // never close the menu that hover just opened.
+  const [dropdown, setDropdown] = useState<DropdownState>(CLOSED_DROPDOWN);
+  const openGroup = dropdown.openGroup;
   const navRef = useRef<HTMLElement | null>(null);
   const headingRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -42,7 +65,7 @@ export default function SectionNav({
     if (!openGroup) return;
     const onPointerDown = (e: MouseEvent) => {
       if (navRef.current && !navRef.current.contains(e.target as Node)) {
-        setOpenGroup(null);
+        setDropdown(CLOSED_DROPDOWN);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -50,7 +73,7 @@ export default function SectionNav({
   }, [openGroup]);
 
   function closeAndRefocusHeading(groupId: string) {
-    setOpenGroup(null);
+    setDropdown(CLOSED_DROPDOWN);
     headingRefs.current[groupId]?.focus();
   }
 
@@ -102,24 +125,30 @@ export default function SectionNav({
             <div
               key={group.id}
               className="relative shrink-0"
-              onMouseEnter={() => setOpenGroup(group.id)}
-              onMouseLeave={() => setOpenGroup(null)}
+              onMouseEnter={() =>
+                setDropdown((s) => dropdownHoverEnter(s, group.id))
+              }
+              onMouseLeave={() => setDropdown(dropdownHoverLeave)}
             >
               <button
                 ref={(el) => {
                   headingRefs.current[group.id] = el;
                 }}
                 type="button"
-                onClick={() => setOpenGroup(isOpen ? null : group.id)}
+                onClick={() =>
+                  setDropdown((s) => dropdownHeadingClick(s, group.id))
+                }
                 onKeyDown={(e) => {
                   if (e.key === "ArrowDown") {
                     e.preventDefault();
-                    setOpenGroup(group.id);
+                    setDropdown((s) =>
+                      dropdownOpenViaKeyboard(s, group.id),
+                    );
                     // Focus lands after the menu renders.
                     requestAnimationFrame(() => focusItem(group.id, 0));
                   } else if (e.key === "Escape" && isOpen) {
                     e.preventDefault();
-                    setOpenGroup(null);
+                    setDropdown(CLOSED_DROPDOWN);
                   }
                 }}
                 aria-haspopup="true"
@@ -164,7 +193,7 @@ export default function SectionNav({
                         type="button"
                         role="menuitem"
                         onClick={() => {
-                          setOpenGroup(null);
+                          setDropdown(CLOSED_DROPDOWN);
                           goToSection(item.id);
                         }}
                         onKeyDown={(e) => {
@@ -182,7 +211,7 @@ export default function SectionNav({
                             e.preventDefault();
                             closeAndRefocusHeading(group.id);
                           } else if (e.key === "Tab") {
-                            setOpenGroup(null);
+                            setDropdown(CLOSED_DROPDOWN);
                           }
                         }}
                         aria-current={

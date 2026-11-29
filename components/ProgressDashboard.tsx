@@ -53,11 +53,16 @@ export default function ProgressDashboard({
   days,
   streak,
   xp,
+  onGenerate,
 }: {
   userId: string | null;
   days: Record<string, ActivityDay>;
   streak: number;
   xp: number;
+  // Where "Generate a study guide" goes. Browse and ReviewQueue
+  // pass goToSection("generate"); without it the button only
+  // scrolled to the top of this page and stayed on Progress.
+  onGenerate?: () => void;
 }) {
   const [entries, setEntries] = useState<
     Array<{ guideKey: string; record: DueConcept["record"] }>
@@ -213,7 +218,10 @@ export default function ProgressDashboard({
               headline="No activity yet"
               outcome="Answer your first question — in a guide quiz, the Review queue or Battle Arena — and this chart fills in with your real week."
               buttonLabel="Generate a study guide"
-              onAction={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              onAction={
+                onGenerate ??
+                (() => window.scrollTo({ top: 0, behavior: "smooth" }))
+              }
             />
           </div>
         ) : (

@@ -2975,6 +2975,7 @@ export default function Home() {
             days={activity.state.days}
             streak={activity.streak}
             xp={activity.xp}
+            onGenerate={() => goToSection("generate")}
           />
         </section>
       )}
