@@ -21,6 +21,7 @@ import {
   Menu,
   MessageSquareHeart,
   Moon,
+  NotebookPen,
   Pencil,
   RotateCcw,
   Sparkles,
@@ -119,6 +120,7 @@ import AuthModal from "@/components/AuthModal";
 import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
+import HomeworkHelp from "@/components/HomeworkHelp";
 import {
   getGuideById,
   getMyProfile,
@@ -175,7 +177,7 @@ export type GenerateResult = {
   givenResources?: GivenResource[];
 };
 
-type Section = "generate" | "my-guides" | "browse" | "arena" | "review" | "friends" | "achievements" | "progress";
+type Section = "generate" | "my-guides" | "browse" | "arena" | "homework" | "review" | "friends" | "achievements" | "progress";
 type ResultView = "guide" | "quiz";
 
 /** Keyboard shortcuts shown by the `?` help overlay — every one of
@@ -187,6 +189,7 @@ const SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: "G then G", description: "Go to Your Study Guides" },
   { keys: "G then B", description: "Go to Browse" },
   { keys: "G then A", description: "Go to Battle Arena" },
+  { keys: "G then H", description: "Go to Homework Help" },
   { keys: "G then R", description: "Go to Review queue" },
   { keys: "G then P", description: "Go to My Progress" },
   { keys: "G then F", description: "Go to Friends" },
@@ -201,6 +204,7 @@ const NAV_LINKS: { id: Section; label: string; icon: typeof Wand2 }[] = [
   { id: "my-guides", label: "Your Study Guides", icon: Library },
   { id: "browse", label: "Browse", icon: Globe },
   { id: "arena", label: "Battle Arena", icon: Swords },
+  { id: "homework", label: "Homework Help", icon: NotebookPen },
   { id: "review", label: "Review", icon: RotateCcw },
   { id: "progress", label: "Progress", icon: TrendingUp },
   { id: "friends", label: "Friends", icon: Users },
@@ -477,6 +481,7 @@ export default function Home() {
           g: "my-guides",
           b: "browse",
           a: "arena",
+          h: "homework",
           r: "review",
           p: "progress",
           f: "friends",
@@ -632,6 +637,7 @@ export default function Home() {
     { id: "go-guides", label: "Go to Your Study Guides", group: "Navigate", hint: "G G", run: () => goToSection("my-guides") },
     { id: "go-browse", label: "Go to Browse", group: "Navigate", hint: "G B", run: () => goToSection("browse") },
     { id: "go-arena", label: "Start Battle Arena", group: "Navigate", hint: "G A", run: () => goToSection("arena") },
+    { id: "go-homework", label: "Get Homework Help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
     { id: "go-review", label: "Open Review queue", group: "Navigate", hint: "G R", run: () => goToSection("review") },
     { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-achievements", label: "View Achievements", group: "Navigate", hint: "G C", run: () => goToSection("achievements") },
@@ -2896,6 +2902,17 @@ export default function Home() {
               if (answered > 0 && correct / answered >= 0.7)
                 activity.recordArenaWin();
             }}
+          />
+        </section>
+      )}
+
+      {/* Homework Help — hint-first AI helper + sketchpad, so the
+          student can work a problem out in one place. The helper
+          never just gives the answer (homeworkMode in /api/chat). */}
+      {section === "homework" && (
+        <section className="mt-8 animate-fade-up">
+          <HomeworkHelp
+            studyGuide={result ? guideContentForGame : undefined}
           />
         </section>
       )}
