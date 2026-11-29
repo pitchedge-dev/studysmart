@@ -279,6 +279,18 @@ export type ActivityApi = {
   state: ActivityState;
   streak: number;
   xp: number;
+  /**
+   * True once local state is loaded AND the server-days merge has
+   * settled, failed, or timed out (5s) — i.e. the numbers above are
+   * the user's real totals, not local-only zeros. Until then the
+   * header and Achievements show "…" instead of 0: the Home header
+   * and Achievements read the same activity object, so they can only
+   * disagree when one is observed before the async merge lands and
+   * the other after (the live "0 XP" vs "2,000 XP" disagreement).
+   * A slow or offline Supabase never blocks the UI — the timeout
+   * settles it on local state, which is the source of truth then.
+   */
+  ready: boolean;
   today: ActivityDay;
   todayGoalDone: boolean;
   totalQuestionsAnswered: number;
@@ -318,6 +330,10 @@ export function useActivity(userId: string | null): ActivityApi {
     celebratedMilestones: [],
   }));
   const [loaded, setLoaded] = useState(false);
+  // Remote-settled flag for `ready` (see ActivityApi): starts true
+  // for signed-out play (nothing remote to wait for) and is reset by
+  // the merge effect below whenever a merge is attempted.
+  const [remoteReady, setRemoteReady] = useState(true);
   const stateRef = useRef(state);
   stateRef.current = state;
   const userRef = useRef(userId);
@@ -339,36 +355,67 @@ export function useActivity(userId: string | null): ActivityApi {
   }, [userId]);
 
   useEffect(() => {
-    if (!userId || !loaded) return;
+    // Every (re)load starts unsettled until the remote merge is
+    // attempted — otherwise the header and Achievements show
+    // local-only zeros as if they were the user's real totals, then
+    // jump when the server days land (that was the live "0 XP" on
+    // Home vs "2,000 XP" on Achievements disagreement: same activity
+    // object, observed before vs after the async merge).
+    setRemoteReady(false);
+    if (!userId || !loaded) {
+      // Signed out, or local state not loaded yet: nothing remote to
+      // wait for — settle once local is loaded so `ready` can gate
+      // on both.
+      if (loaded) setRemoteReady(true);
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      setRemoteReady(true);
+    };
+    // A slow or failed Supabase must never block the UI: local
+    // state is the source of truth then, so settle after 5s.
+    const timer = window.setTimeout(finish, 5000);
     let cancelled = false;
-    loadDaysFromSupabase(userId).then((remote) => {
-      if (cancelled || Object.keys(remote).length === 0) return;
-      setState((prev) => {
-        const days = { ...prev.days };
-        for (const [date, r] of Object.entries(remote)) {
-          const l = days[date];
-          days[date] = l
-            ? {
-                date,
-                xp: Math.max(l.xp, r.xp),
-                questionsAnswered: Math.max(l.questionsAnswered, r.questionsAnswered),
-                questionsCorrect: Math.max(l.questionsCorrect, r.questionsCorrect),
-                guidesGenerated: Math.max(l.guidesGenerated, r.guidesGenerated),
-                sectionsCompleted: Math.max(l.sectionsCompleted, r.sectionsCompleted),
-                conceptsMastered: Math.max(l.conceptsMastered, r.conceptsMastered),
-                arenaGames: Math.max(l.arenaGames, r.arenaGames),
-                arenaWins: Math.max(l.arenaWins ?? 0, r.arenaWins ?? 0),
-                focusSessions: Math.max(l.focusSessions ?? 0, r.focusSessions ?? 0),
-              }
-            : r;
+    loadDaysFromSupabase(userId)
+      .then((remote) => {
+        if (cancelled) return;
+        if (Object.keys(remote).length !== 0) {
+          setState((prev) => {
+            const days = { ...prev.days };
+            for (const [date, r] of Object.entries(remote)) {
+              const l = days[date];
+              days[date] = l
+                ? {
+                    date,
+                    xp: Math.max(l.xp, r.xp),
+                    questionsAnswered: Math.max(l.questionsAnswered, r.questionsAnswered),
+                    questionsCorrect: Math.max(l.questionsCorrect, r.questionsCorrect),
+                    guidesGenerated: Math.max(l.guidesGenerated, r.guidesGenerated),
+                    sectionsCompleted: Math.max(l.sectionsCompleted, r.sectionsCompleted),
+                    conceptsMastered: Math.max(l.conceptsMastered, r.conceptsMastered),
+                    arenaGames: Math.max(l.arenaGames, r.arenaGames),
+                    arenaWins: Math.max(l.arenaWins ?? 0, r.arenaWins ?? 0),
+                    focusSessions: Math.max(l.focusSessions ?? 0, r.focusSessions ?? 0),
+                  }
+                : r;
+            }
+            const next = { ...prev, days };
+            saveLocal(next, keyRef.current);
+            return next;
+          });
         }
-        const next = { ...prev, days };
-        saveLocal(next, keyRef.current);
-        return next;
+        finish();
+      })
+      .catch(() => {
+        if (!cancelled) finish();
       });
-    });
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [userId, loaded]);
 
@@ -519,6 +566,7 @@ export function useActivity(userId: string | null): ActivityApi {
     state,
     streak,
     xp,
+    ready: loaded && remoteReady,
     today,
     todayGoalDone: today.questionsAnswered >= DAILY_GOAL_QUESTIONS,
     totalQuestionsAnswered,
