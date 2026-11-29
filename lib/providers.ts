@@ -732,35 +732,38 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
     // skipped, so the EFFECTIVE lead is Gemini 3.5-flash-lite: it
     // answers a short reply in seconds when healthy, and fails FAST
     // (503 in 1-4s) when overloaded, so a down Gemini costs almost
-    // no budget. Then the no-key safety net Pollinations SECOND,
-    // Cohere, GitHub Models, then the fast/cheap small models and
-    // the rest in their old relative order (Zhipu Air, SiliconFlow
-    // Qwen3-8B, DashScope Qwen3-8B, Cerebras, Cloudflare, OpenRouter,
-    // NVIDIA, Hugging Face, then the 2026-11-28 additions — AI21,
-    // Upstage, MiniMax — then Novita last). Moonshot, AIML, SambaNova
-    // and DeepSeek were REMOVED from this chain 2026-11-27
-    // (billing-dead).
+    // no budget. Sarvam is SECOND: its key IS set in Vercel and it
+    // is independent of Google — the chain needs a second server
+    // for the minutes-long Gemini overload waves (2026-11-29 the
+    // tutor failed the same two questions under two different
+    // chains because Gemini-lite was the ONLY model that could
+    // serve; see lib/chatFallback.ts). It was removed from chat in
+    // f499907 on "zero proven serves" — that is a reason to try it,
+    // not to drop it while the chain starves. Then the no-key
+    // safety net Pollinations, Cohere, GitHub Models, then the
+    // fast/cheap small models and the rest in their old relative
+    // order (Zhipu Air, SiliconFlow Qwen3-8B, DashScope Qwen3-8B,
+    // Cerebras, Cloudflare, OpenRouter, NVIDIA, Hugging Face, then
+    // the 2026-11-28 additions — AI21, Upstage, MiniMax — then
+    // Novita last). Moonshot, AIML, SambaNova and DeepSeek were
+    // REMOVED from this chain 2026-11-27 (billing-dead).
     //
-    // 2026-11-29 (tutor reliability): Pollinations used to lead this
-    // chain, and that was the failure — it serves slowly (~10-12s
-    // even when it works) and is rate-limited to 1 reply / 45s per
-    // Vercel shared egress IP, so the first attempt usually ate the
-    // whole cap or hit the rate window, and the route's old
-    // retry-classifier gate (see app/api/chat/route.ts) then killed
-    // the chain on a 500/502/network error that matched no pattern.
-    // Gemini first fixes the order; the route fix stops the early
-    // abort. Sarvam was REMOVED from this chain the same day: zero
-    // proven serves anywhere in the app, sarvam-105b runs reasoning
-    // by default (slow first reply), and it sat 4th — ahead of the
-    // proven Gemini 3.1-lite / 3.8 — burning a full cap before they
-    // were tried. It stays in the guides chain; re-add here with
-    // one line after a proven Sarvam serve.
+    // ORDER NOTE: resolveSpecs interleaves round-robin by provider,
+    // so a provider's position is set by where it FIRST appears
+    // in this list. Sarvam sits here (right after the Gemini
+    // entries) so it lands 2nd in the resolved chain; anywhere
+    // later and the interleave pushes it behind Pollinations and
+    // Cohere. The per-provider caps in lib/chatFallback.ts are
+    // sized to each model (Pollinations 14s, Sarvam 12s, Cohere
+    // 10s, Gemini 8s) — a flat 8s cap guaranteed Pollinations
+    // aborted, since it needs ~10-12s for a substantive reply.
     chat: [
       ["groq", "openai/gpt-oss-20b"],
       ["groq", "openai/gpt-oss-120b"],
       ["google", "gemini-3.5-flash-lite"],
       ["google", "gemini-3.1-flash-lite"],
       ["google", "gemini-3.8-flash"],
+      ["sarvam", "sarvam-105b"],
       ["pollinations", "openai"],
       ["cohere", "command-a-03-2025"],
       ["github", "openai/gpt-4.1-mini"],
@@ -952,7 +955,8 @@ export const CATEGORY_ROUTING: Record<
     primary: "Groq (gpt-oss-20b, only with GROQ_API_KEY — live lead is Gemini 3.5-flash-lite)",
     backups: [
       "Gemini (3.5-flash-lite, effective lead — answers in seconds, fails fast on overload)",
-      "Pollinations (openai, no key — safety net, tried 2nd)",
+      "Sarvam (sarvam-105b, 2nd — keyed, independent of Google; the second server for Gemini overload waves)",
+      "Pollinations (openai, no key — safety net, 1 reply / 45s per shared egress IP)",
       "Cohere (Command A)",
       "GitHub Models (gpt-4.1-mini, needs GITHUB_TOKEN — unverified)",
       "Zhipu (GLM-4.5-Air, fast/cheap)",

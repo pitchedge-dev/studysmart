@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bot, Eraser, Lightbulb, Loader2, RotateCcw, Send } from "lucide-react";
 import Sketchpad from "./Sketchpad";
 import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY } from "@/lib/homeworkTutor";
+import { clientRetryDelayMs } from "@/lib/chatFallback";
 
 type Message = { role: "user" | "assistant"; content: string };
 
@@ -69,7 +70,10 @@ export default function HomeworkHelp({
   }, [messages]);
 
   /** One POST to /api/chat. Throws with the route's honest error
-   *  message when the tutor could not respond. */
+   *  message when the tutor could not respond. The route's
+   *  `retryable` / `retryAfterMs` ride on the thrown error so the
+   *  caller can decide whether an auto-retry could help (see
+   *  clientRetryDelayMs in lib/chatFallback.ts). */
   async function postChat(msgs: Message[]): Promise<string> {
     const res = await fetch("/api/chat", {
       method: "POST",
@@ -81,7 +85,16 @@ export default function HomeworkHelp({
       }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "The helper could not respond.");
+    if (!res.ok) {
+      const err = new Error(
+        (typeof data?.error === "string" && data.error) ||
+          "The helper could not respond."
+      ) as Error & { retryable?: boolean; retryAfterMs?: number };
+      if (typeof data?.retryable === "boolean") err.retryable = data.retryable;
+      if (typeof data?.retryAfterMs === "number")
+        err.retryAfterMs = data.retryAfterMs;
+      throw err;
+    }
     return data.reply as string;
   }
 
@@ -90,17 +103,31 @@ export default function HomeworkHelp({
     const next: Message[] = [...messages, { role: "user", content: text }];
     setMessages(next);
     setLoading(true);
-    // One honest retry: the providers flap (Gemini overload, the
-    // Pollinations 1-reply-per-45s window), so a single failed
-    // attempt is often followed by a working one a couple of seconds
-    // later. Exactly one retry, then the same honest error as
-    // before — never a fake reply, never an endless loop.
+    // One honest retry — but only when the server says a quick
+    // retry could help. Retrying 2s after a failure is useless
+    // when the route already burned its whole budget on timeouts
+    // (nothing will have changed) or when Pollinations asked for
+    // 45s (its 1-reply-per-45s window); both used to waste another
+    // full chain before the student saw the error. When the
+    // failures were fast (rate limits / overloads), a quick retry
+    // can catch the flap clearing. Exactly one retry, then the
+    // same honest error as before — never a fake reply, never an
+    // endless loop.
     let reply: string | null = null;
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 2 && reply === null; attempt++) {
       if (attempt > 0) {
+        const delayMs = clientRetryDelayMs(
+          lastError instanceof Error
+            ? (lastError as Error & {
+                retryable?: boolean;
+                retryAfterMs?: number;
+              })
+            : {}
+        );
+        if (delayMs === null) break;
         setRetrying(true);
-        await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, delayMs));
       }
       try {
         reply = await postChat(next);

@@ -7,6 +7,13 @@ import {
   modelLabel,
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
+import {
+  CHAT_TOTAL_BUDGET_MS,
+  chatAttemptCapMs,
+  classifyChatError,
+  summarizeChatAttempts,
+  type ChatAttemptRecord,
+} from "@/lib/chatFallback";
 import { buildChatSystemPrompt } from "@/lib/homeworkTutor";
 
 export const maxDuration = 60;
@@ -33,8 +40,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Chat routes to the chat category: Groq first (fastest replies),
-    // then Gemini Lite, then OpenRouter.
+    // Chat routes to the chat category (see CATEGORY_SPECS.chat in
+    // lib/providers.ts): Groq first when its key is set, then
+    // Gemini-lite, then Sarvam — the second keyed server for the
+    // Gemini overload waves — then Pollinations, Cohere, and the
+    // remaining Gemini models. Per-provider caps and the retry
+    // decision live in lib/chatFallback.ts.
     const models = getModelsFor("chat");
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
@@ -58,41 +69,42 @@ export async function POST(req: NextRequest) {
     });
 
     // Walk the model fallback chain — each model tried at most once.
-    // Chat replies are short: a model that has not answered in 8s
-    // is hanging. The total budget below guarantees the route always
-    // answers with its own JSON before the 60s wall — and every
-    // attempt's cap is clamped to the time left, so an attempt
-    // started with 3s of budget left gets a 3s cap, never a full 8s.
-    // Five live models x 8s = 40s, so the whole live chain fits
-    // inside the 42s budget; a hanging model can no longer eat the
-    // wall and strand the models after it (the 2026-11-28 fix's 12s
-    // cap x 4 attempts = 48s meant Gemini 3.8, last in the chain,
-    // was never reached when the first attempts hung).
+    // Caps are PER PROVIDER (see lib/chatFallback.ts): one flat cap
+    // cannot fit providers whose serve times differ by 2x.
+    // Pollinations needs ~10-12s for a substantive reply, so the
+    // old flat 8s cap guaranteed it aborted; Sarvam runs reasoning
+    // by default (slow first reply); the Gemini models fail fast on
+    // overload, so 8s is plenty for them. Every attempt's cap is
+    // clamped to the time left in the 50s budget, so the route
+    // always answers before the 60s wall (cold start included).
     //
-    // The loop NEVER stops early on an error's shape. It used to
-    // break out when isRetryableProviderError(err) was false — but
-    // that classifier matches substrings of the error MESSAGE, and
-    // the AI SDK's APICallError keeps the HTTP status in a separate
-    // statusCode property that never appears in the message: a
-    // provider 500 ("Internal Server Error"), 502 ("Bad Gateway"),
-    // 404 ("Not Found") or a plain network failure ("fetch failed")
-    // matches NO pattern, so the chain died on the FIRST provider
-    // without ever trying the rest. That is the 2026-11-29 tutor
-    // failure: Pollinations (then first in the chain) failed that
-    // way on ~half the questions and the route returned 500 having
-    // tried one model — and the client's one retry hit the same
-    // first provider again. For plain-text chat there is no "our
-    // request is bad" failure — the messages array is validated
-    // above — so every provider error just means "try the next
-    // model". The shared classifier is left untouched (other routes
-    // depend on it); this route simply does not use it.
-    const CHAT_ATTEMPT_MS = 8000;
-    const CHAT_TOTAL_BUDGET_MS = 42000;
+    // The loop NEVER stops early on an error's shape (see the
+    // f499907 note below). Every attempt is recorded — model, ms,
+    // failure kind — and the summary goes back in the error body
+    // as `retryable` / `retryAfterMs` / `debug.attempts`, so the
+    // next failure is attributable WITHOUT Vercel logs (1h
+    // retention, dashboard not reachable from here) and the client
+    // can decide whether an auto-retry could help. The student
+    // still sees only the same honest generic error.
+    //
+    // 2026-11-29 (f499907): the loop used to break out when the old
+    // retry-classifier gate rejected the error — but that classifier
+    // matches substrings of the error MESSAGE, and the AI SDK's
+    // APICallError keeps the HTTP status in a separate statusCode
+    // property that never appears in the message, so a provider
+    // 500/502/404 or network failure matched NO pattern and the
+    // chain died on the FIRST provider. The shared classifier is
+    // left untouched (other routes depend on it); this route
+    // classifies with classifyChatError instead, which reads the
+    // status off the error object.
     const startedAt = Date.now();
+    const attempts: ChatAttemptRecord[] = [];
     let lastErr: unknown = null;
     for (const model of models) {
       const remaining = CHAT_TOTAL_BUDGET_MS - (Date.now() - startedAt);
       if (remaining <= 0) break;
+      const label = modelLabel(model);
+      const attemptStartedAt = Date.now();
       try {
         const { text } = await generateText({
           model,
@@ -104,30 +116,64 @@ export async function POST(req: NextRequest) {
           maxTokens: 2048,
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(
-            Math.min(CHAT_ATTEMPT_MS, remaining)
+            Math.min(chatAttemptCapMs(label), remaining)
           ),
         });
         return NextResponse.json({ reply: text });
       } catch (err) {
         lastErr = err;
+        const classified = classifyChatError(err, label);
+        attempts.push({
+          model: label,
+          ms: Date.now() - attemptStartedAt,
+          kind: classified.kind,
+          status: classified.status,
+          retryAfterMs: classified.retryAfterMs,
+        });
         console.error(
-          `[/api/chat] attempt failed (${modelLabel(model)}):`,
+          `[/api/chat] attempt failed (${label}, ${classified.kind}${
+            classified.status ? ` ${classified.status}` : ""
+          }):`,
           err
         );
       }
     }
 
+    const elapsedMs = Date.now() - startedAt;
+    const summary = summarizeChatAttempts(attempts, elapsedMs);
+    console.error(
+      `[/api/chat] all attempts failed in ${elapsedMs}ms: ${attempts
+        .map((a) => `${a.model} ${a.kind}${a.status ? ` ${a.status}` : ""} ${a.ms}ms`)
+        .join(" | ")}`
+    );
+    const failureBody = {
+      retryable: summary.retryable,
+      retryAfterMs: summary.retryAfterMs,
+      debug: { attempts },
+    };
+
     if (isOverloadedError(lastErr)) {
       return NextResponse.json(
-        { error: OVERLOADED_MESSAGE },
+        { error: OVERLOADED_MESSAGE, ...failureBody },
         { status: 503 }
       );
     }
-    throw lastErr;
+    return NextResponse.json(
+      { error: "The tutor could not respond. Please try again.", ...failureBody },
+      { status: 500 }
+    );
   } catch (err) {
+    // Unexpected failure before the chain ran (e.g. bad JSON body):
+    // no attempts exist, so there is nothing a retry could learn
+    // from — report it as not retryable.
     console.error("[/api/chat] error:", err);
     return NextResponse.json(
-      { error: "The tutor could not respond. Please try again." },
+      {
+        error: "The tutor could not respond. Please try again.",
+        retryable: false,
+        retryAfterMs: 0,
+        debug: { attempts: [] },
+      },
       { status: 500 }
     );
   }
