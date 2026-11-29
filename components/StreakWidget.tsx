@@ -13,11 +13,16 @@ export default function StreakWidget({
   xp,
   todayAnswered,
   todayCorrect,
+  loading = false,
 }: {
   streak: number;
   xp: number;
   todayAnswered: number;
   todayCorrect: number;
+  /** True while the server days are still merging in — show "…"
+   *  instead of local-only zeros, so the header never claims 0 XP
+   *  for an account whose real totals have not arrived yet. */
+  loading?: boolean;
 }) {
   const goal = DAILY_GOAL_QUESTIONS;
   const progress = Math.min(1, todayAnswered / goal);
@@ -28,28 +33,35 @@ export default function StreakWidget({
   return (
     <div
       className="flex items-center gap-2 rounded-full border border-ink-200 bg-white px-2.5 py-1 shadow-sm dark:border-ink-700 dark:bg-ink-800"
+      aria-busy={loading}
       title={
-        goalDone
-          ? `Daily goal done — ${todayAnswered} questions answered today (${todayCorrect} correct).`
-          : `Daily goal: answer ${goal} questions today — ${todayAnswered} so far.`
+        loading
+          ? "Loading your progress…"
+          : goalDone
+            ? `Daily goal done — ${todayAnswered} questions answered today (${todayCorrect} correct).`
+            : `Daily goal: answer ${goal} questions today — ${todayAnswered} so far.`
       }
     >
       <span
         className="inline-flex items-center gap-1 text-sm font-extrabold text-ink-800"
-        title={`${streak}-day study streak`}
+        title={loading ? "Loading your streak…" : `${streak}-day study streak`}
       >
         <Flame
           className={`h-4 w-4 ${streak > 0 ? "fill-accent-400 text-accent-500" : "text-ink-300"}`}
         />
-        {streak}
+        {loading ? "…" : streak}
       </span>
       <span className="h-4 w-px bg-ink-200 dark:bg-ink-700" aria-hidden />
       <span
         className="inline-flex items-center gap-1 text-sm font-extrabold text-ink-800"
-        title={`${xp} XP earned from correct answers, completed sections, and mastered concepts`}
+        title={
+          loading
+            ? "Loading your XP…"
+            : `${xp} XP earned from correct answers, completed sections, and mastered concepts`
+        }
       >
         <Star className="h-4 w-4 fill-accent-400 text-accent-500" />
-        {xp.toLocaleString()}
+        {loading ? "…" : xp.toLocaleString()}
       </span>
       <span className="h-4 w-px bg-ink-200 dark:bg-ink-700" aria-hidden />
       <span className="relative inline-flex h-7 w-7 items-center justify-center">

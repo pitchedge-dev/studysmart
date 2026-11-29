@@ -81,6 +81,7 @@ export default function Achievements({
   displayName,
   userId,
   onSignIn,
+  statsReady = true,
 }: {
   stats: AchievementStats;
   earned: EarnedAchievement[];
@@ -91,6 +92,11 @@ export default function Achievements({
    *  needs a signed-in account (the server checks it). */
   userId: string | null;
   onSignIn?: () => void;
+  /** False while the server days are still merging in — the stat
+   *  cards show "…" instead of local-only zeros, so the page never
+   *  claims 0 XP / 0 focus time for an account whose real totals
+   *  have not arrived yet (see `ready` in lib/activity.ts). */
+  statsReady?: boolean;
 }) {
   const [filter, setFilter] = useState<"all" | AchievementCategory>("all");
   const [certificate, setCertificate] = useState<{
@@ -143,13 +149,13 @@ export default function Achievements({
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-busy={!statsReady}>
         <div className="card p-4">
           <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-400">
             <Trophy className="h-3.5 w-3.5 text-amber-500" /> Unlocked
           </p>
           <p className="mt-1 text-2xl font-extrabold text-ink-900">
-            {unlockedCount}
+            {statsReady ? unlockedCount : "…"}
             <span className="text-base font-bold text-ink-400">
               /{ACHIEVEMENTS.length}
             </span>
@@ -160,11 +166,14 @@ export default function Achievements({
             <Clock className="h-3.5 w-3.5 text-brand-500" /> Focus time
           </p>
           <p className="mt-1 text-2xl font-extrabold text-ink-900">
-            {formatHours(stats.focusMinutes)}
+            {statsReady ? formatHours(stats.focusMinutes) : "…"}
           </p>
           <p className="text-xs font-medium text-ink-400">
-            {stats.focusSessions} focus session
-            {stats.focusSessions === 1 ? "" : "s"} · 25 min each
+            {statsReady
+              ? `${stats.focusSessions} focus session${
+                  stats.focusSessions === 1 ? "" : "s"
+                } · 25 min each`
+              : "Loading your progress…"}
           </p>
         </div>
         <div className="card p-4">
@@ -172,7 +181,7 @@ export default function Achievements({
             <Flame className="h-3.5 w-3.5 text-orange-500" /> Streak
           </p>
           <p className="mt-1 text-2xl font-extrabold text-ink-900">
-            {stats.streak}
+            {statsReady ? stats.streak : "…"}
             <span className="text-base font-bold text-ink-400">
               {" "}
               day{stats.streak === 1 ? "" : "s"}
@@ -184,11 +193,14 @@ export default function Achievements({
             <Zap className="h-3.5 w-3.5 text-accent-500" /> XP
           </p>
           <p className="mt-1 text-2xl font-extrabold text-ink-900">
-            {stats.xp.toLocaleString()}
+            {statsReady ? stats.xp.toLocaleString() : "…"}
           </p>
           <p className="text-xs font-medium text-ink-400">
-            {stats.conceptsMastered} concept
-            {stats.conceptsMastered === 1 ? "" : "s"} mastered
+            {statsReady
+              ? `${stats.conceptsMastered} concept${
+                  stats.conceptsMastered === 1 ? "" : "s"
+                } mastered`
+              : "Loading your progress…"}
           </p>
         </div>
       </div>
@@ -196,9 +208,12 @@ export default function Achievements({
       {/* Rewards — real codes/vouchers donated by local businesses.
           One reward per earned achievement, chosen by the student.
           The status line is honest in every state: not ready yet,
-          none donated yet, or rewards waiting to be claimed. */}
-      {(unlockedCount > 0 || rewards.claims.length > 0) && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+          none donated yet, or rewards waiting to be claimed. This
+          section is ALWAYS shown — hiding it until the first unlock
+          meant a new visitor saw no mention of rewards at all (the
+          2026-11-29 preview test searched the page for "reward" and
+          found nothing at 0/34). */}
+      <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
           <p className="flex items-center gap-1.5 text-sm font-extrabold text-ink-900">
             <Gift className="h-4 w-4 text-amber-500" /> Achievement rewards
           </p>
@@ -239,7 +254,6 @@ export default function Achievements({
             </div>
           )}
         </div>
-      )}
 
       {/* New-unlock celebration (first time each achievement is earned). */}
       {newlyUnlocked.length > 0 && (

@@ -329,6 +329,18 @@ export default function Home() {
       ),
     [activity.state.days, activity.streak, activity.xp]
   );
+  // Certificate name: the profiles row loads async, so `profile` can
+  // still be null when a certificate is opened for an account that
+  // DOES have a display name — fall back through the auth metadata
+  // (set at sign-up, available with the session) and the email prefix
+  // before the generic label.
+  const certificateName =
+    profile?.display_name?.trim() ||
+    (user?.user_metadata?.display_name as string | undefined)?.trim() ||
+    (user?.user_metadata?.username as string | undefined)?.trim() ||
+    profile?.username?.trim() ||
+    user?.email?.split("@")[0] ||
+    "StudySMART Learner";
   const achievements = useAchievements(user?.id ?? null, achievementStats);
   const [darkMode, setDarkMode] = useState(false);
   const [celebration, setCelebration] = useState<string | null>(null);
@@ -1401,6 +1413,7 @@ export default function Home() {
                 xp={activity.xp}
                 todayAnswered={activity.today.questionsAnswered}
                 todayCorrect={activity.today.questionsCorrect}
+                loading={!activity.ready}
               />
             </div>
             {/* Command palette + style picker live in the header on
@@ -2983,11 +2996,10 @@ export default function Home() {
             earned={achievements.earned}
             newlyUnlocked={achievements.newlyUnlocked}
             onDismissNew={achievements.dismissNewlyUnlocked}
-            displayName={
-              profile?.display_name ?? "StudySMART Learner"
-            }
+            displayName={certificateName}
             userId={user?.id ?? null}
             onSignIn={openSignIn}
+            statsReady={activity.ready}
           />
         </section>
       )}
