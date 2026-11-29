@@ -2,13 +2,19 @@
 // invisible: friend search can never find it, "People you may know"
 // never shows it, and its display name falls back to its email.
 //
-// HOW A PROFILE GOES MISSING: the ONLY place a profile row is created
-// is the sign-up insert in components/AuthModal.tsx. If that one insert
-// fails — for example when email confirmation is on, the sign-up returns
-// no session yet, so the insert runs as anonymous and row-level security
-// rejects it — nothing anywhere retries it: refreshAuth just loads a
-// null profile and carries on. The account is then permanently
-// unfindable. (There is no database trigger creating profiles.)
+// HOW A PROFILE GOES MISSING (corrected 2026-11-29 — the earlier
+// theory blamed email confirmation, but the dashboard shows "Confirm
+// email" OFF): the sign-up insert in components/AuthModal.tsx runs as
+// the signed-in user, and it fails with 42501 "permission denied for
+// table profiles" because no migration ever granted any table
+// privilege on profiles — Postgres checks the table privilege BEFORE
+// row-level security, so the RLS policy is never reached. (The same
+// missing GRANT also breaks friend search: the search runs as the
+// signed-in user and lib/friends.ts swallows ANY error as "no
+// results", so a 42501 looks exactly like "No account found".) The
+// grants in migration 0014 are the real fix; this repair stays as
+// belt-and-braces for rows that are genuinely missing. There is no
+// database trigger creating profiles.
 //
 // THE REPAIR: whenever a signed-in user has no profile row, create it
 // here, from the username/display name stored in the user's own metadata
