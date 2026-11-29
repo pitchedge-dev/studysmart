@@ -270,10 +270,10 @@ export default function FeedbackModal({
                       : "Submit feedback"}
                   </button>
                 </div>
-                <p className="mt-3 text-center text-xs font-medium text-ink-400">
-                  Sent to StudySMART for review — every suggestion is read
-                  before anything is built.
-                </p>
+                {/* No "sent" claim lives in the form: the suggestion has
+                    not been sent yet, and when a send fails the red
+                    message above says so. The sent claim appears only
+                    in the Thank-you panel, after a real send. */}
                 <button
                   type="button"
                   onClick={() => setBoardOpen(true)}
