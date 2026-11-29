@@ -3033,6 +3033,7 @@ export default function Home() {
         open={feedbackOpen}
         onClose={() => setFeedbackOpen(false)}
         topic={result?.guideTitle ?? (inputText.trim() ? inputText.trim() : undefined)}
+        userId={user?.id ?? null}
       />
 
       <WelcomeModal

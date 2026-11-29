@@ -33,6 +33,28 @@ export function getSupabase(): SupabaseClient | null {
   return client;
 }
 
+/**
+ * A Supabase client acting AS one signed-in user, for API routes.
+ * The caller passes the user's access token (from
+ * sb.auth.getSession() on the client); Postgres then sees the real
+ * auth.uid(), so row-level policies that check "is this your own row"
+ * work exactly as they do for browser-side calls. When the token is
+ * missing or empty, this is just the anonymous client. Never pass a
+ * service-role key here — there is none in this app, and the anon key
+ * plus RLS is the whole security model.
+ */
+export function getSupabaseWithToken(
+  accessToken?: string | null
+): SupabaseClient | null {
+  if (!isSupabaseConfigured()) return null;
+  if (!accessToken) return getSupabase();
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL as string,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY as string,
+    { global: { headers: { Authorization: `Bearer ${accessToken}` } } }
+  );
+}
+
 export type AppUser = User;
 
 export type Profile = {
