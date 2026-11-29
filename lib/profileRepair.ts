@@ -3,18 +3,17 @@
 // never shows it, and its display name falls back to its email.
 //
 // HOW A PROFILE GOES MISSING (corrected 2026-11-29 — the earlier
-// theory blamed email confirmation, but the dashboard shows "Confirm
-// email" OFF): the sign-up insert in components/AuthModal.tsx runs as
-// the signed-in user, and it fails with 42501 "permission denied for
-// table profiles" because no migration ever granted any table
-// privilege on profiles — Postgres checks the table privilege BEFORE
-// row-level security, so the RLS policy is never reached. (The same
-// missing GRANT also breaks friend search: the search runs as the
-// signed-in user and lib/friends.ts swallows ANY error as "no
-// results", so a 42501 looks exactly like "No account found".) The
-// grants in migration 0014 are the real fix; this repair stays as
-// belt-and-braces for rows that are genuinely missing. There is no
-// database trigger creating profiles.
+// theory blamed a missing GRANT / 42501, but migration 0014 fixed the
+// grants and the inserts still failed): the LIVE public.profiles table
+// has an `id uuid PRIMARY KEY default gen_random_uuid()` column that
+// migration 0001 never defined, plus a foreign key profiles_id_fkey
+// on it — so an insert that does not set `id` gets a random default
+// that is not an auth user, and Postgres rejects it with 23503
+// "violates foreign key constraint profiles_id_fkey". Both profile
+// inserts (sign-up in AuthModal, repair here) must therefore set
+// `id` to the auth user id — the same value as `user_id` — which the
+// two pre-existing rows (Nov 21) already show. There is no database
+// trigger creating profiles.
 //
 // THE REPAIR: whenever a signed-in user has no profile row, create it
 // here, from the username/display name stored in the user's own metadata
@@ -107,10 +106,16 @@ export function deriveProfileIdentity(user: {
 export type ProfileStore = {
   loadProfile: (userId: string) => Promise<Profile | null>;
   insertProfile: (row: {
+    id: string;
     user_id: string;
     username: string;
     display_name: string;
-  }) => Promise<{ ok: boolean; code?: string; profile?: Profile | null }>;
+  }) => Promise<{
+    ok: boolean;
+    code?: string;
+    message?: string;
+    profile?: Profile | null;
+  }>;
 };
 
 /**
@@ -136,9 +141,11 @@ export async function ensureProfileWithDeps(
     const result: {
       ok: boolean;
       code?: string;
+      message?: string;
       profile?: Profile | null;
     } = await store
       .insertProfile({
+        id: user.id,
         user_id: user.id,
         username,
         display_name: identity.displayName,
@@ -152,8 +159,19 @@ export async function ensureProfileWithDeps(
       return null;
     }
     // Username taken (unique violation) — try the next candidate.
-    // Anything else (permissions, network) — stop, do not spin.
-    if (result.code !== "23505") return null;
+    // Anything else (permissions, network, foreign key) — warn once,
+    // with the username attempted and nothing else personal, then
+    // stop. Silently swallowing this is what hid the 23503 for days.
+    if (result.code !== "23505") {
+      console.warn(
+        "[profileRepair] profile insert failed:",
+        result.code ?? "unknown",
+        result.message ?? "",
+        "username:",
+        username
+      );
+      return null;
+    }
   }
   return null;
 }
@@ -183,7 +201,7 @@ export async function ensureProfile(
         if (!error) {
           return { ok: true, profile: (data as Profile | null) ?? null };
         }
-        return { ok: false, code: error.code };
+        return { ok: false, code: error.code, message: error.message };
       },
     },
     user

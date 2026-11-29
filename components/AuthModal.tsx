@@ -146,7 +146,13 @@ export default function AuthModal({
           return;
         }
         if (newUser) {
+          // The live profiles table has an `id` PK (default
+          // gen_random_uuid) with a foreign key to auth.users, which
+          // migration 0001 never defined — an insert that leaves `id`
+          // unset gets a random default and fails with 23503. Set it
+          // to the auth user id, the same value as `user_id`.
           const { error: profileError } = await sb.from("profiles").insert({
+            id: newUser.id,
             user_id: newUser.id,
             username: cleanUsername,
             display_name: name,
