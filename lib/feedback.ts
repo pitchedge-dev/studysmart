@@ -143,6 +143,32 @@ export function validateFeedbackInput(args: {
   return null;
 }
 
+/**
+ * Is this database error just "the feedback table is not visible to the
+ * API yet"? Two shapes count:
+ *   - 42P01 / 'relation "public.feedback" does not exist' — the table
+ *     genuinely is not there (migration 0012 not applied).
+ *   - PGRST205 / 'Could not find the table ... in the schema cache' —
+ *     the table EXISTS in Postgres but PostgREST's schema cache has not
+ *     picked it up yet (migration 0013 ends with NOTIFY pgrst to force
+ *     the reload). The old check missed this shape, so a stale cache
+ *     showed up as the red "Could not load suggestions." error instead
+ *     of the honest "not ready yet" state. Every other error (wrong
+ *     column, permission problem, network) is NOT a missing table.
+ */
+export function isMissingFeedbackTable(error: {
+  code?: string;
+  message?: string;
+} | null | undefined): boolean {
+  if (!error) return false;
+  if (error.code === "42P01" || error.code === "PGRST205") return true;
+  const message = error.message ?? "";
+  return (
+    /relation .* does not exist/i.test(message) ||
+    /could not find the table .* in the schema cache/i.test(message)
+  );
+}
+
 export type FeedbackBoardState =
   | { kind: "loading" }
   | { kind: "not_ready" }

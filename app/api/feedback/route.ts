@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase, getSupabaseWithToken } from "@/lib/supabase";
 import {
   MAX_FEEDBACK_TEXT,
+  isMissingFeedbackTable,
   validateFeedbackInput,
   type FeedbackRow,
 } from "@/lib/feedback";
@@ -27,10 +28,9 @@ const PUBLIC_COLUMNS =
   "id, rating, text, topic, status, triage_verdict, triage_reasoning, triage_implementation, triage_serious, triage_fits_purpose, triaged_at, created_at";
 
 function isMissingRelation(error: { code?: string; message?: string }): boolean {
-  return (
-    error.code === "42P01" ||
-    /relation .* does not exist/i.test(error.message ?? "")
-  );
+  // Shared with lib/feedback.ts so the UI and the route agree on what
+  // "not ready yet" means (see isMissingFeedbackTable).
+  return isMissingFeedbackTable(error);
 }
 
 export async function GET() {

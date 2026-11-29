@@ -120,13 +120,13 @@ import {
   thinGuideNote,
 } from "@/lib/studyTime";
 import AuthModal from "@/components/AuthModal";
+import { ensureProfile } from "@/lib/profileRepair";
 import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
 import HomeworkHelp from "@/components/HomeworkHelp";
 import {
   getGuideById,
-  getMyProfile,
   getProfilesByIds,
   getSupabase,
   listFriendships,
@@ -708,8 +708,13 @@ export default function Home() {
     const { data } = await sb.auth.getSession();
     const sessionUser = data.session?.user ?? null;
     setUser(sessionUser);
+    // A signed-in user with no profile row is invisible to friend
+    // search (see lib/profileRepair.ts) — the sign-up insert is the
+    // only place a row is created, and if it failed once nothing ever
+    // retried it. Repair it here, from the name stored at sign-up, so
+    // stranded accounts heal themselves on their next sign-in.
     setProfile(
-      sessionUser ? await getMyProfile(sessionUser.id) : null
+      sessionUser ? await ensureProfile(sb, sessionUser) : null
     );
   }
 

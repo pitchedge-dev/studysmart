@@ -1,0 +1,185 @@
+// Profile self-repair — an account whose profile row is missing is
+// invisible: friend search can never find it, "People you may know"
+// never shows it, and its display name falls back to its email.
+//
+// HOW A PROFILE GOES MISSING: the ONLY place a profile row is created
+// is the sign-up insert in components/AuthModal.tsx. If that one insert
+// fails — for example when email confirmation is on, the sign-up returns
+// no session yet, so the insert runs as anonymous and row-level security
+// rejects it — nothing anywhere retries it: refreshAuth just loads a
+// null profile and carries on. The account is then permanently
+// unfindable. (There is no database trigger creating profiles.)
+//
+// THE REPAIR: whenever a signed-in user has no profile row, create it
+// here, from the username/display name stored in the user's own metadata
+// at sign-up (AuthModal stores both in user_metadata), falling back to
+// the email prefix. This runs on sign-in, so every stranded account —
+// including the ones created before this fix — heals itself the next
+// time it signs in, with no SQL and no user action. It never breaks
+// sign-in: every failure path returns null and the app carries on
+// exactly as before (profile null, email shown).
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { AppUser, Profile } from "@/lib/supabase";
+
+/** Usernames are 3–20 letters, numbers, or underscores (AuthModal rule). */
+export const MIN_USERNAME_LENGTH = 3;
+export const MAX_USERNAME_LENGTH = 20;
+const MAX_REPAIR_ATTEMPTS = 5;
+
+/**
+ * Clean any raw string into a valid username: lowercase, anything that
+ * is not a letter/number/underscore becomes one underscore, runs of
+ * underscores collapse, leading/trailing underscores go, capped at 20
+ * characters. Too short (or empty) becomes "user…" so the result is
+ * always usable — never an empty or invalid username.
+ */
+export function sanitizeUsername(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, MAX_USERNAME_LENGTH);
+  if (cleaned.length === 0) return "student";
+  if (cleaned.length < MIN_USERNAME_LENGTH) {
+    return `user${cleaned}`.slice(0, MAX_USERNAME_LENGTH);
+  }
+  return cleaned;
+}
+
+/**
+ * Username candidates for the repair insert, in order: the base name,
+ * then the base with a number appended (base2, base3, …) when the name
+ * is already taken by someone else. The suffix always fits in 20
+ * characters — a 20-character base is trimmed to make room for it.
+ */
+export function usernameCandidates(base: string): string[] {
+  const out: string[] = [];
+  for (let n = 1; n <= MAX_REPAIR_ATTEMPTS; n += 1) {
+    if (n === 1) {
+      out.push(base);
+      continue;
+    }
+    const suffix = String(n);
+    out.push(
+      base.slice(0, MAX_USERNAME_LENGTH - suffix.length) + suffix
+    );
+  }
+  return out;
+}
+
+export type RepairIdentity = {
+  username: string;
+  displayName: string;
+};
+
+/**
+ * Work out the username + display name a repaired profile should get.
+ * Username: the username stored in user_metadata at sign-up, else the
+ * email prefix (before the @), else "student". Display name: the display
+ * name stored in user_metadata, else the username. Nothing here invents
+ * a person's name — it only reuses what the student already entered.
+ */
+export function deriveProfileIdentity(user: {
+  email?: string | null;
+  user_metadata?: Record<string, unknown> | null;
+}): RepairIdentity {
+  const meta = user.user_metadata ?? {};
+  const metaUsername =
+    typeof meta.username === "string" ? meta.username : "";
+  const emailPrefix =
+    typeof user.email === "string" ? user.email.split("@")[0] ?? "" : "";
+  const username = sanitizeUsername(
+    metaUsername.trim() || emailPrefix || "student"
+  );
+  const metaDisplay =
+    typeof meta.display_name === "string" ? meta.display_name.trim() : "";
+  return { username, displayName: metaDisplay || username };
+}
+
+export type ProfileStore = {
+  loadProfile: (userId: string) => Promise<Profile | null>;
+  insertProfile: (row: {
+    user_id: string;
+    username: string;
+    display_name: string;
+  }) => Promise<{ ok: boolean; code?: string; profile?: Profile | null }>;
+};
+
+/**
+ * Make sure a signed-in user has a profile row, creating it when it is
+ * missing. Returns the existing or newly created profile, or null when
+ * it could not be created (username taken even after retries, a
+ * permissions problem, the network down). Never throws, never blocks
+ * sign-in — a null just means the app behaves as it did before (the
+ * profile shows as missing until the next sign-in tries again).
+ */
+export async function ensureProfileWithDeps(
+  store: ProfileStore,
+  user: {
+    id: string;
+    email?: string | null;
+    user_metadata?: Record<string, unknown> | null;
+  }
+): Promise<Profile | null> {
+  const existing = await store.loadProfile(user.id).catch(() => null);
+  if (existing) return existing;
+  const identity = deriveProfileIdentity(user);
+  for (const username of usernameCandidates(identity.username)) {
+    const result: {
+      ok: boolean;
+      code?: string;
+      profile?: Profile | null;
+    } = await store
+      .insertProfile({
+        user_id: user.id,
+        username,
+        display_name: identity.displayName,
+      })
+      .catch(() => ({ ok: false as const }));
+    if (result.ok && result.profile) return result.profile;
+    if (result.ok) {
+      // Inserted but the row was not returned — reload it once.
+      const reloaded = await store.loadProfile(user.id).catch(() => null);
+      if (reloaded) return reloaded;
+      return null;
+    }
+    // Username taken (unique violation) — try the next candidate.
+    // Anything else (permissions, network) — stop, do not spin.
+    if (result.code !== "23505") return null;
+  }
+  return null;
+}
+
+/** The real store, wired to the Supabase client. */
+export async function ensureProfile(
+  sb: SupabaseClient,
+  user: AppUser
+): Promise<Profile | null> {
+  const columns = "user_id, username, display_name, created_at";
+  return ensureProfileWithDeps(
+    {
+      loadProfile: async (userId) => {
+        const { data } = await sb
+          .from("profiles")
+          .select(columns)
+          .eq("user_id", userId)
+          .maybeSingle();
+        return (data as Profile | null) ?? null;
+      },
+      insertProfile: async (row) => {
+        const { data, error } = await sb
+          .from("profiles")
+          .insert(row)
+          .select(columns)
+          .single();
+        if (!error) {
+          return { ok: true, profile: (data as Profile | null) ?? null };
+        }
+        return { ok: false, code: error.code };
+      },
+    },
+    user
+  );
+}

@@ -133,6 +133,18 @@ export default function AuthModal({
           return;
         }
         const newUser = data.user;
+        if (newUser && !data.session) {
+          // Email confirmation is on: there is no session yet, so the
+          // profile insert below cannot pass row-level security (it
+          // requires auth.uid() = user_id). Do not attempt the doomed
+          // insert — the profile is created when the student signs in
+          // after confirming (see lib/profileRepair.ts).
+          setMessage(
+            "Account created — check your email for a confirmation link, then sign in. Your profile is set up when you sign in."
+          );
+          setBusy(false);
+          return;
+        }
         if (newUser) {
           const { error: profileError } = await sb.from("profiles").insert({
             user_id: newUser.id,
@@ -140,16 +152,23 @@ export default function AuthModal({
             display_name: name,
           });
           if (profileError) {
+            // The account IS signed in (there is a session) — do not
+            // strand the student on this screen. The profile is
+            // repaired on the next sign-in; friends just cannot find
+            // the account until then.
             setMessage(
-              "Account created, but the username could not be saved. Try signing in — if your profile is missing, pick a different username."
+              "Account created and you are signed in — your profile will finish setting up when you sign in again."
             );
-            setBusy(false);
-            return;
+          } else {
+            setMessage(
+              "Account created — you are signed in. Welcome to StudySMART!"
+            );
           }
+        } else {
+          setMessage(
+            "Account created — you are signed in. Welcome to StudySMART!"
+          );
         }
-        setMessage(
-          "Account created — you are signed in. Welcome to StudySMART!"
-        );
       } else {
         const { error } = await sb.auth.signInWithPassword({
           email: email.trim(),
