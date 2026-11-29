@@ -2986,6 +2986,8 @@ export default function Home() {
             displayName={
               profile?.display_name ?? "StudySMART Learner"
             }
+            userId={user?.id ?? null}
+            onSignIn={openSignIn}
           />
         </section>
       )}
