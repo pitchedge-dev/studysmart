@@ -58,8 +58,18 @@ export async function POST(req: NextRequest) {
     });
 
     // Walk the model fallback chain — each model tried at most once.
+    // Chat replies are short: a model that has not answered in 12s
+    // is hanging, and the old 20s cap let two hanging models eat the
+    // whole 60s wall — Vercel then killed the function mid-loop and
+    // the student got no answer at all, not even the honest error.
+    // The total budget below guarantees the route always answers
+    // with its own JSON before the wall.
+    const CHAT_ATTEMPT_MS = 12000;
+    const CHAT_TOTAL_BUDGET_MS = 42000;
+    const startedAt = Date.now();
     let lastErr: unknown = null;
     for (const model of models) {
+      if (Date.now() - startedAt > CHAT_TOTAL_BUDGET_MS) break;
       try {
         const { text } = await generateText({
           model,
@@ -70,7 +80,7 @@ export async function POST(req: NextRequest) {
           })),
           maxTokens: 2048,
           maxRetries: 0,
-          abortSignal: AbortSignal.timeout(20000),
+          abortSignal: AbortSignal.timeout(CHAT_ATTEMPT_MS),
         });
         return NextResponse.json({ reply: text });
       } catch (err) {

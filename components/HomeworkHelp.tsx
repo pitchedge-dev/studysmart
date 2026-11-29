@@ -50,6 +50,8 @@ export default function HomeworkHelp({
   const [messages, setMessages] = useState<Message[]>(() => loadMessages());
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  /** True while the one automatic retry (see sendMessage) is running. */
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Bumping this remounts the sketchpad blank for a new problem. */
   const [sketchResetKey, setSketchResetKey] = useState(0);
@@ -66,33 +68,57 @@ export default function HomeworkHelp({
     }
   }, [messages]);
 
+  /** One POST to /api/chat. Throws with the route's honest error
+   *  message when the tutor could not respond. */
+  async function postChat(msgs: Message[]): Promise<string> {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: msgs,
+        studyGuide,
+        homeworkMode: true,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "The helper could not respond.");
+    return data.reply as string;
+  }
+
   async function sendMessage(text: string) {
     setError(null);
     const next: Message[] = [...messages, { role: "user", content: text }];
     setMessages(next);
     setLoading(true);
-    try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: next,
-          studyGuide,
-          homeworkMode: true,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "The helper could not respond.");
-      setMessages([...next, { role: "assistant", content: data.reply }]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong.");
-    } finally {
-      setLoading(false);
-      setTimeout(
-        () => bottomRef.current?.scrollIntoView({ behavior: "smooth" }),
-        50
-      );
+    // One honest retry: the providers flap (Gemini overload, the
+    // Pollinations 1-reply-per-45s window), so a single failed
+    // attempt is often followed by a working one a couple of seconds
+    // later. Exactly one retry, then the same honest error as
+    // before — never a fake reply, never an endless loop.
+    let reply: string | null = null;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 2 && reply === null; attempt++) {
+      if (attempt > 0) {
+        setRetrying(true);
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      try {
+        reply = await postChat(next);
+      } catch (e) {
+        lastError = e;
+      }
     }
+    setRetrying(false);
+    if (reply !== null) {
+      setMessages([...next, { role: "assistant", content: reply }]);
+    } else {
+      setError(lastError instanceof Error ? lastError.message : "Something went wrong.");
+    }
+    setLoading(false);
+    setTimeout(
+      () => bottomRef.current?.scrollIntoView({ behavior: "smooth" }),
+      50
+    );
   }
 
   async function send() {
@@ -186,7 +212,8 @@ export default function HomeworkHelp({
             ))}
             {loading && (
               <div className="flex items-center gap-2 text-sm font-medium text-ink-400">
-                <Loader2 className="h-4 w-4 animate-spin" /> Thinking…
+                <Loader2 className="h-4 w-4 animate-spin" />{" "}
+                {retrying ? "No answer yet — trying again…" : "Thinking…"}
               </div>
             )}
             {error && (

@@ -7,6 +7,7 @@ import {
   clearSketch,
   loadSketch,
   saveSketch,
+  shouldPersistSketch,
 } from "@/lib/homeworkTutor";
 
 const COLORS = ["#1e293b", "#dc2626", "#2563eb", "#16a34a", "#d97706"];
@@ -40,23 +41,43 @@ export default function Sketchpad({
   const [color, setColor] = useState(COLORS[0]);
   const [strokeWidth, setStrokeWidth] = useState(STROKE_WIDTHS[1].width);
   const [eraseMode, setEraseMode] = useState(false);
-  const [restored, setRestored] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
+  /** Latest paths seen, so a fast reload can flush the pending save. */
+  const latestPathsRef = useRef<unknown>(null);
+  /** True once a non-empty drawing has been seen (a real stroke, or a
+   *  restore). The canvas fires onChange with its initial empty paths
+   *  on mount — saving that [] would wipe a stored sketch. */
+  const seenContentRef = useRef(false);
+  /** True once the mount-time restore has run. A ref, not state: the
+   *  old code kept this in state and deferred the restore 50ms in a
+   *  timeout, then marked itself restored in the same effect — the
+   *  state change re-ran the effect, its cleanup cleared the timeout,
+   *  and loadPaths never fired, so the saved sketch was never
+   *  restored. */
+  const restoreDoneRef = useRef(false);
 
-  // Restore a saved drawing once, after the canvas has mounted.
+  // Restore a saved drawing once, when the sketchpad opens. The
+  // canvas ref is ready by effect time (its imperative handle is set
+  // in the layout phase), so loadPaths runs synchronously — no
+  // timeout, no cleanup that can cancel it.
   useEffect(() => {
-    if (!storageKey || restored) return;
+    if (!storageKey || restoreDoneRef.current) return;
+    restoreDoneRef.current = true;
     const saved = loadSketch(window.localStorage, storageKey);
     if (saved.length > 0) {
-      // One frame later, so the canvas ref is ready to take paths.
-      const id = window.setTimeout(() => {
-        canvasRef.current?.loadPaths(saved);
-      }, 50);
-      setRestored(true);
-      return () => window.clearTimeout(id);
+      seenContentRef.current = true;
+      canvasRef.current?.loadPaths(saved);
     }
-    setRestored(true);
-  }, [storageKey, restored]);
+  }, [storageKey]);
+
+  // react-sketch-canvas exposes erasing ONLY through the ref method
+  // eraseMode(erase) — there is no eraseMode prop. The old code only
+  // toggled the button state, so the Eraser button highlighted while
+  // the canvas kept drawing dark strokes. Sync the canvas whenever
+  // the mode changes or the canvas remounts (resetKey).
+  useEffect(() => {
+    canvasRef.current?.eraseMode(eraseMode);
+  }, [eraseMode, resetKey]);
 
   // A new problem (or any resetKey bump) clears the canvas and its
   // saved drawing. The key also remounts the canvas blank.
@@ -67,17 +88,52 @@ export default function Sketchpad({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
 
+  // Write the drawing to storage, unless it is the mount-time empty
+  // paths list arriving before any content was seen — saving that []
+  // would wipe a stored sketch (see shouldPersistSketch).
+  function persistPaths(paths: unknown) {
+    if (!storageKey) return;
+    if (!shouldPersistSketch(paths, seenContentRef.current)) return;
+    saveSketch(window.localStorage, storageKey, paths);
+  }
+
   // Save the drawing a beat after each stroke (debounced, so a
   // fast scribble does not hammer localStorage on every point).
   function handleChange(paths: unknown) {
     if (!storageKey) return;
+    latestPathsRef.current = paths;
+    if (Array.isArray(paths) && paths.length > 0) {
+      seenContentRef.current = true;
+    }
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
-      saveSketch(window.localStorage, storageKey, paths);
+      saveTimerRef.current = null;
+      persistPaths(paths);
     }, 400);
   }
+
+  // Flush a pending debounced save when the student leaves or
+  // reloads — otherwise a stroke drawn <400ms before leaving never
+  // reaches storage, and the "saved in this browser" claim is false.
+  useEffect(() => {
+    if (!storageKey) return;
+    function flush() {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+        persistPaths(latestPathsRef.current);
+      }
+    }
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
 
   function handleClear() {
     canvasRef.current?.clearCanvas();

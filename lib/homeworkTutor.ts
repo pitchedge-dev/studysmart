@@ -152,6 +152,24 @@ export function loadSketch(store: SketchStore, key: string): CanvasPath[] {
   }
 }
 
+/**
+ * Whether these paths should be written to storage. The canvas fires
+ * onChange with its initial empty paths list on mount — persisting
+ * that [] would wipe a stored sketch before the restore has had a
+ * chance to load it. So an empty list is saved only once content
+ * has been seen (a real stroke, or a restore): after that, saving []
+ * is correct (the student undid everything, or cleared the canvas).
+ */
+export function shouldPersistSketch(
+  paths: unknown,
+  seenContent: boolean
+): boolean {
+  if (Array.isArray(paths) && paths.length === 0 && !seenContent) {
+    return false;
+  }
+  return true;
+}
+
 /** Drop the stored drawing (used by Clear and by "New problem"). */
 export function clearSketch(store: SketchStore, key: string): void {
   try {
