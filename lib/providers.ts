@@ -592,6 +592,10 @@ export const MINIMAX_TEXT_MODEL = "MiniMax-M2.7";
 // probe agree); /v2 (Token Factory) is for re-served open-weight
 // models, whitelisted per key — NOT used here. sarvam-105b (128K
 // context, reasoning on by default) is the flagship text model.
+// REASONING IS OFF FOR SARVAM (2026-11-29, MODEL_SETTINGS in
+// resolveSpecs): reasoning_effort null — it timed out at the 20s
+// cap on two live full-shape guide attempts, and reasoning tokens
+// cost both max_tokens budget and wall-clock time.
 // Text-only — no verified Sarvam vision model, so NOT in the
 // reasoning chain. Authorization: Bearer works (the native header is
 // api-subscription-key).
@@ -695,8 +699,11 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
     // exhausted / card required, Vercel logs 2026-11-26/27); their
     // definitions stay in this file, so re-adding one is a one-line
     // change. Resolved with the keys live in Vercel (Gemini +
-    // Cohere), the try order is: Gemini 3.8 → Pollinations → Cohere
-    // → Gemini 3.6 → Gemini 3.5-lite → Gemini 3.1-lite (GitHub
+    // Cohere + Sarvam), the try order is: Gemini 3.8 → Pollinations
+    // → Sarvam → Cohere → Gemini 3.6 → Gemini 3.5-lite → Gemini
+    // 3.1-lite (Sarvam moved ahead of Cohere 2026-11-29: Cohere
+    // times out on every full-shape guide, and Sarvam starved
+    // behind it — 0 attempts in the 2026-11-29 live probes. GitHub
     // Models slots in after Cohere once GITHUB_TOKEN is set; Groq
     // 120b slots in SECOND once GROQ_API_KEY is set — the retry is
     // pending, parent handles the signup; the no-key providers'
@@ -708,6 +715,7 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["google", "gemini-3.5-flash-lite"],
       ["google", "gemini-3.1-flash-lite"],
       ["pollinations", "openai"],
+      ["sarvam", "sarvam-105b"],
       ["cohere", "command-a-03-2025"],
       ["github", "openai/gpt-4.1-mini"],
       ["nvidia", "nvidia/nemotron-3-ultra-550b-a55b"],
@@ -723,7 +731,6 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["ai21", "jamba-mini-2"],
       ["upstage", "solar-pro4"],
       ["minimax", "MiniMax-M2.7"],
-      ["sarvam", "sarvam-105b"],
       ["novita", "openai/gpt-oss-120b"],
     ],
     // Conversational tutor, short replies — latency is what matters.
@@ -1385,6 +1392,48 @@ function interleaveSpecs(
   return out;
 }
 
+/**
+ * Per-provider model settings, applied at construction in
+ * resolveSpecs() — the single place every model object is built,
+ * so one entry here covers every route that uses that provider
+ * (guides, enrich, chat, games, practice, videos). Only Sarvam
+ * needs one today.
+ *
+ * Sarvam — reasoning OFF (2026-11-29): sarvam-105b reasons by
+ * default (docs.sarvam.ai: reasoning_effort "medium" default per
+ * the how-to page — the meta-prompt guide says "low", so the true
+ * default level is ambiguous in Sarvam's own docs — and reasoning
+ * tokens count against max_tokens AND cost wall-clock time).
+ * Sarvam timed out at the 20s per-attempt cap on two live
+ * full-shape guide attempts (2026-11-29, preview rounds 1–2)
+ * while other providers served in the same windows, so the
+ * reasoning time is the prime suspect. reasoning_effort: null
+ * disables reasoning completely — Sarvam's docs call it the
+ * fastest possible response, and their meta-prompt guide
+ * recommends exactly this for low-latency replies. It also drops
+ * Sarvam's default temperature from 1.0 to 0.6, which suits
+ * strict-JSON output better. The value is null, not "low",
+ * deliberately: "low" may already be the default (see the docs
+ * disagreement above), so only null GUARANTEES a behaviour
+ * change. If a live Sarvam-served guide ever looks
+ * under-reasoned, step back up to "low" — the knob is here.
+ * Why this reaches the API: @ai-sdk/openai v1.3.24 sends
+ * `reasoning_effort` from construction settings unconditionally
+ * on the chat-completions path (dist: `reasoning_effort:
+ * providerMetadata?.openai?.reasoningEffort ??
+ * this.settings.reasoningEffort`), and it does NOT strip nulls
+ * or validate settings at construction — so `null` arrives at
+ * api.sarvam.ai as JSON null, which Sarvam documents as
+ * reasoning-off. ("sarvam-105b" is not an SDK reasoning model —
+ * isReasoningModel matches "o*"/"gpt-5" — so max_tokens is sent
+ * as-is, which Sarvam accepts.)
+ */
+const MODEL_SETTINGS: Partial<
+  Record<ProviderKind, Record<string, unknown>>
+> = {
+  sarvam: { reasoningEffort: null },
+};
+
 function resolveSpecs(
   specs: readonly ModelSpec[],
   providers: ProviderInstances
@@ -1398,8 +1447,21 @@ function resolveSpecs(
     if (!provider) continue; // no key set for this provider — skip silently
     // Each provider is callable with a model ID, but their call
     // signatures differ (model-ID string unions), so call through a
-    // common (modelId: string) => LanguageModel type.
-    const model = (provider as (modelId: string) => LanguageModel)(id);
+    // common (modelId: string) => LanguageModel type. Providers
+    // with an entry in MODEL_SETTINGS above get their settings
+    // passed as the second argument (the OpenAI-compatible
+    // providers accept (modelId, settings)); every other provider
+    // is called exactly as before, with no settings argument, so
+    // their behaviour is untouched.
+    const settings = MODEL_SETTINGS[kind];
+    const model = settings
+      ? (
+          provider as (
+            modelId: string,
+            settings: Record<string, unknown>
+          ) => LanguageModel
+        )(id, settings)
+      : (provider as (modelId: string) => LanguageModel)(id);
     MODEL_SPEC_KEYS.set(model, `${kind}/${id}`);
     out.push(model);
   }
@@ -1435,8 +1497,8 @@ export function getModels(): LanguageModel[] {
  *  speed, then the Gemini Lite models, then the cheapest allowances —
  *  Cloudflare (300 RPM), Zhipu GLM-4.5-Air, SiliconFlow Qwen3-8B,
  *  DashScope Qwen3-8B — then Cerebras, HF, OpenRouter's most reliable
- *  free model + router, NVIDIA, then the four 2026-11-28 additions
- *  (AI21, Upstage, MiniMax, Sarvam), Cohere, Novita,
+ *  free model + router, NVIDIA, then the 2026-11-28 additions
+ *  (AI21, Upstage, MiniMax), Sarvam ahead of Cohere, Novita,
  *  Pollinations (no key), GitHub Models (unverified, last). AIML,
  *  Moonshot, SambaNova and DeepSeek were REMOVED from this list
  *  2026-11-27 (billing-dead). */
@@ -1452,6 +1514,7 @@ export function getLiteModels(): LanguageModel[] {
       ["pollinations", "openai"],
       ["google", "gemini-3.5-flash-lite"],
       ["google", "gemini-3.1-flash-lite"],
+      ["sarvam", "sarvam-105b"],
       ["cohere", "command-a-03-2025"],
       ["github", "openai/gpt-4.1-mini"],
       ["cloudflare", "@cf/openai/gpt-oss-120b"],
@@ -1466,7 +1529,6 @@ export function getLiteModels(): LanguageModel[] {
       ["ai21", "jamba-mini-2"],
       ["upstage", "solar-pro4"],
       ["minimax", "MiniMax-M2.7"],
-      ["sarvam", "sarvam-105b"],
       ["novita", "openai/gpt-oss-120b"],
     ],
     buildProviders()
