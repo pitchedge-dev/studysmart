@@ -1,0 +1,137 @@
+/**
+ * Client transport for the /api/generate progress stream (see
+ * lib/generationProgress.ts).
+ *
+ * The route streams Server-Sent Events while it works, then ends
+ * with a `done` event carrying the finished guide (or an `error`
+ * event carrying the same plain message the old JSON route
+ * returned). This helper reads that stream and hands each progress
+ * event to `onProgress` as it arrives — the popup's bar moves only
+ * on those real events, never on elapsed time.
+ *
+ * Fallbacks, in order:
+ *  1. The route answers plain JSON instead of a stream (validation
+ *     failure, or no models configured): the error is thrown exactly
+ *     as the old fetch code threw it, so the existing error UI is
+ *     unchanged.
+ *  2. The stream ends with no `done` and no `error` (the connection
+ *     dropped mid-generation): a plain "connection dropped" error —
+ *     the guide may or may not have finished server-side, so the
+ *     student retries instead of seeing a half-state.
+ *  3. A malformed event line: ignored with a console warning. One
+ *     bad frame must never fail a healthy generation.
+ *
+ * Hiding the popup never cancels this request: there is no abort
+ * signal here on purpose — the fetch runs to completion in the
+ * background and the guide appears when it lands, exactly as before.
+ */
+
+import type { GenerationProgressEvent } from "./generationProgress";
+
+/**
+ * Pure SSE framing: pull every complete `data: {...}` payload out of
+ * a text buffer, and return the unparsed remainder. Split chunks,
+ * blank lines and non-data lines (comments, `:ping`) are all handled
+ * — a chunk that ends mid-event stays in `rest` until the rest of it
+ * arrives. Pure so the framing is logic-testable without a fetch.
+ */
+export function parseProgressChunk(buffer: string): {
+  events: GenerationProgressEvent[];
+  rest: string;
+} {
+  const events: GenerationProgressEvent[] = [];
+  let rest = buffer;
+  let sep = rest.indexOf("\n\n");
+  while (sep !== -1) {
+    const frame = rest.slice(0, sep);
+    rest = rest.slice(sep + 2);
+    for (const line of frame.split("\n")) {
+      if (!line.startsWith("data: ")) continue;
+      const payload = line.slice("data: ".length);
+      try {
+        events.push(JSON.parse(payload) as GenerationProgressEvent);
+      } catch {
+        // One malformed frame must never fail the generation —
+        // skip it and keep reading.
+        console.warn("[generate] ignoring malformed progress event");
+      }
+    }
+    sep = rest.indexOf("\n\n");
+  }
+  return { events, rest };
+}
+
+/** The request body /api/generate expects — same fields as before. */
+export type GenerateRequestBody = {
+  text?: string;
+  images?: string[];
+  files?: unknown;
+  includeQuiz?: boolean;
+  extractConcepts?: boolean;
+  educationLevel?: string;
+  testTiming?: string;
+  studyHours?: string;
+};
+
+/**
+ * Stream one generation. Resolves with the finished guide (the
+ * `done` event's payload) or throws the route's plain error message.
+ * Calls `onProgress` for every progress event, in arrival order.
+ */
+export async function streamGenerate(args: {
+  body: GenerateRequestBody;
+  onProgress: (event: GenerationProgressEvent) => void;
+}): Promise<unknown> {
+  const res = await fetch("/api/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(args.body),
+  });
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("text/event-stream")) {
+    // Not a stream: a pre-stream failure answered as plain JSON
+    // (validation error, or no models configured). Throw exactly as
+    // the old code did, so the error UI is unchanged.
+    const data = (await res.json()) as { error?: string; detail?: string };
+    if (!res.ok) {
+      throw new Error(
+        data.detail
+          ? `${data.error || "Failed to generate study material."} (${data.detail})`
+          : data.error || "Failed to generate study material."
+      );
+    }
+    return data;
+  }
+  if (!res.body) {
+    const data = await res.json();
+    return data;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseProgressChunk(buffer);
+      buffer = parsed.rest;
+      for (const event of parsed.events) {
+        if (event.type === "done") return event.guide;
+        if (event.type === "error") throw new Error(event.message);
+        args.onProgress(event);
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Already released — nothing to do.
+    }
+  }
+  // Stream ended with no done and no error event — the connection
+  // dropped mid-generation.
+  throw new Error(
+    "The connection dropped while your guide was building. Please try again."
+  );
+}

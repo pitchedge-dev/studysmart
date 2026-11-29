@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { Check, Clock3, Loader2, X } from "lucide-react";
+import type { GenerationProgressState } from "@/lib/generationProgress";
 
 /**
  * "Generating" popup — shown while a study guide is being built, so the
@@ -12,14 +13,18 @@ import { Check, Clock3, Loader2, X } from "lucide-react";
  * Honesty rules for this popup (do not weaken them):
  * - The stages advance ONLY on real milestones the frontend knows:
  *   the /api/generate request is in flight, the response arrived, the
- *   background enrich pass started. The API does not stream which
- *   provider is being tried, so the popup never names a live provider
- *   and never claims per-provider progress.
- * - "Sending the topic" and "trying AI providers" are ONE stage
- *   ("providers"): the frontend cannot distinguish them — the topic is
- *   sent and the providers are tried inside the same fetch, with no
- *   streaming. Combining them is honest; splitting them would be fake
- *   granularity.
+ *   background enrich pass started.
+ * - THE BAR advances ONLY on real server progress events (see
+ *   lib/generationProgress.ts): an attempt started/failed/succeeded,
+ *   checking, a repair starting/finishing, done. It NEVER advances on
+ *   elapsed time, a timer, or an animation. A slow first attempt
+ *   leaves the bar at 0% with the label naming that attempt — that
+ *   is the truth, not a bug. A fast success jumps the bar to 100%
+ *   in the last second. The `progress` prop carries the % and the
+ *   label; this component renders exactly what it is given.
+ * - The API now streams which provider is being tried, so the bar's
+ *   label MAY name the provider in plain words ("Gemini",
+ *   "Pollinations") — never a model id, never a credential.
  * - The popup covers the core generation (loading === true). When the
  *   core guide lands the popup closes and the guide appears; the
  *   finishing sections keep arriving in the background with their own
@@ -131,6 +136,7 @@ export default function GeneratingPopup({
   stage,
   elapsedMs,
   topic,
+  progress,
   onHide,
 }: {
   /** The stage the frontend has actually reached. */
@@ -139,6 +145,10 @@ export default function GeneratingPopup({
   elapsedMs: number;
   /** The topic being generated, when the user typed one. */
   topic?: string;
+  /** Real server-driven progress (see lib/generationProgress.ts):
+   *  the % and the current step. The bar renders exactly this —
+   *  never an elapsed-time estimate. */
+  progress: GenerationProgressState;
   /** Hide the popup. Generation continues in the background. */
   onHide: () => void;
 }) {
@@ -199,6 +209,40 @@ export default function GeneratingPopup({
           <p className="mt-2 text-sm leading-relaxed text-ink-600">
             {GENERATING_APOLOGY}
           </p>
+
+          {/* Real progress bar — driven ONLY by server progress
+              events (see lib/generationProgress.ts). The width is
+              exactly progress.percent; nothing here is time-based.
+              A slow first attempt honestly sits at 0% with the label
+              naming that attempt; a fast success jumps to 100%. */}
+          <div className="mt-5">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-sm font-bold text-ink-900">
+                {progress.label}
+              </p>
+              <p className="shrink-0 text-sm font-extrabold text-brand-600">
+                {progress.percent}%
+              </p>
+            </div>
+            <div
+              role="progressbar"
+              aria-valuenow={progress.percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label={progress.label}
+              className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-ink-100"
+            >
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-brand-500 to-accent-400 transition-[width] duration-500"
+                style={{ width: `${progress.percent}%` }}
+              />
+            </div>
+            {progress.detail ? (
+              <p className="mt-2 text-xs leading-relaxed text-ink-500">
+                {progress.detail}
+              </p>
+            ) : null}
+          </div>
 
           <p className="mt-4 text-sm leading-relaxed text-ink-500">
             {GENERATING_PROCESS}

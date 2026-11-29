@@ -1,0 +1,366 @@
+/**
+ * Real progress for guide generation — server-sent events from
+ * /api/generate, reduced to a bar the student can trust.
+ *
+ * THE PROBLEM (2026-11-28): components/GeneratingPopup.tsx showed
+ * stages ("Trying AI providers" → "Checking your guide" → "Adding
+ * finishing sections") plus an elapsed-seconds counter. That is NOT
+ * progress — the frontend fired one non-streaming fetch and could not
+ * see what was happening inside it. A bar driven by elapsed time or
+ * an animation would be fake progress, so this file exists to make
+ * the bar driven by REAL server-side events only.
+ *
+ * THE MECHANISM: /api/generate streams Server-Sent Events while it
+ * works (see createProgressStream). Every event names something that
+ * actually happened on the server: an attempt started, an attempt
+ * failed, an attempt succeeded (with whether the guide had to be
+ * salvaged from a cut-off reply), the self-check running, a repair
+ * starting/finishing, and the final done/error. The client reduces
+ * those events into a progress state with applyProgressEvent — a pure
+ * function, so the mapping is logic-testable without running a
+ * generation.
+ *
+ * WHAT A % MEANS HERE (read this before "improving" it): the true
+ * finish time is unknowable — a run can succeed on attempt 1 in 4s
+ * or fail through six attempts in 50s. So the % is NOT "share of the
+ * time elapsed" and NOT "share of the expected duration". It is
+ * "share of the KNOWN work that is complete":
+ *   - The chain phase is 0–80%. The number of models in the resolved
+ *     chain IS known when the request starts (totalAttempts), so each
+ *     completed attempt is worth 80 / totalAttempts. An attempt that
+ *     FAILED still counts — that provider was tried and ruled out,
+ *     and the chain has moved past it.
+ *   - Checking is 85%, repair start 90%, repair done 95%, done 100%.
+ * The bar therefore advances ONLY when a real step completes. Two
+ * cases that must stay honest (both logic-tested):
+ *   - FAST SUCCESS (4s preview, 11s live): attempt 1 succeeds, so
+ *     the bar jumps 0 → 80 → 85 → 100 in the last second. It is
+ *     never stuck at a low % — a fast run finishes fast.
+ *   - SLOW HANG (Gemini silent for ~25s on attempt 1): no event
+ *     arrives, so the bar stays at 0% with the label "Trying Gemini
+ *     (attempt 1 of 6)…". That looks stuck, and it IS the truth:
+ *     nothing has completed yet. Fake-advancing it would lie about
+ *     work that has not happened. The elapsed counter and the
+ *     spinner keep moving so the popup does not look dead; the BAR
+ *     does not move until a real step completes.
+ * Percent is also MONOTONIC: the reducer never lets it decrease,
+ * even if events arrive out of order.
+ *
+ * WHAT THE BAR CANNOT KNOW (do not paper over these):
+ *   - How long the CURRENT attempt will take. A provider can hang
+ *     for its full 25s cap, or answer in 2s. The bar shows which
+ *     attempt is running and how many providers are left — never a
+ *     countdown or an ETA.
+ *   - Anything about /api/enrich. The finishing sections run in the
+ *     background AFTER the core guide lands (see lib/enrichGuide.ts)
+ *     and keep their own inline status in the guide view. This bar
+ *     covers the /api/generate stream only; when it hits 100% the
+ *     core guide is ready and the popup closes, exactly as before.
+ *   - Provider internals. The label names the PROVIDER being tried
+ *     ("Gemini", "Pollinations") — plain words, from
+ *     providerDisplayName — never a model id, a key, or any
+ *     credential.
+ */
+
+import type { ReadableStreamDefaultController } from "stream/web";
+
+/** One real step in a generation, as the server reports it. */
+export type GenerationProgressEvent =
+  | {
+      type: "attempt-start";
+      /** 1-based index of the model in the resolved chain. */
+      attempt: number;
+      /** Models in the resolved chain — known when the request starts. */
+      totalAttempts: number;
+      /** "provider/model-id" label, as in the server logs. */
+      model: string;
+      /** Full-shape, or the smaller shape after a non-timeout failure. */
+      shape: "full" | "simplified";
+    }
+  | {
+      type: "attempt-failed";
+      attempt: number;
+      totalAttempts: number;
+      model: string;
+      /** Why it failed, in one of three buckets — never raw provider text. */
+      reason: "timeout" | "overloaded" | "error";
+    }
+  | {
+      type: "attempt-succeeded";
+      attempt: number;
+      totalAttempts: number;
+      model: string;
+      /** True when the guide came from the salvage net (the model's
+       *  reply was cut off mid-JSON and repaired from what arrived). */
+      salvaged: boolean;
+    }
+  | { type: "checking" }
+  | {
+      type: "repair-start";
+      model: string;
+    }
+  | {
+      type: "repair-done";
+      /** True when the rebuilt guide had strictly fewer problems. */
+      improved: boolean;
+    }
+  | {
+      type: "done";
+      /** The finished guide — the same object /api/generate used to
+       *  return as plain JSON. */
+      guide: unknown;
+    }
+  | {
+      type: "error";
+      /** The same plain message the JSON route used to return — never
+       *  a provider's raw error. */
+      message: string;
+    };
+
+/** What the popup renders: a % and the current step, in plain words. */
+export interface GenerationProgressState {
+  /** 0–100. Advances only on a real event, never on elapsed time. */
+  percent: number;
+  /** Current step, e.g. "Trying Gemini (attempt 1 of 6)…". */
+  label: string;
+  /** One supporting sentence for the current step. */
+  detail: string;
+  /** Current attempt index (0 = no attempt started yet). */
+  attempt: number;
+  /** Models in the resolved chain (0 = not yet known). */
+  totalAttempts: number;
+  /** True once a done or error event arrived. */
+  done: boolean;
+}
+
+/** Share of the bar owned by the chain walk (attempts). */
+export const CHAIN_PERCENT = 80;
+/** Bar position once the core guide landed and is being checked. */
+export const CHECKING_PERCENT = 85;
+/** Bar position when a repair attempt starts. */
+export const REPAIR_START_PERCENT = 90;
+/** Bar position when a repair attempt finishes (either way). */
+export const REPAIR_DONE_PERCENT = 95;
+/** Bar position when the guide is ready. */
+export const DONE_PERCENT = 100;
+
+/** Friendly provider name for a "provider/model-id" label. Unknown
+ *  providers fall back to a capitalised provider key, never the raw
+ *  model id and never a credential — these are public identifiers. */
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  google: "Gemini",
+  groq: "Groq",
+  pollinations: "Pollinations",
+  cohere: "Cohere",
+  github: "GitHub Models",
+  nvidia: "NVIDIA",
+  openrouter: "OpenRouter",
+  zhipu: "Zhipu",
+  dashscope: "Qwen",
+  siliconflow: "SiliconFlow",
+  huggingface: "Hugging Face",
+  cloudflare: "Cloudflare",
+  cerebras: "Cerebras",
+  ai21: "AI21",
+  upstage: "Upstage",
+  minimax: "MiniMax",
+  sarvam: "Sarvam",
+  novita: "Novita",
+  moonshot: "Moonshot",
+  aiml: "AIML",
+  sambanova: "SambaNova",
+  deepseek: "DeepSeek",
+};
+
+export function providerDisplayName(modelLabel: string): string {
+  const provider = modelLabel.split("/")[0] ?? "";
+  if (!provider) return "an AI provider";
+  return (
+    PROVIDER_DISPLAY_NAMES[provider] ??
+    provider.charAt(0).toUpperCase() + provider.slice(1)
+  );
+}
+
+/** State before the first server event: the request is in flight,
+ *  nothing has completed, the bar is honestly at 0. */
+export function initialProgressState(): GenerationProgressState {
+  return {
+    percent: 0,
+    label: "Sending your topic…",
+    detail: "Your guide is built fresh, just for you.",
+    attempt: 0,
+    totalAttempts: 0,
+    done: false,
+  };
+}
+
+function plural(n: number, singular: string, pluralForm?: string): string {
+  return n === 1 ? singular : (pluralForm ?? `${singular}s`);
+}
+
+/**
+ * Pure event → state mapping. Percent never decreases, even for
+ * out-of-order events. No time input anywhere in this function —
+ * that is the whole point: elapsed time cannot move the bar.
+ */
+export function applyProgressEvent(
+  prev: GenerationProgressState,
+  event: GenerationProgressEvent
+): GenerationProgressState {
+  // Monotonic guard: a late or out-of-order event never pulls the
+  // bar backwards.
+  const atLeast = (percent: number): number =>
+    Math.max(prev.percent, Math.min(DONE_PERCENT, percent));
+
+  switch (event.type) {
+    case "attempt-start": {
+      const name = providerDisplayName(event.model);
+      const percent = Math.floor(
+        ((event.attempt - 1) / event.totalAttempts) * CHAIN_PERCENT
+      );
+      return {
+        percent: atLeast(percent),
+        label:
+          event.shape === "simplified"
+            ? `Trying ${name} again with a shorter guide (attempt ${event.attempt} of ${event.totalAttempts})…`
+            : `Trying ${name} (attempt ${event.attempt} of ${event.totalAttempts})…`,
+        detail:
+          event.attempt <= 1
+            ? "Sending your topic and waiting for the first reply."
+            : `${event.attempt - 1} ${plural(event.attempt - 1, "provider")} couldn't answer — trying the next one.`,
+        attempt: event.attempt,
+        totalAttempts: event.totalAttempts,
+        done: false,
+      };
+    }
+    case "attempt-failed": {
+      const name = providerDisplayName(event.model);
+      const percent = Math.floor(
+        (event.attempt / event.totalAttempts) * CHAIN_PERCENT
+      );
+      const reasonText =
+        event.reason === "timeout"
+          ? "didn't answer in time"
+          : event.reason === "overloaded"
+            ? "was too busy right now"
+            : "couldn't answer";
+      return {
+        percent: atLeast(percent),
+        label: `${name} ${reasonText} — trying the next provider…`,
+        detail:
+          event.reason === "timeout"
+            ? "It didn't answer in time, so we move on — your guide is not lost."
+            : event.reason === "overloaded"
+              ? "It was too busy right now, so we move on to the next provider."
+              : "It couldn't answer, so we move on to the next provider.",
+        attempt: event.attempt,
+        totalAttempts: event.totalAttempts,
+        done: false,
+      };
+    }
+    case "attempt-succeeded": {
+      return {
+        percent: atLeast(CHAIN_PERCENT),
+        label: event.salvaged
+          ? "Got your guide — fixing the cut-off ending…"
+          : "Got your guide — checking it now…",
+        detail: event.salvaged
+          ? "The reply was cut off mid-sentence, so we repaired the ending from what already arrived."
+          : "One provider answered — now we check the guide before showing it.",
+        attempt: event.attempt,
+        totalAttempts: event.totalAttempts,
+        done: false,
+      };
+    }
+    case "checking": {
+      return {
+        ...prev,
+        percent: atLeast(CHECKING_PERCENT),
+        label: "Checking your guide…",
+        detail:
+          "Structure, practice questions and worked examples — making sure they're solid.",
+        done: false,
+      };
+    }
+    case "repair-start": {
+      const name = providerDisplayName(event.model);
+      return {
+        ...prev,
+        percent: atLeast(REPAIR_START_PERCENT),
+        label: `Your guide came back thin — rebuilding it with ${name}…`,
+        detail:
+          "A fuller guide is worth one more try before we show you anything.",
+        done: false,
+      };
+    }
+    case "repair-done": {
+      return {
+        ...prev,
+        percent: atLeast(REPAIR_DONE_PERCENT),
+        label: event.improved
+          ? "The rebuild helped — finishing the last checks…"
+          : "The rebuild didn't help — keeping the first guide…",
+        detail: event.improved
+          ? "The rebuilt guide covers more of your topic."
+          : "The first guide stands — nothing was made worse.",
+        done: false,
+      };
+    }
+    case "done": {
+      return {
+        ...prev,
+        percent: DONE_PERCENT,
+        label: "Done — your guide is ready.",
+        detail: "",
+        done: true,
+      };
+    }
+    case "error": {
+      // The popup closes on failure and the existing error message
+      // shows instead — the bar simply stops where it was.
+      return { ...prev, done: true };
+    }
+  }
+}
+
+/**
+ * Server-side SSE stream for /api/generate. `emit` writes one
+ * `data: {...}\n\n` frame per real step; `close` ends the stream.
+ * Emitting after the client went away throws inside enqueue — that
+ * is swallowed, because a disconnected client must never fail the
+ * generation itself.
+ */
+export function createProgressStream(): {
+  stream: ReadableStream<Uint8Array>;
+  emit: (event: GenerationProgressEvent) => void;
+  close: () => void;
+} {
+  const encoder = new TextEncoder();
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  const emit = (event: GenerationProgressEvent) => {
+    if (!controller) return;
+    try {
+      controller.enqueue(
+        encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
+      );
+    } catch {
+      // Client disconnected mid-stream — ignore; the generation
+      // continues and its result is simply unread.
+    }
+  };
+  const close = () => {
+    if (!controller) return;
+    try {
+      controller.close();
+    } catch {
+      // Already closed — nothing to do.
+    }
+    controller = null;
+  };
+  return { stream, emit, close };
+}

@@ -92,7 +92,7 @@ export type SafeGenerateOptions<T> = {
 
 export async function generateObjectSafe<T>(
   options: SafeGenerateOptions<T>
-): Promise<{ object: T }> {
+): Promise<{ object: T; salvaged?: boolean }> {
   const { zodSchema, ...rest } = options;
   const model = options.model;
   try {
@@ -134,7 +134,12 @@ export async function generateObjectSafe<T>(
           console.error(
             `[safeGenerate] salvaged output from ${modelLabel(model)} (${err.text.length} chars received, ${diagnostics.mode} salvage${kept}${filled}${dropped})`
           );
-          return { object: salvaged };
+          // The caller may report this honestly (see
+          // lib/generationProgress.ts): a salvaged guide is real, but
+          // the student should know its ending was repaired, not
+          // written whole. Every existing call site reads only
+          // `.object`, so the extra field changes nothing for them.
+          return { object: salvaged, salvaged: true };
         }
         // Salvage was attempted and failed — log it. A wrapper that
         // silently rethrows the original error hides the salvage

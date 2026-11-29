@@ -98,6 +98,16 @@ import GeneratingPopup, {
   shouldShowGeneratingPopup,
   formatElapsed,
 } from "@/components/GeneratingPopup";
+// Real generation progress (2026-11-28): /api/generate streams one
+// Server-Sent Event per real step, and the popup's bar moves only on
+// those events — never on elapsed time (see lib/generationProgress.ts
+// and lib/generationStream.ts).
+import {
+  applyProgressEvent,
+  initialProgressState,
+  type GenerationProgressState,
+} from "@/lib/generationProgress";
+import { streamGenerate } from "@/lib/generationStream";
 import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
 import {
@@ -240,6 +250,12 @@ export default function Home() {
   // guide still appears when it is done.
   const [generatingStage, setGeneratingStage] =
     useState<GeneratingStage>("providers");
+  // Real progress state for the popup's bar: reduced from the
+  // server's progress events only (see lib/generationProgress.ts).
+  // It never moves on elapsed time — the elapsed ticker above is
+  // only the "Xs so far" caption, not the bar.
+  const [generatingProgress, setGeneratingProgress] =
+    useState<GenerationProgressState>(() => initialProgressState());
   const [generatingStartedAt, setGeneratingStartedAt] = useState<
     number | null
   >(null);
@@ -939,6 +955,7 @@ export default function Home() {
     // a fresh clock, and the popup visible again even if the last run
     // was hidden.
     setGeneratingStage("providers");
+    setGeneratingProgress(initialProgressState());
     setGeneratingStartedAt(Date.now());
     setGeneratingElapsedMs(0);
     setGeneratingPopupHidden(false);
@@ -946,10 +963,16 @@ export default function Home() {
     setSaveNote(null);
     setSavedGuideId(null);
     try {
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      // Streamed generation: the route sends one event per real step
+      // and ends with the finished guide. The bar moves only on
+      // those events (see lib/generationProgress.ts); the stage
+      // advances to "checking" when the core guide has actually
+      // landed server-side — a real milestone the frontend can now
+      // see, where before it could only guess from the response
+      // arriving. Errors throw with the same messages as the old
+      // fetch, so the catch below — and the error UI — are unchanged.
+      const generated = (await streamGenerate({
+        body: {
           text: notes,
           images,
           includeQuiz,
@@ -957,14 +980,19 @@ export default function Home() {
           educationLevel: educationLevel || undefined,
           testTiming: testTiming || undefined,
           studyHours: studyHours || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok)
-        throw new Error(
-          data.detail ? `${data.error || "Failed to generate study material."} (${data.detail})` : data.error || "Failed to generate study material."
-        );
-      const generated = data as GenerateResult;
+        },
+        onProgress: (event) => {
+          setGeneratingProgress((prev) => applyProgressEvent(prev, event));
+          if (
+            event.type === "attempt-succeeded" ||
+            event.type === "checking" ||
+            event.type === "repair-start" ||
+            event.type === "repair-done"
+          ) {
+            setGeneratingStage("checking");
+          }
+        },
+      })) as GenerateResult;
       // "Generating" popup: the core guide arrived — the request is no
       // longer waiting on providers; the guide is now being checked
       // (and saved, when signed in) before it is shown.
@@ -3037,6 +3065,7 @@ export default function Home() {
             stage={generatingStage}
             elapsedMs={generatingElapsedMs}
             topic={inputText.trim() || undefined}
+            progress={generatingProgress}
             onHide={() => setGeneratingPopupHidden(true)}
           />
         )}
@@ -3052,11 +3081,11 @@ export default function Home() {
             type="button"
             onClick={() => setGeneratingPopupHidden(false)}
             className="fixed bottom-24 left-1/2 z-40 inline-flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-ink-900 px-4 py-2.5 text-sm font-bold text-white shadow-lift transition hover:bg-ink-800"
-            aria-label={`Show generation progress, ${formatElapsed(generatingElapsedMs)} so far`}
+            aria-label={`Show generation progress, ${generatingProgress.percent}% done, ${formatElapsed(generatingElapsedMs)} so far`}
           >
             <Loader2 className="h-4 w-4 animate-spin" />
-            Building your guide… {formatElapsed(generatingElapsedMs)} — show
-            progress
+            Building your guide… {generatingProgress.percent}% ·{" "}
+            {formatElapsed(generatingElapsedMs)} — show progress
           </button>
         )}
 

@@ -45,6 +45,15 @@ import { qualityIssues, sanitizeGuide } from "@/lib/guideQuality";
 import { isPollinationsModel } from "@/lib/strictSchema";
 import { selectRepairModel } from "@/lib/repairModel";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+// Progress stream (2026-11-28): the client used to see nothing until
+// the whole guide landed, so its popup could only show stages and an
+// elapsed counter. The route now streams one Server-Sent Event per
+// real step — attempt started/failed/succeeded, checking, repair,
+// done/error — so the popup's bar moves only on real events, never
+// on elapsed time (see lib/generationProgress.ts). Pre-stream
+// failures (bad input, no models) still answer plain JSON, exactly
+// as before; the stream starts only once generation itself starts.
+import { createProgressStream } from "@/lib/generationProgress";
 // Simplified fallback shape lives in lib/routeSchemas.ts (moved there
 // so the strict-schema logic test can import the real definition —
 // Next.js route files may not export anything but route fields).
@@ -348,6 +357,15 @@ export async function POST(req: NextRequest) {
     const startedAt = Date.now();
     const simplePrompt = `${systemPrompt} IMPORTANT — simplified shape for this attempt: return at most 2 modules with at most 3 concepts each, concept cards with targeted practice only. Do NOT include a checkpoint, a reasoning example, or core ideas in this attempt. Keep everything short.`;
 
+    // The stream is returned immediately below; the work runs in
+    // `run()` and closes the stream when it finishes (or fails).
+    // `run()` catches everything itself, so a bug inside it can only
+    // surface as an `error` event — never as a hung stream. (The
+    // code inside `run()` keeps its original indentation; only the
+    // wrapper lines are new.)
+    const progress = createProgressStream();
+    const run = async (): Promise<void> => {
+      try {
     const corePromise = (async (): Promise<{
       core: z.infer<typeof GenerateResultSchema> | null;
       modelUsed: LanguageModel | null;
@@ -384,17 +402,28 @@ export async function POST(req: NextRequest) {
       // model. A non-retryable error keeps the old behaviour: one
       // simplified try on the same model, then move on.
       const trySimplified = async (
-        model: LanguageModel
-      ): Promise<z.infer<typeof GenerateResultSchema> | null> => {
+        model: LanguageModel,
+        attemptNo: number
+      ): Promise<{
+        core: z.infer<typeof GenerateResultSchema> | null;
+        salvaged: boolean;
+      }> => {
         if (
           remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < MIN_REMAINING_MS
         )
-          return null;
+          return { core: null, salvaged: false };
+        progress.emit({
+          type: "attempt-start",
+          attempt: attemptNo,
+          totalAttempts: models.length,
+          model: modelLabel(model),
+          shape: "simplified",
+        });
         try {
           // Truncated output is salvaged by the wrapper (see
           // lib/safeGenerate.ts): a model that stops mid-JSON still
           // returns the guide it already wrote, minus the tail.
-          const { object } = await generateObjectSafe({
+          const { object, salvaged } = await generateObjectSafe({
             model,
             zodSchema: SimpleGenerateResultSchema,
             system: simplePrompt,
@@ -409,20 +438,41 @@ export async function POST(req: NextRequest) {
               )
             ),
           });
+          progress.emit({
+            type: "attempt-succeeded",
+            attempt: attemptNo,
+            totalAttempts: models.length,
+            model: modelLabel(model),
+            salvaged: salvaged ?? false,
+          });
           return {
-            ...object,
-            modules: (object.modules ?? []).map((m) => ({
-              ...m,
-              format: m.format ?? "mixed",
-            })),
-          } as z.infer<typeof GenerateResultSchema>;
+            core: {
+              ...object,
+              modules: (object.modules ?? []).map((m) => ({
+                ...m,
+                format: m.format ?? "mixed",
+              })),
+            } as z.infer<typeof GenerateResultSchema>,
+            salvaged: salvaged ?? false,
+          };
         } catch (simpleErr) {
           lastErr = simpleErr;
           logError(
             `[/api/generate] simplified-shape attempt failed (${modelLabel(model)}):`,
             simpleErr
           );
-          return null;
+          progress.emit({
+            type: "attempt-failed",
+            attempt: attemptNo,
+            totalAttempts: models.length,
+            model: modelLabel(model),
+            reason: isTimeoutError(simpleErr)
+              ? "timeout"
+              : isOverloadedError(simpleErr)
+                ? "overloaded"
+                : "error",
+          });
+          return { core: null, salvaged: false };
         }
       };
 
@@ -437,7 +487,14 @@ export async function POST(req: NextRequest) {
           // prompt asks for more tokens than it will ever emit. The
           // wrapper salvages a truncated response instead of failing
           // the attempt (see lib/safeGenerate.ts).
-          const { object } = await generateObjectSafe({
+          progress.emit({
+            type: "attempt-start",
+            attempt: i + 1,
+            totalAttempts: models.length,
+            model: modelLabel(model),
+            shape: "full",
+          });
+          const { object, salvaged } = await generateObjectSafe({
             model,
             zodSchema: GenerateResultSchema,
             system: systemPromptFor(model),
@@ -452,6 +509,13 @@ export async function POST(req: NextRequest) {
               )
             ),
           });
+          progress.emit({
+            type: "attempt-succeeded",
+            attempt: i + 1,
+            totalAttempts: models.length,
+            model: modelLabel(model),
+            salvaged: salvaged ?? false,
+          });
           return { core: object, modelUsed: model, lastErr };
         } catch (fullErr) {
           lastErr = fullErr;
@@ -459,6 +523,17 @@ export async function POST(req: NextRequest) {
             `[/api/generate] full-shape attempt failed (${modelLabel(model)}):`,
             fullErr
           );
+          progress.emit({
+            type: "attempt-failed",
+            attempt: i + 1,
+            totalAttempts: models.length,
+            model: modelLabel(model),
+            reason: isTimeoutError(fullErr)
+              ? "timeout"
+              : isOverloadedError(fullErr)
+                ? "overloaded"
+                : "error",
+          });
           if (isTimeoutError(fullErr)) {
             // Hanging, not just slow: a simplified retry on this
             // model burned ~15s and timed out again in the 16:52
@@ -466,9 +541,9 @@ export async function POST(req: NextRequest) {
             continue;
           }
           if (isRetryableProviderError(fullErr)) continue;
-          const simpleCore = await trySimplified(model);
-          if (simpleCore)
-            return { core: simpleCore, modelUsed: model, lastErr };
+          const simple = await trySimplified(model, i + 1);
+          if (simple.core)
+            return { core: simple.core, modelUsed: model, lastErr };
         }
       }
       return { core: null, modelUsed: null, lastErr };
@@ -484,18 +559,22 @@ export async function POST(req: NextRequest) {
       // Every model in the chain failed. The student gets one plain
       // message — never a single provider's raw error (2026-11-25: an
       // AI Gateway billing demand reached the student this way). The
-      // real error is already in the server logs via logError.
-      if (isOverloadedError(lastErr)) {
-        return NextResponse.json(
-          { error: OVERLOADED_MESSAGE },
-          { status: 503 }
-        );
-      }
-      return NextResponse.json(
-        { error: "Failed to generate study material. Please try again." },
-        { status: 500 }
-      );
+      // real error is already in the server logs via logError. The
+      // message is the same one the old JSON route returned; only
+      // the transport changed (an `error` event, then the stream
+      // closes — the client shows the message exactly as before).
+      progress.emit({
+        type: "error",
+        message: isOverloadedError(lastErr)
+          ? OVERLOADED_MESSAGE
+          : "Failed to generate study material. Please try again.",
+      });
+      progress.close();
+      return;
     }
+    // The core guide landed — the self-check (and a possible repair)
+    // is now running. This is a real milestone the popup can show.
+    progress.emit({ type: "checking" });
 
     // Cheap self-check: a guide that came back missing required parts
     // or failing a quality rule is repaired once instead of shipped
@@ -543,6 +622,10 @@ export async function POST(req: NextRequest) {
       const problems = [...missing, ...quality].join("; ");
       const repairPrompt = `${systemPromptFor(repairModel)} IMPORTANT — REPAIR: a previous attempt at this guide came back with these problems: ${problems}. Regenerate the COMPLETE guide from the supplied material, making sure it includes at least ${minModules} module${minModules === 1 ? "" : "s"} with at least 2 concepts each, targeted practice for every concept,${extractConcepts ? " a non-empty keyConcepts list," : ""}${includeQuiz ? " the quiz," : ""} and the full studyGuide Markdown. Every concept needs a workedExample with a REAL NUMERIC CALCULATION: the problem states real numbers from the topic, at least one step shows the arithmetic written out (for example 2,000 × 60 = 120,000), and the answer is the computed result with its unit. Use quantities from the topic itself, with their units — never bare small-number arithmetic like 3+5=8. A time range, a vague count, or the word 'Calculate' with no numbers does NOT count. Every multiple-choice question needs one whyWrong entry for EACH wrong option. Keep the same depth and quality standard as a normal generation.`;
       try {
+        progress.emit({
+          type: "repair-start",
+          model: modelLabel(repairModel),
+        });
         const { object } = await generateObjectSafe({
           model: repairModel,
           zodSchema: GenerateResultSchema,
@@ -562,7 +645,8 @@ export async function POST(req: NextRequest) {
         const repairedProblems =
           missingParts(repaired, checkOpts).length +
           qualityIssues(repaired, checkOpts).length;
-        if (repairedProblems < problemCount) {
+        const improved = repairedProblems < problemCount;
+        if (improved) {
           core = repaired;
         } else {
           logError(
@@ -570,7 +654,9 @@ export async function POST(req: NextRequest) {
             { before: problemCount, after: repairedProblems, problems }
           );
         }
+        progress.emit({ type: "repair-done", improved });
       } catch (repairErr) {
+        progress.emit({ type: "repair-done", improved: false });
         logError(
           `[/api/generate] repair attempt failed (${modelLabel(repairModel)}), keeping original:`,
           repairErr
@@ -613,7 +699,40 @@ export async function POST(req: NextRequest) {
       faq: [],
       finalReview: undefined,
     });
-    return NextResponse.json(response);
+    // The finished guide travels as the final stream event — the
+    // same object the old route returned as JSON. The client
+    // resolves when this event arrives.
+    progress.emit({ type: "done", guide: response });
+    progress.close();
+    } catch (err) {
+      // A bug inside run() after the stream started: surface it as
+      // an `error` event, never a hung stream.
+      logError("[/api/generate] error:", err);
+      progress.emit({
+        type: "error",
+        message: "Failed to generate study material. Please try again.",
+      });
+      progress.close();
+    }
+    };
+    // Last-resort guard: run() already catches everything, but a
+    // rejection here would otherwise leave the stream open forever.
+    void run().catch((err) => {
+      logError("[/api/generate] unexpected stream error:", err);
+      progress.emit({
+        type: "error",
+        message: "Failed to generate study material. Please try again.",
+      });
+      progress.close();
+    });
+    return new Response(progress.stream, {
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      },
+    });
   } catch (err) {
     logError("[/api/generate] error:", err);
     return NextResponse.json(
