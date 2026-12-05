@@ -1,0 +1,168 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  getModelsFor,
+  isOverloadedError,
+  isRetryableProviderError,
+  MISSING_KEY_MESSAGE,
+} from "@/lib/gemini";
+import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, scrubPrompt, type AgeTierId } from "@/lib/ageTier";
+
+export const maxDuration = 60;
+
+/**
+ * Guide extras + Homework Help sub-tools (Batch 4, B1/B2/A5/A8).
+ * One route, many small kinds — every kind generates from the
+ * guide / problem the student actually supplies, never from canned
+ * content. The student's age tier shapes the prompt, and the reply
+ * is moderation-checked before it goes back.
+ *
+ * Kinds: relevel, spot-the-lie, career, what-if, compare,
+ * prerequisite, hints, mnemonic, thesis, word-problem, bug-hint,
+ * roleplay, lab-check, source-decode, dinner-quiz, roast-essay.
+ */
+
+const KIND_SCHEMAS: Record<string, z.ZodTypeAny> = {
+  relevel: z.object({ text: z.string().min(1).max(20000) }),
+  "spot-the-lie": z.object({ statements: z.array(z.object({
+    text: z.string(), isLie: z.boolean(), why: z.string(),
+  })).length(5) }),
+  career: z.object({ examples: z.array(z.object({
+    concept: z.string(), field: z.string(), example: z.string(),
+  })).min(2).max(3) }),
+  "what-if": z.object({ scenario: z.string(), chain: z.array(z.string()).min(3).max(6) }),
+  compare: z.object({ rows: z.array(z.object({
+    aspect: z.string(), a: z.string(), b: z.string(),
+  })).min(3).max(8) }),
+  prerequisite: z.object({ refresher: z.string(), checks: z.array(z.string()).min(2).max(4) }),
+  hints: z.object({ hint1: z.string(), hint2: z.string(), hint3: z.string() }),
+  mnemonic: z.object({ mnemonics: z.array(z.object({ for: z.string(), trick: z.string() })).min(1).max(5) }),
+  thesis: z.object({
+    claim: z.string(),
+    evidence: z.array(z.string()).min(2).max(4),
+    counterargument: z.string(),
+    rebuttal: z.string(),
+  }),
+  "word-problem": z.object({
+    equation: z.string(),
+    mapping: z.array(z.object({ phrase: z.string(), symbol: z.string() })).min(1).max(8),
+  }),
+  "bug-hint": z.object({ line: z.number().int().min(1), hint: z.string(), concept: z.string() }),
+  roleplay: z.object({
+    setup: z.string(),
+    lines: z.array(z.object({ speaker: z.string(), text: z.string(), note: z.string() })).min(3).max(8),
+    tips: z.array(z.string()).min(1).max(4),
+  }),
+  "lab-check": z.object({
+    matches: z.boolean(),
+    verdict: z.string(),
+    graphSuggestion: z.string(),
+  }),
+  "source-decode": z.object({ modern: z.string(), context: z.array(z.string()).min(1).max(5) }),
+  "dinner-quiz": z.object({ questions: z.array(z.object({ q: z.string(), a: z.string() })).length(5) }),
+  "roast-essay": z.object({
+    scores: z.array(z.object({ criterion: z.string(), score: z.number().min(0).max(10), comment: z.string() })).min(3).max(6),
+    strengths: z.array(z.string()).min(1).max(3),
+    fixes: z.array(z.string()).min(1).max(5),
+  }),
+};
+
+function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId): string {
+  const tierNote = ageTierById(tier).promptModifier;
+  const guide = typeof body.guideText === "string" ? body.guideText.slice(0, 6000) : "";
+  const guideBlock = guide ? `The guide this comes from:\n${guide}\n\n` : "";
+  const base = `${tierNote}\n\nYou help a student learn. Never invent facts beyond the supplied material. `;
+  switch (kind) {
+    case "relevel": {
+      const level = body.level === "eli5" ? "ELI5 (explain like I'm 5: very simple words, everyday examples)" : body.level === "honors" ? "Honors/AP level (precise academic language, deeper detail)" : "standard school level";
+      return base + `Rewrite the supplied text at ${level}, keeping every fact and covering the same ideas — re-level the wording, do not add new facts or drop concepts. Return { "text": "…" }.`;
+    }
+    case "spot-the-lie":
+      return base + guideBlock + `Write exactly 5 one-sentence statements about the guide. FOUR must be true according to the guide. EXACTLY ONE must be FALSE — and the false one must be a subtle detail that the guide itself contradicts (a wrong number, a swapped cause, a reversed relationship). Mark it with isLie: true and explain in "why" which part of the guide contradicts it. Never invent a statement about something the guide does not cover. Return { "statements": [{ "text", "isLie", "why" }] }.`;
+    case "career":
+      return base + guideBlock + `For 2–3 of the guide's key concepts, give one concrete real-world example each from these fields: video game design, sports analytics, music production, or tech startups. Each example must name the concept and show exactly how it is used in that job — no vague "this is useful" lines. Return { "examples": [{ "concept", "field", "example" }] }.`;
+    case "what-if":
+      return base + guideBlock + `The student changes one variable: "${String(body.variable ?? "")}". Describe the counterfactual: a one-sentence scenario of what changes, then a cause-and-effect chain of 3–6 steps, each step following from the one before it. Every step must follow from the guide's content or from well-established facts about the topic — never invent a new fact. This is for a history, civics, or science guide; if the topic is not one of those, say so in the scenario instead of forcing it. Return { "scenario", "chain": [] }.`;
+    case "compare":
+      return base + guideBlock + `Compare "${String(body.topicA ?? "")}" and "${String(body.topicB ?? "")}" side by side: 3–8 rows, each row one aspect (what it is, how it works, when it is used, strengths, limits…) with a short entry for each concept. Only compare what the guide actually covers or what is well-established — say "not covered in the guide" rather than guessing. Return { "rows": [{ "aspect", "a", "b" }] }.`;
+    case "prerequisite":
+      return base + guideBlock + `The student is struggling with "${String(body.concept ?? "")}" and is missing a foundational skill. Write a 2-minute refresher card: a short plain explanation of the missing foundation (no more than 150 words), then 2–4 quick self-check questions the student can answer to confirm they have it. Return { "refresher", "checks": [] }.`;
+    case "hints":
+      return base + `The practice question: "${String(body.question ?? "")}". The correct answer is "${String(body.correctAnswer ?? "")}" — NEVER state it in any hint. Write a 3-level hint ladder: Hint 1 is a nudge (what to look at first, no formula); Hint 2 names the formula or rule to use (not the numbers plugged in); Hint 3 shows the first step only (the setup, not the result). Return { "hint1", "hint2", "hint3" }.`;
+    case "mnemonic":
+      return base + guideBlock + `For the topic "${String(body.topic ?? "")}", invent 1–5 memory tricks / mnemonics that actually encode the facts (acronyms, rhymes, vivid images). Each trick must be tied to a real fact from the guide — never a trick for something the guide does not teach. Return { "mnemonics": [{ "for", "trick" }] }.`;
+    case "thesis":
+      return base + `The essay prompt: "${String(body.prompt ?? "")}". The student's three rough ideas: ${(Array.isArray(body.ideas) ? body.ideas : []).map(String).join(" | ")}. Build an outline ONLY — never write the essay. One clear claim, 2–4 pieces of evidence (each tied to one of their ideas), one counterargument, and a one-sentence rebuttal direction. Return { "claim", "evidence": [], "counterargument", "rebuttal" }.`;
+    case "word-problem":
+      return base + `Translate this word problem into a maths equation: "${String(body.problem ?? "")}". Return the equation and a mapping of which phrase in the problem maps to which symbol or number in the equation — every symbol in the equation must trace back to a phrase. Do not solve it. Return { "equation", "mapping": [{ "phrase", "symbol" }] }.`;
+    case "bug-hint":
+      return base + `The student wrote this ${String(body.language ?? "")} code and it has a bug:\n${String(body.code ?? "").slice(0, 4000)}\nFind the buggy line. Return its 1-based line number, a guiding hint that points at what is wrong WITHOUT giving the corrected code, and the concept the student should review. Never include fixed code or a copy-pasteable solution. Return { "line", "hint", "concept" }.`;
+    case "roleplay":
+      return base + `Roleplay Café — ${String(body.language ?? "")}. Scenario: "${String(body.scenario ?? "")}". Write a short conversational roleplay: a setup line, then 3–8 lines of dialogue with a note on each line (grammar point, vocabulary, or pronunciation tip), then 1–4 tips for sounding more natural. Keep every line in the target language with a plain-English gloss in the note where it helps. Pronunciation is practised with the browser's speech tools on the student's device — say so once, do not claim the AI can hear them. Return { "setup", "lines": [{ "speaker", "text", "note" }], "tips": [] }.`;
+    case "lab-check":
+      return base + `The student pasted this data table:\n${String(body.data ?? "").slice(0, 4000)}\nTheir conclusion: "${String(body.conclusion ?? "")}". Check whether the conclusion actually matches the data: say matches true/false, explain in plain words what the data shows (trend, outliers, what the numbers say), and suggest one graph that would show it best (scatter, bar, or line) with the axes labelled. Never invent data points. Return { "matches", "verdict", "graphSuggestion" }.`;
+    case "source-decode":
+      return base + `Decode this primary source / historical document into modern English, side by side in meaning:\n${String(body.text ?? "").slice(0, 6000)}\nGive a modern-English version that keeps the original meaning (do not modernise away the meaning), then 1–5 points of historical context and perspective analysis (who wrote it, why, what it leaves out). Return { "modern", "context": [] }.`;
+    case "dinner-quiz":
+      return base + guideBlock + `Write 5 rapid-fire verbal quiz questions about the guide, each with a one-line answer — the kind a parent could ask at the dinner table. Questions must come from the guide only. Return { "questions": [{ "q", "a" }] }.`;
+    case "roast-essay":
+      return base + `Grade this essay against a rubric — critique it, do NOT rewrite it:\n${String(body.essay ?? "").slice(0, 8000)}\nScore 3–6 criteria (thesis, evidence, structure, clarity, mechanics…) out of 10 with a one-sentence comment each, list 1–3 genuine strengths, and 1–5 concrete fixes the student should make themselves. Never write replacement sentences for them. Return { "scores": [{ "criterion", "score", "comment" }], "strengths": [], "fixes": [] }.`;
+    default:
+      return base;
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const kind = typeof body.kind === "string" ? body.kind : "";
+    const schema = KIND_SCHEMAS[kind];
+    if (!schema) {
+      return NextResponse.json({ error: "Unknown guide-extra kind." }, { status: 400 });
+    }
+    const tier = (typeof body.ageTier === "string" ? body.ageTier : "middle") as AgeTierId;
+    // Scrub student-supplied prompt text before it goes to the model.
+    for (const key of ["guideText", "question", "problem", "code", "text", "essay", "variable", "concept", "topic", "scenario", "conclusion", "data", "prompt"]) {
+      if (typeof body[key] === "string") body[key] = scrubPrompt(body[key] as string);
+    }
+    const models = getModelsFor("guides");
+    if (models.length === 0) {
+      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+    }
+    const system = systemFor(kind, body, tier);
+    let lastErr: unknown = null;
+    for (const model of models.slice(0, 3)) {
+      try {
+        const { object } = await generateObjectSafe({
+          model,
+          zodSchema: schema,
+          system,
+          messages: [{ role: "user", content: "Generate it from the supplied material." }],
+          maxTokens: 2048,
+          maxRetries: 0,
+          abortSignal: AbortSignal.timeout(20000),
+        });
+        // Moderation check on the reply — a flagged reply is refused
+        // honestly, never silently sanitised.
+        const flat = JSON.stringify(object);
+        const check = moderateText(flat, tier);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: `That reply was held back: it tripped the age-appropriate content check (${check.reason}). Try a different topic.` },
+            { status: 422 }
+          );
+        }
+        return NextResponse.json({ kind, ...object });
+      } catch (err) {
+        lastErr = err;
+        if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
+        break;
+      }
+    }
+    const message = lastErr instanceof Error ? lastErr.message : "The generator could not respond.";
+    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({ error: "Could not read that request." }, { status: 400 });
+  }
+}

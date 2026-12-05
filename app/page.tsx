@@ -73,6 +73,7 @@ import CommandPalette, { type PaletteAction } from "@/components/CommandPalette"
 import SectionNav from "@/components/SectionNav";
 import ReviewQueue from "@/components/ReviewQueue";
 import FocusTimer from "@/components/FocusTimer";
+import GuideExtras from "@/components/GuideExtras";
 import FloatingCalculator from "@/components/FloatingCalculator";
 import Flashcards from "@/components/Flashcards";
 import PricingTiers from "@/components/PricingTiers";
@@ -3223,6 +3224,21 @@ export default function Home() {
                 </article>
                 {workspaceOpen && <Sketchpad />}
               </div>
+
+              {/* Guide extras (Batch 4, B1 + A3/A4): readiness meter,
+                  re-levelling, highlighting + notes, blur recall, Spot
+                  the Lie, career connector, night-before mode, dinner
+                  quiz, What-If, compare, refresher, hint ladder,
+                  Brain-Saver — all from this guide's real progress. */}
+              <GuideExtras
+                result={result}
+                guideKey={`${result.guideTitle}::${result.studyGuide.length}`}
+                answeredTotal={practiceProgress.answered + checkpointProgress.answered + answeredCount}
+                correctTotal={practiceProgress.correct + checkpointProgress.correct + correctCount}
+                totalQuestions={totalPracticeProblems + totalCheckpointQuestions + quiz.length}
+                checkpointsPassed={checkpointProgress.correct}
+                checkpointsTotal={totalCheckpointQuestions}
+              />
 
               {/* Floating AI Edit button */}
               <button

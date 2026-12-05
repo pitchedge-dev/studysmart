@@ -55,6 +55,8 @@ import GuideVideos from "./GuideVideos";
 import GuideNavBar, { type GuideNavSection } from "./GuideNavBar";
 import GivenResources from "./GivenResources";
 import GuideSources from "./GuideSources";
+import GuideExtras from "./GuideExtras";
+import { weakConcepts } from "@/lib/errorTracking";
 import type { ResolvedGuideVideos } from "@/lib/guideSources";
 import type { GivenResource } from "@/lib/guideSchema";
 import WhyWrongList, { type WhyWrongEntryLike } from "./WhyWrongList";
@@ -1104,6 +1106,24 @@ export default function GuideView({
           testDate={result.testDate}
           modules={modules}
           studyHours={result.studyHours}
+        />
+      </div>
+
+      {/* Guide extras (Batch 4, B1 + A3/A4): readiness meter, re-levelling,
+          highlighting + notes, blur recall, Spot the Lie, career connector,
+          night-before mode, dinner quiz, What-If, compare, refresher,
+          hint ladder, Brain-Saver. Scores come from this guide's real
+          progress only — nothing is guessed. */}
+      <div className="mt-6">
+        <GuideExtras
+          result={result}
+          guideKey={guideKey}
+          answeredTotal={answeredTotal}
+          correctTotal={correctTotal}
+          totalQuestions={totalQuestions}
+          checkpointsPassed={checkpointProgress.correct}
+          checkpointsTotal={totalCheckpointQuestions}
+          strugglingConcepts={weakConcepts(guideErrors.records).map((r) => r.conceptTitle)}
         />
       </div>
 
