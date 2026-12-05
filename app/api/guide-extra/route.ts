@@ -76,7 +76,12 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
   switch (kind) {
     case "relevel": {
       const level = body.level === "eli5" ? "ELI5 (explain like I'm 5: very simple words, everyday examples)" : body.level === "honors" ? "Honors/AP level (precise academic language, deeper detail)" : "standard school level";
-      return base + `Rewrite the supplied text at ${level}, keeping every fact and covering the same ideas — re-level the wording, do not add new facts or drop concepts. Return { "text": "…" }.`;
+      // BUG FIX (Batch 4, chunk 8): the source text never reached the
+      // model — GuideExtras sends it as `text`, but this case read
+      // only `guideText` (empty for relevel calls), so the model was
+      // asked to rewrite text it never saw. Accept either field.
+      const source = (typeof body.text === "string" ? body.text : guide).slice(0, 6000);
+      return base + `Rewrite the supplied text at ${level}, keeping every fact and covering the same ideas — re-level the wording, do not add new facts or drop concepts. The text to rewrite:\n${source}\nReturn { "text": "…" }.`;
     }
     case "spot-the-lie":
       return base + guideBlock + `Write exactly 5 one-sentence statements about the guide. FOUR must be true according to the guide. EXACTLY ONE must be FALSE — and the false one must be a subtle detail that the guide itself contradicts (a wrong number, a swapped cause, a reversed relationship). Mark it with isLie: true and explain in "why" which part of the guide contradicts it. Never invent a statement about something the guide does not cover. Return { "statements": [{ "text", "isLie", "why" }] }.`;

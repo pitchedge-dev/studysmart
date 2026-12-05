@@ -654,3 +654,116 @@ export async function getStudentTracker(
 }
 
 export { isMissingTable };
+
+// ---------------------------------------------------------------------------
+// Live Classroom Pulse — exit tickets (Batch 4, B5).
+// A teacher posts one 60-second question for the final minutes of
+// class; students answer from their Study Hub. `correct` is an exact
+// (case-insensitive, trimmed) text match against the teacher's
+// expected answer — labelled as such in the UI, never presented as a
+// judgement of understanding. All functions degrade to [] / null
+// when migration 0019 has not been applied yet.
+// ---------------------------------------------------------------------------
+
+export type ExitTicket = {
+  id: string;
+  school_id: string;
+  teacher_id: string | null;
+  question: string;
+  correct_answer: string;
+  status: "open" | "closed";
+  created_at?: string;
+  closed_at?: string | null;
+};
+
+export type ExitTicketResponse = {
+  id: string;
+  ticket_id: string;
+  student_id: string | null;
+  student_name: string;
+  answer: string;
+  correct: boolean;
+  seconds_taken: number;
+  answered_at?: string;
+};
+
+export async function createExitTicket(
+  ticket: Omit<ExitTicket, "id" | "created_at" | "closed_at" | "status">,
+  accessToken?: string | null
+): Promise<ExitTicket | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("exit_tickets")
+    .insert({ ...ticket, status: "open" })
+    .select()
+    .single();
+  if (error || !data) return null;
+  return data as ExitTicket;
+}
+
+export async function listOpenExitTickets(schoolId: string): Promise<ExitTicket[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("exit_tickets")
+    .select("*")
+    .eq("school_id", schoolId)
+    .eq("status", "open")
+    .order("created_at", { ascending: false });
+  if (error || !data) return [];
+  return data as ExitTicket[];
+}
+
+export async function listExitTickets(schoolId: string): Promise<ExitTicket[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("exit_tickets")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("created_at", { ascending: false })
+    .limit(10);
+  if (error || !data) return [];
+  return data as ExitTicket[];
+}
+
+export async function closeExitTicket(
+  ticketId: string,
+  accessToken?: string | null
+): Promise<boolean> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return false;
+  const { error } = await sb
+    .from("exit_tickets")
+    .update({ status: "closed", closed_at: new Date().toISOString() })
+    .eq("id", ticketId);
+  return !error;
+}
+
+export async function submitExitTicketResponse(
+  response: Omit<ExitTicketResponse, "id" | "answered_at">,
+  accessToken?: string | null
+): Promise<ExitTicketResponse | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("exit_ticket_responses")
+    .upsert(response, { onConflict: "ticket_id,student_id" })
+    .select()
+    .single();
+  if (error || !data) return null;
+  return data as ExitTicketResponse;
+}
+
+export async function listExitTicketResponses(ticketId: string): Promise<ExitTicketResponse[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("exit_ticket_responses")
+    .select("*")
+    .eq("ticket_id", ticketId)
+    .order("answered_at");
+  if (error || !data) return [];
+  return data as ExitTicketResponse[];
+}

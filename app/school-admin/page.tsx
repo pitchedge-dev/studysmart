@@ -50,6 +50,14 @@ import SchoolPilotRedeem from "@/components/SchoolPilotRedeem";
 import FoundingSchoolsBanner from "@/components/FoundingSchoolsBanner";
 import SchoolInvoiceSplit from "@/components/SchoolInvoiceSplit";
 import { BellRingerTool, GradebookExport, SilentHelpAlerts } from "@/components/TeacherTools";
+import {
+  ExitTicketLive,
+  MissingWorkNudges,
+  ReadingLevelSplitter,
+  RetakeTicketGenerator,
+  StandardsTagger,
+  StudyGroupsBuilder,
+} from "@/components/TeacherPortalExtras";
 import GrowthBadges from "@/components/GrowthBadges";
 import AccommodationsPanel from "@/components/AccommodationsPanel";
 import ConfessionsPoll from "@/components/ConfessionsPoll";
@@ -68,7 +76,9 @@ import ConfessionsPoll from "@/components/ConfessionsPoll";
  * share guides/tasks, (e) Staff Lounge, (f) plan/seat management,
  * (g) Teaching Tools — bell-ringer, gradebook export, growth badges,
  * accommodations, confessions poll (Batch 3), (h) Alerts — silent-help
- * pings + tab-switch alerts (Batch 3).
+ * pings + tab-switch alerts (Batch 3), (i) Class Tools — reading-level
+ * splitter, missing-work/low-score nudges, study groups, exit ticket,
+ * standards tagger, retake tickets (Batch 4, B5).
  *
  * HONEST GAPS in the tracker (b): Music Studio /100, Teach-Back /10,
  * Brain Dump accuracy, Pomodoro minutes and Tab-Lock streaks are NOT
@@ -78,7 +88,7 @@ import ConfessionsPoll from "@/components/ConfessionsPoll";
  * inventing data. The section says so plainly instead.
  */
 
-type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts";
+type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts" | "class-tools";
 
 const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "schedule", label: "Schedule & Rosters" },
@@ -89,6 +99,7 @@ const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "plan", label: "Plan & Seats" },
   { id: "teaching", label: "Teaching Tools" },
   { id: "alerts", label: "Alerts" },
+  { id: "class-tools", label: "Class Tools" },
 ];
 
 export default function SchoolAdminPage() {
@@ -298,6 +309,18 @@ export default function SchoolAdminPage() {
         </div>
       )}
       {section === "alerts" && <SilentHelpAlerts schoolId={school.id} />}
+      {/* Class Tools (Batch 4, B5): reading-level splitter, nudges,
+          study groups, exit ticket, standards tagger, retake tickets. */}
+      {section === "class-tools" && (
+        <div className="space-y-4">
+          <ReadingLevelSplitter />
+          <MissingWorkNudges school={school} userId={userId} token={token} teacherName={email ?? undefined} />
+          <StudyGroupsBuilder school={school} userId={userId} token={token} />
+          <ExitTicketLive school={school} userId={userId} token={token} />
+          <StandardsTagger />
+          <RetakeTicketGenerator school={school} userId={userId} token={token} />
+        </div>
+      )}
     </main>
   );
 }

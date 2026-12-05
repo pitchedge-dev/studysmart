@@ -83,6 +83,7 @@ import Flashcards from "@/components/Flashcards";
 import PricingTiers from "@/components/PricingTiers";
 import SchoolBranding from "@/components/SchoolBranding";
 import SchoolStudentPanel from "@/components/SchoolStudentPanel";
+import ExitTicketStudent from "@/components/ExitTicketStudent";
 import { detectSchoolAccess, type RegisteredSchool } from "@/lib/school";
 import {
   askTeacher,
@@ -2045,6 +2046,17 @@ export default function Home() {
       {section === "generate" && matchedSchool && (
         <div className="mt-6 space-y-4">
           <SchoolBranding school={matchedSchool} />
+          {/* Live Classroom Pulse exit ticket (Batch 4, B5) — a
+              teacher's 60-second question appears here while it is
+              live; answers go through /api/exit-tickets, which grades
+              them server-side. */}
+          {user && (
+            <ExitTicketStudent
+              schoolId={matchedSchool.id}
+              userId={user.id}
+              studentName={certificateName}
+            />
+          )}
           <SchoolStudentPanel
             tasks={schoolTasks}
             progressByTask={schoolProgressByTask}

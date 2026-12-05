@@ -27,6 +27,8 @@ import { advanceWinner, buildBracket, pendingMatches, seedPairings } from "./tou
 import { centsOff, convertUnits as convertUnits2, generateSightReading, hzToMidi, scoreSightReading } from "./sightReading";
 import { weekendCupWindow, sumCupTotals } from "./weekendCup";
 import { noteNameToMidi, midiToNoteName, detectKey, measuresFromNotes, measureDifficulty, hardestIntervals, warmupNotes, accompanimentChords } from "./musicExtras";
+import { classifyMastery, buildStudyGroups } from "./studyGroups";
+import { findMissingWork, findLowScores, nudgeMessage } from "./teacherAlerts";
 
 /* ---- calculator: expressions ---- */
 assert.deepEqual(evaluateExpression("2 + 3 * 4"), { ok: true, value: 14 });
@@ -240,5 +242,54 @@ const chords = accompanimentChords("C", 4);
 assert.equal(chords.length, 4);
 assert.equal(chords[0].label.startsWith("I"), true);
 assert.equal(chords[1].label.startsWith("V"), true);
+
+/* ---- study groups ---- */
+assert.equal(classifyMastery({ id: "a", name: "A", accuracy: 0.9, answered: 10, strugglingConcepts: [] }), "mastered");
+assert.equal(classifyMastery({ id: "b", name: "B", accuracy: 0.5, answered: 10, strugglingConcepts: [] }), "struggling");
+assert.equal(classifyMastery({ id: "c", name: "C", accuracy: 0.9, answered: 10, strugglingConcepts: ["X", "Y"] }), "struggling");
+assert.equal(classifyMastery({ id: "d", name: "D", accuracy: null, answered: 2, strugglingConcepts: [] }), "developing");
+const groupStudents = [
+  { id: "s1", name: "S1", accuracy: 0.95, answered: 20, strugglingConcepts: [] },
+  { id: "s2", name: "S2", accuracy: 0.4, answered: 20, strugglingConcepts: ["Quadratics"] },
+  { id: "s3", name: "S3", accuracy: 0.7, answered: 20, strugglingConcepts: [] },
+  { id: "s4", name: "S4", accuracy: 0.5, answered: 20, strugglingConcepts: ["Quadratics"] },
+  { id: "s5", name: "S5", accuracy: 0.85, answered: 20, strugglingConcepts: [] },
+  { id: "s6", name: "S6", accuracy: 0.6, answered: 20, strugglingConcepts: ["Photosynthesis"] },
+];
+const balanced = buildStudyGroups(groupStudents, 3, "balanced");
+assert.equal(balanced.length, 2);
+assert.equal(balanced.flatMap((g) => g.members).length, 6);
+// Balanced: the strongest and weakest students must not be isolated together alone — each group mixes levels.
+assert.ok(balanced.every((g) => g.members.some((m) => (m.accuracy ?? 0) >= 0.8) && g.members.some((m) => (m.accuracy ?? 1) < 0.6)));
+const shared = buildStudyGroups(groupStudents, 3, "shared-weakness");
+assert.ok(shared.some((g) => g.members.some((m) => m.id === "s2") && g.members.some((m) => m.id === "s4")));
+assert.equal(buildStudyGroups([], 4).length, 0);
+
+/* ---- teacher alerts ---- */
+const alertTasks = [
+  { id: "t1", title: "Fractions", due_date: "2026-12-06", class_name: "6A" },
+  { id: "t2", title: "Later task", due_date: "2026-12-20", class_name: "6A" },
+  { id: "t3", title: "No due date", due_date: null, class_name: "6A" },
+];
+const alertProgress = [
+  { task_id: "t1", user_id: "u1", status: "not_started" as const },
+  { task_id: "t1", user_id: "u2", status: "done" as const },
+];
+const names = new Map([["u1", "Ana"], ["u2", "Ben"], ["u3", "Cid"]]);
+const missing = findMissingWork(alertTasks, alertProgress, ["u1", "u2", "u3"], names, new Date("2026-12-06T12:00:00"));
+// Due 2026-12-06 23:59 is 12h away from Dec 6 noon — inside the 24h window.
+// u1 has a not_started row; u3 has no row at all (never opened it) — both flagged. u2 is done. t2 is too far away, t3 has no due date.
+assert.equal(missing.length, 2);
+assert.deepEqual(missing.map((m) => m.studentId).sort(), ["u1", "u3"]);
+assert.ok(missing.every((m) => m.task.id === "t1"));
+const low = findLowScores([
+  { user_id: "u1", questions_answered_7d: 10, questions_correct_7d: 5 },
+  { user_id: "u2", questions_answered_7d: 10, questions_correct_7d: 9 },
+  { user_id: "u3", questions_answered_7d: 3, questions_correct_7d: 0 }, // too few to flag
+], names);
+assert.equal(low.length, 1);
+assert.equal(low[0].studentId, "u1");
+assert.equal(low[0].accuracy, 0.5);
+assert.ok(nudgeMessage("Fractions", "2026-12-06").includes("Fractions"));
 
 console.log("Batch 4 logic tests: all passed.");
