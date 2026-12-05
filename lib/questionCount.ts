@@ -1,0 +1,120 @@
+/**
+ * Question-count floor for generated study guides (Dec 1–3 mega-spec).
+ *
+ * Every generated study guide must contain at least 20 questions in
+ * total — practice problems + quiz questions + final-review questions +
+ * curveball questions all count. The prompt in /api/generate states the
+ * floor, the validation pass checks it with the helpers here, and a
+ * guide that comes back short gets one repair attempt; if it is still
+ * short, the UI says so honestly instead of pretending it is complete.
+ *
+ * This module is pure logic (no imports) so the counts can be unit
+ * tested without a Next.js runtime.
+ */
+
+/** The floor: at least this many questions in every generated guide. */
+export const MIN_GUIDE_QUESTIONS = 20;
+
+/** The smallest shapes we need to count — a subset of GenerateResult. */
+export type CountableQuestion = { question?: string };
+export type CountablePracticeGroup = {
+  problems?: CountableQuestion[];
+};
+export type CountableModule = {
+  practice?: CountablePracticeGroup[];
+  quiz?: { questions?: CountableQuestion[] };
+};
+export type CountableGuide = {
+  modules?: CountableModule[];
+  quiz?: CountableQuestion[];
+  finalReview?: { questions?: CountableQuestion[] };
+  curveballQuestions?: CountableQuestion[];
+};
+
+export type QuestionBreakdown = {
+  /** Practice problems inside the modules. */
+  practice: number;
+  /** The per-module checkpoint quizzes (when present). */
+  moduleQuiz: number;
+  /** The standalone practice quiz (when requested). */
+  quiz: number;
+  /** The final review quiz (added by the enrichment pass). */
+  finalReview: number;
+  /** The two application / curveball questions. */
+  curveball: number;
+  total: number;
+};
+
+function countList(list: CountableQuestion[] | undefined): number {
+  if (!Array.isArray(list)) return 0;
+  return list.filter((q) => q && typeof q.question === "string" && q.question.trim().length > 0).length;
+}
+
+/** Count every question in a guide, broken down by where it lives. */
+export function countGuideQuestions(guide: CountableGuide | null | undefined): QuestionBreakdown {
+  const breakdown: QuestionBreakdown = {
+    practice: 0,
+    moduleQuiz: 0,
+    quiz: 0,
+    finalReview: 0,
+    curveball: 0,
+    total: 0,
+  };
+  if (!guide) return breakdown;
+  for (const mod of guide.modules ?? []) {
+    for (const group of mod.practice ?? []) {
+      breakdown.practice += countList(group.problems);
+    }
+    breakdown.moduleQuiz += countList(mod.quiz?.questions);
+  }
+  breakdown.quiz += countList(guide.quiz);
+  breakdown.finalReview += countList(guide.finalReview?.questions);
+  breakdown.curveball += countList(guide.curveballQuestions);
+  breakdown.total =
+    breakdown.practice +
+    breakdown.moduleQuiz +
+    breakdown.quiz +
+    breakdown.finalReview +
+    breakdown.curveball;
+  return breakdown;
+}
+
+/** True when the guide meets the 20-question floor. */
+export function meetsQuestionFloor(guide: CountableGuide | null | undefined): boolean {
+  return countGuideQuestions(guide).total >= MIN_GUIDE_QUESTIONS;
+}
+
+/** How many more questions the guide needs to reach the floor (0 when it meets it). */
+export function missingQuestionCount(guide: CountableGuide | null | undefined): number {
+  return Math.max(0, MIN_GUIDE_QUESTIONS - countGuideQuestions(guide).total);
+}
+
+/**
+ * Honest label for a guide that is below the floor — states the real
+ * count and the floor, so the student is never told a thin guide is
+ * complete. Returns null when the guide meets the floor.
+ */
+export function questionFloorNote(guide: CountableGuide | null | undefined): string | null {
+  const { total } = countGuideQuestions(guide);
+  if (total >= MIN_GUIDE_QUESTIONS) return null;
+  return (
+    `This guide has ${total} question${total === 1 ? "" : "s"} — below the ` +
+    `${MIN_GUIDE_QUESTIONS}-question floor for a complete study guide. ` +
+    `Use "Generate more practice" on any concept to add questions.`
+  );
+}
+
+/**
+ * Prompt text for /api/generate: states the floor in the same words the
+ * validator checks, so the model and the checker agree on what counts.
+ */
+export function questionFloorPrompt(): string {
+  return (
+    `QUESTION FLOOR — this guide must contain at least ${MIN_GUIDE_QUESTIONS} questions in total, ` +
+    `counting every practice problem in the modules, every quiz question, and the 2 curveball ` +
+    `application questions. A guide with fewer than ${MIN_GUIDE_QUESTIONS} questions is incomplete: ` +
+    `if the material is thin, add more practice problems per concept (two per concept is the ` +
+    `minimum) rather than stopping short. Never pad with repeated or near-duplicate questions — ` +
+    `each question must test something different.`
+  );
+}

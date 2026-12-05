@@ -1,0 +1,148 @@
+/**
+ * Graded Final Test — scoring (Dec 1–3 mega-spec, item 7).
+ *
+ * The final test lives on its own page (/final-test/[id]): timed,
+ * multiple-choice + show-your-work questions, auto-graded. This module
+ * is the pure scoring half: letter grades, the breakdown, and the
+ * sampling that picks the test's questions from a guide. The page
+ * itself (timing, rendering, show-work capture) lives in
+ * app/final-test/[id]/page.tsx.
+ *
+ * Pure logic, no imports, unit tested in scripts/batch1-logic.test.ts.
+ */
+
+/** Letter grade from a percentage. Standard 10-point scale. */
+export function letterGrade(pct: number): string {
+  if (pct >= 90) return "A";
+  if (pct >= 80) return "B";
+  if (pct >= 70) return "C";
+  if (pct >= 60) return "D";
+  return "F";
+}
+
+export type FinalTestScore = {
+  /** Multiple-choice questions answered. */
+  mcqTotal: number;
+  mcqCorrect: number;
+  /** Show-your-work questions submitted (counted as attempted, not auto-scored). */
+  showWorkTotal: number;
+  showWorkSubmitted: number;
+  /** Overall percentage across the auto-graded (MCQ) questions. */
+  scorePct: number;
+  letter: string;
+  /** Pass is 70% — the same bar as a C. */
+  passed: boolean;
+  /** Plain-language summary for the results screen. */
+  summary: string;
+};
+
+/**
+ * Grade a finished test. Show-your-work answers are NOT auto-scored
+ * (an auto-grader cannot honestly judge working) — they count as
+ * submitted work shown in the breakdown, and the letter grade comes
+ * from the auto-graded questions only. The summary says this plainly
+ * so a student never mistakes a submitted answer for a correct one.
+ */
+export function gradeFinalTest(args: {
+  mcqTotal: number;
+  mcqCorrect: number;
+  showWorkTotal: number;
+  showWorkSubmitted: number;
+}): FinalTestScore {
+  const { mcqTotal, mcqCorrect, showWorkTotal, showWorkSubmitted } = args;
+  const scorePct = mcqTotal > 0 ? Math.round((mcqCorrect / mcqTotal) * 100) : 0;
+  const letter = letterGrade(scorePct);
+  const passed = scorePct >= 70;
+  const showWorkNote =
+    showWorkTotal > 0
+      ? ` You submitted ${showWorkSubmitted} of ${showWorkTotal} show-your-work answer${showWorkTotal === 1 ? "" : "s"} — those aren't auto-graded; check them against the worked solutions.`
+      : "";
+  return {
+    mcqTotal,
+    mcqCorrect,
+    showWorkTotal,
+    showWorkSubmitted,
+    scorePct,
+    letter,
+    passed,
+    summary:
+      `You scored ${mcqCorrect} out of ${mcqTotal} on the auto-graded questions (${scorePct}%, grade ${letter}).` +
+      showWorkNote,
+  };
+}
+
+export type FinalTestQuestion = {
+  question: string;
+  options: string[];
+  correctAnswer: string;
+  explanation?: string;
+  source: string;
+};
+
+type TestQuestionSource = {
+  question?: string;
+  options?: string[];
+  correctAnswer?: string;
+  answer?: string;
+  explanation?: string;
+};
+
+/**
+ * Pick the final test's questions from a guide: spread evenly across
+ * the modules (so the test covers the whole guide, not just module 1),
+ * preferring multiple-choice questions with options, and topping up
+ * with the quiz / final review / curveball questions. Caps at
+ * `count` (default 20). Returns fewer when the guide has fewer —
+ * never invents a question to fill the test.
+ */
+export function pickFinalTestQuestions(
+  guide: {
+    modules?: Array<{
+      title?: string;
+      practice?: Array<{ problems?: TestQuestionSource[] }>;
+      quiz?: { questions?: TestQuestionSource[] };
+    }>;
+    quiz?: TestQuestionSource[];
+    finalReview?: { questions?: TestQuestionSource[] };
+    curveballQuestions?: TestQuestionSource[];
+  },
+  count: number = 20
+): FinalTestQuestion[] {
+  const pool: FinalTestQuestion[] = [];
+  const seen = new Set<string>();
+  const push = (q: TestQuestionSource | undefined, source: string) => {
+    if (!q) return;
+    const text = (q.question ?? "").trim();
+    if (!text || seen.has(text.toLowerCase())) return;
+    const options = Array.isArray(q.options) ? q.options.filter((o) => typeof o === "string" && o.trim()) : [];
+    const answer = (q.correctAnswer ?? q.answer ?? "").trim();
+    // Only multiple-choice questions with a matching answer can be
+    // auto-graded — anything else is skipped, never guessed at.
+    if (options.length < 2 || !answer || !options.includes(answer)) return;
+    seen.add(text.toLowerCase());
+    pool.push({
+      question: text,
+      options,
+      correctAnswer: answer,
+      explanation: q.explanation?.trim() || undefined,
+      source,
+    });
+  };
+  // Spread across modules first: one pass over every module in order.
+  const modules = guide.modules ?? [];
+  const maxRounds = Math.max(1, ...modules.map((m) => (m.practice ?? []).reduce((n, g) => n + (g.problems?.length ?? 0), 0)));
+  for (let round = 0; round < maxRounds; round++) {
+    for (const mod of modules) {
+      const label = mod.title ? `Module: ${mod.title}` : "Module practice";
+      const problems = (mod.practice ?? []).flatMap((g) => g.problems ?? []);
+      push(problems[round], label);
+      if (round === 0) {
+        for (const q of mod.quiz?.questions ?? []) push(q, label);
+      }
+    }
+  }
+  for (const q of guide.quiz ?? []) push(q, "Practice quiz");
+  for (const q of guide.finalReview?.questions ?? []) push(q, "Final review");
+  for (const q of guide.curveballQuestions ?? []) push(q, "Curveball");
+  return pool.slice(0, count);
+}
