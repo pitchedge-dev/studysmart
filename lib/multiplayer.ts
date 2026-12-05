@@ -2,8 +2,8 @@
  * Battle Arena multiplayer — pure logic (no network, no DB, no DOM).
  *
  * Join codes, wager math, sudden-death tiebreaks, boss battles, and
- * ghost-race progress. Everything here is deterministic given its
- * inputs, so it is tested in lib/multiplayer.test.ts with plain
+ * ghost-race progress, plus Co-Op Relay turn rotation and the shared
+ * team score. Everything here is deterministic given its inputs, so it is tested in lib/multiplayer.test.ts with plain
  * node:assert. The component (components/BattleArena.tsx) owns the
  * Supabase lobby transport and the QR rendering; this file owns the
  * rules, so a rule can never silently drift between the UI and the
@@ -341,4 +341,115 @@ export function isAheadOfGhost(
   pointsPerQuestion?: number
 ): boolean {
   return playerScore > ghostScoreAfterQuestions(rec, answeredCount, pointsPerQuestion);
+}
+
+// ---------------------------------------------------------------------------
+// Co-Op Relay — one team, taking turns, one shared score.
+// ---------------------------------------------------------------------------
+//
+// A relay game is a lobby game with mode=relay: the team is the
+// lobby's player list (joined via the existing join-code / QR flow),
+// and teammates take turns answering questions on the device where
+// the game was started — pass the device to whoever's turn it is.
+// There is no live cross-device turn sync (the lobby is a waiting
+// room; each device plays its own copy — see migration 0023), so the
+// copy in the Arena says so plainly instead of claiming teammates
+// answer live from their own devices.
+//
+// Rules, all pure here so they are tested in multiplayer.test.ts:
+//  - turns rotate through the roster in join order, one question per
+//    turn, wrapping to the first player after the last;
+//  - every correct answer adds its points (the Arena's normal award:
+//    base + speed + streak bonus, exactly as solo play awards them)
+//    to the ONE team score — the team score is the sum of the
+//    members' contributed points, never a separate invented number;
+//  - a wrong answer or a time-out adds nothing and still passes the
+//    turn (the existing per-question timer is the per-turn timer);
+//  - per-player correct/answered counts come from the real answers
+//    recorded during play, and the result screen shows them per
+//    player next to the team total.
+
+/** One teammate's real contribution to the relay, for the result
+ *  screen. All four numbers come from play — nothing is estimated. */
+export type RelayPlayerResult = {
+  name: string;
+  correct: number;
+  answered: number;
+  points: number;
+};
+
+/**
+ * The relay roster, in turn order: the lobby players' real display
+ * names when the game started from a lobby, trimmed, with blank
+ * names dropped. With no lobby (or an empty lobby list) the team is
+ * the local players, "Player 1" … "Player N" — the same labels the
+ * Arena already uses for local play. A roster is never empty: at
+ * least one player is always on the team.
+ */
+export function buildRelayRoster(
+  lobbyDisplayNames: string[],
+  fallbackCount: number
+): string[] {
+  const names = lobbyDisplayNames
+    .map((n) => (n ?? "").trim())
+    .filter((n) => n.length > 0);
+  if (names.length > 0) return names;
+  const count = Math.max(1, Math.floor(fallbackCount));
+  return Array.from({ length: count }, (_, i) => `Player ${i + 1}`);
+}
+
+/** The next turn after `currentIndex`, wrapping to the first player
+ *  after the last. A one-player (or empty) roster always stays on
+ *  turn 0 — there is nobody to pass to. */
+export function nextRelayTurnIndex(
+  currentIndex: number,
+  playerCount: number
+): number {
+  const count = Math.max(0, Math.floor(playerCount));
+  if (count <= 1) return 0;
+  return (Math.max(0, Math.floor(currentIndex)) + 1) % count;
+}
+
+/**
+ * The shared team score: the sum of the first `playerCount`
+ * members' contributed points. A correct answer adds its points to
+ * the contributor's total and so to the team total; a wrong answer
+ * adds nothing. Scores past the roster are never counted.
+ */
+export function relayTeamScore(scores: number[], playerCount: number): number {
+  const count = Math.max(0, Math.floor(playerCount));
+  let total = 0;
+  for (let i = 0; i < count; i++) {
+    total += Math.max(0, scores[i] ?? 0);
+  }
+  return total;
+}
+
+/**
+ * The visible handoff line for the next turn — the banner the Arena
+ * shows when the turn passes, so the switch is never silent. Null
+ * when there is nobody to hand off to (no next player).
+ */
+export function relayHandoffMessage(nextName: string | null): string | null {
+  const name = (nextName ?? "").trim();
+  if (!name) return null;
+  return `Now it's ${name}'s turn — pass the device to them.`;
+}
+
+/** Per-player results for the team result screen, from the answers
+ *  actually recorded during play (`stats` and `scores` are the
+ *  Arena's own per-player arrays, indexed the same as the roster).
+ *  A player who never answered shows 0 correct of 0 — never a
+ *  guessed count. */
+export function relayPlayerResults(
+  roster: string[],
+  stats: Array<{ correct: number; answered: number }>,
+  scores: number[]
+): RelayPlayerResult[] {
+  return roster.map((name, i) => ({
+    name,
+    correct: Math.max(0, stats[i]?.correct ?? 0),
+    answered: Math.max(0, stats[i]?.answered ?? 0),
+    points: Math.max(0, scores[i] ?? 0),
+  }));
 }

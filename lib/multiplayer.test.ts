@@ -1,7 +1,8 @@
 /**
  * Logic tests for Battle Arena multiplayer pure helpers
  * (lib/multiplayer.ts): join codes, wager math, sudden-death
- * tiebreaks, boss battles, and ghost-race progress.
+ * tiebreaks, boss battles, ghost-race progress, and Co-Op Relay
+ * turn rotation + shared team score.
  *
  * Run: npx tsc lib/multiplayer.test.ts --outDir /tmp/multiplayer-test \
  *        --module commonjs --target es2020 --esModuleInterop --skipLibCheck \
@@ -19,6 +20,7 @@ import {
   applyBossHit,
   applyWager,
   buildJoinUrl,
+  buildRelayRoster,
   capWager,
   createBoss,
   createBossBattle,
@@ -33,8 +35,12 @@ import {
   isTie,
   isValidJoinCode,
   makeJoinCode,
+  nextRelayTurnIndex,
   normaliseJoinCode,
   pickTiebreakerQuestions,
+  relayHandoffMessage,
+  relayPlayerResults,
+  relayTeamScore,
   resolveSuddenDeathRound,
   tiedPlayerIndices,
   type GhostRecording,
@@ -296,6 +302,145 @@ assert.strictEqual(
   ghostScoreAfterQuestions(timedGhost, 2),
   ghostPaceEstimate(timedGhost, 2),
   "with per-question results but no point values, the estimate is used instead of inventing points"
+);
+
+// ---------------------------------------------------------------------------
+// Co-Op Relay — turn rotation, handoff, shared team score,
+// per-player counts. Everything here is the rule the Arena wires up:
+// turns rotate in roster order, a correct answer adds its points to
+// the one team total, a wrong answer adds nothing, and the result
+// screen counts come from the answers actually recorded.
+// ---------------------------------------------------------------------------
+
+// Roster: the lobby's real display names, in join order.
+assert.deepStrictEqual(
+  buildRelayRoster(["Maya", "Leo", "Ana"], 4),
+  ["Maya", "Leo", "Ana"],
+  "the relay roster is the lobby players, in join order"
+);
+assert.deepStrictEqual(
+  buildRelayRoster(["  Maya  ", "", "   ", "Leo"], 4),
+  ["Maya", "Leo"],
+  "roster names are trimmed and blank names are dropped"
+);
+assert.deepStrictEqual(
+  buildRelayRoster([], 4),
+  ["Player 1", "Player 2", "Player 3", "Player 4"],
+  "with no lobby the team is the local players, Player 1..N"
+);
+assert.deepStrictEqual(
+  buildRelayRoster(["", "  "], 2),
+  ["Player 1", "Player 2"],
+  "a lobby with only blank names falls back to local players"
+);
+assert.deepStrictEqual(
+  buildRelayRoster([], 0),
+  ["Player 1"],
+  "a relay team is never empty — at least one player"
+);
+
+// Turn rotation: round-robin in roster order, wrapping to the first.
+assert.strictEqual(nextRelayTurnIndex(0, 3), 1, "turn passes from player 1 to player 2");
+assert.strictEqual(nextRelayTurnIndex(1, 3), 2, "turn passes from player 2 to player 3");
+assert.strictEqual(nextRelayTurnIndex(2, 3), 0, "turn wraps from the last player back to the first");
+assert.strictEqual(nextRelayTurnIndex(0, 1), 0, "a one-player team has nobody to pass to");
+assert.strictEqual(nextRelayTurnIndex(0, 0), 0, "an empty roster stays on turn 0");
+assert.strictEqual(nextRelayTurnIndex(3, 4), 0, "turn wraps from player 4 back to player 1 in a 4-player team");
+
+// Full rotation loop: five questions across a three-player team
+// visit A, B, C, A, B — the handoff after each answer names the
+// next player, never the same player twice in a row.
+{
+  const roster = ["Asha", "Ben", "Cleo"];
+  let turn = 0;
+  const order: string[] = [roster[turn]];
+  const handoffs: Array<string | null> = [];
+  for (let q = 0; q < 4; q++) {
+    turn = nextRelayTurnIndex(turn, roster.length);
+    order.push(roster[turn]);
+    handoffs.push(relayHandoffMessage(roster[turn]));
+  }
+  assert.deepStrictEqual(
+    order,
+    ["Asha", "Ben", "Cleo", "Asha", "Ben"],
+    "five questions rotate Asha, Ben, Cleo, Asha, Ben"
+  );
+  assert.deepStrictEqual(
+    handoffs,
+    [
+      "Now it's Ben's turn — pass the device to them.",
+      "Now it's Cleo's turn — pass the device to them.",
+      "Now it's Asha's turn — pass the device to them.",
+      "Now it's Ben's turn — pass the device to them.",
+    ],
+    "every handoff names the next player explicitly"
+  );
+}
+
+// Handoff message: names the next player, null when there is none.
+assert.strictEqual(
+  relayHandoffMessage("Maya"),
+  "Now it's Maya's turn — pass the device to them.",
+  "the handoff banner names the next player"
+);
+assert.strictEqual(relayHandoffMessage(null), null, "no next player means no handoff");
+assert.strictEqual(relayHandoffMessage("   "), null, "a blank next-player name means no handoff");
+
+// Shared team score: the sum of the members' contributed points.
+assert.strictEqual(relayTeamScore([10, 20, 30], 3), 60, "the team score is the sum of all members' points");
+assert.strictEqual(relayTeamScore([0, 0, 0], 3), 0, "no correct answers means a zero team score");
+assert.strictEqual(relayTeamScore([10, 20, 30, 99], 3), 60, "scores past the roster are never counted");
+assert.strictEqual(relayTeamScore([], 3), 0, "no scores yet means a zero team score");
+
+// Shared score accumulation, question by question: a correct answer
+// adds its points (base + bonuses, as the Arena awards them) to the
+// team total; a wrong answer adds nothing — and the turn still
+// passes either way.
+{
+  const roster = ["Asha", "Ben", "Cleo"];
+  const scores = [0, 0, 0];
+  let turn = 0;
+  // Q1: Asha correct for 100.
+  scores[turn] += 100;
+  assert.strictEqual(relayTeamScore(scores, roster.length), 100, "Asha's correct answer puts 100 on the team total");
+  turn = nextRelayTurnIndex(turn, roster.length);
+  // Q2: Ben wrong — nothing added, turn still passes.
+  assert.strictEqual(relayTeamScore(scores, roster.length), 100, "Ben's wrong answer adds nothing to the team total");
+  turn = nextRelayTurnIndex(turn, roster.length);
+  // Q3: Cleo correct for 125 (base + speed + streak bonus).
+  scores[turn] += 125;
+  assert.strictEqual(relayTeamScore(scores, roster.length), 225, "Cleo's correct answer adds 125 to the team total");
+  turn = nextRelayTurnIndex(turn, roster.length);
+  // Q4: Asha correct again for 110.
+  scores[turn] += 110;
+  assert.strictEqual(relayTeamScore(scores, roster.length), 335, "a second correct answer from the same player still adds to the team total");
+  assert.deepStrictEqual(scores, [210, 0, 125], "each member's contributed points are kept per player");
+}
+
+// Per-player counts: from the answers actually recorded — correct
+// and answered per player, plus the points each contributed.
+assert.deepStrictEqual(
+  relayPlayerResults(
+    ["Maya", "Leo"],
+    [
+      { correct: 3, answered: 5 },
+      { correct: 1, answered: 4 },
+    ],
+    [320, 110]
+  ),
+  [
+    { name: "Maya", correct: 3, answered: 5, points: 320 },
+    { name: "Leo", correct: 1, answered: 4, points: 110 },
+  ],
+  "per-player results list each member's real correct/answered/points"
+);
+assert.deepStrictEqual(
+  relayPlayerResults(["Maya", "Leo"], [{ correct: 0, answered: 0 }], []),
+  [
+    { name: "Maya", correct: 0, answered: 0, points: 0 },
+    { name: "Leo", correct: 0, answered: 0, points: 0 },
+  ],
+  "a player who never answered shows 0 of 0 — never a guessed count"
 );
 
 console.log("multiplayer.test.ts: all assertions passed");

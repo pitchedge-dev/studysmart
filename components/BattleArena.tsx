@@ -77,6 +77,7 @@ import {
   applyBossHit,
   applyWager,
   buildJoinUrl,
+  buildRelayRoster,
   capWager,
   createBossBattle,
   ghostScoreAfterQuestions,
@@ -86,8 +87,12 @@ import {
   isTie,
   isValidJoinCode,
   makeJoinCode,
+  nextRelayTurnIndex,
   normaliseJoinCode,
   pickTiebreakerQuestions,
+  relayHandoffMessage,
+  relayPlayerResults,
+  relayTeamScore,
   resolveSuddenDeathRound,
   tiedPlayerIndices,
   type BossBattleState,
@@ -449,7 +454,7 @@ export default function BattleArena({
   const recordedPlayRef = useRef(-1);
 
   // ---- Battle Arena multiplayer (lobbies, Ghost, Wager, Sudden
-  // Death, Boss Battles). Local single-device play is untouched by
+  // Death, Boss Battles, Co-Op Relay). Local single-device play is untouched by
   // all of this — it works exactly as before with none of it set. ----
   /** Lobby the player is in (null = not in a lobby). The player list
    *  is the source of truth from the arena_lobby_players table. */
@@ -495,6 +500,21 @@ export default function BattleArena({
   /** Sudden Death overtime (a tie at the end, 2+ players). */
   const [overtime, setOvertime] = useState<OvertimeState | null>(null);
   const [overtimeNote, setOvertimeNote] = useState<string | null>(null);
+  /** Co-Op Relay (Multiplayer only): one team, taking turns, one
+   *  shared score. `relayEnabled` is the setup-screen toggle;
+   *  `relayRoster` is the team for the game on screen — the lobby's
+   *  player list, fixed when the game starts (teammates who join
+   *  later join the next relay game), or Player 1..N when no lobby
+   *  is joined — and null when the game on screen is not a relay.
+   *  `relayHandoff` is the visible "Now it's <name>'s turn" banner
+   *  for the current turn. The shared team score is not a second
+   *  counter: it is the sum of the roster's contributed points
+   *  (relayTeamScore), so every correct answer adds to it through
+   *  the Arena's normal scoring, and per-player correct counts are
+   *  the playerStats the game already records. */
+  const [relayEnabled, setRelayEnabled] = useState(false);
+  const [relayRoster, setRelayRoster] = useState<string[] | null>(null);
+  const [relayHandoff, setRelayHandoff] = useState<string | null>(null);
 
   // Flashcards state
   const [cardIndex, setCardIndex] = useState(0);
@@ -518,6 +538,26 @@ export default function BattleArena({
 
   const playerCount =
     mode === "1 Player" ? 1 : mode === "2 Player Local" ? 2 : 4;
+
+  /** A relay game is running when a roster was fixed at game start.
+   *  Every relay branch in this file keys off this one flag, so solo
+   *  and existing multiplayer flows never see a relay branch. */
+  const relayActive = relayRoster !== null;
+  /** The shared team score (sum of the roster's contributed points)
+   *  and the per-player results for the team result screen — both
+   *  derived from the real play state, never stored separately. */
+  const relayScore =
+    relayActive && relayRoster ? relayTeamScore(scores, relayRoster.length) : 0;
+  const relayResults =
+    relayActive && relayRoster
+      ? relayPlayerResults(relayRoster, playerStats, scores)
+      : [];
+  /** Who answers next — for the handoff preview after an answer and
+   *  the Next button label. */
+  const relayNextName =
+    relayActive && relayRoster
+      ? relayRoster[nextRelayTurnIndex(turn, relayRoster.length)] ?? null
+      : null;
 
   const hasCards = !!game?.cards && game.cards.length > 0;
   const timedSeconds = game?.timedSecondsPerQuestion;
@@ -673,6 +713,10 @@ export default function BattleArena({
     const clean = cleanGame(g);
     setGame(clean);
     setPlayMode(clean.questions.length > 0 ? "trivia" : "flashcards");
+    // A saved game loaded this way is not a relay game — the relay
+    // roster is fixed only when a game is generated with Relay on.
+    setRelayRoster(null);
+    setRelayHandoff(null);
     resetPlayState(playerCount);
     setTimeLeft(g.timedSecondsPerQuestion ?? null);
     setTemplates(null);
@@ -984,7 +1028,32 @@ export default function BattleArena({
       // plain generation is never hijacked by a stale launch.
       setPlayMode(resolveBlitzPlayMode(blitzAfterGenerateRef.current, g.questions.length));
       blitzAfterGenerateRef.current = false;
-      resetPlayState(playerCount);
+      // Co-Op Relay: the team for this game is the lobby's player
+      // list at game start (or Player 1..N with no lobby), fixed now
+      // so teammates joining later can't reshuffle the turn order
+      // mid-game — and the play-through arrays are sized to the
+      // roster, not the fixed 4-player Multiplayer count, so a
+      // 2- or 6-player lobby each gets exactly its own turns.
+      // With Relay off this is null and play is exactly as before.
+      const nextRelayRoster =
+        relayEnabled && mode === "Multiplayer"
+          ? buildRelayRoster(
+              lobbyPlayers.map((p) => p.displayName),
+              playerCount
+            )
+          : null;
+      setRelayRoster(nextRelayRoster);
+      setRelayHandoff(
+        nextRelayRoster ? relayHandoffMessage(nextRelayRoster[0]) : null
+      );
+      resetPlayState(
+        nextRelayRoster ? nextRelayRoster.length : playerCount
+      );
+      // Record mode=relay on the lobby row (its existing `game`
+      // column — no new column, no migration) so a teammate joining
+      // later has Relay switched on for them. Best-effort, host-only
+      // under RLS: relay play on this device never depends on it.
+      if (nextRelayRoster && lobbyId) void markLobbyRelay(lobbyId);
       setTimeLeft(g.timedSecondsPerQuestion ?? null);
       // Signed in? Save the game to the account automatically.
       // An image-only game has no typed topic — save it under the
@@ -1192,9 +1261,11 @@ export default function BattleArena({
   }
 
   // ---- Battle Arena multiplayer: lobbies, Ghost, Wager, Sudden
-  // Death, Boss Battles. The lobby is a waiting room only — the game
+  // Death, Boss Battles, Co-Op Relay. The lobby is a waiting room only — the game
   // is generated and played per device, and live score sync across
-  // devices is NOT built yet; the panel says so plainly. ----
+  // devices is NOT built yet; the panel says so plainly. A relay game
+  // is a lobby game with mode=relay: the lobby's player list is the
+  // team, and the team takes turns on the device that starts it. ----
 
   /** Re-read a lobby's player list from the table (the source of
    *  truth for "who is in the room"). Returns false when the lobby
@@ -1337,6 +1408,25 @@ export default function BattleArena({
     subscribeLobbyPresence(code, id);
   }
 
+  /** Record that this lobby's game is a Co-Op Relay: mode=relay in
+   *  the lobby row's existing `game` column (jsonb, always null
+   *  until now) — no new column, no migration. Best-effort and
+   *  host-only under RLS (only the host can update a lobby row), so
+   *  a non-host relay start just skips it — relay play on this
+   *  device never depends on the write succeeding. A teammate
+   *  joining later reads it in joinLobbyCode and has Relay switched
+   *  on for them. */
+  async function markLobbyRelay(id: string) {
+    const sb = getSupabase();
+    if (!sb) return;
+    await sb
+      .from("arena_lobbies")
+      .update({ game: { mode: "relay" } })
+      .eq("id", id);
+    // Any error (not the host, row gone) is ignored silently —
+    // the relay on this device plays the same either way.
+  }
+
   /** Join a lobby by its 6-character code. */
   async function joinLobbyCode(rawCode: string) {
     const code = normaliseJoinCode(rawCode);
@@ -1353,7 +1443,7 @@ export default function BattleArena({
     setLobbyNote(null);
     const { data, error } = await sb
       .from("arena_lobbies")
-      .select("id, join_code, status")
+      .select("id, join_code, status, game")
       .eq("join_code", code)
       .eq("status", "waiting")
       .maybeSingle();
@@ -1369,7 +1459,12 @@ export default function BattleArena({
       }
       return;
     }
-    const row = data as { id: string; join_code: string; status: string };
+    const row = data as {
+      id: string;
+      join_code: string;
+      status: string;
+      game?: { mode?: string } | null;
+    };
     const displayName =
       (user.user_metadata?.display_name as string | undefined) ||
       (user.user_metadata?.username as string | undefined) ||
@@ -1391,6 +1486,12 @@ export default function BattleArena({
     void showQrFor(row.join_code);
     await refreshLobbyPlayers(row.id);
     subscribeLobbyPresence(row.join_code, row.id);
+    // The host started a Co-Op Relay in this lobby: switch Relay on
+    // for the joiner too, so they generate the same kind of game.
+    if (row.game && row.game.mode === "relay") {
+      setRelayEnabled(true);
+      setLobbyNote("This lobby is playing Co-Op Relay — you're on the team. Generate the game below to start the relay.");
+    }
   }
 
   /** Leave the lobby (removes your player row and the channel). */
@@ -1534,7 +1635,9 @@ export default function BattleArena({
     // Beating the previous holder's score steals it for DOUBLE bonus
     // points (+100 instead of the usual +50 steal bonus). The new
     // holder is stored per game title for the next round.
-    if (bountyMode && playerCount >= 4) {
+    // Never in a relay — a bounty is a prize for beating the other
+    // players, and in a relay there are no other players.
+    if (bountyMode && playerCount >= 4 && !relayActive) {
       const topIndex = finalScores.reduce((best, s, i) => (s > finalScores[best] ? i : best), 0);
       const topScore = finalScores[topIndex] ?? 0;
       if (bountyHolder && topScore > bountyHolder.score) {
@@ -1574,6 +1677,9 @@ export default function BattleArena({
     // Leaderboard: Player 1 is the signed-in account holder (in 1 Player,
     // the only player). Record once per play-through, in the background —
     // a failed save never blocks the results screen.
+    // Never in a relay: the team score is not one player's score, so
+    // recording it as Player 1's would misrepresent the board. The
+    // results screen says so instead of ranking the team.
     const myStats = playerStats[0] ?? {
       correct: 0,
       answered: 0,
@@ -1584,6 +1690,7 @@ export default function BattleArena({
     const title = (game.title || "Battle Arena").slice(0, 200);
     const topic = (templatesSource || guideTopic || "").slice(0, 500);
     if (
+      !relayActive &&
       myStats.answered > 0 &&
       game.questions.length > 0 &&
       recordedPlayRef.current !== playIdRef.current
@@ -1854,8 +1961,10 @@ export default function BattleArena({
     const isLast = current + 1 >= game.questions.length || lives <= 0;
     // Wager Mode settles first: a bet placed on the final round pays
     // out whether the game ends on questions, lives, or a boss defeat.
+    // Never in a relay — a wager is a bet on your own score against
+    // the other players, and in a relay the score belongs to the team.
     let finalScores = [...scores];
-    if (isLast && wagerPlaced && wagerBet > 0) {
+    if (isLast && wagerPlaced && wagerBet > 0 && !relayActive) {
       const settled = applyWager(
         finalScores[turn] ?? 0,
         wagerBet,
@@ -1878,7 +1987,8 @@ export default function BattleArena({
     if (isLast) {
       // Sudden Death: a tie at the top with 2+ players goes to
       // overtime tiebreaker questions instead of ending the game.
-      if (playerCount > 1 && isTie(finalScores)) {
+      // Never in a relay — there is one team score, nothing to tie.
+      if (playerCount > 1 && isTie(finalScores) && !relayActive) {
         startOvertime(finalScores);
         return;
       }
@@ -1886,13 +1996,30 @@ export default function BattleArena({
     } else {
       setCurrent(current + 1);
       setSelected(null);
-      setTurn((t) => (t + 1) % playerCount);
+      if (relayActive && relayRoster) {
+        // Co-Op Relay handoff: the turn passes explicitly to the
+        // next teammate in roster order (wrapping to the first),
+        // and the banner names them — never a silent switch. The
+        // per-question timer already restarted for the new question
+        // (the existing timer effect), so a turn that times out
+        // counts as a miss for that teammate and still passes on.
+        const nextIdx = nextRelayTurnIndex(turn, relayRoster.length);
+        setTurn(nextIdx);
+        setRelayHandoff(relayHandoffMessage(relayRoster[nextIdx]));
+      } else {
+        setTurn((t) => (t + 1) % playerCount);
+      }
     }
   }
 
   function replayGame() {
     if (!game) return;
-    resetPlayState(playerCount);
+    // A replay re-runs the same relay with the same team — the
+    // roster (and its size) carries over, the scores reset.
+    resetPlayState(relayRoster ? relayRoster.length : playerCount);
+    setRelayHandoff(
+      relayRoster ? relayHandoffMessage(relayRoster[0]) : null
+    );
     setTimeLeft(game.timedSecondsPerQuestion ?? null);
   }
 
@@ -1901,6 +2028,10 @@ export default function BattleArena({
     setGhost(null);
     setGhostCandidates([]);
     setGhostNote(null);
+    // A new game starts relay-free — Relay is re-armed from the
+    // setup toggle when the next game is generated.
+    setRelayRoster(null);
+    setRelayHandoff(null);
     setTemplates(null);
     setChosenTemplate(null);
     setTemplatesError(null);
@@ -2360,6 +2491,36 @@ export default function BattleArena({
               </span>
             </label>
           )}
+          {/* Co-Op Relay (Multiplayer only): one team, taking turns,
+              one shared score. The team is the lobby below — host or
+              join with the code, then generate the game. Teammates
+              take turns answering on the device that starts the game
+              (pass it to whoever's turn it is); every correct answer
+              adds to the one team score. Without a lobby the team is
+              Player 1–4 on this device. There is no live cross-device
+              turn sync — the lobby is a waiting room and each device
+              plays its own copy — so the relay plays on one shared
+              device, and the panel says so instead of claiming
+              teammates answer live from their own devices. */}
+          {mode === "Multiplayer" && (
+            <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-sm leading-relaxed text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-100">
+              <input
+                type="checkbox"
+                checked={relayEnabled}
+                onChange={(e) => setRelayEnabled(e.target.checked)}
+                className="mt-1 accent-emerald-600"
+              />
+              <span>
+                <span className="font-bold">Co-Op Relay — play as one team.</span>{" "}
+                Teammates take turns answering on this device — pass it
+                to whoever&apos;s turn it is. Every correct answer adds
+                to the one team score.
+                {lobbyPlayers.length > 0
+                  ? ` Team so far: ${lobbyPlayers.map((p) => p.displayName).join(", ")}.`
+                  : " Host or join a lobby below and your lobby becomes the team — without one, the team is Player 1–4."}
+              </span>
+            </label>
+          )}
           {/* Boss Battle (solo only): fight a real boss with HP —
               correct answers damage it (more on a streak), wrong
               answers let it hit you. The game ends when either side
@@ -2418,8 +2579,10 @@ export default function BattleArena({
                 <div className="mt-2 space-y-2">
                   <p className="text-ink-400">
                     Host a room and share the code (or QR) with friends,
-                    or join a room with a friend&apos;s code. Everyone
-                    plays the game on their own device.
+                    or join a room with a friend&apos;s code.{" "}
+                    {relayEnabled
+                      ? "Your lobby becomes the relay team — generate the game below and teammates take turns answering on this device."
+                      : "Everyone plays the game on their own device."}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -2500,11 +2663,31 @@ export default function BattleArena({
                       </li>
                     ))}
                   </ul>
+                  {relayEnabled && (
+                    <p className="text-xs font-medium text-emerald-700">
+                      Co-Op Relay is on — this lobby is the team, in the
+                      order above. Generate the game below to start the
+                      relay; teammates who join after it starts join the
+                      next relay game.
+                    </p>
+                  )}
                   <p className="text-xs text-ink-400">
-                    Waiting for players… Generate the game below when
-                    everyone is in — each player plays it on their own
-                    device. Live score sync across devices isn&apos;t
-                    built yet.
+                    {relayEnabled ? (
+                      <>
+                        Generate the game below when everyone is in — the
+                        team takes turns answering on the device that
+                        starts the game, passing it to whoever&apos;s turn
+                        it is. Live turn sync across devices isn&apos;t
+                        built yet, so the relay plays on one shared device.
+                      </>
+                    ) : (
+                      <>
+                        Waiting for players… Generate the game below when
+                        everyone is in — each player plays it on their own
+                        device. Live score sync across devices isn&apos;t
+                        built yet.
+                      </>
+                    )}
                   </p>
                   <button
                     type="button"
@@ -2925,7 +3108,10 @@ export default function BattleArena({
               game. The ghost's bar is an ESTIMATED pace — the
               leaderboard stores final scores, not per-question timing,
               so the ghost's score is spread evenly over the questions.
-              It is never presented as their real per-question play. */}
+              It is never presented as their real per-question play.
+              Hidden in a relay: the ghost races one player's score,
+              and in a relay the score belongs to the team. */}
+          {!relayActive && (
           <div className="mt-3 rounded-xl border border-ink-100 bg-white p-3 shadow-sm">
             <p className="text-sm font-bold text-ink-900">Ghost Challenge</p>
             {!ghost ? (
@@ -3036,6 +3222,7 @@ export default function BattleArena({
               <p className="mt-1 text-xs font-medium text-amber-700">{ghostNote}</p>
             )}
           </div>
+          )}
 
           {/* 60-Second Blitz (Batch 3, item 2): the same game questions,
               rapid-fire — 60 seconds, +3s per 5-in-a-row streak. XP is
@@ -3069,18 +3256,42 @@ export default function BattleArena({
                 />
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                {scores.map((s, i) => (
-                  <span
-                    key={i}
-                    className={`rounded-full px-3 py-1 text-xs font-medium ${
-                      i === turn
-                        ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
-                        : "bg-ink-100 text-ink-700"
-                    }`}
-                  >
-                    Player {i + 1}: {s} pts
-                  </span>
-                ))}
+                {relayActive && relayRoster ? (
+                  <>
+                    {/* Co-Op Relay scoreboard: the ONE team total, big
+                        and first, then each teammate's contributed
+                        points under their real name — the current
+                        turn is highlighted. */}
+                    <span className="rounded-full bg-gradient-to-b from-emerald-500 to-emerald-600 px-3 py-1 text-xs font-bold text-white shadow-glow">
+                      Team score: {relayScore} pts
+                    </span>
+                    {relayRoster.map((name, i) => (
+                      <span
+                        key={`${name}-${i}`}
+                        className={`rounded-full px-3 py-1 text-xs font-medium ${
+                          i === turn
+                            ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
+                            : "bg-ink-100 text-ink-700"
+                        }`}
+                      >
+                        {name}: {scores[i] ?? 0} pts
+                      </span>
+                    ))}
+                  </>
+                ) : (
+                  scores.map((s, i) => (
+                    <span
+                      key={i}
+                      className={`rounded-full px-3 py-1 text-xs font-medium ${
+                        i === turn
+                          ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
+                          : "bg-ink-100 text-ink-700"
+                      }`}
+                    >
+                      Player {i + 1}: {s} pts
+                    </span>
+                  ))
+                )}
                 <span
                   className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-100"
                   title="Wrong answers and time-outs cost a life"
@@ -3149,14 +3360,23 @@ export default function BattleArena({
                   })}
                 </div>
               )}
+              {/* Co-Op Relay handoff banner: whose turn this question
+                  is, in plain words — the turn passing is always
+                  visible, never a silent switch. */}
+              {relayActive && relayHandoff && (
+                <p className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-900 ring-1 ring-inset ring-emerald-200">
+                  🤝 {relayHandoff}
+                </p>
+              )}
               <p className="mt-4 text-base font-bold leading-relaxed text-ink-900">
                 {question.question}
               </p>
               {/* Wager Mode — final round only: bet up to half of the
                   current player's points on this last question. Win it
                   and the bet is added; lose it and the bet is taken
-                  away. The bet locks once placed. */}
-              {current + 1 >= game.questions.length && !selected && (scores[turn] ?? 0) > 0 && (
+                  away. The bet locks once placed. Never in a relay:
+                  the score belongs to the team, not to one player. */}
+              {current + 1 >= game.questions.length && !selected && !relayActive && (scores[turn] ?? 0) > 0 && (
                 <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/70 p-3">
                   {wagerPlaced ? (
                     <p className="text-sm font-medium text-violet-900">
@@ -3254,11 +3474,20 @@ export default function BattleArena({
                         ? ` · +${lastAward.combo} streak bonus`
                         : ""}{" "}
                       = +{lastAward.total} points — correct, nice work!
+                      {relayActive ? " Those points go to the team score." : ""}
                     </p>
                   ) : (
                     <p className="mt-1.5 text-xs font-medium text-ink-400">
                       Not quite — the correct answer is highlighted above. A
                       life is lost.
+                    </p>
+                  )}
+                  {/* Co-Op Relay handoff preview: who answers next, so
+                      the device can be passed before tapping Next. */}
+                  {relayActive && relayNextName &&
+                    !(current + 1 >= game.questions.length || lives <= 0) && (
+                    <p className="mt-1.5 text-xs font-bold text-emerald-700">
+                      Next up: {relayNextName} — pass the device to them.
                     </p>
                   )}
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -3268,8 +3497,12 @@ export default function BattleArena({
                       className="btn-primary"
                     >
                       {current + 1 >= game.questions.length || lives <= 0
-                        ? "See Results"
-                        : "Next Question"}
+                        ? relayActive
+                          ? "See team results"
+                          : "See Results"
+                        : relayActive && relayNextName
+                          ? `Next — ${relayNextName}'s turn`
+                          : "Next Question"}
                     </button>
                     {selected !== "__timeout__" && !sameAnswer(selected, question.correctAnswer) && (
                       <button
@@ -3425,7 +3658,11 @@ export default function BattleArena({
           )}
           <Trophy className="mx-auto h-12 w-12 text-amber-500" />
           <h3 className="mt-2 text-2xl font-extrabold tracking-tight">
-            {lives <= 0 ? "Out of Lives!" : "Game Over!"}
+            {lives <= 0
+              ? "Out of Lives!"
+              : relayActive
+                ? "Team Result!"
+                : "Game Over!"}
           </h3>
           <p className="text-sm font-medium text-ink-400">{game.title}</p>
           {bountyNote && (
@@ -3451,7 +3688,47 @@ export default function BattleArena({
               {overtimeNote}
             </p>
           )}
-          {rankedPlayers[0] && (
+          {/* Co-Op Relay team result: the one team score, big, then
+              each teammate's real contribution — correct/answered
+              counted from the answers actually given, never
+              estimated. No "Winner — Player X": the team won or lost
+              together, so the ranked list below is replaced. */}
+          {relayActive && relayRoster && (
+            <div className="mx-auto mt-4 max-w-md space-y-2 text-left">
+              <p className="rounded-xl bg-emerald-50 px-4 py-3 text-center ring-1 ring-inset ring-emerald-200">
+                <span className="block text-sm font-bold text-emerald-900">
+                  🤝 Team result — {relayRoster.join(", ")}
+                </span>
+                <span className="mt-1 block text-3xl font-extrabold text-emerald-900">
+                  {relayScore} pts
+                </span>
+                <span className="mt-1 block text-xs font-medium text-emerald-800">
+                  {relayResults.reduce((n, r) => n + r.correct, 0)} of{" "}
+                  {relayResults.reduce((n, r) => n + r.answered, 0)} correct
+                  as a team
+                </span>
+              </p>
+              {relayResults.map((row, i) => (
+                <div
+                  key={`${row.name}-${i}`}
+                  className="rounded-xl border border-ink-100 bg-white px-4 py-3 text-sm shadow-sm"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold">{row.name}</span>
+                    <span className="font-extrabold">{row.points} pts</span>
+                  </div>
+                  <p className="mt-1 text-xs font-medium text-ink-400">
+                    {row.correct} of {row.answered} correct ·{" "}
+                    {row.answered > 0
+                      ? Math.round((row.correct / row.answered) * 100)
+                      : 0}
+                    % accuracy
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+          {!relayActive && rankedPlayers[0] && (
             <p className="mt-2">
               <span className="chip-amber">
                 <Sparkles className="h-3.5 w-3.5" /> Player{" "}
@@ -3463,6 +3740,7 @@ export default function BattleArena({
               </span>
             </p>
           )}
+          {!relayActive && (
           <div className="mx-auto mt-4 max-w-md space-y-2 text-left">
             {rankedPlayers.map((row, rank) => (
               <div
@@ -3484,6 +3762,7 @@ export default function BattleArena({
               </div>
             ))}
           </div>
+          )}
           {placementBusy && (
             <p className="mt-3 text-sm font-medium text-ink-400">
               Saving your score to the leaderboard…
@@ -3497,13 +3776,20 @@ export default function BattleArena({
               </span>
             </p>
           )}
-          {!user && !placementBusy && (
+          {!user && !placementBusy && !relayActive && (
             <p className="mx-auto mt-3 max-w-md text-xs leading-relaxed text-ink-400">
               Sign in to put your scores on the shared leaderboard — for now
               your best score is saved on this device only.
             </p>
           )}
-          {user && playerCount > 1 && (
+          {relayActive && (
+            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-ink-400">
+              Relay team scores aren&apos;t ranked on the shared board —
+              the team score above is one team&apos;s result, not one
+              player&apos;s. It&apos;s the total to beat next time.
+            </p>
+          )}
+          {user && playerCount > 1 && !relayActive && (
             <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-ink-400">
               Only Player 1&apos;s score goes on the shared board
               (that&apos;s you, the signed-in player) — the other
