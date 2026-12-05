@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Bot, Lightbulb, Loader2, Send, X } from "lucide-react";
+import type { AgeTierId } from "@/lib/ageTier";
 
 type Message = { role: "user" | "assistant"; content: string };
 
@@ -14,6 +15,9 @@ export default function TutorPanel({
   /** When this changes, the message is sent to the tutor automatically
    *  (used by "Explain simpler / deeper" and "Ask AI Tutor" buttons). */
   prefill,
+  /** Age & grade tier (Batch 4, B8) — shapes the tutor's wording
+   *  and the strictness of its content checks. */
+  ageTier,
 }: {
   open: boolean;
   onClose: () => void;
@@ -21,6 +25,7 @@ export default function TutorPanel({
   context?: string;
   title?: string;
   prefill?: { message: string; key: number } | null;
+  ageTier?: AgeTierId;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -64,6 +69,7 @@ export default function TutorPanel({
           studyGuide,
           context,
           hintMode,
+          ageTier,
         }),
       });
       const data = await res.json();

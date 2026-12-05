@@ -141,6 +141,11 @@ export default function GuideView({
    *  are blocked in the guide. Absent on the /guide/[id] page, which
    *  has no school context: no lock there. */
   studyModeLocks,
+  /** Age & grade tier (Batch 4, B8) — passed to GuideExtras so its
+   *  AI extras (re-levelling, Spot the Lie, career connector, …)
+   *  use the student's level. Absent on the /guide/[id] page: the
+   *  GuideExtras default (Middle) applies there. */
+  ageTier,
 }: {
   result: GenerateResult;
   meta?: {
@@ -166,6 +171,7 @@ export default function GuideView({
   builderBotOpen?: boolean;
   onTurnIntoArena?: (source: ArenaExportSource) => void;
   studyModeLocks?: import("@/lib/studyMode").StudyModeLocks;
+  ageTier?: import("@/lib/ageTier").AgeTierId;
 }) {
   const modules: StudyModule[] = result.modules ?? [];
   const quiz: QuizQuestion[] = result.quiz ?? [];
@@ -1131,6 +1137,7 @@ export default function GuideView({
           checkpointsTotal={totalCheckpointQuestions}
           strugglingConcepts={weakConcepts(guideErrors.records).map((r) => r.conceptTitle)}
           studyModeLocks={studyModeLocks}
+          ageTier={ageTier}
         />
       </div>
 

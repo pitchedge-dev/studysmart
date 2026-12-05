@@ -3,10 +3,12 @@
 import { useEffect, useState } from "react";
 import { Loader2, LogOut, ShieldCheck, User, X } from "lucide-react";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
+import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
 import {
   getProfileByUsername,
   getSupabase,
   isSupabaseConfigured,
+  updateProfileAgeTier,
   type AppUser,
   type Profile,
 } from "@/lib/supabase";
@@ -67,6 +69,11 @@ export default function AuthModal({
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
+  // Age & grade tier (Batch 4, B8) — picked at sign-up, editable
+  // in the signed-in section below. Defaults to Middle School.
+  const [ageTier, setAgeTier] = useState<AgeTierId>("middle");
+  const [tierSaving, setTierSaving] = useState(false);
+  const [tierMessage, setTierMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -76,8 +83,10 @@ export default function AuthModal({
     if (open) {
       setMode(initialMode);
       setMessage(null);
+      setTierMessage(null);
+      setAgeTier(ageTierById(profile?.age_tier).id);
     }
-  }, [open, initialMode]);
+  }, [open, initialMode, profile?.age_tier]);
 
   if (!open) return null;
 
@@ -91,6 +100,25 @@ export default function AuthModal({
     setBusy(false);
     onAuthChanged();
     onClose();
+  }
+
+  // Age & grade tier editor (Batch 4, B8) — changes how StudySMART
+  // explains things, the examples it uses, and how strict its content
+  // checks are. The parent re-reads the profile via onAuthChanged.
+  async function handleSaveAgeTier() {
+    if (!user) return;
+    setTierSaving(true);
+    setTierMessage(null);
+    const ok = await updateProfileAgeTier(user.id, ageTier);
+    setTierSaving(false);
+    if (ok) {
+      setTierMessage("Saved — StudySMART will explain things at your level now.");
+      onAuthChanged();
+    } else {
+      setTierMessage(
+        "Couldn't save your grade level yet — try again in a moment."
+      );
+    }
   }
 
   async function handleSubmit() {
@@ -125,7 +153,9 @@ export default function AuthModal({
         const { data, error } = await sb.auth.signUp({
           email: email.trim(),
           password,
-          options: { data: { username: cleanUsername, display_name: name } },
+          options: {
+            data: { username: cleanUsername, display_name: name, age_tier: ageTier },
+          },
         });
         if (error) {
           setMessage(error.message);
@@ -151,12 +181,26 @@ export default function AuthModal({
           // migration 0001 never defined — an insert that leaves `id`
           // unset gets a random default and fails with 23503. Set it
           // to the auth user id, the same value as `user_id`.
-          const { error: profileError } = await sb.from("profiles").insert({
+          const profileRow = {
             id: newUser.id,
             user_id: newUser.id,
             username: cleanUsername,
             display_name: name,
-          });
+            age_tier: ageTier,
+          };
+          let { error: profileError } = await sb
+            .from("profiles")
+            .insert(profileRow);
+          if (profileError && /age_tier/i.test(profileError.message ?? "")) {
+            // age_tier is migration 0020: until it is applied live the
+            // column does not exist — retry without it so the profile
+            // still gets created now (the tier is repaired on next
+            // sign-in from the auth metadata above).
+            const { age_tier: _dropped, ...withoutTier } = profileRow;
+            ({ error: profileError } = await sb
+              .from("profiles")
+              .insert(withoutTier));
+          }
           if (profileError) {
             // The account IS signed in (there is a session) — do not
             // strand the student on this screen. The profile is
@@ -257,6 +301,44 @@ export default function AuthModal({
                 </a>
               </div>
             </div>
+            {/* Age & grade level (Batch 4, B8): editable here any time.
+                School Plan accounts may also have it auto-detected from
+                the school's grade range — a manual choice here wins. */}
+            <div>
+              <label className="text-sm font-bold" htmlFor="auth-age-tier">
+                Your grade level
+              </label>
+              <select
+                id="auth-age-tier"
+                value={ageTier}
+                onChange={(e) => setAgeTier(e.target.value as AgeTierId)}
+                className="input mt-1"
+              >
+                {AGE_TIERS.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label} — Grades {t.grades} ({t.ages})
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-ink-400">
+                This changes how StudySMART explains things, the examples
+                it uses, and how strict its content checks are.
+              </p>
+              <button
+                type="button"
+                onClick={handleSaveAgeTier}
+                disabled={tierSaving || ageTier === ageTierById(profile?.age_tier).id}
+                className="btn-secondary btn-sm mt-2"
+              >
+                {tierSaving ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : null}
+                Save grade level
+              </button>
+              {tierMessage && (
+                <p className="feedback-neutral mt-2">{tierMessage}</p>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleSignOut}
@@ -326,6 +408,28 @@ export default function AuthModal({
                     placeholder="Defaults to your username"
                     className="input mt-1"
                   />
+                </div>
+                <div>
+                  <label className="text-sm font-bold" htmlFor="auth-age-tier-signup">
+                    Your grade level
+                  </label>
+                  <select
+                    id="auth-age-tier-signup"
+                    value={ageTier}
+                    onChange={(e) => setAgeTier(e.target.value as AgeTierId)}
+                    className="input mt-1"
+                  >
+                    {AGE_TIERS.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.label} — Grades {t.grades} ({t.ages})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-ink-400">
+                    StudySMART explains things, picks examples, and checks
+                    content for your level. You can change this any time in
+                    your account.
+                  </p>
                 </div>
               </>
             )}

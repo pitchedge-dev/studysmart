@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, Clapperboard, Download, Loader2, Play, Swords, Upload } from "lucide-react";
+import type { AgeTierId } from "@/lib/ageTier";
 import ExplainerPlayer from "@/components/ExplainerPlayer";
 import {
   EXPLAINER_STYLES,
@@ -35,9 +36,12 @@ import {
 export default function VideoStudio({
   onWatchComplete,
   onLaunchArena,
+  /** Age & grade tier (Batch 4, B8) — shapes the narration tone. */
+  ageTier,
 }: {
   onWatchComplete?: () => void;
   onLaunchArena?: (topic: string, content: string) => void;
+  ageTier?: AgeTierId;
 }) {
   const [topic, setTopic] = useState("");
   const [notes, setNotes] = useState("");
@@ -68,7 +72,7 @@ export default function VideoStudio({
       const res = await fetch("/api/video-explainer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: topic.trim(), notes: notes.trim(), educationLevel: educationLevel || undefined, style }),
+        body: JSON.stringify({ topic: topic.trim(), notes: notes.trim(), educationLevel: educationLevel || undefined, style, ageTier }),
       });
       const data = (await res.json()) as { title?: string; scenes?: ExplainerScene[]; notesOnly?: boolean; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't make the video.");

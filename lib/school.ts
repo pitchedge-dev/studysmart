@@ -40,6 +40,11 @@ export type RegisteredSchool = {
   subscriptionStatus?: "pilot" | "active" | "past_due" | "cancelled";
   /** Master schedule feed URL, when the admin set one. */
   masterScheduleFeedUrl?: string | null;
+  /** Grade range the school covers (Batch 4, B8; K = 0). Set by the
+   *  School Admin at registration; null when never set. School Plan
+   *  accounts auto-detect the age tier from this range. */
+  gradeRangeMin?: number | null;
+  gradeRangeMax?: number | null;
 };
 
 /** Extract the domain from an email address; null when malformed. */

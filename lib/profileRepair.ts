@@ -77,6 +77,8 @@ export function usernameCandidates(base: string): string[] {
 export type RepairIdentity = {
   username: string;
   displayName: string;
+  /** Age tier from sign-up metadata (Batch 4, B8); "middle" default. */
+  ageTier: string;
 };
 
 /**
@@ -100,7 +102,15 @@ export function deriveProfileIdentity(user: {
   );
   const metaDisplay =
     typeof meta.display_name === "string" ? meta.display_name.trim() : "";
-  return { username, displayName: metaDisplay || username };
+  // Age tier picked at sign-up (Batch 4, B8) — stored in metadata so
+  // a profile repaired after email confirmation still gets it.
+  const metaTier =
+    typeof meta.age_tier === "string" ? meta.age_tier : "";
+  const ageTier =
+    ["early-elementary", "upper-elementary", "middle", "high", "college-adult"].includes(metaTier)
+      ? metaTier
+      : "middle";
+  return { username, displayName: metaDisplay || username, ageTier };
 }
 
 export type ProfileStore = {
@@ -110,6 +120,7 @@ export type ProfileStore = {
     user_id: string;
     username: string;
     display_name: string;
+    age_tier?: string;
   }) => Promise<{
     ok: boolean;
     code?: string;
@@ -149,6 +160,7 @@ export async function ensureProfileWithDeps(
         user_id: user.id,
         username,
         display_name: identity.displayName,
+        age_tier: identity.ageTier,
       })
       .catch(() => ({ ok: false as const }));
     if (result.ok && result.profile) return result.profile;
@@ -200,6 +212,20 @@ export async function ensureProfile(
           .single();
         if (!error) {
           return { ok: true, profile: (data as Profile | null) ?? null };
+        }
+        // age_tier is migration 0020: until it is applied live, retry
+        // the repair insert without it instead of stranding the account.
+        if (/age_tier/i.test(error.message ?? "")) {
+          const { age_tier: _dropped, ...withoutTier } = row;
+          const retry = await sb
+            .from("profiles")
+            .insert(withoutTier)
+            .select(columns)
+            .single();
+          if (!retry.error) {
+            return { ok: true, profile: (retry.data as Profile | null) ?? null };
+          }
+          return { ok: false, code: retry.error.code, message: retry.error.message };
         }
         return { ok: false, code: error.code, message: error.message };
       },

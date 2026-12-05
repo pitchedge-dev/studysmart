@@ -149,6 +149,7 @@ import {
 import type { CurveballQuestion } from "@/lib/curveball";
 import AuthModal from "@/components/AuthModal";
 import { ensureProfile } from "@/lib/profileRepair";
+import { tierForGradeRange, type AgeTierId } from "@/lib/ageTier";
 import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
@@ -433,6 +434,19 @@ export default function Home() {
     profile?.username?.trim() ||
     user?.email?.split("@")[0] ||
     "StudySMART Learner";
+  // Age & grade tier (Batch 4, B8): the student's own profile tier
+  // wins; a School Plan student without one gets the tier auto-detected
+  // from the school's grade range; everyone else defaults to Middle.
+  // Threaded into generation, the tutor, Homework Help, GuideExtras
+  // and Video Studio below.
+  const effectiveAgeTier: AgeTierId =
+    profile?.age_tier ??
+    (matchedSchool
+      ? tierForGradeRange(
+          matchedSchool.gradeRangeMin ?? null,
+          matchedSchool.gradeRangeMax ?? null
+        )
+      : "middle");
   const achievements = useAchievements(user?.id ?? null, achievementStats);
   const [darkMode, setDarkMode] = useState(false);
   const [celebration, setCelebration] = useState<string | null>(null);
@@ -1376,6 +1390,7 @@ export default function Home() {
           educationLevel: educationLevel || undefined,
           testTiming: testTiming || undefined,
           studyHours: studyHours || undefined,
+          ageTier: effectiveAgeTier,
         },
         onProgress: (event) => {
           setGeneratingProgress((prev) => applyProgressEvent(prev, event));
@@ -1568,6 +1583,7 @@ export default function Home() {
             },
           ],
           studyGuide: result.studyGuide,
+          ageTier: effectiveAgeTier,
         }),
       });
       const data = await res.json();
@@ -3445,6 +3461,7 @@ export default function Home() {
                 checkpointsPassed={checkpointProgress.correct}
                 checkpointsTotal={totalCheckpointQuestions}
                 studyModeLocks={activeStudyMode?.locks}
+                ageTier={effectiveAgeTier}
               />
 
               {/* Floating AI Edit button */}
@@ -3682,6 +3699,7 @@ export default function Home() {
             requestedTool={homeworkToolRequest?.tool ?? null}
             requestedToolNonce={homeworkToolRequest?.nonce ?? 0}
             hintsBlocked={activeStudyMode?.locks.blockHints ?? false}
+            ageTier={effectiveAgeTier}
           />
         </section>
       )}
@@ -3834,6 +3852,7 @@ export default function Home() {
       {section === "video-studio" && (
         <section className="mt-8 animate-fade-up">
           <VideoStudio
+            ageTier={effectiveAgeTier}
             onWatchComplete={() => {
               activity.recordSectionCompleted();
               setCelebration("Video watched to the end — +15 XP");
@@ -3894,6 +3913,7 @@ export default function Home() {
         context={tutorContext}
         title={tutorTitle}
         prefill={tutorPrefill}
+        ageTier={effectiveAgeTier}
       />
 
       {/* The subtitle names the generated guide only. Never fall back

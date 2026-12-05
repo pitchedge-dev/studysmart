@@ -22,6 +22,7 @@ import {
 import { formatCitation, CITATION_STYLES, type CitationSource, type CitationStyle } from "@/lib/citationBuilder";
 import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
 import { formatNumber, lineOfBestFit } from "@/lib/calculator";
+import type { AgeTierId } from "@/lib/ageTier";
 
 /** POST to /api/guide-extra and return the parsed JSON. */
 async function callExtra(kind: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -35,14 +36,14 @@ async function callExtra(kind: string, payload: Record<string, unknown>): Promis
   return data as Record<string, unknown>;
 }
 
-function useExtraCall() {
+function useExtraCall(ageTier?: AgeTierId) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function run<T>(kind: string, payload: Record<string, unknown>): Promise<T | null> {
     setLoading(true);
     setError(null);
     try {
-      return (await callExtra(kind, payload)) as unknown as T;
+      return (await callExtra(kind, ageTier ? { ...payload, ageTier } : payload)) as unknown as T;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
       return null;
@@ -79,10 +80,10 @@ function GenerateButton({ loading, disabled, onClick, children }: {
 }
 
 /* ---------------- A5: Memory Tricks & Mnemonics ---------------- */
-function MnemonicsTool({ studyGuide }: { studyGuide?: string }) {
+function MnemonicsTool({ studyGuide, ageTier }: { studyGuide?: string; ageTier?: AgeTierId }) {
   const [topic, setTopic] = useState("");
   const [result, setResult] = useState<Array<{ for: string; trick: string }> | null>(null);
-  const call = useExtraCall();
+  const call = useExtraCall(ageTier);
   return (
     <ToolShell title="Memory Tricks & Mnemonics" blurb="Get a memory trick for a topic — an acronym, rhyme, or vivid image that actually encodes the fact. Every trick comes from your guide, never a canned list.">
       <div className="flex gap-2">
@@ -217,10 +218,10 @@ function ScratchpadTool() {
 }
 
 /* ---------------- A8: Roast My Essay ---------------- */
-function RoastEssayTool() {
+function RoastEssayTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [essay, setEssay] = useState("");
   const [result, setResult] = useState<{ scores: Array<{ criterion: string; score: number; comment: string }>; strengths: string[]; fixes: string[] } | null>(null);
-  const call = useExtraCall();
+  const call = useExtraCall(ageTier);
   return (
     <ToolShell title="Roast My Essay" blurb="A rubric grader that critiques your essay — thesis, evidence, structure, clarity — and tells you exactly what to fix. It never rewrites anything for you: the fixes are yours to make.">
       <textarea value={essay} onChange={(e) => setEssay(e.target.value)} rows={8} placeholder="Paste your essay here…" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
@@ -256,11 +257,11 @@ function RoastEssayTool() {
 }
 
 /* ---------------- B2: Thesis & Argument Outliner ---------------- */
-function ThesisTool() {
+function ThesisTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [prompt, setPrompt] = useState("");
   const [ideas, setIdeas] = useState(["", "", ""]);
   const [result, setResult] = useState<{ claim: string; evidence: string[]; counterargument: string; rebuttal: string } | null>(null);
-  const call = useExtraCall();
+  const call = useExtraCall(ageTier);
   return (
     <ToolShell title="Thesis & Argument Outliner" blurb="Anti-cheat by design: give the prompt and your three rough ideas, get back a Claim → Evidence → Counterargument outline. It never writes the essay — that's your job.">
       <input value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Essay prompt, e.g. Should school start later?" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
@@ -290,10 +291,10 @@ function ThesisTool() {
 }
 
 /* ---------------- B2: Word Problem Translator ---------------- */
-function WordProblemTool() {
+function WordProblemTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [problem, setProblem] = useState("");
   const [result, setResult] = useState<{ equation: string; mapping: Array<{ phrase: string; symbol: string }> } | null>(null);
-  const call = useExtraCall();
+  const call = useExtraCall(ageTier);
   return (
     <ToolShell title="Word Problem Translator" blurb="Turn English into a maths equation — and see exactly which phrase maps to which symbol. It translates, it doesn't solve.">
       <textarea value={problem} onChange={(e) => setProblem(e.target.value)} rows={3} placeholder="e.g. Maya has 3 times as many stickers as Leo. Together they have 48 stickers. How many does each have?" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
@@ -319,11 +320,11 @@ function WordProblemTool() {
 }
 
 /* ---------------- B2: Code Bug Hunter (hint-only) ---------------- */
-function BugHunterTool() {
+function BugHunterTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [language, setLanguage] = useState("Python");
   const [code, setCode] = useState("");
   const [result, setResult] = useState<{ line: number; hint: string; concept: string } | null>(null);
-  const call = useExtraCall();
+  const call = useExtraCall(ageTier);
   const codeLines = code.split("\n");
   return (
     <ToolShell title="Code Bug Hunter — hint-only" blurb="Paste your code and get the exact buggy line plus a guiding hint. It never hands over fixed, copy-pasteable homework code — you fix it yourself.">
@@ -358,14 +359,14 @@ function BugHunterTool() {
 }
 
 /* ---------------- B2: Roleplay Café & Accent Coach ---------------- */
-function RoleplayTool() {
+function RoleplayTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [language, setLanguage] = useState("Spanish");
   const [scenario, setScenario] = useState("Order lunch in Madrid");
   const [result, setResult] = useState<{ setup: string; lines: Array<{ speaker: string; text: string; note: string }>; tips: string[] } | null>(null);
   const [speaking, setSpeaking] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [heard, setHeard] = useState<string | null>(null);
-  const call = useExtraCall();
+  const call = useExtraCall(ageTier);
 
   function speak(text: string, lang: string) {
     if (!("speechSynthesis" in window)) { setHeard("Speech playback isn't available in this browser."); return; }
@@ -454,12 +455,12 @@ type SpeechRecognitionLike = {
 };
 
 /* ---------------- B2: Lab Report & Science Fair Graph Builder ---------------- */
-function LabGraphTool() {
+function LabGraphTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [dataInput, setDataInput] = useState("0, 0\n1, 2.1\n2, 3.9\n3, 6.2\n4, 8.1");
   const [conclusion, setConclusion] = useState("");
   const [kind, setKind] = useState<"scatter" | "bar" | "line">("scatter");
   const [check, setCheck] = useState<{ matches: boolean; verdict: string; graphSuggestion: string } | null>(null);
-  const call = useExtraCall();
+  const call = useExtraCall(ageTier);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const points = dataInput.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -566,10 +567,10 @@ function LabGraphTool() {
 }
 
 /* ---------------- B2: Primary Source Decoder ---------------- */
-function SourceDecoderTool() {
+function SourceDecoderTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [text, setText] = useState("");
   const [result, setResult] = useState<{ modern: string; context: string[] } | null>(null);
-  const call = useExtraCall();
+  const call = useExtraCall(ageTier);
   return (
     <ToolShell title="Primary Source & Historical Document Decoder" blurb="Paste a speech, treaty, or Shakespeare passage and get modern English side by side with historical context — who wrote it, why, and what it leaves out.">
       <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} placeholder="Paste the speech, treaty, or passage here…" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
@@ -662,9 +663,14 @@ export const HOMEWORK_TOOLS: Array<{ id: HomeworkToolId; label: string; icon: ty
 export default function HomeworkSubTools({
   studyGuide,
   initialTool = "mnemonics",
+  /** Age & grade tier (Batch 4, B8) — forwarded to every AI tool
+   *  so mnemonics, roasts, outlines, hints and decodes use the
+   *  student's level. */
+  ageTier,
 }: {
   studyGuide?: string;
   initialTool?: HomeworkToolId;
+  ageTier?: AgeTierId;
 }) {
   const [tool, setTool] = useState<HomeworkToolId>(initialTool);
   return (
@@ -683,16 +689,16 @@ export default function HomeworkSubTools({
           </button>
         ))}
       </div>
-      {tool === "mnemonics" && <MnemonicsTool studyGuide={studyGuide} />}
+      {tool === "mnemonics" && <MnemonicsTool studyGuide={studyGuide} ageTier={ageTier} />}
       {tool === "citation" && <CitationTool />}
       {tool === "scratchpad" && <ScratchpadTool />}
-      {tool === "roast-essay" && <RoastEssayTool />}
-      {tool === "thesis" && <ThesisTool />}
-      {tool === "word-problem" && <WordProblemTool />}
-      {tool === "bug-hunter" && <BugHunterTool />}
-      {tool === "roleplay" && <RoleplayTool />}
-      {tool === "lab-graph" && <LabGraphTool />}
-      {tool === "source-decode" && <SourceDecoderTool />}
+      {tool === "roast-essay" && <RoastEssayTool ageTier={ageTier} />}
+      {tool === "thesis" && <ThesisTool ageTier={ageTier} />}
+      {tool === "word-problem" && <WordProblemTool ageTier={ageTier} />}
+      {tool === "bug-hunter" && <BugHunterTool ageTier={ageTier} />}
+      {tool === "roleplay" && <RoleplayTool ageTier={ageTier} />}
+      {tool === "lab-graph" && <LabGraphTool ageTier={ageTier} />}
+      {tool === "source-decode" && <SourceDecoderTool ageTier={ageTier} />}
       {tool === "unit-conversion" && <UnitConversionTool />}
     </div>
   );

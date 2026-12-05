@@ -57,10 +57,15 @@ export function getSupabaseWithToken(
 
 export type AppUser = User;
 
+import type { AgeTierId } from "@/lib/ageTier";
+
 export type Profile = {
   user_id: string;
   username: string;
   display_name: string;
+  /** Age & grade tier (Batch 4, B8). Absent on pre-migration rows —
+   *  the app treats a missing tier as Middle. */
+  age_tier?: AgeTierId | null;
   created_at?: string;
 };
 
@@ -119,12 +124,41 @@ function displayNameOf(user: AppUser, profile?: Profile | null): string {
 export async function getMyProfile(userId: string): Promise<Profile | null> {
   const sb = getSupabase();
   if (!sb) return null;
-  const { data } = await sb
+  const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, created_at")
+    .select("user_id, username, display_name, age_tier, created_at")
     .eq("user_id", userId)
     .maybeSingle();
-  return (data as Profile | null) ?? null;
+  if (!error) return (data as Profile | null) ?? null;
+  // age_tier is migration 0020: until it is applied live, the column
+  // does not exist and the select fails — retry without it instead of
+  // reporting the profile as missing.
+  if (/age_tier/i.test(error.message ?? "")) {
+    const retry = await sb
+      .from("profiles")
+      .select("user_id, username, display_name, created_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    return (retry.data as Profile | null) ?? null;
+  }
+  return null;
+}
+
+/** Change the signed-in user's age & grade tier (Batch 4, B8).
+ *  RLS allows a user to update their own profile row. Returns false
+ *  when the column does not exist yet (migration 0020 not applied)
+ *  or the update was refused — the caller reports that honestly. */
+export async function updateProfileAgeTier(
+  userId: string,
+  tier: AgeTierId
+): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb) return false;
+  const { error } = await sb
+    .from("profiles")
+    .update({ age_tier: tier })
+    .eq("user_id", userId);
+  return !error;
 }
 
 export async function getProfileByUsername(
@@ -132,12 +166,21 @@ export async function getProfileByUsername(
 ): Promise<Profile | null> {
   const sb = getSupabase();
   if (!sb) return null;
-  const { data } = await sb
+  const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, created_at")
+    .select("user_id, username, display_name, age_tier, created_at")
     .eq("username", username.trim().toLowerCase())
     .maybeSingle();
-  return (data as Profile | null) ?? null;
+  if (!error) return (data as Profile | null) ?? null;
+  if (/age_tier/i.test(error.message ?? "")) {
+    const retry = await sb
+      .from("profiles")
+      .select("user_id, username, display_name, created_at")
+      .eq("username", username.trim().toLowerCase())
+      .maybeSingle();
+    return (retry.data as Profile | null) ?? null;
+  }
+  return null;
 }
 
 /** Save a generated guide (or game) to the signed-in user's account. */

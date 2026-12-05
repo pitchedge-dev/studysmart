@@ -20,6 +20,9 @@ export type SchoolRow = {
   pilot_redeemed_at: string | null;
   pilot_redeemed_by?: string | null;
   master_schedule_feed_url?: string | null;
+  /** Grade range (Batch 4, B8; K = 0). Absent pre-migration 0020. */
+  grade_range_min?: number | null;
+  grade_range_max?: number | null;
   created_by?: string | null;
   created_at?: string;
 };
@@ -147,6 +150,8 @@ function schoolRowToRegistered(row: SchoolRow): RegisteredSchool {
     foundingLocked: row.founding_locked,
     subscriptionStatus: row.subscription_status,
     masterScheduleFeedUrl: row.master_schedule_feed_url ?? null,
+    gradeRangeMin: row.grade_range_min ?? null,
+    gradeRangeMax: row.grade_range_max ?? null,
   };
 }
 
@@ -199,16 +204,45 @@ export async function registerSchool(
   name: string,
   domain: string,
   createdBy: string,
-  accessToken?: string | null
+  accessToken?: string | null,
+  /** Grade range (Batch 4, B8; K = 0). Omitted when the admin did not
+   *  set one — the column stays null and no tier is auto-detected. */
+  gradeRange?: { min: number; max: number } | null
 ): Promise<RegisteredSchool | null> {
   const sb = getSupabaseWithToken(accessToken);
   if (!sb) return null;
   const { data, error } = await sb
     .from("schools")
-    .insert({ name: name.trim(), domain: domain.trim().toLowerCase(), created_by: createdBy })
+    .insert({
+      name: name.trim(),
+      domain: domain.trim().toLowerCase(),
+      created_by: createdBy,
+      ...(gradeRange ? { grade_range_min: gradeRange.min, grade_range_max: gradeRange.max } : {}),
+    })
     .select()
     .single();
-  if (error || !data) return null;
+  if (error) {
+    // Graceful degradation: grade_range_* is migration 0020. Until
+    // it is applied live, retry the registration without it.
+    if (gradeRange && /grade_range/i.test(error.message ?? "")) {
+      const retry = await sb
+        .from("schools")
+        .insert({ name: name.trim(), domain: domain.trim().toLowerCase(), created_by: createdBy })
+        .select()
+        .single();
+      if (retry.error || !retry.data) return null;
+      const created = retry.data as SchoolRow;
+      await sb.from("school_memberships").insert({
+        school_id: created.id,
+        user_id: createdBy,
+        role: "school_admin",
+        status: "approved",
+      });
+      return schoolRowToRegistered(created);
+    }
+    return null;
+  }
+  if (!data) return null;
   // The creator's admin membership (RLS allows it: schools.created_by = caller).
   await sb.from("school_memberships").insert({
     school_id: (data as SchoolRow).id,

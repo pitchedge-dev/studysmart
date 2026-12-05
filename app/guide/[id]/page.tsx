@@ -7,8 +7,10 @@ import { ArrowLeft, GraduationCap, Loader2, Swords } from "lucide-react";
 import GuideView from "@/components/GuideView";
 import {
   getGuideById,
+  getMyProfile,
   getSupabase,
   isSupabaseConfigured,
+  type Profile,
   type StudyGuideRow,
 } from "@/lib/supabase";
 import type { GenerateResult } from "@/app/page";
@@ -28,6 +30,9 @@ export default function GuidePage() {
   // The signed-in user, if any — error tracking on this guide copy is
   // private to them (their own weak spots only, never anyone else's).
   const [userId, setUserId] = useState<string | null>(null);
+  // Age & grade tier (Batch 4, B8) — from the signed-in user's
+  // profile, so GuideExtras' AI extras use their level here too.
+  const [profile, setProfile] = useState<Profile | null>(null);
   // "?bot=1" opens Builder Bot on first render (from Your Study Guides).
   const [botOpen, setBotOpen] = useState(false);
 
@@ -45,10 +50,15 @@ export default function GuidePage() {
     const sb = getSupabase();
     if (!sb) return;
     sb.auth.getSession().then(({ data }) => {
-      setUserId(data.session?.user?.id ?? null);
+      const id = data.session?.user?.id ?? null;
+      setUserId(id);
+      if (id) getMyProfile(id).then(setProfile);
     });
     const { data: listener } = sb.auth.onAuthStateChange((_event, session) => {
-      setUserId(session?.user?.id ?? null);
+      const id = session?.user?.id ?? null;
+      setUserId(id);
+      if (id) getMyProfile(id).then(setProfile);
+      else setProfile(null);
     });
     return () => listener.subscription.unsubscribe();
   }, []);
@@ -178,6 +188,7 @@ export default function GuidePage() {
         guideKey={`guide:${row.id}`}
         userId={userId}
         guideId={row.id}
+        ageTier={profile?.age_tier ?? undefined}
         isOwner={userId !== null && row.user_id === userId}
         builderBotOpen={botOpen}
         onGuideUpdated={(next) =>

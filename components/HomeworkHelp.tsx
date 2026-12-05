@@ -21,6 +21,7 @@ import Sketchpad from "./Sketchpad";
 import Calculator from "./Calculator";
 import HomeworkSubTools, { type HomeworkToolId } from "./HomeworkSubTools";
 import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY } from "@/lib/homeworkTutor";
+import type { AgeTierId } from "@/lib/ageTier";
 import { clientRetryDelayMs } from "@/lib/chatFallback";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -91,6 +92,7 @@ export default function HomeworkHelp({
   requestedTool,
   requestedToolNonce,
   hintsBlocked = false,
+  ageTier,
 }: {
   /** The student's current guide text, when one exists — the helper
    *  uses it as context. Homework works without it too. */
@@ -104,6 +106,9 @@ export default function HomeworkHelp({
    *  chat input is disabled and the notice below explains why. The
    *  sketchpad still works (working it out yourself is the point). */
   hintsBlocked?: boolean;
+  /** Age & grade tier (Batch 4, B8) — shapes the tutor's wording
+   *  and the strictness of its content checks. */
+  ageTier?: AgeTierId;
 }) {
   const [messages, setMessages] = useState<Message[]>(() => loadMessages());
   const [input, setInput] = useState("");
@@ -174,6 +179,7 @@ export default function HomeworkHelp({
         messages: msgs.map((m) => ({ role: m.role, content: m.content })),
         studyGuide,
         homeworkMode: true,
+        ageTier,
         // Attachments ride only on this request — the server sends
         // images to vision-capable models only, and answers plainly
         // when none can see them. Nothing is stored server-side.
@@ -630,7 +636,7 @@ export default function HomeworkHelp({
             Eleven tools that work from what you supply — memory tricks, citations, line-by-line working checks, essay critique, thesis outlines, code hints, roleplay, lab graphs, source decoding, and unit conversion.
           </p>
           <div className="mt-4">
-            <HomeworkSubTools studyGuide={studyGuide} initialTool={activeTool} />
+            <HomeworkSubTools studyGuide={studyGuide} initialTool={activeTool} ageTier={ageTier} />
           </div>
         </div>
       )}

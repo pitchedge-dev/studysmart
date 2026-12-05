@@ -9,6 +9,7 @@ import {
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { logCostRoute, type CostTaskKind } from "@/lib/costRouter";
 import type { ExplainerStyle } from "@/lib/videoExplainer";
+import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
 
 export const maxDuration = 60;
 
@@ -48,11 +49,13 @@ const STYLE_GUIDANCE: Record<ExplainerStyle, string> = {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { topic, notes, educationLevel, style } = body as {
+    const { topic, notes, educationLevel, style, ageTier } = body as {
       topic?: string;
       notes?: string;
       educationLevel?: string;
       style?: ExplainerStyle;
+      /** Age & grade tier (Batch 4, B8) — shapes narration tone. */
+      ageTier?: string;
     };
     const cleanTopic = typeof topic === "string" ? topic.trim() : "";
     const cleanNotes = typeof notes === "string" ? notes.trim() : "";
@@ -68,8 +71,11 @@ export async function POST(req: NextRequest) {
     const task: CostTaskKind = "video-script";
     console.log("[/api/video-explainer] cost route:", logCostRoute(task));
     const level = typeof educationLevel === "string" && educationLevel.trim() ? educationLevel.trim() : "general";
+    // Age & grade tier (Batch 4, B8): unknown values fall back to
+    // Middle inside ageTierById — never an error.
+    const tier: AgeTierId = ageTierById(ageTier).id;
     const system =
-      `You write scripts for short animated explainer videos for a ${level} student. ` +
+      `You write scripts for short animated explainer videos for a ${level} student. ${ageTierById(ageTier).promptModifier} ` +
       `${STYLE_GUIDANCE[chosenStyle]} ` +
       `Every scene has: a short title, narration (spoken aloud, plain conversational language, 25–60 words), on-screen text (at most 8 words — the key phrase only), and a visual direction (what the animation shows: simple shapes, arrows, a whiteboard sketch, a character acting it out). ` +
       `Teach ONLY what is in the topic and notes below — never invent a fact, study, number or example beyond them. If the notes are thin, keep the video short and say so in the first scene's narration. ` +
@@ -86,6 +92,15 @@ export async function POST(req: NextRequest) {
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(25000),
         });
+        // Batch 4, B8 — moderation gate on the script before it is
+        // returned: a flagged script is refused honestly instead of
+        // being shown to the student.
+        if (!moderateText(JSON.stringify(object), tier).ok) {
+          return NextResponse.json(
+            { error: "This explainer couldn't be written as asked — please try a different topic or wording." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({
           title: object.title,
           style: chosenStyle,

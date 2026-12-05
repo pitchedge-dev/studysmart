@@ -54,6 +54,8 @@ export const HOMEWORK_ATTACHMENTS_PROMPT = `The student attached an image or a f
  *  (kept byte-identical so the tutor's behaviour does not change). */
 export const HINT_MODE_PROMPT = ` HINT MODE IS ON — be Socratic, never give the answer straight away: first ask what the student has already tried and what they think the first step is, then give exactly ONE small hint at a time and wait for the student to try it. Only reveal the full answer after the student has attempted it, or after they ask for it directly.`;
 
+import { ageTierById, type AgeTierId } from "@/lib/ageTier";
+
 export interface ChatPromptInput {
   /** The student's study-guide text, or "" when there is none. */
   guideContext: string;
@@ -65,6 +67,9 @@ export interface ChatPromptInput {
   homeworkMode?: boolean;
   /** The student attached an image or a file to this message. */
   hasAttachments?: boolean;
+  /** Age & grade tier (Batch 4, B8): shapes wording, examples,
+   *  difficulty and tutor tone. Defaults to Middle. */
+  ageTier?: AgeTierId;
 }
 
 /**
@@ -74,7 +79,8 @@ export interface ChatPromptInput {
  * after an attempt or on request).
  */
 export function buildChatSystemPrompt(input: ChatPromptInput): string {
-  const base = `You are StudySMART's AI Tutor, a patient and encouraging study assistant. ${input.guideContext}${input.extraContext} Answer clearly and accurately, grounded in the study guide and supplied context above. When asked to rewrite a section, return the rewritten section in Markdown. When explaining a wrong quiz answer, explain why the chosen answer is incorrect and why the correct answer is right, without simply restating the answer. Never invent study material or topics beyond what the user has supplied.`;
+  const tierNote = ageTierById(input.ageTier).promptModifier;
+  const base = `You are StudySMART's AI Tutor, a patient and encouraging study assistant. ${tierNote} ${input.guideContext}${input.extraContext} Answer clearly and accurately, grounded in the study guide and supplied context above. When asked to rewrite a section, return the rewritten section in Markdown. When explaining a wrong quiz answer, explain why the chosen answer is incorrect and why the correct answer is right, without simply restating the answer. Never invent study material or topics beyond what the user has supplied.`;
   if (input.homeworkMode) {
     // The attachments addendum rides only on requests that carry
     // one — text-only chats keep the exact prompt they always had.

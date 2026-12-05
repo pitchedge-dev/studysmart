@@ -15,6 +15,7 @@ import {
   type ChatAttemptRecord,
 } from "@/lib/chatFallback";
 import { buildChatSystemPrompt } from "@/lib/homeworkTutor";
+import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
 import {
   buildImageNote,
   formatTextAttachments,
@@ -77,7 +78,7 @@ function messagesForModel(
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { messages, studyGuide, context, hintMode, homeworkMode } = body as {
+    const { messages, studyGuide, context, hintMode, homeworkMode, ageTier } = body as {
       messages?: ChatMessage[];
       studyGuide?: string;
       context?: string;
@@ -88,6 +89,8 @@ export async function POST(req: NextRequest) {
       /** Attachments sent with the last user message (images as
        *  resized data URLs, text/PDF as extracted text). */
       attachments?: unknown;
+      /** Age & grade tier (Batch 4, B8). */
+      ageTier?: string;
     };
 
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -138,12 +141,17 @@ export async function POST(req: NextRequest) {
         ? `\n\nAdditional context for this question (for example, the quiz question and the answer the student picked):\n${context}`
         : "";
 
+    // Age & grade tier (Batch 4, B8): unknown values fall back to
+    // Middle inside ageTierById — never an error.
+    const tier: AgeTierId = ageTierById(ageTier).id;
+
     const system = buildChatSystemPrompt({
       guideContext,
       extraContext,
       hintMode,
       homeworkMode,
       hasAttachments: attachments.length > 0,
+      ageTier: tier,
     });
 
     // Walk the model fallback chain — each model tried at most once.
@@ -198,6 +206,15 @@ export async function POST(req: NextRequest) {
             Math.min(chatAttemptCapMs(label), remaining)
           ),
         });
+        // Batch 4, B8 — moderation gate on the tutor's reply. A
+        // flagged reply is replaced with an honest refusal instead of
+        // being shown to the student.
+        if (!moderateText(text, tier).ok) {
+          return NextResponse.json({
+            reply:
+              "I can't help with that one — let's pick a different question or topic to work on.",
+          });
+        }
         return NextResponse.json({ reply: text });
       } catch (err) {
         lastErr = err;

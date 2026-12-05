@@ -368,7 +368,19 @@ function RegisterSchoolForm({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // Grade range the school serves (Batch 4, B8): K = 0. Used to
+  // auto-detect students' age tiers — K–2 → Early Elementary,
+  // 3–5 → Upper Elementary, 6–8 → Middle, 9–12 → High School.
+  const [gradeMin, setGradeMin] = useState("0");
+  const [gradeMax, setGradeMax] = useState("12");
   const domain = email?.split("@")[1] ?? "";
+  const GRADE_OPTIONS = [
+    { value: "0", label: "Kindergarten" },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      value: String(i + 1),
+      label: `Grade ${i + 1}`,
+    })),
+  ];
   return (
     <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
       <h2 className="font-bold text-ink-900 dark:text-white">Register your school</h2>
@@ -388,7 +400,10 @@ function RegisterSchoolForm({
           disabled={busy || !name.trim() || !domain}
           onClick={async () => {
             setBusy(true);
-            const created = await registerSchool(name.trim(), domain, userId, token);
+            const created = await registerSchool(name.trim(), domain, userId, token, {
+              min: Number(gradeMin),
+              max: Math.max(Number(gradeMin), Number(gradeMax)),
+            });
             setBusy(false);
             if (created) onDone();
             else setMsg("Could not register the school — it may already be registered, or the school tables are not set up yet (migration 0016).");
@@ -397,6 +412,35 @@ function RegisterSchoolForm({
         >
           {busy ? "Registering…" : "Register school"}
         </button>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        <label className="font-semibold text-ink-700 dark:text-ink-200" htmlFor="register-grade-min">
+          Grades served:
+        </label>
+        <select
+          id="register-grade-min"
+          value={gradeMin}
+          onChange={(e) => setGradeMin(e.target.value)}
+          className="rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+        >
+          {GRADE_OPTIONS.map((g) => (
+            <option key={g.value} value={g.value}>{g.label}</option>
+          ))}
+        </select>
+        <span className="text-ink-500">to</span>
+        <select
+          id="register-grade-max"
+          value={gradeMax}
+          onChange={(e) => setGradeMax(e.target.value)}
+          className="rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+        >
+          {GRADE_OPTIONS.map((g) => (
+            <option key={g.value} value={g.value}>{g.label}</option>
+          ))}
+        </select>
+        <span className="text-xs text-ink-400">
+          Students&apos; age levels are set from this range automatically.
+        </span>
       </div>
       {msg && <p className="mt-2 text-sm font-semibold text-red-600">{msg}</p>}
     </div>

@@ -71,6 +71,9 @@ export type GenerateRequestBody = {
   educationLevel?: string;
   testTiming?: string;
   studyHours?: string;
+  /** Age & grade tier (Batch 4, B8) — shapes wording, examples,
+   *  difficulty and tutor tone; defaults to Middle server-side. */
+  ageTier?: string;
 };
 
 /**
