@@ -8,6 +8,8 @@
  * are stored on the saved guide (inside the guide JSON) unchanged.
  */
 
+import { countGuideQuestions, MIN_GUIDE_QUESTIONS } from "./questionCount";
+
 /** The choices offered in the Generate form, in order. */
 export const STUDY_HOURS_OPTIONS = [
   "30 minutes",
@@ -175,4 +177,216 @@ export function thinGuideNote(
     `${conceptCount} concept${conceptCount === 1 ? "" : "s"}, below the ` +
     `${minModules}-module / ${minConcepts}-concept depth for ${session}.`
   );
+}
+
+/**
+ * Study-time scaling enforcement (Wave 3, item c): the target size
+ * a guide for this study time must fit. The ceilings match the
+ * floors/ceilings studyTimeGuidance already states in the prompt, so
+ * the prompt and the enforcement agree — a short session's target is
+ * genuinely smaller than the schema's 6-module / 6-concept cap, while
+ * a 2-hour-plus session's target IS the schema cap (no trim needed
+ * there). Null when no real duration was chosen: no target, no trim,
+ * exactly as before.
+ */
+export type StudyTimeTarget = {
+  maxModules: number;
+  maxConceptsPerModule: number;
+  maxConcepts: number;
+};
+
+export function studyTimeTarget(value: string | undefined): StudyTimeTarget | null {
+  switch (value) {
+    case "30 minutes":
+      return { maxModules: 2, maxConceptsPerModule: 3, maxConcepts: 6 };
+    case "1 hour":
+      return { maxModules: 3, maxConceptsPerModule: 4, maxConcepts: 12 };
+    case "2 hours":
+    case "3 hours":
+    case "4 hours":
+    case "5 hours":
+    case "4+ hours":
+      return { maxModules: 6, maxConceptsPerModule: 6, maxConcepts: 36 };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Hard target line for the /api/generate prompt: the model is told
+ * the exact maximum size, not just guidance. Empty when there is no
+ * real duration, so the prompt is unchanged for "No set time".
+ */
+export function studyTimeTargetPrompt(value: string | undefined): string {
+  const target = studyTimeTarget(value);
+  if (!target) return "";
+  const label = studyHoursLabel(value) ?? "this session";
+  return (
+    `TARGET SIZE — this is a ${label}: deliver at most ${target.maxModules} ` +
+    `module${target.maxModules === 1 ? "" : "s"} with at most ` +
+    `${target.maxConceptsPerModule} concepts each (${target.maxConcepts} ` +
+    `concepts in total). Do not exceed this size — a guide bigger than ` +
+    `the session is not a better guide.`
+  );
+}
+
+/**
+ * Honest fit note for the guide view: the delivered guide's real
+ * reading time (from its actual word count, at the same 200 wpm the
+ * view already uses) against the session length the student chose.
+ * Null when no real duration was chosen or the reading time cannot
+ * be computed, so nothing is shown then — never a faked estimate.
+ * The note states the comparison only; it never claims how long the
+ * practice will take, because that is not measured.
+ */
+export function studyTimeFitNote(
+  readingMinutes: number,
+  studyHours: string | undefined
+): string | null {
+  const session = studyHoursMinutes(studyHours);
+  if (session === null || !(readingMinutes > 0)) return null;
+  if (readingMinutes <= session) {
+    return `About ${readingMinutes} min of reading in your ${session}-minute session.`;
+  }
+  return `About ${readingMinutes} min of reading — longer than your ${session}-minute session.`;
+}
+
+/**
+ * The smallest shape the trim needs — a subset of GenerateResult.
+ * Practice groups carry their conceptTitle so a trimmed concept's
+ * practice goes with it instead of orphaning. Standalone (not an
+ * intersection with CountableGuide): intersecting the two module
+ * shapes collapses the derived element type and loses `concepts`.
+ */
+export type TrimmableModule = {
+  concepts?: Array<{ title?: string }>;
+  practice?: Array<{
+    conceptTitle?: string;
+    problems?: Array<{ question?: string }>;
+  }>;
+  checkpoint?: { questions?: Array<{ question?: string }> };
+  quiz?: { questions?: Array<{ question?: string }> };
+};
+
+export type TrimmableGuide = {
+  modules?: TrimmableModule[];
+  quiz?: Array<{ question?: string }>;
+  finalReview?: { questions?: Array<{ question?: string }> };
+  curveballQuestions?: Array<{ question?: string }>;
+};
+
+type TrimModule = TrimmableModule;
+
+function trimTotalConcepts(mods: TrimModule[]): number {
+  return mods.reduce((n, m) => n + (m.concepts?.length ?? 0), 0);
+}
+
+function trimOverTarget(mods: TrimModule[], target: StudyTimeTarget): boolean {
+  if (mods.length > target.maxModules) return true;
+  if (mods.some((m) => (m.concepts?.length ?? 0) > target.maxConceptsPerModule))
+    return true;
+  return trimTotalConcepts(mods) > target.maxConcepts;
+}
+
+/**
+ * Post-generation trim: cut a guide that overshot its session's
+ * target down to size, from the end (last module / last concept
+ * first, so the most important material — which the model puts
+ * first — survives). A trimmed concept's practice group goes with
+ * it; a trimmed module takes its checkpoint with it; the guide-level
+ * quiz, final review and curveballs are never touched.
+ *
+ * Floors always win over the target: a cut is only taken when the
+ * guide still meets its depth floor AND the 20-question floor
+ * afterwards. When a cut would break a floor the trim stops — the
+ * guide may stay above its target, but it never ships below the
+ * minimums the app promises. Returns the input guide unchanged
+ * (same reference) when nothing was trimmed.
+ */
+export function trimGuideToStudyTime<T extends TrimmableGuide>(
+  guide: T,
+  studyHours: string | undefined
+): T {
+  const target = studyTimeTarget(studyHours);
+  if (!target) return guide;
+  const sourceModules = guide.modules ?? [];
+  if (sourceModules.length === 0) return guide;
+  const { minModules, minConcepts } = depthFloor(studyHours);
+  // Hoisted past the narrowing: nested function declarations below
+  // do not see the early-return narrowing of `target`, so the cap is
+  // read once here, in direct code.
+  const maxConceptsPerModule = target.maxConceptsPerModule;
+
+  // A cut is only legal while the guide still meets both floors.
+  function violatesFloors(mods: TrimModule[]): boolean {
+    if (mods.length < minModules) return true;
+    if (trimTotalConcepts(mods) < minConcepts) return true;
+    return (
+      countGuideQuestions({ ...guide, modules: mods }).total <
+      MIN_GUIDE_QUESTIONS
+    );
+  }
+
+  function dropLastModule(mods: TrimModule[]): TrimModule[] {
+    return mods.slice(0, -1);
+  }
+
+  // Drop the last concept of the last module over its per-module cap;
+  // when only the total is over, the last concept of the last module.
+  // Returns null when there is no concept left to drop.
+  function dropLastConcept(mods: TrimModule[]): TrimModule[] | null {
+    let idx = -1;
+    for (let i = mods.length - 1; i >= 0; i--) {
+      if ((mods[i].concepts?.length ?? 0) > maxConceptsPerModule) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -1) {
+      for (let i = mods.length - 1; i >= 0; i--) {
+        if ((mods[i].concepts?.length ?? 0) > 0) {
+          idx = i;
+          break;
+        }
+      }
+    }
+    if (idx === -1) return null;
+    const mod = mods[idx];
+    const concepts = mod.concepts ?? [];
+    const droppedTitle = concepts[concepts.length - 1]?.title;
+    const practice = (mod.practice ?? []).filter(
+      (g) => !droppedTitle || g.conceptTitle !== droppedTitle
+    );
+    const nextMod: TrimModule = {
+      ...mod,
+      concepts: concepts.slice(0, -1),
+      practice,
+    };
+    return [...mods.slice(0, idx), nextMod, ...mods.slice(idx + 1)];
+  }
+
+  let current: TrimModule[] = sourceModules.map((m) => ({
+    ...m,
+    concepts: [...(m.concepts ?? [])],
+    practice: [...(m.practice ?? [])],
+  }));
+  if (!trimOverTarget(current, target)) return guide;
+  let trimmed = false;
+  for (;;) {
+    if (!trimOverTarget(current, target)) break;
+    // Whole modules go first; when dropping a module would break a
+    // floor, try the finer cut (one concept) instead before giving up.
+    let next =
+      current.length > target.maxModules
+        ? dropLastModule(current)
+        : dropLastConcept(current);
+    if (next && violatesFloors(next) && current.length > target.maxModules) {
+      next = dropLastConcept(current);
+    }
+    if (!next || violatesFloors(next)) break;
+    current = next;
+    trimmed = true;
+  }
+  if (!trimmed) return guide;
+  return { ...guide, modules: current } as T;
 }

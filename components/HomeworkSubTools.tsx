@@ -222,13 +222,19 @@ function ScratchpadTool() {
 /* ---------------- A8: Roast My Essay ---------------- */
 function RoastEssayTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [essay, setEssay] = useState("");
+  /** Optional pasted rubric (Wave 3, item a): sent with the essay
+   *  so the roast grades against the teacher's own criteria. Empty
+   *  means no rubric — the roast then works exactly as before. */
+  const [rubric, setRubric] = useState("");
   const [result, setResult] = useState<{ scores: Array<{ criterion: string; score: number; comment: string }>; strengths: string[]; fixes: string[] } | null>(null);
   const call = useExtraCall(ageTier);
   return (
-    <ToolShell title="Roast My Essay" blurb="A rubric grader that critiques your essay — thesis, evidence, structure, clarity — and tells you exactly what to fix. It never rewrites anything for you: the fixes are yours to make.">
+    <ToolShell title="Roast My Essay" blurb="A rubric grader that critiques your essay — thesis, evidence, structure, clarity — and tells you exactly what to fix. Paste your rubric and it grades against your teacher's criteria; without one it uses the usual criteria. It never rewrites anything for you: the fixes are yours to make.">
       <textarea value={essay} onChange={(e) => setEssay(e.target.value)} rows={8} placeholder="Paste your essay here…" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+      <label className="block text-xs font-bold uppercase tracking-wide text-ink-500">Paste your rubric (optional)</label>
+      <textarea value={rubric} onChange={(e) => setRubric(e.target.value)} rows={4} placeholder="Paste your teacher's rubric here (optional) — the roast grades against its criteria…" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
       <GenerateButton loading={call.loading} disabled={essay.trim().length < 50} onClick={async () => {
-        const data = await call.run<typeof result>("roast-essay", { essay });
+        const data = await call.run<typeof result>("roast-essay", { essay, ...(rubric.trim() ? { rubric: rubric.trim() } : {}) });
         if (data) setResult(data);
       }}>
         Roast it
@@ -236,6 +242,9 @@ function RoastEssayTool({ ageTier }: { ageTier?: AgeTierId }) {
       <ErrorLine error={call.error} />
       {result && (
         <div className="space-y-3">
+          {rubric.trim() && (
+            <p className="text-xs font-semibold text-ink-500">Graded against your pasted rubric.</p>
+          )}
           <ul className="space-y-2">
             {result.scores.map((s, i) => (
               <li key={i} className="rounded-xl border border-ink-200 px-3 py-2 text-sm">

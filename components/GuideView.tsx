@@ -74,7 +74,7 @@ import PreTest from "./PreTest";
 import TutorPanel from "./TutorPanel";
 import BuilderBot from "./BuilderBot";
 import MeetYourBots from "./MeetYourBots";
-import { studyHoursLabel, thinGuideNote } from "@/lib/studyTime";
+import { studyHoursLabel, studyTimeFitNote, thinGuideNote } from "@/lib/studyTime";
 import WorksheetSection from "./WorksheetSection";
 import CurveballSection from "./CurveballSection";
 import GuideSlots from "./GuideSlots";
@@ -84,7 +84,7 @@ import ExamWarmup from "./ExamWarmup";
 import GuideBatch3Tools from "./GuideBatch3Tools";
 import FinalTestCard from "./FinalTestCard";
 import type { AutopsyAttempt } from "@/lib/autopsy";
-import { citationCoverage } from "@/lib/sourceGrounding";
+import { citationCoverage, conceptSourceRef } from "@/lib/sourceGrounding";
 import {
   buildArenaExportSourceFromResult,
   writePendingArenaExport,
@@ -680,6 +680,12 @@ export default function GuideView({
   }, [result, modules]);
   const readingMinutes = Math.max(1, Math.round(wordCount / 200));
 
+  /** Study-time fit (Wave 3, item c): the delivered guide's real
+   *  reading time — from the word count above — against the session
+   *  length the student chose. Null when no real duration was chosen,
+   *  so nothing is shown then. */
+  const studyFitNote = studyTimeFitNote(readingMinutes, result.studyHours);
+
   const totalPracticeProblems = modules.reduce(
     (n, m) => n + m.practice.reduce((a, g) => a + g.problems.length, 0),
     0
@@ -1040,6 +1046,7 @@ export default function GuideView({
                 <span>· Built for a {studyHoursLabel(result.studyHours)}</span>
               )}
               {thinNote && <span className="chip-amber">{thinNote}</span>}
+              {studyFitNote && <span className="chip">{studyFitNote}</span>}
               <span>· {readingMinutes} min read</span>
             </p>
           </div>
@@ -1431,6 +1438,10 @@ export default function GuideView({
                 {mod.concepts.map((concept) => {
                   cardIndex += 1;
                   const thisCard = cardIndex;
+                  /** Inline fact-to-source link (Wave 3, item b): the
+                   *  exact file this concept was taken from, from its
+                   *  own sourceRef — null when it carries none. */
+                  const sourceRef = conceptSourceRef(concept as { sourceRef?: string });
                   return (
                     <article
                       key={`${mod.moduleNumber}-${concept.title}`}
@@ -1452,6 +1463,33 @@ export default function GuideView({
                       <h3 className="mt-3 text-lg font-extrabold tracking-tight text-ink-900">
                         {concept.title}
                       </h3>
+                      {/* Inline source link (Wave 3, item b): a cited
+                          concept shows the exact file it was taken
+                          from (full name on hover, visible name on
+                          tap); an uncited concept in a guide made with
+                          uploads is flagged inline. The label says
+                          only that the fact was taken from that file —
+                          nothing stronger. Guides made from typed
+                          notes only show neither chip. */}
+                      {sourceRef ? (
+                        <p className="mt-1.5">
+                          <span
+                            title={`Taken from ${sourceRef}`}
+                            className="inline-block max-w-full truncate rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100"
+                          >
+                            Source: {sourceRef}
+                          </span>
+                        </p>
+                      ) : coverage.hasUploadedSources ? (
+                        <p className="mt-1.5">
+                          <span
+                            title="This concept isn't traced to an uploaded file — check it against your notes"
+                            className="inline-block rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-100"
+                          >
+                            Not traced to a file
+                          </span>
+                        </p>
+                      ) : null}
                       {concept.translation && (
                         <p className="mt-1 text-base font-semibold text-brand-700">
                           {concept.translation}

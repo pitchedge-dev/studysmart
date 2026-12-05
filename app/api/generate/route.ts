@@ -41,6 +41,8 @@ import {
   isValidStudyHours,
   repairMinModules,
   studyTimeGuidance,
+  studyTimeTargetPrompt,
+  trimGuideToStudyTime,
 } from "@/lib/studyTime";
 // Dec 1–3 mega-spec: 20-question floor, 2 curveball questions, and
 // strict source grounding — the prompt states them, missingParts
@@ -336,6 +338,7 @@ export async function POST(req: NextRequest) {
       levelGuidance(level),
       timingGuidance(timing),
       studyTimeGuidance(hours),
+      studyTimeTargetPrompt(hours),
     ]
       .filter(Boolean)
       .join(" ");
@@ -881,6 +884,24 @@ export async function POST(req: NextRequest) {
         }
       }
       core = topUpGuide;
+    }
+
+    // Study-time scaling enforcement (Dec 5, Wave 3): the prompt
+    // states the target size, but the model may still overshoot — so
+    // the delivered guide is trimmed to the session's target here,
+    // after the repair and top-up passes have had their chance.
+    // Floors always win: the trim never drops the guide below its
+    // depth floor or the 20-question floor, so a short session keeps
+    // a complete guide even when the trim cannot reach the target.
+    const trimmedCore = trimGuideToStudyTime(core, hours);
+    if (trimmedCore !== core) {
+      console.log("[/api/generate] study-time trim applied:", {
+        studyHours: hours,
+        modulesBefore: core.modules?.length ?? 0,
+        modulesAfter: trimmedCore.modules?.length ?? 0,
+        questionsAfter: countGuideQuestions(trimmedCore).total,
+      });
+      core = trimmedCore;
     }
 
     // "Given resources" — the materials the teacher gave for the unit:

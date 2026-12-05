@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   PILOT_DAYS,
   PILOT_MAX_TEACHERS,
@@ -133,6 +134,7 @@ const SECTIONS: Array<{ id: SectionId; label: string }> = [
 ];
 
 export default function SchoolAdminPage() {
+  const router = useRouter();
   const [userId, setUserId] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -142,6 +144,7 @@ export default function SchoolAdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [section, setSection] = useState<SectionId>("schedule");
   const [notice, setNotice] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   /** A task the teacher picked "Start Study Mode" on in Guides &
    *  Tasks — the Study Mode bar below preselects it as the session's
    *  assignment. */
@@ -177,6 +180,19 @@ export default function SchoolAdminPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /** Sign out from the portal header — the same mechanism as the
+   *  home page account modal (supabase signOut), then back to the
+   *  Hub. Safety net for the Dec 5 admin-redirect fix: an admin is
+   *  never trapped here without a way out, even if routing
+   *  misbehaves. */
+  async function handleSignOut() {
+    const sb = getSupabase();
+    if (!sb) return;
+    setSigningOut(true);
+    await sb.auth.signOut();
+    router.push("/");
+  }
 
   if (loading) {
     return (
@@ -302,7 +318,26 @@ export default function SchoolAdminPage() {
   return (
     <main className="mx-auto max-w-5xl space-y-4 p-4">
       <header>
-        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">
+        {/* Way back + way out (Dec 5, Wave 3): the portal used to
+            have neither, so a mis-routed admin was trapped here with
+            no header and no sign-out. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/"
+            className="rounded-lg border border-ink-300 px-3 py-1.5 text-sm font-bold dark:border-ink-600"
+          >
+            ← Back to Study Hub
+          </a>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            disabled={signingOut}
+            className="rounded-lg border border-ink-300 px-3 py-1.5 text-sm font-bold disabled:opacity-60 dark:border-ink-600"
+          >
+            {signingOut ? "Signing out…" : "Sign out"}
+          </button>
+        </div>
+        <h1 className="mt-3 text-2xl font-bold text-ink-900 dark:text-white">
           {school.name} — School Admin
         </h1>
         <p className="text-sm text-ink-500 dark:text-ink-400">
@@ -908,9 +943,15 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
   const exportTrackerCsv = () => {
     const musicScores = new Map<string, number | null>();
     for (const r of rows) musicScores.set(r.user_id, musicOf(r.user_id));
+    const brainDumpScores = new Map<string, number | null>();
+    for (const r of rows) brainDumpScores.set(r.user_id, brainDumpOf(r.user_id));
+    const tabLockStreaks = new Map<string, number | null>();
+    for (const r of rows) tabLockStreaks.set(r.user_id, tabLockOf(r.user_id));
     const nameMap = new Map<string, string>();
     for (const r of rows) nameMap.set(r.user_id, displayName(r.user_id));
-    const csv = buildGradebookCsv(trackerRowsToGradebookRows(rows, nameMap, musicScores));
+    const csv = buildGradebookCsv(
+      trackerRowsToGradebookRows(rows, nameMap, musicScores, brainDumpScores, tabLockStreaks)
+    );
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

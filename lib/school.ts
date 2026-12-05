@@ -170,6 +170,84 @@ export function needsStudentAutoJoin(result: SchoolDetectResult): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// School-admin once-per-sign-in routing flag (Dec 5, Wave 3).
+// ---------------------------------------------------------------------------
+
+/**
+ * sessionStorage key for the pending school-admin route. The home
+ * page sets it when a genuine sign-in happens and consumes it the
+ * first time school detection runs after that sign-in.
+ *
+ * WHY sessionStorage, not a useRef: the old code kept "already
+ * routed" in a useRef, which resets on every remount — every reload
+ * or return to / re-ran the detection effect with a fresh ref and
+ * bounced a School Admin back to /school-admin within ~1s, before
+ * the header could be reached (and the only sign-out control lives
+ * on the home page, so the admin was trapped). sessionStorage
+ * survives remounts and reloads within the tab, but dies with the
+ * tab, and the flag is consumed on first use — so it still fires
+ * exactly once per sign-in.
+ */
+export const ADMIN_ROUTE_PENDING_KEY = "studysmart:admin-route-pending";
+
+/** The storage surface the flag helpers need — Storage in the app,
+ *  a tiny in-memory fake in tests. */
+export type AdminRoutePendingStorage = Pick<
+  Storage,
+  "getItem" | "removeItem" | "setItem"
+>;
+
+/**
+ * Mark that `userId` has just signed in, so the home page's school
+ * detection may route them to /school-admin once. Called ONLY from
+ * the SIGNED_IN branch of the home page's onAuthStateChange
+ * listener: a session restored from storage on page load emits
+ * INITIAL_SESSION instead, and token refreshes emit
+ * TOKEN_REFRESHED, so neither sets the flag and a reload never
+ * re-routes. Storage failures are swallowed — a routing flag must
+ * never break sign-in.
+ */
+export function markAdminRoutePending(
+  storage: AdminRoutePendingStorage,
+  userId: string,
+): void {
+  try {
+    storage.setItem(ADMIN_ROUTE_PENDING_KEY, userId);
+  } catch {
+    // No storage (private mode, blocked cookies) — the admin just
+    // stays on the Hub and reaches the portal from the account menu.
+  }
+}
+
+/**
+ * Consume the pending-route flag for `userId`. Returns true only
+ * when the flag was set for THIS user — that is the one moment the
+ * home page may redirect them to /school-admin. Any flag present is
+ * removed on read (a stale flag left by another user is cleared
+ * without redirecting), so a later reload or return to the Hub
+ * never redirects again until a genuinely new sign-in sets the flag.
+ */
+export function consumeAdminRoutePending(
+  storage: AdminRoutePendingStorage,
+  userId: string,
+): boolean {
+  let pending: string | null;
+  try {
+    pending = storage.getItem(ADMIN_ROUTE_PENDING_KEY);
+  } catch {
+    return false;
+  }
+  if (pending === null) return false;
+  try {
+    storage.removeItem(ADMIN_ROUTE_PENDING_KEY);
+  } catch {
+    // Already gone or unwritable — the flag cannot fire twice
+    // without a fresh mark, which is the safe direction.
+  }
+  return pending === userId;
+}
+
+// ---------------------------------------------------------------------------
 // Role permissions — School Admin vs Teacher (student has neither).
 // ---------------------------------------------------------------------------
 

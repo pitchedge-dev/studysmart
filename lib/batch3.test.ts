@@ -222,16 +222,16 @@ assert.strictEqual(emptyWrapped.hoursFocused, 0);
 
 // --- gradebook ------------------------------------------------------------
 const csv = buildGradebookCsv([
-  { studentName: "Ada Lovelace", finalTestScore: 92, musicStudioScore: 87, arenaGamesPlayed: 5, arenaWinRate: 0.8 },
-  { studentName: "Alan Turing", finalTestScore: null, musicStudioScore: null, arenaGamesPlayed: null, arenaWinRate: null },
-  { studentName: 'Grace "Amazing" Hopper', finalTestScore: 100, musicStudioScore: 95, arenaGamesPlayed: 3, arenaWinRate: 1 },
+  { studentName: "Ada Lovelace", finalTestScore: 92, musicStudioScore: 87, brainDumpScore: 91, tabLockStreak: 4, arenaGamesPlayed: 5, arenaWinRate: 0.8 },
+  { studentName: "Alan Turing", finalTestScore: null, musicStudioScore: null, brainDumpScore: null, tabLockStreak: null, arenaGamesPlayed: null, arenaWinRate: null },
+  { studentName: 'Grace "Amazing" Hopper', finalTestScore: 100, musicStudioScore: 95, brainDumpScore: 78, tabLockStreak: 12, arenaGamesPlayed: 3, arenaWinRate: 1 },
 ]);
 const csvLines = csv.split("\n");
 assert.strictEqual(csvLines.length, 4);
-assert.strictEqual(csvLines[0], "Student,Final Test Score (%),Music Studio Score (/100),Battle Arena Games Played,Battle Arena Win Rate (%)");
-assert.strictEqual(csvLines[1], "Ada Lovelace,92,87,5,80");
-assert.strictEqual(csvLines[2], "Alan Turing,,,,");
-assert.ok(csvLines[3].startsWith('"Grace ""Amazing"" Hopper",100,95,3,100'));
+assert.strictEqual(csvLines[0], "Student,Final Test Score (%),Music Studio Score (/100),Brain Dump Grade (/100),Tab-Lock Streak (days),Battle Arena Games Played,Battle Arena Win Rate (%)");
+assert.strictEqual(csvLines[1], "Ada Lovelace,92,87,91,4,5,80");
+assert.strictEqual(csvLines[2], "Alan Turing,,,,,,");
+assert.ok(csvLines[3].startsWith('"Grace ""Amazing"" Hopper",100,95,78,12,3,100'));
 
 // --- video explainer ------------------------------------------------------
 assert.strictEqual(sceneDurationSeconds(""), 3);

@@ -7,7 +7,9 @@
  */
 import assert from "node:assert";
 import {
+  ADMIN_ROUTE_PENDING_KEY,
   canAccessSchoolAdmin,
+  consumeAdminRoutePending,
   detectSchoolAccess,
   displayNameWhileLoading,
   emailDomain,
@@ -16,6 +18,7 @@ import {
   hasSchoolPermission,
   isFoundingSlotAvailable,
   isPilotActive,
+  markAdminRoutePending,
   matchSchoolForDomain,
   needsStudentAutoJoin,
   normalizeVipCode,
@@ -27,6 +30,7 @@ import {
   schoolInvoiceSplit,
   truncateUserId,
   vipCodeForSchool,
+  type AdminRoutePendingStorage,
   type RegisteredSchool,
   type SchoolDetectResult,
 } from "./school";
@@ -71,6 +75,46 @@ check("teacher membership routes to /school-admin", () => {
 check("school_admin membership routes to /school-admin", () => {
   const r = detectSchoolAccess("admin@dalton.org", SCHOOLS, "school_admin");
   assert.strictEqual(r.route, "/school-admin");
+});
+
+/** In-memory Storage stand-in for the admin-route flag tests. */
+class MemoryStorage implements AdminRoutePendingStorage {
+  private map = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null;
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+}
+
+check("admin-route flag: redirect once per sign-in, never on reload", () => {
+  const storage = new MemoryStorage();
+  // No sign-in yet: nothing pending, no redirect.
+  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
+  // Sign-in marks it; the first detection consumes it and redirects.
+  markAdminRoutePending(storage, "u1");
+  assert.strictEqual(storage.getItem(ADMIN_ROUTE_PENDING_KEY), "u1");
+  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), true);
+  // Reload / return to the Hub: the flag is gone, no redirect.
+  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
+  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
+  // A genuinely new sign-in sets it again — once per sign-in.
+  markAdminRoutePending(storage, "u1");
+  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), true);
+  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
+});
+
+check("admin-route flag: a flag for another user never redirects", () => {
+  const storage = new MemoryStorage();
+  markAdminRoutePending(storage, "admin-1");
+  assert.strictEqual(consumeAdminRoutePending(storage, "student-9"), false);
+  // The stale flag was cleared, so the admin is not bounced later either.
+  assert.strictEqual(storage.getItem(ADMIN_ROUTE_PENDING_KEY), null);
+  assert.strictEqual(consumeAdminRoutePending(storage, "admin-1"), false);
 });
 
 check("unregistered domain falls back to standard", () => {

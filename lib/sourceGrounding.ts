@@ -90,3 +90,38 @@ export function citationCoverage(
   }
   return { total, cited, uncited, uncitedTitles, hasUploadedSources, note };
 }
+
+/**
+ * Inline fact-to-source link (Wave 3, item b): the exact uploaded
+ * file a concept was taken from, read from its own sourceRef — or
+ * null when it carries none. Never a guessed source: null means the
+ * concept is uncited, and the UI flags it as such instead of showing
+ * a source that does not exist.
+ */
+export function conceptSourceRef(
+  concept: { sourceRef?: string } | null | undefined
+): string | null {
+  const ref = concept?.sourceRef?.trim();
+  return ref ? ref : null;
+}
+
+/**
+ * Roast My Essay rubric block (Wave 3, item a): the prompt text a
+ * pasted rubric adds to the roast. Empty when no rubric was pasted,
+ * so the no-rubric prompt — and behaviour — is exactly as before.
+ * A rubric is student-supplied grounding material, like an uploaded
+ * file: the critique must judge against the rubric's own criteria
+ * and standards, never generic ones, and the criterion names in the
+ * returned scores come from the rubric itself — so the critique
+ * references the rubric criteria it was graded against.
+ */
+export function roastEssayRubricBlock(rubric: string | undefined): string {
+  const text = rubric?.trim();
+  if (!text) return "";
+  return (
+    `The student's rubric — grade against THESE criteria, not generic ` +
+    `ones: use the rubric's own criterion names in "scores" and judge ` +
+    `each one against the standard the rubric states. The rubric:\n` +
+    `${text.slice(0, 4000)}\n`
+  );
+}

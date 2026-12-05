@@ -152,16 +152,27 @@ const trackerRows = [
 ];
 const names = new Map([["user-aaa-12345678", "Maya Chen"]]);
 const music = new Map<string, number | null>([["user-aaa-12345678", 87]]);
-const gradeRows = trackerRowsToGradebookRows(trackerRows, names, music);
+const brainDump = new Map<string, number | null>([["user-aaa-12345678", 82]]);
+const tabLock = new Map<string, number | null>([["user-aaa-12345678", 5]]);
+const gradeRows = trackerRowsToGradebookRows(trackerRows, names, music, brainDump, tabLock);
 assert.strictEqual(gradeRows[0].studentName, "Maya Chen");
 assert.strictEqual(gradeRows[0].musicStudioScore, 87);
+assert.strictEqual(gradeRows[0].brainDumpScore, 82);
+assert.strictEqual(gradeRows[0].tabLockStreak, 5);
 assert.strictEqual(gradeRows[0].finalTestScore, null);
 assert.strictEqual(gradeRows[0].arenaGamesPlayed, null);
 assert.strictEqual(gradeRows[1].studentName, "user-zzz…", "missing name falls back");
 assert.strictEqual(gradeRows[1].musicStudioScore, null, "missing music stays blank");
+assert.strictEqual(gradeRows[1].brainDumpScore, null, "missing Brain Dump stays blank");
+assert.strictEqual(gradeRows[1].tabLockStreak, null, "missing Tab-Lock streak stays blank");
 const csv = buildGradebookCsv(gradeRows);
 assert.ok(csv.startsWith("Student,Final Test Score (%)"), "CSV header intact");
-assert.ok(csv.includes("Maya Chen,,87,,"), "music score lands in its column, blanks stay blank");
+assert.ok(
+  csv.includes("Brain Dump Grade (/100),Tab-Lock Streak (days)"),
+  "new columns sit after Music Studio"
+);
+assert.ok(csv.includes("Maya Chen,,87,82,5,,"), "brain dump + tab-lock land in their columns, blanks stay blank");
+assert.ok(csv.includes("user-zzz…,,,,,,"), "missing Brain Dump / Tab-Lock render as blank cells, not 0");
 assert.ok(!csv.includes("user-aaa"), "raw user ids never leak into the CSV");
 
 console.log("teacherPortal.test.ts: all assertions passed");

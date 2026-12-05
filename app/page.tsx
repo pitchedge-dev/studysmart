@@ -104,7 +104,14 @@ import SchoolBranding from "@/components/SchoolBranding";
 import SchoolStudentPanel from "@/components/SchoolStudentPanel";
 import ExitTicketStudent from "@/components/ExitTicketStudent";
 import StudyModeStudent, { type ActiveStudyMode } from "@/components/StudyModeStudent";
-import { detectSchoolAccess, needsStudentAutoJoin, type RegisteredSchool, type SchoolDetectResult } from "@/lib/school";
+import {
+  consumeAdminRoutePending,
+  detectSchoolAccess,
+  markAdminRoutePending,
+  needsStudentAutoJoin,
+  type RegisteredSchool,
+  type SchoolDetectResult,
+} from "@/lib/school";
 import {
   askTeacher,
   findSchoolByEmail,
@@ -400,12 +407,12 @@ export default function Home() {
   // matching the signed-in user's email domain, when one exists —
   // null for standard Free/Scholar users. Tasks / progress /
   // feedback / squads load only for a matched student.
+  // (The once-per-sign-in admin routing flag lives in sessionStorage
+  // — see markAdminRoutePending / consumeAdminRoutePending in
+  // lib/school.ts and the detection effect below. A useRef cannot do
+  // this job: it resets on every remount, so every reload bounced
+  // the admin away again — Dec 5, Wave 3 fix.)
   const [matchedSchool, setMatchedSchool] = useState<RegisteredSchool | null>(null);
-  /** Teachers/admins are routed to /school-admin ONCE per sign-in
-   *  (see the detection effect below) — the ref stops the effect
-   *  re-firing on every auth refresh from bouncing the user away
-   *  after they deliberately came back to the Hub. */
-  const schoolAdminRoutedForRef = useRef<string | null>(null);
   const [schoolTasks, setSchoolTasks] = useState<SchoolTask[]>([]);
   const [schoolProgressByTask, setSchoolProgressByTask] = useState<Record<string, TaskProgress | undefined>>({});
   const [schoolFeedbackByTask, setSchoolFeedbackByTask] = useState<Record<string, SchoolFeedback[]>>({});
@@ -1034,7 +1041,17 @@ export default function Home() {
     refreshAuth();
     const sb = getSupabase();
     if (!sb) return;
-    const { data: listener } = sb.auth.onAuthStateChange(() => {
+    const { data: listener } = sb.auth.onAuthStateChange((event, session) => {
+      // Genuine sign-in only: SIGNED_IN fires on sign-in AND on
+      // sign-up with an immediate session. A session restored from
+      // storage on page load emits INITIAL_SESSION instead, and
+      // token refreshes emit TOKEN_REFRESHED — neither sets the
+      // flag, so a reload or a return to the Hub never re-routes a
+      // School Admin to /school-admin (Dec 5, Wave 3 fix — the flag
+      // is consumed by the detection effect below).
+      if (event === "SIGNED_IN" && session?.user?.id) {
+        markAdminRoutePending(window.sessionStorage, session.user.id);
+      }
       refreshAuth();
     });
     return () => listener.subscription.unsubscribe();
@@ -1050,10 +1067,12 @@ export default function Home() {
   // on every sign-in AND sign-up (onAuthStateChange → refreshAuth →
   // setUser), so both paths are covered in this one place.
   // Teachers/admins are routed to /school-admin once per sign-in,
-  // right after sign-in — never on every render, so coming back to
-  // the Hub by hand does not bounce you away (see
-  // schoolAdminRoutedForRef). Students with a registered school
-  // domain join automatically, approved at once.
+  // right after sign-in — never on a reload or a return to the Hub.
+  // The "already routed" state is a sessionStorage flag set ONLY by
+  // the SIGNED_IN branch of the auth listener above and consumed
+  // here the first time detection runs (see lib/school.ts:
+  // markAdminRoutePending / consumeAdminRoutePending). Students with
+  // a registered school domain join automatically, approved at once.
   useEffect(() => {
     let cancelled = false;
     const clearSchool = () => {
@@ -1102,14 +1121,17 @@ export default function Home() {
         if (!res.ok) throw new Error(`school detect ${res.status}`);
         const api = (await res.json()) as SchoolDetectResult;
         if (cancelled) return;
+        // The once-per-sign-in routing decision is made now, whatever
+        // the route turns out to be — consume the flag so a reload or
+        // a return to the Hub later can never bounce the admin away.
+        const routePending = consumeAdminRoutePending(window.sessionStorage, user.id);
         if (!api.matched || !api.school) {
           clearSchool();
           return;
         }
         if (api.route === "/school-admin") {
           clearSchool();
-          if (schoolAdminRoutedForRef.current !== user.id) {
-            schoolAdminRoutedForRef.current = user.id;
+          if (routePending) {
             router.push("/school-admin");
           }
           return;
@@ -1127,7 +1149,12 @@ export default function Home() {
         await loadStudentSchool(api.school, user.id);
         return;
       } catch {
-        // API unreachable — fall through to the client-side fallback.
+        // API unreachable — the once-per-sign-in routing decision is
+        // spent: consume the flag so a later reload can never bounce
+        // the admin, then fall through to the client-side fallback
+        // (which never routes admins — they stay on the Hub and can
+        // reach the portal from the account menu).
+        consumeAdminRoutePending(window.sessionStorage, user.id);
       }
       // FALLBACK (client-side detection, pre-Dec-5 behavior): only
       // used when the API call itself failed. Teachers/admins stay on

@@ -7,6 +7,7 @@ import {
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, scrubPrompt, type AgeTierId } from "@/lib/ageTier";
+import { roastEssayRubricBlock } from "@/lib/sourceGrounding";
 import { getCached, setCached } from "@/lib/ai/cache";
 import { dispatch } from "@/lib/ai/dispatcher";
 import {
@@ -118,8 +119,17 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
       return base + `Decode this primary source / historical document into modern English, side by side in meaning:\n${String(body.text ?? "").slice(0, 6000)}\nGive a modern-English version that keeps the original meaning (do not modernise away the meaning), then 1–5 points of historical context and perspective analysis (who wrote it, why, what it leaves out). Return { "modern", "context": [] }.`;
     case "dinner-quiz":
       return base + guideBlock + `Write 5 rapid-fire verbal quiz questions about the guide, each with a one-line answer — the kind a parent could ask at the dinner table. Questions must come from the guide only. Return { "questions": [{ "q", "a" }] }.`;
-    case "roast-essay":
-      return base + `Grade this essay against a rubric — critique it, do NOT rewrite it:\n${String(body.essay ?? "").slice(0, 8000)}\nScore 3–6 criteria (thesis, evidence, structure, clarity, mechanics…) out of 10 with a one-sentence comment each, list 1–3 genuine strengths, and 1–5 concrete fixes the student should make themselves. Never write replacement sentences for them. Return { "scores": [{ "criterion", "score", "comment" }], "strengths": [], "fixes": [] }.`;
+    case "roast-essay": {
+      // Rubric-paste (Wave 3, item a): when the student pasted a
+      // rubric it shapes the roast — the scores use the rubric's own
+      // criteria and standards. No rubric → the block is empty and
+      // the prompt is byte-identical to before, so behaviour is
+      // exactly as today. Still critique-only: never a rewrite.
+      const rubricBlock = roastEssayRubricBlock(
+        typeof body.rubric === "string" ? body.rubric : undefined
+      );
+      return base + `Grade this essay against a rubric — critique it, do NOT rewrite it:\n${String(body.essay ?? "").slice(0, 8000)}\n${rubricBlock}Score 3–6 criteria (thesis, evidence, structure, clarity, mechanics…) out of 10 with a one-sentence comment each, list 1–3 genuine strengths, and 1–5 concrete fixes the student should make themselves. Never write replacement sentences for them. Return { "scores": [{ "criterion", "score", "comment" }], "strengths": [], "fixes": [] }.`;
+    }
     default:
       return base;
   }
@@ -138,7 +148,7 @@ export async function POST(req: NextRequest) {
     }
     const tier = (typeof body.ageTier === "string" ? body.ageTier : "middle") as AgeTierId;
     // Scrub student-supplied prompt text before it goes to the model.
-    for (const key of ["guideText", "question", "problem", "code", "text", "essay", "variable", "concept", "topic", "scenario", "conclusion", "data", "prompt"]) {
+    for (const key of ["guideText", "question", "problem", "code", "text", "essay", "rubric", "variable", "concept", "topic", "scenario", "conclusion", "data", "prompt"]) {
       if (typeof body[key] === "string") body[key] = scrubPrompt(body[key] as string);
     }
     // The StudySMART Brain routes guide extras to the Complex tier:
