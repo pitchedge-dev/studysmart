@@ -1,11 +1,15 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  isCampaignStatus,
   isOutreachStage,
+  regionForState,
   validateOutreachSchoolInput,
+  type CampaignStatus,
   type OutreachStage,
 } from "@/lib/outreach";
 import { isOutreachAuthed } from "@/lib/outreachAuth";
+import { generateVipCodeBatch } from "@/lib/schoolCodes";
 
 /**
  * /api/outreach/schools — CRUD for the outreach_schools tracker table.
@@ -21,8 +25,18 @@ import { isOutreachAuthed } from "@/lib/outreachAuth";
  * with 503 ("service-role key isn't set") — never a fake success.
  *
  * GET    → { ok, schools: OutreachSchool[] }
- * POST   → { name, contact_email, domain?, status?, notes? } → created row
- * PATCH  → { id, ...fields } → updated row (status must be a pipeline stage)
+ * POST   → { name, contact_email, domain?, status?, notes?, city?,
+ *           state?, contact_name?, role?, timezone?, region?,
+ *           vip_code? } → created row. Dedup: an email already in
+ *           the tracker (case-insensitive) is refused with 409 — a
+ *           school is never emailed twice because it was added
+ *           twice. Blocklisted emails/domains are refused the same
+ *           way. A missing vip_code is auto-generated (one code per
+ *           school, SCHOOL-VIP30 format); the code only becomes
+ *           redeemable once it is saved for a registered school in
+ *           /school-admin.
+ * PATCH  → { id, ...fields } → updated row (status must be a pipeline
+ *           stage; campaign_status must be a campaign status).
  * DELETE → { id } → { ok: true }
  *
  * NOTE: there is no in-repo scheduler for the drip (no vercel.json,
@@ -96,20 +110,92 @@ export async function POST(req: NextRequest) {
     domain: typeof body.domain === "string" ? body.domain.trim() : "",
     status: (isOutreachStage(body.status) ? body.status : "contacted") as OutreachStage,
     notes: typeof body.notes === "string" ? body.notes : "",
+    city: typeof body.city === "string" ? body.city.trim() : "",
+    state: typeof body.state === "string" ? body.state.trim() : "",
+    contact_name: typeof body.contact_name === "string" ? body.contact_name.trim() : "",
+    role: typeof body.role === "string" ? body.role.trim() : "",
+    timezone: typeof body.timezone === "string" ? body.timezone.trim() : "EST",
+    region:
+      typeof body.region === "string" && body.region.trim() !== ""
+        ? body.region.trim()
+        : regionForState(typeof body.state === "string" ? body.state : ""),
+    vip_code: typeof body.vip_code === "string" ? body.vip_code.trim().toUpperCase() : "",
+    campaign_status: (isCampaignStatus(body.campaign_status)
+      ? body.campaign_status
+      : "queued") as CampaignStatus,
   };
   const validationError = validateOutreachSchoolInput(input);
   if (validationError) {
     return NextResponse.json({ ok: false, error: validationError }, { status: 400 });
   }
-  const { data, error } = await sb
+  // Dedup: the same email twice would mean the same contact gets the
+  // drip twice. Refuse with 409 and name the existing school.
+  const { data: existing } = await sb
     .from("outreach_schools")
-    .insert({
-      ...input,
-      drip_step: 0,
-      next_send_at: null,
-    })
-    .select()
-    .single();
+    .select("id, name")
+    .ilike("contact_email", input.contact_email)
+    .limit(1)
+    .maybeSingle();
+  if (existing) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `"${input.contact_email}" is already in the tracker as "${(existing as { name: string }).name}" — a school is never emailed twice.`,
+      },
+      { status: 409 }
+    );
+  }
+  // Blocklist: never add (and therefore never email) a blocked
+  // address or domain.
+  const { data: blocked } = await sb.from("outreach_blocklist").select("email, domain");
+  const emailLower = input.contact_email.toLowerCase();
+  const domainLower = (input.domain || emailLower.split("@")[1] || "").toLowerCase();
+  const isBlocked = ((blocked ?? []) as { email?: string; domain?: string }[]).some(
+    (b) =>
+      (b.email && b.email.toLowerCase() === emailLower) ||
+      (b.domain && b.domain.toLowerCase() === domainLower)
+  );
+  if (isBlocked) {
+    return NextResponse.json(
+      { ok: false, error: `"${input.contact_email}" is on the do-not-contact list — it can't be added to the tracker.` },
+      { status: 409 }
+    );
+  }
+  // One VIP pilot code per school, auto-generated when the founder
+  // didn't supply one. (The code becomes redeemable only once it is
+  // saved for a registered school — see the dashboard note.)
+  let vipCode = input.vip_code;
+  if (!vipCode) {
+    const prefix =
+      input.name
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "")
+        .slice(0, 8) || "SCHOOL";
+    vipCode = generateVipCodeBatch(1, { prefix })[0];
+  }
+  const row = {
+    ...input,
+    vip_code: vipCode,
+    drip_step: 0,
+    next_send_at: null,
+  };
+  let { data, error } = await sb.from("outreach_schools").insert(row).select().single();
+  if (error && /vip_code|duplicate key/i.test(error.message)) {
+    // Astronomically unlikely code collision (random 4-char suffix):
+    // one fresh code and a single retry, then an honest error.
+    const retryPrefix =
+      input.name
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "")
+        .slice(0, 8) || "SCHOOL";
+    const retry = await sb
+      .from("outreach_schools")
+      .insert({ ...row, vip_code: generateVipCodeBatch(1, { prefix: retryPrefix })[0] })
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error || !data) {
     return NextResponse.json(
       { ok: false, error: "Couldn't add that school.", detail: error?.message ?? "No row returned." },
@@ -136,11 +222,25 @@ export async function PATCH(req: NextRequest) {
   if (typeof body.contact_email === "string") updates.contact_email = body.contact_email.trim();
   if (typeof body.domain === "string") updates.domain = body.domain.trim();
   if (typeof body.notes === "string") updates.notes = body.notes;
+  if (typeof body.city === "string") updates.city = body.city.trim();
+  if (typeof body.state === "string") updates.state = body.state.trim();
+  if (typeof body.contact_name === "string") updates.contact_name = body.contact_name.trim();
+  if (typeof body.role === "string") updates.role = body.role.trim();
+  if (typeof body.timezone === "string") updates.timezone = body.timezone.trim();
+  if (typeof body.region === "string") updates.region = body.region.trim();
+  if (typeof body.vip_code === "string") updates.vip_code = body.vip_code.trim().toUpperCase();
+  if (typeof body.do_not_contact === "boolean") updates.do_not_contact = body.do_not_contact;
   if (body.status !== undefined) {
     if (!isOutreachStage(body.status)) {
       return NextResponse.json({ ok: false, error: "Unknown pipeline status." }, { status: 400 });
     }
     updates.status = body.status;
+  }
+  if (body.campaign_status !== undefined) {
+    if (!isCampaignStatus(body.campaign_status)) {
+      return NextResponse.json({ ok: false, error: "Unknown campaign status." }, { status: 400 });
+    }
+    updates.campaign_status = body.campaign_status;
   }
   if (body.drip_step !== undefined) {
     const step = Number(body.drip_step);

@@ -30,6 +30,139 @@ export function isOutreachStage(value: unknown): value is OutreachStage {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Campaign model (Dec 5, outreach auto-email engine).
+//
+// The tracker row gains the campaign columns the founder's spec needs:
+// city/state, contact name, role, local time zone, region, the
+// per-school VIP pilot code, and a campaign_status that tracks the
+// DRIP (Queued → Email 1 Sent → Day 4 Bump Sent → Day 9 Final Sent),
+// separate from `status`, which stays the human pipeline stage
+// (contacted / replied / pilot / live / declined). A reply or a VIP
+// redemption moves BOTH: status → replied/pilot and campaign_status
+// → replied/pilot_activated, and cancels every remaining follow-up.
+// ---------------------------------------------------------------------------
+
+export const OUTREACH_REGIONS = [
+  "Massachusetts",
+  "West Coast",
+  "Northeast",
+  "South/Southwest",
+  "Midwest",
+] as const;
+
+export type OutreachRegion = (typeof OUTREACH_REGIONS)[number];
+
+export function isOutreachRegion(value: unknown): value is OutreachRegion {
+  return (
+    typeof value === "string" &&
+    (OUTREACH_REGIONS as readonly string[]).includes(value)
+  );
+}
+
+export const OUTREACH_ROLES = [
+  "Tech Director",
+  "Division Head",
+  "Department Chair",
+  "Music Chair",
+  "Other",
+] as const;
+
+export type OutreachRole = (typeof OUTREACH_ROLES)[number];
+
+export function isOutreachRole(value: unknown): value is OutreachRole {
+  return (
+    typeof value === "string" &&
+    (OUTREACH_ROLES as readonly string[]).includes(value)
+  );
+}
+
+export const OUTREACH_TIMEZONES = ["EST", "CST", "MST", "PST"] as const;
+
+export type OutreachTimezone = (typeof OUTREACH_TIMEZONES)[number];
+
+/** IANA zone per campaign time-zone label (US school time zones). */
+export const OUTREACH_TIMEZONE_IANA: Record<OutreachTimezone, string> = {
+  EST: "America/New_York",
+  CST: "America/Chicago",
+  MST: "America/Denver",
+  PST: "America/Los_Angeles",
+};
+
+export function isOutreachTimezone(value: unknown): value is OutreachTimezone {
+  return (
+    typeof value === "string" &&
+    (OUTREACH_TIMEZONES as readonly string[]).includes(value)
+  );
+}
+
+/** Campaign (drip) state of one tracker row. */
+export const CAMPAIGN_STATUSES = [
+  "queued",
+  "email1_sent",
+  "day4_sent",
+  "day9_sent",
+  "replied",
+  "pilot_activated",
+  "paid",
+] as const;
+
+export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
+
+export function isCampaignStatus(value: unknown): value is CampaignStatus {
+  return (
+    typeof value === "string" &&
+    (CAMPAIGN_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+/** Human-readable label for a campaign status (dashboard table). */
+export const CAMPAIGN_STATUS_LABELS: Record<CampaignStatus, string> = {
+  queued: "Queued",
+  email1_sent: "Email 1 Sent",
+  day4_sent: "Day 4 Bump Sent",
+  day9_sent: "Day 9 Final Sent",
+  replied: "Replied",
+  pilot_activated: "Pilot Activated",
+  paid: "Paid $299/mo",
+};
+
+/** Terminal campaign states — no further follow-up is ever scheduled. */
+export function isCampaignTerminal(status: CampaignStatus): boolean {
+  return status === "replied" || status === "pilot_activated" || status === "paid";
+}
+
+/** Campaign status after a given drip step was just sent. */
+export function campaignStatusAfterStep(step: 1 | 2 | 3): CampaignStatus {
+  if (step === 1) return "email1_sent";
+  if (step === 2) return "day4_sent";
+  return "day9_sent";
+}
+
+/**
+ * Derive a campaign region from a US state abbreviation. Massachusetts
+ * is its own region per the founder's spec; everything else follows
+ * the Census-ish grouping the spec names. Unknown/blank states yield
+ * "" (the founder picks a region by hand instead of us guessing).
+ */
+export function regionForState(state: string): OutreachRegion | "" {
+  const s = state.trim().toUpperCase();
+  if (s === "MA") return "Massachusetts";
+  if (["CA", "OR", "WA", "AK", "HI"].includes(s)) return "West Coast";
+  if (["ME", "NH", "VT", "RI", "CT", "NY", "NJ", "PA"].includes(s)) return "Northeast";
+  if (
+    ["TX", "OK", "AR", "LA", "MS", "AL", "TN", "KY", "WV", "VA", "NC", "SC", "GA", "FL", "AZ", "NM"].includes(s)
+  ) {
+    return "South/Southwest";
+  }
+  if (
+    ["OH", "MI", "IN", "WI", "IL", "MN", "IA", "MO", "KS", "NE", "SD", "ND"].includes(s)
+  ) {
+    return "Midwest";
+  }
+  return "";
+}
+
 /** One row of public.outreach_schools as the API returns it. */
 export type OutreachSchool = {
   id: string;
@@ -41,6 +174,23 @@ export type OutreachSchool = {
   drip_step: number;
   next_send_at: string | null;
   created_at: string;
+  // Campaign columns (migration 0030; older rows read as "" / null).
+  city: string;
+  state: string;
+  contact_name: string;
+  role: string;
+  timezone: string;
+  region: string;
+  vip_code: string;
+  campaign_status: CampaignStatus;
+  thread_message_id: string | null;
+  step1_sent_at: string | null;
+  step2_sent_at: string | null;
+  step3_sent_at: string | null;
+  replied_at: string | null;
+  pilot_activated_at: string | null;
+  paid_at: string | null;
+  do_not_contact: boolean;
 };
 
 /** Fields the founder can set when adding / editing a tracker row. */
@@ -50,6 +200,14 @@ export type OutreachSchoolInput = {
   domain: string;
   status: OutreachStage;
   notes: string;
+  city?: string;
+  state?: string;
+  contact_name?: string;
+  role?: string;
+  timezone?: string;
+  region?: string;
+  vip_code?: string;
+  campaign_status?: CampaignStatus;
 };
 
 // ---------------------------------------------------------------------------
@@ -67,18 +225,51 @@ export type DripTemplate = {
   body: string;
 };
 
+/**
+ * The demo-video link for the emails. The ~4.5-minute Teacher &
+ * School Walkthrough Video is recorded automatically only after the
+ * site publishes — until then there IS no video URL, so the tag
+ * renders as an empty line instead of an invented link. Set
+ * OUTREACH_DEMO_VIDEO_URL in Vercel once the video exists; the
+ * dashboard says plainly when it is unset.
+ */
+export function demoVideoUrl(): string {
+  const value = process.env.OUTREACH_DEMO_VIDEO_URL;
+  return value && value.trim().length > 0 ? value.trim() : "";
+}
+
+/** Public site URL (the unlisted /schools-partner page lives here). */
+export function siteUrl(): string {
+  const value = process.env.NEXT_PUBLIC_SITE_URL;
+  if (value && value.trim().length > 0) return value.trim().replace(/\/+$/, "");
+  return "https://studysmart-tau.vercel.app";
+}
+
+export function partnerLink(): string {
+  return `${siteUrl()}/schools-partner`;
+}
+
 export const DRIP_TEMPLATES: DripTemplate[] = [
   {
     step: 1,
-    subject: "StudySMART for {{school}} — free pilot for your students",
+    subject: "StudySMART for {{SchoolName}} — free 30-day pilot for your students",
     body: [
-      "Hi {{name}},",
+      "Hi {{ContactName}},",
       "",
-      "I'm Aarav, the student founder of StudySMART — a free study tool that turns class notes into study guides, flashcards, and practice questions.",
+      "I'm Aarav, the student founder of StudySMART — a study tool that turns class notes into study guides, flashcards, and practice questions.",
       "",
-      "We're opening a free 30-day pilot for a small number of schools. Your students would get the full School plan (guides, Battle Arena, teacher tracker) at no cost, and we'd love your feedback on what actually helps in a real classroom.",
+      "We're opening a free 30-day pilot for a small number of schools, and I wanted to reach out to {{SchoolName}} first. Three things teachers tell us matter most:",
       "",
-      "Would you be open to a 15-minute call next week to see if it's a fit for {{school}}?",
+      "• Activate Study Mode — one tap locks a class into a distraction-free, cheat-proof session (tab-lock, calculator blocker, customizable hint blocks, and a Hint-Only Socratic AI tutor).",
+      "• Music Studio — note-by-note camera and pitch coaching with a /100 scorecard, for band and choir students.",
+      "• Teacher Assignment Builder — build assignments with a symbol keyboard, split classes into 3 levels, and push study kits to a whole class in one click.",
+      "",
+      "{{DemoVideoLine}}",
+      "You can see everything on our private page for schools: {{PartnerLink}}",
+      "",
+      "Your pilot code is {{VIPCode}} — it unlocks 30 days of free access for up to 5 teachers and their classes, no credit card needed. Just enter it on the page above with your school email domain.",
+      "",
+      "Would you be open to a 15-minute call next week to see if it's a fit for {{SchoolName}}?",
       "",
       "Thanks,",
       "Aarav",
@@ -86,13 +277,11 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
   },
   {
     step: 2,
-    subject: "Re: StudySMART pilot for {{school}}",
+    subject: "Re: StudySMART for {{SchoolName}} — free 30-day pilot for your students",
     body: [
-      "Hi {{name}},",
+      "Hi {{ContactName}},",
       "",
-      "Just following up on my note about a free StudySMART pilot for {{school}}.",
-      "",
-      "In short: your students paste in their notes and get a study guide, flashcards, and practice questions back — and teachers get a tracker that shows who's actually studying. No cost for the 30-day pilot, no card required.",
+      "Just bumping this up in case it got buried in a busy week — your pilot code {{VIPCode}} is still open for a free 30-day pilot for up to 5 teachers at {{SchoolName}}, no card needed: {{PartnerLink}}",
       "",
       "Happy to send a one-page overview if that's easier than a call.",
       "",
@@ -102,13 +291,15 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
   },
   {
     step: 3,
-    subject: "Closing the loop — StudySMART pilot",
+    subject: "Closing the loop — StudySMART pilot for {{SchoolName}}",
     body: [
-      "Hi {{name}},",
+      "Hi {{ContactName}},",
       "",
       "Last note from me on this — I don't want to clutter your inbox.",
       "",
-      "The free pilot offer for {{school}} stays open if you ever want to try it. Just reply to this email and I'll set your school up the same day.",
+      "One thing worth knowing: Academic Deans and Band/Choir Directors can split our $299/month ($2,999/year) Founding School license — $149.50/month each — and the first 10 Founding Schools lock that rate in permanently before it goes to $499/month.",
+      "",
+      "Your pilot code {{VIPCode}} stays open if you ever want to try StudySMART free for 30 days: {{PartnerLink}}",
       "",
       "Thanks for your time,",
       "Aarav",
@@ -116,14 +307,54 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
   },
 ];
 
-/** Fill {{school}} / {{name}} placeholders from a tracker row. */
+export type DripRenderContext = {
+  name: string;
+  contact_email: string;
+  contact_name?: string;
+  role?: string;
+  vip_code?: string;
+};
+
+/**
+ * Fill template tags from a tracker row. Supported tags:
+ * {{SchoolName}} {{ContactName}} {{Role}} {{VIPCode}} {{DemoVideo}}
+ * (the video URL, or "" until the video exists) {{DemoVideoLine}}
+ * (the whole "Watch our walkthrough…" line, or "" until the video
+ * exists) {{PartnerLink}} (the unlisted /schools-partner URL), plus
+ * the legacy {{school}} / {{name}} tags the old templates used.
+ * Unknown tags are left untouched so a typo is visible, never
+ * silently swallowed.
+ */
 export function renderDripTemplate(
   template: DripTemplate,
-  school: { name: string; contact_email: string }
+  school: DripRenderContext,
+  opts?: { demoVideoUrl?: string; partnerLink?: string }
 ): { subject: string; body: string } {
-  const contactName = school.contact_email.split("@")[0] ?? "";
+  const contactName =
+    school.contact_name?.trim() ||
+    school.contact_email.split("@")[0] ||
+    "";
+  const video = opts?.demoVideoUrl ?? demoVideoUrl();
+  const demoLine = video
+    ? `Watch our ~4.5-minute teacher walkthrough here: ${video}`
+    : "";
+  const partner = opts?.partnerLink ?? partnerLink();
   const replace = (text: string): string =>
     text
+      .split("{{SchoolName}}")
+      .join(school.name)
+      .split("{{ContactName}}")
+      .join(contactName)
+      .split("{{Role}}")
+      .join(school.role?.trim() || "")
+      .split("{{VIPCode}}")
+      .join(school.vip_code?.trim() || "")
+      .split("{{DemoVideoLine}}")
+      .join(demoLine)
+      .split("{{DemoVideo}}")
+      .join(video)
+      .split("{{PartnerLink}}")
+      .join(partner)
       .split("{{school}}")
       .join(school.name)
       .split("{{name}}")
@@ -326,5 +557,216 @@ export function validateOutreachSchoolInput(
   if (input.status !== undefined && !isOutreachStage(input.status)) {
     return `Unknown status — expected one of: ${OUTREACH_STAGES.join(", ")}.`;
   }
+  if (input.role !== undefined && input.role.trim() !== "" && !isOutreachRole(input.role.trim())) {
+    return `Unknown role — expected one of: ${OUTREACH_ROLES.join(", ")}.`;
+  }
+  if (
+    input.timezone !== undefined &&
+    input.timezone.trim() !== "" &&
+    !isOutreachTimezone(input.timezone.trim())
+  ) {
+    return `Unknown time zone — expected one of: ${OUTREACH_TIMEZONES.join(", ")}.`;
+  }
+  if (
+    input.region !== undefined &&
+    input.region.trim() !== "" &&
+    !isOutreachRegion(input.region.trim())
+  ) {
+    return `Unknown region — expected one of: ${OUTREACH_REGIONS.join(", ")}.`;
+  }
+  if (input.campaign_status !== undefined && !isCampaignStatus(input.campaign_status)) {
+    return "Unknown campaign status.";
+  }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Campaign CSV — the bulk-import format for the founder's school list.
+// Columns (all but school_name/email optional):
+// school_name, city, state, contact_name, role, email, timezone,
+// region, vip_code. Rows are deduplicated by email in the API route
+// (and again at send time) — this parser only reports malformed rows.
+// A pasted block of rows uses the same format, so the dashboard's
+// paste box and its file picker share this one parser.
+// ---------------------------------------------------------------------------
+
+export const CAMPAIGN_CSV_COLUMNS = [
+  "school_name",
+  "city",
+  "state",
+  "contact_name",
+  "role",
+  "email",
+  "timezone",
+  "region",
+  "vip_code",
+] as const;
+
+export type CampaignCsvRow = {
+  name: string;
+  city: string;
+  state: string;
+  contact_name: string;
+  role: string;
+  contact_email: string;
+  timezone: OutreachTimezone;
+  region: OutreachRegion | "";
+  vip_code: string;
+};
+
+export type CampaignCsvParseResult = {
+  rows: CampaignCsvRow[];
+  errors: string[];
+};
+
+/** Split CSV text into records, respecting RFC 4180 quoting. Shared by both parsers. */
+export function splitCsvRecords(text: string): string[][] {
+  const records: string[][] = [];
+  let field = "";
+  let record: string[] = [];
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      continue;
+    }
+    if (ch === ",") {
+      record.push(field);
+      field = "";
+      continue;
+    }
+    if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      record.push(field);
+      field = "";
+      records.push(record);
+      record = [];
+      continue;
+    }
+    field += ch;
+  }
+  if (field.length > 0 || record.length > 0) {
+    record.push(field);
+    records.push(record);
+  }
+  return records.filter((r) => r.some((c) => c.trim() !== ""));
+}
+
+/**
+ * Parse campaign CSV/pasted rows. The header must include
+ * school_name and email (either may also be spelled "name" /
+ * "contact_email" — the tracker export's names are accepted too).
+ * Rows with a missing school name or email, an unknown role /
+ * time zone / region, are skipped and reported — never silently
+ * invented. Region is derived from the state when the column is
+ * blank; time zone defaults to EST when blank.
+ */
+export function parseCampaignCsv(text: string): CampaignCsvParseResult {
+  const rows: CampaignCsvRow[] = [];
+  const errors: string[] = [];
+  const records = splitCsvRecords(text);
+  if (records.length === 0) return { rows, errors };
+  const header = records[0].map((h) => h.trim().toLowerCase());
+  const nameCol = header.includes("school_name")
+    ? "school_name"
+    : header.includes("name")
+      ? "name"
+      : null;
+  const emailCol = header.includes("email")
+    ? "email"
+    : header.includes("contact_email")
+      ? "contact_email"
+      : null;
+  if (!nameCol) errors.push('CSV is missing the required "school_name" column.');
+  if (!emailCol) errors.push('CSV is missing the required "email" column.');
+  if (errors.length > 0) return { rows, errors };
+  for (const col of header) {
+    if (
+      !(CAMPAIGN_CSV_COLUMNS as readonly string[]).includes(col) &&
+      col !== "name" &&
+      col !== "contact_email"
+    ) {
+      errors.push(`Unknown column "${col}" — expected: ${CAMPAIGN_CSV_COLUMNS.join(", ")}.`);
+    }
+  }
+  if (errors.length > 0) return { rows, errors };
+  const idx = (col: string): number => header.indexOf(col);
+  const seen = new Set<string>();
+  for (let r = 1; r < records.length; r++) {
+    const rec = records[r];
+    const lineNo = r + 1;
+    const get = (col: string): string => {
+      const i = idx(col);
+      return i >= 0 ? (rec[i] ?? "").trim() : "";
+    };
+    const name = get(nameCol as string);
+    const email = get(emailCol as string);
+    if (!name || !email) {
+      errors.push(`Line ${lineNo}: skipped — school_name and email are both required.`);
+      continue;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errors.push(`Line ${lineNo}: skipped — "${email}" doesn't look like an email address.`);
+      continue;
+    }
+    const emailKey = email.toLowerCase();
+    if (seen.has(emailKey)) {
+      errors.push(`Line ${lineNo}: skipped — "${email}" already appears in this import.`);
+      continue;
+    }
+    seen.add(emailKey);
+    const roleRaw = get("role");
+    if (roleRaw !== "" && !isOutreachRole(roleRaw)) {
+      errors.push(
+        `Line ${lineNo}: skipped — unknown role "${roleRaw}" (expected one of: ${OUTREACH_ROLES.join(", ")}).`
+      );
+      continue;
+    }
+    const tzRaw = get("timezone") || "EST";
+    if (!isOutreachTimezone(tzRaw)) {
+      errors.push(
+        `Line ${lineNo}: skipped — unknown time zone "${tzRaw}" (expected one of: ${OUTREACH_TIMEZONES.join(", ")}).`
+      );
+      continue;
+    }
+    const regionRaw = get("region");
+    const region =
+      regionRaw !== ""
+        ? isOutreachRegion(regionRaw)
+          ? (regionRaw as OutreachRegion)
+          : null
+        : regionForState(get("state"));
+    if (region === null) {
+      errors.push(
+        `Line ${lineNo}: skipped — unknown region "${regionRaw}" (expected one of: ${OUTREACH_REGIONS.join(", ")}).`
+      );
+      continue;
+    }
+    rows.push({
+      name,
+      city: get("city"),
+      state: get("state"),
+      contact_name: get("contact_name"),
+      role: roleRaw,
+      contact_email: email,
+      timezone: tzRaw as OutreachTimezone,
+      region,
+      vip_code: get("vip_code"),
+    });
+  }
+  return { rows, errors };
 }
