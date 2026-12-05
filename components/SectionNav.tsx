@@ -16,6 +16,7 @@ import {
   NAV_GROUPS,
   type SectionId,
 } from "@/lib/navGroups";
+import type { HomeworkToolId } from "@/components/HomeworkSubTools";
 
 /**
  * Desktop section navigation (lg+): a few MAIN headings with dropdown
@@ -46,10 +47,15 @@ export default function SectionNav({
   section,
   goToSection,
   dueCount,
+  onHomeworkTool,
 }: {
   section: SectionId;
   goToSection: (next: SectionId) => void;
   dueCount: number;
+  /** When a Homework Help dropdown item names a sub-tool, open
+   *  Homework Help with that tool preselected (the parent also
+   *  navigates to the "homework" section). */
+  onHomeworkTool?: (tool: HomeworkToolId) => void;
 }) {
   // Open state is the lib/navDropdown.ts machine: it remembers HOW
   // the menu was opened (hover / click / keyboard), so a click can
@@ -194,6 +200,7 @@ export default function SectionNav({
                         role="menuitem"
                         onClick={() => {
                           setDropdown(CLOSED_DROPDOWN);
+                          if (item.homeworkTool) onHomeworkTool?.(item.homeworkTool);
                           goToSection(item.id);
                         }}
                         onKeyDown={(e) => {
@@ -215,7 +222,15 @@ export default function SectionNav({
                           }
                         }}
                         aria-current={
-                          section === item.id ? "page" : undefined
+                          // A sub-tool item is an action that opens a
+                          // tool inside Homework Help, not a section of
+                          // its own — only plain section items can be
+                          // the current page.
+                          item.homeworkTool
+                            ? undefined
+                            : section === item.id
+                              ? "page"
+                              : undefined
                         }
                         className={`flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm font-semibold transition ${
                           section === item.id

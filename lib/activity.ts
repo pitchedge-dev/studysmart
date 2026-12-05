@@ -24,6 +24,9 @@ export const XP_PER_SECTION = 15;
 export const XP_PER_MASTERY = 25;
 /** A completed 25-minute focus session (Pomodoro pattern). */
 export const XP_PER_FOCUS_SESSION = 25;
+/** A focus session finished without leaving the tab (Tab-Lock):
+ *  double XP — 50 instead of 25. The session still counts once. */
+export const XP_PER_FOCUS_SESSION_TAB_LOCKED = 50;
 export const STREAK_MILESTONES = [3, 7, 14, 30];
 
 export type ActivityDay = {
@@ -316,7 +319,7 @@ export type ActivityApi = {
    *  app's own win line — see BattleArena's win fanfare / confetti). */
   recordArenaWin: () => void;
   /** A completed 25-minute focus session (+25 XP, counts as a study day). */
-  recordFocusSession: () => void;
+  recordFocusSession: (tabLocked?: boolean) => void;
   saveLastGuide: (guide: LastGuide) => void;
   /** Clear the "continue where you left off" entry (guide unopenable). */
   clearLastGuide: () => void;
@@ -529,12 +532,15 @@ export function useActivity(userId: string | null): ActivityApi {
 
   /** A completed 25-minute focus session: +25 XP, counts as a study day.
    *  focusSessions is local-only (see ActivityDay) — the Supabase sync
-   *  only sends the table's own columns, so it never breaks. */
-  const recordFocusSession = useCallback(() => {
+   *  only sends the table's own columns, so it never breaks.
+   *  Tab-Lock: when the student stayed on this tab for the whole
+   *  session (no tab switch, measured by the FocusTimer), the session
+   *  is worth double XP (+50) — it still counts as one session. */
+  const recordFocusSession = useCallback((tabLocked = false) => {
     mutate((day) => ({
       ...day,
       focusSessions: (day.focusSessions ?? 0) + 1,
-      xp: day.xp + XP_PER_FOCUS_SESSION,
+      xp: day.xp + (tabLocked ? XP_PER_FOCUS_SESSION_TAB_LOCKED : XP_PER_FOCUS_SESSION),
     }));
   }, [mutate]);
 

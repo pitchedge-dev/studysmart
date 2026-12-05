@@ -88,10 +88,17 @@ function loadMessages(): Message[] {
  */
 export default function HomeworkHelp({
   studyGuide,
+  requestedTool,
+  requestedToolNonce,
 }: {
   /** The student's current guide text, when one exists — the helper
    *  uses it as context. Homework works without it too. */
   studyGuide?: string;
+  /** When the nav (or another button) asks for a specific sub-tool,
+   *  open the sub-tools panel on it. The nonce changes on every
+   *  request so the same tool can be re-requested twice in a row. */
+  requestedTool?: HomeworkToolId | null;
+  requestedToolNonce?: number;
 }) {
   const [messages, setMessages] = useState<Message[]>(() => loadMessages());
   const [input, setInput] = useState("");
@@ -114,6 +121,15 @@ export default function HomeworkHelp({
    *  builder, scratchpad line-checking, essay roaster, and more. */
   const [showTools, setShowTools] = useState(false);
   const [activeTool, setActiveTool] = useState<HomeworkToolId>("mnemonics");
+  /** A nav request for a specific sub-tool (Dec 3 restructure):
+   *  open the panel on that tool. The nonce makes re-requests work. */
+  useEffect(() => {
+    if (requestedTool && requestedToolNonce !== undefined && requestedToolNonce > 0) {
+      setShowTools(true);
+      setActiveTool(requestedTool);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedToolNonce]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);

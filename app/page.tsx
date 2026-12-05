@@ -74,6 +74,8 @@ import CommandPalette, { type PaletteAction } from "@/components/CommandPalette"
 import SectionNav from "@/components/SectionNav";
 import ReviewQueue from "@/components/ReviewQueue";
 import FocusTimer from "@/components/FocusTimer";
+import PomodoroPill from "@/components/PomodoroPill";
+import type { HomeworkToolId } from "@/components/HomeworkSubTools";
 import StudyBuddyPact from "@/components/StudyBuddyPact";
 import GuideExtras from "@/components/GuideExtras";
 import FloatingCalculator from "@/components/FloatingCalculator";
@@ -824,6 +826,21 @@ export default function Home() {
     setSection(next);
     setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  /** Homework Help dropdown (Dec 3 restructure): open Homework Help
+   *  with a specific sub-tool preselected. The nonce lets the same
+   *  tool be re-requested twice in a row. */
+  const [homeworkToolRequest, setHomeworkToolRequest] = useState<{
+    tool: HomeworkToolId;
+    nonce: number;
+  } | null>(null);
+  function goToHomeworkTool(tool: HomeworkToolId) {
+    setHomeworkToolRequest((prev) => ({
+      tool,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+    goToSection("homework");
   }
 
   /** Video & Research Hub → study guide: prefill the generator with
@@ -1868,6 +1885,9 @@ export default function Home() {
             <div className="hidden md:block">
               <CommandPalette actions={paletteActions} shortcuts={SHORTCUTS} />
             </div>
+            {/* Pomodoro pill (Dec 3 restructure): live timer readout in
+                the header — tap it to jump to the Study Hub timer. */}
+            <PomodoroPill onOpen={() => goToSection("generate")} />
             <div className="hidden lg:block">
               <ThemePicker
                 style={style}
@@ -1932,6 +1952,7 @@ export default function Home() {
           section={section}
           goToSection={goToSection}
           dueCount={dueCount}
+          onHomeworkTool={goToHomeworkTool}
         />
 
         {menuOpen && (
@@ -1964,11 +1985,16 @@ export default function Home() {
                     {group.label}
                   </p>
                 )}
-                {group.items.map(({ id, label, icon: Icon }) => (
+                {group.items.map(({ id, label, icon: Icon, homeworkTool }) => (
                   <button
-                    key={id}
+                    // Homework Help items share the "homework" section
+                    // id — the label (or tool) makes the key unique.
+                    key={homeworkTool ? `homework:${homeworkTool}` : id}
                     type="button"
-                    onClick={() => goToSection(id)}
+                    onClick={() => {
+                      if (homeworkTool) goToHomeworkTool(homeworkTool);
+                      else goToSection(id);
+                    }}
                     aria-current={section === id ? "page" : undefined}
                     className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold transition ${
                       section === id
@@ -2223,9 +2249,13 @@ export default function Home() {
           )}
           <FocusTimer
             completedSessions={activity.totalFocusSessions}
-            onFocusComplete={() => {
-              activity.recordFocusSession();
-              setCelebration("Focus session done — +25 XP");
+            onFocusComplete={(tabLocked) => {
+              activity.recordFocusSession(tabLocked);
+              setCelebration(
+                tabLocked
+                  ? "Focus session done — +50 XP (Tab-Lock!)"
+                  : "Focus session done — +25 XP",
+              );
             }}
           />
           {/* Study Buddy Daily Check-In Pact (Batch 4, B1) */}
@@ -3592,6 +3622,8 @@ export default function Home() {
         <section className="mt-8 animate-fade-up">
           <HomeworkHelp
             studyGuide={result ? guideContentForGame : undefined}
+            requestedTool={homeworkToolRequest?.tool ?? null}
+            requestedToolNonce={homeworkToolRequest?.nonce ?? 0}
           />
         </section>
       )}

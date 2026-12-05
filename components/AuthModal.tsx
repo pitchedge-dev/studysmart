@@ -236,6 +236,27 @@ export default function AuthModal({
               Your email is never shown to anyone. Other people only see your
               username and display name.
             </p>
+            {/* Teacher / Classroom switcher (Dec 3 nav restructure):
+                the same account can switch between the Teacher Portal
+                (live classroom controls, assignments, Study Mode) and
+                the Classroom / Schools page (join a school, see the
+                national school list). */}
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
+                Teacher / Classroom
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-2">
+                <a
+                  href="/school-admin"
+                  className="btn-secondary btn-sm"
+                >
+                  <ShieldCheck className="h-4 w-4" /> Teacher Portal
+                </a>
+                <a href="/schools" className="btn-secondary btn-sm">
+                  <User className="h-4 w-4" /> Classroom
+                </a>
+              </div>
+            </div>
             <button
               type="button"
               onClick={handleSignOut}

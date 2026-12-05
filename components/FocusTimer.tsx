@@ -67,8 +67,11 @@ export default function FocusTimer({
   onFocusComplete,
   completedSessions,
 }: {
-  /** Called once when a 25-minute focus block finishes. */
-  onFocusComplete: () => void;
+  /** Called once when a 25-minute focus block finishes. Receives
+   *  true when the student stayed on this tab for the whole session
+   *  (Tab-Lock — no tab switch, no reload): the parent awards
+   *  double XP for a locked session. */
+  onFocusComplete: (tabLocked: boolean) => void;
   /** All completed 25-minute focus sessions, across all days, from
    *  the recorded activity state (the same total the Achievements
    *  section shows). The card must never keep its own count: a
@@ -85,6 +88,30 @@ export default function FocusTimer({
   const completedRef = useRef(false);
   const onFocusCompleteRef = useRef(onFocusComplete);
   onFocusCompleteRef.current = onFocusComplete;
+  /** Tab-Lock (Dec 3 nav restructure): true once the student leaves
+   *  this tab (visibilitychange → hidden) during a running focus
+   *  session. Reset when a session starts. A reload mid-session
+   *  also breaks the lock — the timer resumes, but the lock only
+   *  counts this page load's session. */
+  const tabLeftRef = useRef(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const endAtRef = useRef(endAt);
+  endAtRef.current = endAt;
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (
+        document.hidden &&
+        modeRef.current === "focus" &&
+        endAtRef.current !== null
+      ) {
+        tabLeftRef.current = true;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   // Resume a running timer after reload.
   useEffect(() => {
@@ -94,6 +121,10 @@ export default function FocusTimer({
       setEndAt(stored.endAt);
       setRounds(stored.rounds);
       setRemaining(stored.endAt - Date.now());
+      // Reloading mid-session breaks the Tab-Lock: the student left
+      // this page, so a resumed focus session can only earn the
+      // standard 25 XP.
+      if (stored.mode === "focus") tabLeftRef.current = true;
     }
   }, []);
 
@@ -121,6 +152,7 @@ export default function FocusTimer({
       setRemaining(MODE_MS[m]);
       setRounds(r);
       completedRef.current = false;
+      tabLeftRef.current = false;
       persist(m, end, r);
     },
     [persist]
@@ -145,7 +177,8 @@ export default function FocusTimer({
           completedRef.current = true;
           const nextRounds = rounds + 1;
           setRounds(nextRounds);
-          onFocusCompleteRef.current();
+          // Tab-Lock: the lock is measured for this session only.
+          onFocusCompleteRef.current(!tabLeftRef.current);
           // Auto-start the break so the rhythm keeps going.
           const nextMode: Mode =
             nextRounds % 4 === 0 ? "long-break" : "break";
@@ -179,7 +212,8 @@ export default function FocusTimer({
       </div>
       <p className="mt-1 text-xs leading-relaxed text-ink-400">
         25 minutes of full focus, 5-minute break — long break after 4
-        rounds. A finished focus session earns XP.
+        rounds. A finished focus session earns 25 XP — stay on this tab
+        for the whole session (Tab-Lock) and it&apos;s worth double: 50 XP.
       </p>
       <div className="mt-4 flex items-center gap-4">
         <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
