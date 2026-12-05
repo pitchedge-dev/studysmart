@@ -291,6 +291,10 @@ export default function MusicStudio({
   const [audioUrl, setAudioUrl] = useState("");
   const [attachments, setAttachments] = useState<PreparedAttachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
+  /** A file is being read (image resize / PDF text extraction are
+   *  async) — shown so the student sees something is happening
+   *  between picking the file and the attachment appearing. */
+  const [attachBusy, setAttachBusy] = useState(false);
   const [instrument, setInstrument] = useState<MusicInstrument | "">("");
   const [part, setPart] = useState<MusicPart | "">("");
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -441,19 +445,32 @@ export default function MusicStudio({
   async function handlePickedFiles(files: FileList | null): Promise<void> {
     if (!files || files.length === 0) return;
     setAttachError(null);
-    for (const file of Array.from(files)) {
-      if (attachments.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
-        setAttachError(
-          `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`
-        );
-        break;
+    setAttachBusy(true);
+    try {
+      // Count files added in THIS pick: `attachments` is the state
+      // captured when the handler started, so reading its length
+      // inside this async loop would let one multi-file pick add
+      // more than the cap (stale closure — the state updates from
+      // the first file are not visible yet when the second is
+      // checked).
+      let added = 0;
+      for (const file of Array.from(files)) {
+        if (attachments.length + added >= MAX_ATTACHMENTS_PER_MESSAGE) {
+          setAttachError(
+            `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`
+          );
+          break;
+        }
+        const result = await processHomeworkFile(file);
+        if ("error" in result) {
+          setAttachError(result.error);
+        } else {
+          added += 1;
+          setAttachments((prev) => [...prev, result.attachment]);
+        }
       }
-      const result = await processHomeworkFile(file);
-      if ("error" in result) {
-        setAttachError(result.error);
-      } else {
-        setAttachments((prev) => [...prev, result.attachment]);
-      }
+    } finally {
+      setAttachBusy(false);
     }
   }
 
@@ -1059,6 +1076,7 @@ export default function MusicStudio({
               <button
                 type="button"
                 className="btn-secondary"
+                disabled={attachBusy}
                 onClick={() => imageInputRef.current?.click()}
               >
                 <ImagePlus className="h-4 w-4" /> Photo of sheet music
@@ -1066,6 +1084,7 @@ export default function MusicStudio({
               <button
                 type="button"
                 className="btn-secondary"
+                disabled={attachBusy}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <FileText className="h-4 w-4" /> PDF or text file
@@ -1121,6 +1140,11 @@ export default function MusicStudio({
                   </li>
                 ))}
               </ul>
+            )}
+            {attachBusy && (
+              <p className="mt-2 text-sm text-ink-500">
+                Reading your file…
+              </p>
             )}
             {attachError && (
               <p className="mt-2 text-sm text-red-600">{attachError}</p>

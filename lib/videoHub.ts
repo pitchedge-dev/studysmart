@@ -175,6 +175,78 @@ export function youTubeWatchUrl(
 }
 
 /**
+ * Identify a YouTube video's real title via oEmbed (no key needed)
+ * — the same verification /api/videos uses. The title becomes the
+ * topic when the student pasted only a link and no transcript: the
+ * summary is then about a REAL video, not a guessed one. Returns
+ * null when the URL is not a YouTube URL or oEmbed cannot confirm
+ * it. Never invents a title.
+ */
+export async function youTubeTitleFor(
+  videoUrl: string
+): Promise<string | null> {
+  const id = parseYouTubeVideoId(videoUrl);
+  if (!id) return null;
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(
+        `https://www.youtube.com/watch?v=${id}`
+      )}&format=json`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { title?: string };
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    return title || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pick the summary's topic, honestly, in this order: the student's
+ * own typed topic, then the video's REAL title (resolved via
+ * oEmbed). Returns null when neither exists — the caller must then
+ * ask the student to type the topic instead of guessing one.
+ *
+ * REGRESSION (live test 2026-12-04): a valid YouTube URL + a
+ * timestamped transcript + NO typed topic used to fail with "that
+ * video link couldn't be identified", even though the embed had
+ * already resolved the video's title. The title is a real,
+ * verified topic, so it is the fallback in every case — transcript
+ * or not — not only when there is no transcript.
+ */
+export function resolveSummaryTopic(input: {
+  topicInput: string;
+  videoTitle: string | null;
+}): string | null {
+  const typed = input.topicInput.trim();
+  if (typed) return typed;
+  const title = (input.videoTitle ?? "").trim();
+  if (title) return title;
+  return null;
+}
+
+/**
+ * Flashcard deck counter position ("N of M"). N is the number of
+ * cards answered in this run + 1 (the card now showing), clamped
+ * to the run total — NOT `cards.length - queue.length + 1`, which
+ * lags one card behind: Hard/Good cards rejoin the queue, so the
+ * queue never shrinks on those marks and the counter stays stuck
+ * on the previous card (live test 2026-12-04: "N of 13" lagged
+ * after advancing). When recycled Hard cards come back after a
+ * full pass, the counter stays at the total instead of running
+ * past it.
+ */
+export function deckCounterPosition(
+  answered: number,
+  runTotal: number
+): number {
+  if (runTotal <= 0) return 0;
+  return Math.min(Math.max(answered, 0) + 1, runTotal);
+}
+
+/**
  * The watch URL for one chapter: only buildable when the pasted
  * video URL really is a YouTube URL. Returns null otherwise — a
  * chapter on a non-YouTube link gets no timestamp link.

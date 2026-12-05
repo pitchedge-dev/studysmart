@@ -48,10 +48,12 @@ import {
   type ErrorAnswerInput,
 } from "@/lib/errorTracking";
 import { useActivity } from "@/lib/activity";
+import { isEducationLevel } from "@/lib/videoHub";
 import { computeAchievementStats, useAchievements } from "@/lib/achievements";
 import Achievements from "@/components/Achievements";
 import { dueCount as dueCountOf, loadAllErrors } from "@/lib/review";
 import {
+  ALL_NAV_SECTIONS,
   isDropdownGroup,
   NAV_GROUPS,
   type SectionId,
@@ -839,10 +841,44 @@ export default function Home() {
   // Switching sections never clears the input or the generated guide —
   // all of that state lives here and survives the switch.
   function goToSection(next: Section) {
+    if (next !== section && typeof window !== "undefined") {
+      // Tag the entry being left with its section (the initial load
+      // has no state) and push one for the new section, so the
+      // browser Back button walks back through sections instead of
+      // leaving the app. The popstate listener below restores the
+      // section; an untagged entry (Back past the first section)
+      // is ignored, so leaving the app still works from there.
+      const current = window.history.state as { section?: unknown } | null;
+      if (typeof current?.section !== "string") {
+        window.history.replaceState({ section }, "");
+      }
+      window.history.pushState({ section: next }, "");
+    }
     setSection(next);
     setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+
+  // Browser Back / Forward across sections: a history entry tagged
+  // by goToSection restores that section (state lives in React, so
+  // the section's own content is exactly as the student left it).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = (e: PopStateEvent) => {
+      const s = (e.state as { section?: unknown } | null)?.section;
+      if (
+        typeof s === "string" &&
+        (ALL_NAV_SECTIONS as readonly string[]).includes(s)
+      ) {
+        setSection(s as Section);
+        setMenuOpen(false);
+        window.scrollTo({ top: 0 });
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /** Homework Help dropdown (Dec 3 restructure): open Homework Help
    *  with a specific sub-tool preselected. The nonce lets the same
@@ -869,14 +905,26 @@ export default function Home() {
    *  the video's topic and its summary. The generator has one input
    *  (inputText) that serves as both topic and notes — combinedNotes
    *  is built from it — so the topic goes first and the summary
-   *  follows as the source notes. The previous guide, if any, is
-   *  left alone: the form is always visible on the generate section,
-   *  so the prefilled text is what the student sees. */
-  function handleTurnIntoGuide(topic: string, summary: string) {
+   *  follows as the source notes. The education level the student
+   *  already picked in the hub carries over too, so the guide is
+   *  generated at the same level (live test 2026-12-04: the notes
+   *  carried over but the level did not). An unrecognised level is
+   *  ignored rather than written into the select. The previous
+   *  guide, if any, is left alone: the form is always visible on
+   *  the generate section, so the prefilled text is what the
+   *  student sees. */
+  function handleTurnIntoGuide(
+    topic: string,
+    summary: string,
+    level?: string
+  ) {
     const prefill = [topic.trim(), summary.trim()]
       .filter(Boolean)
       .join("\n\n");
     setInputText(prefill);
+    if (level && isEducationLevel(level)) {
+      setEducationLevel(level);
+    }
     goToSection("generate");
   }
 

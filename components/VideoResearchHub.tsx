@@ -22,6 +22,7 @@ import {
   buildReadMoreLinks,
   buildWatchNextLinks,
   chapterWatchUrl,
+  deckCounterPosition,
   EDUCATION_LEVELS,
   formatFileSize,
   formatTimestamp,
@@ -57,6 +58,15 @@ type DeckState = {
   /** Card ids that earned mastery XP already (marked Easy after
    *  having been Hard) — XP is awarded once per card, never twice. */
   masteryAwarded: string[];
+  /** Cards answered in this run — the deck counter's numerator.
+   *  The queue length CANNOT be used for the counter: Hard/Good
+   *  cards rejoin the queue, so it never shrinks on those marks
+   *  and `cards.length - queue.length + 1` lags one card behind
+   *  after every Hard/Good mark (live test 2026-12-04). */
+  answered: number;
+  /** Cards in this run — the deck counter's denominator: the full
+   *  deck, or the weak subset when reviewing weak cards. */
+  runTotal: number;
 };
 
 /**
@@ -91,10 +101,18 @@ export default function VideoResearchHub({
   /** The signed-in user's id (or null signed out) — the same
    *  userId={user?.id ?? null} pattern the other sections use. */
   userId?: string | null;
-  /** Called with (topic, summary text) when the student turns the
-   *  summary into a study guide. The wiring agent connects this to
-   *  the existing study-guide generator. */
-  onTurnIntoGuide?: (topic: string, summary: string) => void;
+  /** Called with (topic, summary text, education level) when the
+   *  student turns the summary into a study guide. The wiring agent
+   *  connects this to the existing study-guide generator — the level
+   *  the student already picked here carries over, so the guide is
+   *  generated at the same level instead of falling back to
+   *  unselected (live test 2026-12-04: the notes carried over but
+   *  the level did not). */
+  onTurnIntoGuide?: (
+    topic: string,
+    summary: string,
+    educationLevel: string
+  ) => void;
 }) {
   const [videoUrl, setVideoUrl] = useState("");
   const [topicInput, setTopicInput] = useState("");
@@ -305,6 +323,8 @@ export default function VideoResearchHub({
       flipped: false,
       marks: {},
       masteryAwarded: [],
+      answered: 0,
+      runTotal: cards.length,
     });
   }
 
@@ -338,6 +358,7 @@ export default function VideoResearchHub({
       flipped: false,
       marks: nextMarks,
       masteryAwarded: nextMasteryAwarded,
+      answered: deck.answered + 1,
     });
   }
 
@@ -348,7 +369,13 @@ export default function VideoResearchHub({
         .filter((c) => prev.marks[c.id] === "hard")
         .map((c) => c.id);
       if (weak.length === 0) return prev;
-      return { ...prev, queue: weak, flipped: false };
+      return {
+        ...prev,
+        queue: weak,
+        flipped: false,
+        answered: 0,
+        runTotal: weak.length,
+      };
     });
   }
 
@@ -731,7 +758,8 @@ export default function VideoResearchHub({
                 if (onTurnIntoGuide) {
                   onTurnIntoGuide(
                     summary.topic,
-                    summaryToPlainText(summary, sourceLabel || "Video & Research Hub")
+                    summaryToPlainText(summary, sourceLabel || "Video & Research Hub"),
+                    educationLevel
                   );
                 }
               }}
@@ -799,8 +827,8 @@ export default function VideoResearchHub({
           ) : currentCard ? (
             <div className="mt-4 text-center">
               <p className="text-sm font-medium text-ink-400">
-                {deck.cards.length - deck.queue.length + 1} of{" "}
-                {deck.cards.length}
+                {deckCounterPosition(deck.answered, deck.runTotal)} of{" "}
+                {deck.runTotal}
                 {weakCount > 0
                   ? ` · ${weakCount} marked hard`
                   : ""}

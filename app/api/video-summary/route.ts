@@ -14,9 +14,10 @@ import {
 } from "@/lib/chatFallback";
 import {
   isEducationLevel,
-  parseYouTubeVideoId,
+  resolveSummaryTopic,
   validateVideoSummary,
   VideoSummarySchema,
+  youTubeTitleFor,
   type VideoSummary,
 } from "@/lib/videoHub";
 
@@ -42,33 +43,6 @@ type VideoSummaryBody = {
    *  transcribed. */
   fileName?: unknown;
 };
-
-/**
- * Identify a YouTube video's real title via oEmbed (no key needed)
- * — the same verification /api/videos uses. The title becomes the
- * topic when the student pasted only a link and no transcript: the
- * summary is then about a REAL video, not a guessed one. Returns
- * null when the URL is not a YouTube URL or oEmbed cannot confirm
- * it.
- */
-async function youTubeTitleFor(videoUrl: string): Promise<string | null> {
-  const id = parseYouTubeVideoId(videoUrl);
-  if (!id) return null;
-  try {
-    const res = await fetch(
-      `https://www.youtube.com/oembed?url=${encodeURIComponent(
-        `https://www.youtube.com/watch?v=${id}`
-      )}&format=json`,
-      { signal: AbortSignal.timeout(5000) }
-    );
-    if (!res.ok) return null;
-    const data = (await res.json()) as { title?: string };
-    const title = typeof data.title === "string" ? data.title.trim() : "";
-    return title || null;
-  } catch {
-    return null;
-  }
-}
 
 function buildPrompt(input: {
   topic: string;
@@ -159,20 +133,26 @@ export async function POST(req: NextRequest) {
     const transcriptWasTruncated =
       hasTranscript && transcript.length > MAX_TRANSCRIPT_CHARS;
 
-    // Work out the topic honestly, in this order: the transcript
-    // itself (the model derives it), the student's own topic, or
-    // the video's REAL title from oEmbed. A non-YouTube link with
-    // no transcript and no topic cannot be identified — say so
+    // Work out the topic honestly, in this order: the student's own
+    // typed topic, then the video's REAL title from oEmbed. The
+    // title is resolved whenever a video URL is present — transcript
+    // or not: a pasted transcript does not make the title any less
+    // real, and a valid URL + transcript + no typed topic used to
+    // fail here even though the embed had already resolved the
+    // title (live test 2026-12-04). A non-YouTube link with no
+    // transcript and no topic cannot be identified — say so
     // instead of guessing what the video is about.
     let videoTitle: string | null = null;
-    let topic = topicInput;
-    let summarySource: "transcript" | "topic" = hasTranscript
+    if (videoUrl) {
+      videoTitle = await youTubeTitleFor(videoUrl);
+    }
+    const topic = resolveSummaryTopic({
+      topicInput,
+      videoTitle,
+    });
+    const summarySource: "transcript" | "topic" = hasTranscript
       ? "transcript"
       : "topic";
-    if (!hasTranscript && videoUrl) {
-      videoTitle = await youTubeTitleFor(videoUrl);
-      if (videoTitle) topic = topic || videoTitle;
-    }
     if (!topic) {
       return NextResponse.json(
         {
