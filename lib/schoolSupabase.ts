@@ -296,6 +296,30 @@ export async function listSchoolMembers(schoolId: string): Promise<SchoolMembers
   return data as SchoolMembership[];
 }
 
+/**
+ * Display names for a list of user ids, from the profiles table
+ * (public read policy, migration 0001). Returns only the ids that
+ * actually have a profile with a name — callers fall back to the
+ * truncated id for the rest (see resolveStudentDisplayName in
+ * lib/school.ts). Never invents a name.
+ */
+export async function getStudentDisplayNames(
+  userIds: string[]
+): Promise<Map<string, { displayName: string | null; username: string | null }>> {
+  const out = new Map<string, { displayName: string | null; username: string | null }>();
+  const sb = getSupabase();
+  if (!sb || userIds.length === 0) return out;
+  const { data, error } = await sb
+    .from("profiles")
+    .select("user_id, username, display_name")
+    .in("user_id", userIds);
+  if (error || !data) return out;
+  for (const row of data as Array<{ user_id: string; username: string | null; display_name: string | null }>) {
+    out.set(row.user_id, { displayName: row.display_name, username: row.username });
+  }
+  return out;
+}
+
 /** Approve / reject a pending teacher account (School Admin only). */
 export async function setMembershipStatus(
   membershipId: string,
@@ -642,7 +666,9 @@ export type StudentTrackerRow = {
   questions_correct_7d: number;
   guides_generated_7d: number;
   sections_completed_7d: number;
-  /** Pomodoro/focus minutes are not stored per-day yet — null, not 0. */
+  /** Pomodoro/focus minutes in the last 7 days, from the student's
+   *  synced student_metrics row (migration 0024) — null, not 0,
+   *  when the student has no fresh synced row. */
   focus_minutes_7d: number | null;
   struggling_concepts: string[];
 };
@@ -679,6 +705,30 @@ export async function getStudentTracker(
     row.questions_correct_7d += Number(r.questions_correct ?? 0);
     row.guides_generated_7d += Number(r.guides_generated ?? 0);
     row.sections_completed_7d += Number(r.sections_completed ?? 0);
+  }
+  // Focus minutes (Dec 5, gap-closure job 3): computed from the
+  // synced student_metrics rows (metric 'pomodoro_minutes', one row
+  // per student holding their last-7-days total as of their last
+  // device sync — see syncMyMetricsToSupabase). A student with no
+  // fresh row keeps null: "not measured", never a guessed number.
+  // progress_snapshots are NOT used here: a snapshot holds a lifetime
+  // focus-session total, not a 7-day one, so it cannot answer this.
+  try {
+    const cutoff = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000).toISOString();
+    const { data: metricRows, error: metricErr } = await sb
+      .from("student_metrics")
+      .select("student_id, value, recorded_at")
+      .in("student_id", userIds)
+      .eq("metric", "pomodoro_minutes")
+      .gte("recorded_at", cutoff);
+    if (!metricErr && metricRows) {
+      for (const m of metricRows as Array<{ student_id: string; value: number }>) {
+        const row = byUser.get(m.student_id);
+        if (row) row.focus_minutes_7d = Math.max(0, Math.round(Number(m.value) || 0));
+      }
+    }
+  } catch {
+    // student_metrics (migration 0024) not applied yet — null stands.
   }
   // Struggling concepts from real wrong-answer rows: a concept counts
   // as struggling when it has 2+ recorded misses and no current
@@ -904,4 +954,200 @@ export async function listStudyModeEvents(sessionId: string): Promise<StudyModeE
     .order("created_at");
   if (error || !data) return [];
   return data as StudyModeEvent[];
+}
+
+// ---------------------------------------------------------------------------
+// Teacher-readable student metrics (Dec 5, gap-closure job 3;
+// migration 0024: student_metrics, one row per (student, metric)
+// holding the latest synced value). Every function degrades to
+// null / [] / false when the migration has not been applied live yet.
+// ---------------------------------------------------------------------------
+
+export type StudentMetricId =
+  | "music_overall"
+  | "teach_back"
+  | "brain_dump_accuracy"
+  | "pomodoro_minutes"
+  | "tab_lock_streak";
+
+export const STUDENT_METRIC_IDS: StudentMetricId[] = [
+  "music_overall",
+  "teach_back",
+  "brain_dump_accuracy",
+  "pomodoro_minutes",
+  "tab_lock_streak",
+];
+
+export type StudentMetricValue = {
+  value: number;
+  recordedAt: string;
+};
+
+export type StudentMetricsByUser = Map<
+  string,
+  Partial<Record<StudentMetricId, StudentMetricValue>>
+>;
+
+/** Latest synced value per (student, metric) inside the window. */
+export async function listStudentMetrics(
+  userIds: string[],
+  daysBack = 7
+): Promise<StudentMetricsByUser> {
+  const out: StudentMetricsByUser = new Map();
+  const sb = getSupabase();
+  if (!sb || userIds.length === 0) return out;
+  const cutoff = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await sb
+    .from("student_metrics")
+    .select("student_id, metric, value, recorded_at")
+    .in("student_id", userIds)
+    .gte("recorded_at", cutoff);
+  if (error || !data) return out;
+  for (const r of data as Array<{ student_id: string; metric: string; value: number; recorded_at: string }>) {
+    if (!STUDENT_METRIC_IDS.includes(r.metric as StudentMetricId)) continue;
+    const per = out.get(r.student_id) ?? {};
+    const prev = per[r.metric as StudentMetricId];
+    if (!prev || r.recorded_at > prev.recordedAt) {
+      per[r.metric as StudentMetricId] = { value: Number(r.value), recordedAt: r.recorded_at };
+    }
+    out.set(r.student_id, per);
+  }
+  return out;
+}
+
+/** Write one metric for the signed-in student (owner writes; RLS). */
+export async function recordStudentMetric(
+  studentId: string,
+  metric: StudentMetricId,
+  value: number,
+  accessToken?: string | null
+): Promise<boolean> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return false;
+  const { error } = await sb.from("student_metrics").upsert(
+    { student_id: studentId, metric, value, recorded_at: new Date().toISOString() },
+    { onConflict: "student_id,metric" }
+  );
+  return !error;
+}
+
+// Local-storage keys, mirrored from their owners — keep in sync:
+//   lib/activity.ts storageKeyFor (focus sessions per day)
+//   lib/musicStudio.ts musicStorageKeyFor (saved scorecards)
+const ACTIVITY_KEY_PREFIX = "studysmart-activity:v1";
+const MUSIC_KEY_PREFIX = "studysmart-music-studio:v1";
+
+function safeUserKey(userId: string): string {
+  return userId.replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
+function localDateKey(daysAgo: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Best-effort sync of THIS device's measured scores to Supabase, so
+ * the teacher tracker can read them. Runs on the student's device
+ * only (a teacher's browser cannot see a student's localStorage).
+ *
+ * What can be synced today — only stores that actually exist:
+ *  - Music Studio /100: latest saved scorecard overall (localStorage,
+ *    lib/musicStudio.ts). One scorecard per performance; the latest
+ *    measured overall is what the teacher sees.
+ *  - Pomodoro minutes: focusSessions per day × 25 min, summed over
+ *    the last 7 days (localStorage, lib/activity.ts).
+ *
+ * What cannot be synced (no client store exists — nothing is
+ * invented): Teach-Back /10 (score lives only in-session), Brain Dump
+ * accuracy (dumps are free text; no accuracy is ever measured),
+ * Tab-Lock streaks (only an XP bonus is recorded, no count). Those
+ * metrics stay "not measured" in the tracker until a store exists.
+ *
+ * Never throws; returns what actually synced. Callers (student-side
+ * widgets) ignore failures silently — the local stores remain the
+ * source of truth on the device.
+ */
+export async function syncMyMetricsToSupabase(
+  userId: string,
+  accessToken?: string | null
+): Promise<{ musicSynced: boolean; pomodoroMinutes: number | null }> {
+  const result = { musicSynced: false, pomodoroMinutes: null as number | null };
+  if (typeof window === "undefined" || !userId) return result;
+  const safe = safeUserKey(userId);
+  try {
+    const rawMusic = window.localStorage.getItem(`${MUSIC_KEY_PREFIX}:${safe}`);
+    if (rawMusic) {
+      const cards = JSON.parse(rawMusic) as Array<{ overall?: number | null; recordedAt?: string }>;
+      const measured = (Array.isArray(cards) ? cards : [])
+        .filter((c) => typeof c?.overall === "number" && Number.isFinite(c.overall))
+        .sort((a, b) => String(b.recordedAt ?? "").localeCompare(String(a.recordedAt ?? "")));
+      if (measured.length > 0) {
+        result.musicSynced = await recordStudentMetric(
+          userId,
+          "music_overall",
+          measured[0].overall as number,
+          accessToken
+        );
+      }
+    }
+  } catch {
+    // Local store unreadable — nothing to sync.
+  }
+  try {
+    const rawActivity = window.localStorage.getItem(`${ACTIVITY_KEY_PREFIX}:${safe}`);
+    if (rawActivity) {
+      const state = JSON.parse(rawActivity) as {
+        days?: Record<string, { focusSessions?: number }>;
+      };
+      const days = state.days ?? {};
+      let minutes = 0;
+      for (let i = 0; i < 7; i++) {
+        minutes += (days[localDateKey(i)]?.focusSessions ?? 0) * 25;
+      }
+      if (minutes > 0) {
+        const ok = await recordStudentMetric(userId, "pomodoro_minutes", minutes, accessToken);
+        if (ok) result.pomodoroMinutes = minutes;
+      }
+    }
+  } catch {
+    // Local store unreadable — nothing to sync.
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Extra school domains (Dec 5; migration 0022: schools_domains).
+// The schools table keeps its single primary `domain`; this table
+// holds the extras. Degrades honestly: listSchoolDomains returns null
+// when the table is not applied yet, so the UI can say so instead of
+// pretending multi-domain works.
+// ---------------------------------------------------------------------------
+
+export async function listSchoolDomains(schoolId: string): Promise<string[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("schools_domains")
+    .select("domain")
+    .eq("school_id", schoolId)
+    .order("created_at");
+  if (error) return null;
+  return (data as Array<{ domain: string }>).map((r) => r.domain);
+}
+
+export async function addSchoolDomain(
+  schoolId: string,
+  domain: string,
+  accessToken?: string | null
+): Promise<boolean> {
+  const clean = domain.trim().toLowerCase();
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(clean)) return false;
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return false;
+  const { error } = await sb
+    .from("schools_domains")
+    .insert({ school_id: schoolId, domain: clean });
+  return !error;
 }

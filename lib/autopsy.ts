@@ -131,3 +131,137 @@ export function autopsy(attempts: AutopsyAttempt[]): AutopsyResult {
     advice: copy.advice,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Snap-to-Solve persistence (Dec 5, gap-closure job 3).
+//
+// Mistakes Snap-to-Solve detects used to live only in component state
+// — gone on refresh, invisible to Autopsy. They are now saved in
+// localStorage AND (best-effort, signed-in only) in the snap_mistakes
+// table (migration 0025), so Autopsy can see them across sessions.
+// The detection itself stays AI-assisted best-effort: a persisted
+// mistake is still labelled low/medium/high confidence, never fact.
+// ---------------------------------------------------------------------------
+
+export type SnapMistake = {
+  questionRef: string;
+  whatWentWrong: string;
+  misconception: string;
+  confidence: "low" | "medium" | "high";
+  topic?: string | null;
+  detectedAt: string;
+};
+
+const SNAP_MISTAKES_KEY = "studysmart-snap-mistakes:v1";
+
+/** Snap mistakes as Autopsy attempts: wrong answers with no timing
+ *  (rushing / slow-but-wrong checks are skipped, never guessed) and
+ *  no correct answer recorded — they count toward totalWrong only. */
+export function snapMistakesToAttempts(mistakes: SnapMistake[]): AutopsyAttempt[] {
+  return mistakes.map((m) => ({
+    question: m.questionRef,
+    picked: m.whatWentWrong,
+    correctAnswer: "",
+    correct: false,
+  }));
+}
+
+function dedupeMistakes(list: SnapMistake[]): SnapMistake[] {
+  const seen = new Set<string>();
+  return list.filter((m) => {
+    const key = `${m.questionRef}|||${m.whatWentWrong}`.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function loadSnapMistakesLocal(): SnapMistake[] {
+  try {
+    const raw = window.localStorage.getItem(SNAP_MISTAKES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as SnapMistake[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSnapMistakesLocal(list: SnapMistake[]): void {
+  try {
+    window.localStorage.setItem(SNAP_MISTAKES_KEY, JSON.stringify(list.slice(0, 100)));
+  } catch {
+    // Storage unavailable — mistakes stay in memory for this session.
+  }
+}
+
+/**
+ * Persist newly detected mistakes locally + to Supabase (best-effort).
+ * Returns the merged local list. Server failures never throw — the
+ * local copy is the fallback Autopsy reads.
+ */
+export async function recordSnapMistakes(
+  mistakes: Array<Omit<SnapMistake, "detectedAt"> & { detectedAt?: string }>,
+  studentId?: string | null,
+  topic?: string | null
+): Promise<SnapMistake[]> {
+  const stamped: SnapMistake[] = mistakes.map((m) => ({
+    ...m,
+    topic: topic ?? m.topic ?? null,
+    detectedAt: m.detectedAt ?? new Date().toISOString(),
+  }));
+  const merged = dedupeMistakes([...loadSnapMistakesLocal(), ...stamped]);
+  saveSnapMistakesLocal(merged);
+  // Dynamic import: keeps this module loadable without the Supabase
+  // client (pure-logic tests); the client is only needed at call time.
+  const { getSupabase } = await import("./supabase");
+  const sb = getSupabase();
+  if (sb && studentId) {
+    try {
+      await sb.from("snap_mistakes").insert(
+        stamped.map((m) => ({
+          student_id: studentId,
+          topic: m.topic,
+          question_ref: m.questionRef,
+          mistake: m.whatWentWrong,
+          misconception: m.misconception,
+          confidence: m.confidence,
+          detected_at: m.detectedAt,
+        }))
+      );
+    } catch {
+      // Server unavailable or migration 0025 not applied — local copy stands.
+    }
+  }
+  return merged;
+}
+
+/** All persisted mistakes: local first, then the server rows (deduped). */
+export async function loadSnapMistakes(
+  studentId?: string | null
+): Promise<SnapMistake[]> {
+  const local = loadSnapMistakesLocal();
+  const { getSupabase } = await import("./supabase");
+  const sb = getSupabase();
+  if (!sb || !studentId) return local;
+  try {
+    const { data, error } = await sb
+      .from("snap_mistakes")
+      .select("question_ref, mistake, misconception, confidence, topic, detected_at")
+      .eq("student_id", studentId)
+      .order("detected_at", { ascending: false })
+      .limit(100);
+    if (error || !data) return local;
+    const server = (data as Array<Record<string, string>>).map((r) => ({
+      questionRef: r.question_ref,
+      whatWentWrong: r.mistake,
+      misconception: r.misconception,
+      confidence: (r.confidence ?? "low") as SnapMistake["confidence"],
+      topic: r.topic ?? null,
+      detectedAt: r.detected_at,
+    }));
+    return dedupeMistakes([...local, ...server]);
+  } catch {
+    return local;
+  }
+}

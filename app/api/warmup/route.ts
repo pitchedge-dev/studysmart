@@ -7,6 +7,7 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 
 export const maxDuration = 60;
 
@@ -35,9 +36,10 @@ const WarmupSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { guideTitle, concepts } = body as {
+    const { guideTitle, concepts, ageTier } = body as {
       guideTitle?: string;
       concepts?: Array<{ title?: string; definition?: string }>;
+      ageTier?: string;
     };
     const list = (Array.isArray(concepts) ? concepts : [])
       .filter((c) => c && typeof c.title === "string" && c.title.trim())
@@ -52,10 +54,15 @@ export async function POST(req: NextRequest) {
     const conceptText = list
       .map((c) => `- ${c.title}${c.definition ? `: ${c.definition}` : ""}`)
       .join("\n");
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const system =
       `You write a 5-minute exam-day warmup for the guide "${typeof guideTitle === "string" && guideTitle.trim() ? guideTitle : "study guide"}". ` +
       `Write 5 quick multiple-choice questions (3–4 options each, one correct answer, one-sentence explanation) covering the HIGHEST-YIELD concepts below — the ones most likely to be on the test. ` +
       `Every question must come from these concepts only; never invent a fact beyond them. Keep each question short — this is a 5-minute warmup, not a full test. ` +
+      `${tierNote} ` +
       `Concepts:\n${conceptText}`;
     let lastErr: unknown = null;
     for (const model of models.slice(0, 3)) {
@@ -69,6 +76,15 @@ export async function POST(req: NextRequest) {
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(15000),
         });
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // warmup is refused honestly, never shown.
+        const check = moderateText(JSON.stringify(object), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That warmup was held back: it tripped the age-appropriate content check." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({ questions: object.questions });
       } catch (err) {
         lastErr = err;

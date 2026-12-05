@@ -7,6 +7,7 @@ import {
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 // The grading shape lives in lib/routeSchemas.ts (moved there so the
 // strict-schema logic test can import the real definition).
 import { TeachBackSchema } from "@/lib/routeSchemas";
@@ -32,12 +33,14 @@ export async function POST(req: NextRequest) {
       explanation,
       studentExplanation,
       educationLevel,
+      ageTier,
     } = body as {
       conceptTitle?: string;
       definition?: string;
       explanation?: string;
       studentExplanation?: string;
       educationLevel?: string;
+      ageTier?: string;
     };
 
     if (
@@ -67,6 +70,10 @@ export async function POST(req: NextRequest) {
       typeof educationLevel === "string" && educationLevel.trim()
         ? ` The student is at ${educationLevel.trim()} level — judge the explanation at that level.`
         : "";
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const sourceMaterial = [
       `Definition from the student's own study guide: "${(definition ?? "").trim() || "Not given."}"`,
       explanation?.trim()
@@ -86,12 +93,21 @@ export async function POST(req: NextRequest) {
           // salvages a truncated response instead of failing the attempt
           // (see lib/safeGenerate.ts).
           zodSchema: TeachBackSchema,
-          system: `You are StudySMART's teach-back grader. A student just tried to explain a concept from memory, as if teaching a beginner, with their notes closed. Grade ONLY against the source material from their own study guide below — never invent facts, and never mark the student down for missing something that is not in the source material. Score generously but honestly: 9-10 means every key point covered in plain words with nothing wrong; 7-8 means the core idea is right with a small gap; 4-6 means partly right with real gaps; 0-3 means the explanation is mostly wrong or empty. Name misconceptions plainly when the student said something incorrect. Keep every list short and every sentence plain.${levelHint}`,
+          system: `You are StudySMART's teach-back grader. A student just tried to explain a concept from memory, as if teaching a beginner, with their notes closed. Grade ONLY against the source material from their own study guide below — never invent facts, and never mark the student down for missing something that is not in the source material. Score generously but honestly: 9-10 means every key point covered in plain words with nothing wrong; 7-8 means the core idea is right with a small gap; 4-6 means partly right with real gaps; 0-3 means the explanation is mostly wrong or empty. Name misconceptions plainly when the student said something incorrect. Keep every list short and every sentence plain.${levelHint} ${tierNote}`,
           prompt: `Concept: "${conceptTitle.trim()}"\n\n${sourceMaterial}\n\nThe student's explanation (written from memory):\n"${studentExplanation.trim()}"`,
           maxTokens: 2048,
           maxRetries: 2,
           abortSignal: AbortSignal.timeout(25000),
         });
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // grade is refused honestly, never shown.
+        const check = moderateText(JSON.stringify(object), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That feedback was held back: it tripped the age-appropriate content check. Try explaining the concept again." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({ result: object });
       } catch (err) {
         lastErr = err;

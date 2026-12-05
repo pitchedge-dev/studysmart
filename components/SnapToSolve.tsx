@@ -1,7 +1,14 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Camera, Loader2, TriangleAlert } from "lucide-react";
+import { getSupabase } from "@/lib/supabase";
+import { syncMyMetricsToSupabase } from "@/lib/schoolSupabase";
+import {
+  loadSnapMistakes,
+  recordSnapMistakes,
+  type SnapMistake,
+} from "@/lib/autopsy";
 
 /**
  * Snap-to-Solve mistake tracker (Dec 1–3 mega-spec, item 19):
@@ -13,6 +20,10 @@ import { Camera, Loader2, TriangleAlert } from "lucide-react";
  * detection reads handwriting and marks from a photo and WILL
  * misread messy photos. Low-confidence results say "check this
  * yourself". Nothing here claims perfect detection.
+ *
+ * Persistence (Dec 5): mistakes found here are saved — locally and,
+ * best-effort when signed in, in the snap_mistakes table (migration
+ * 0025) — so Wrong Answer Autopsy can see them across sessions.
  */
 
 type Mistake = {
@@ -30,6 +41,28 @@ export default function SnapToSolve({ topic }: { topic?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [mistakes, setMistakes] = useState<Mistake[] | null>(null);
   const [unreadableNote, setUnreadableNote] = useState<string | null>(null);
+  /** Mistakes found in earlier photos, persisted across sessions. */
+  const [savedMistakes, setSavedMistakes] = useState<SnapMistake[]>([]);
+  const [userId, setUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const sb = getSupabase();
+      if (!sb) {
+        setSavedMistakes(await loadSnapMistakes(null));
+        return;
+      }
+      const { data } = await sb.auth.getSession();
+      const user = data.session?.user ?? null;
+      if (user) {
+        setUserId(user.id);
+        // Best-effort: sync this device's measured scores (Music /100,
+        // Pomodoro minutes) so the teacher tracker can read them.
+        void syncMyMetricsToSupabase(user.id, data.session?.access_token ?? null);
+      }
+      setSavedMistakes(await loadSnapMistakes(user?.id ?? null));
+    })();
+  }, []);
 
   function onPickFile(file: File | undefined) {
     if (!file) return;
@@ -58,6 +91,12 @@ export default function SnapToSolve({ topic }: { topic?: string }) {
       if (!res.ok) throw new Error(data.error ?? "Couldn't read that photo.");
       setMistakes(data.mistakes ?? []);
       setUnreadableNote(data.unreadableNote ?? null);
+      // Persist what was found — locally and (best-effort, signed-in)
+      // in Supabase — so Wrong Answer Autopsy can see these mistakes
+      // in later sessions instead of them vanishing on refresh.
+      if ((data.mistakes ?? []).length > 0) {
+        setSavedMistakes(await recordSnapMistakes(data.mistakes ?? [], userId, topic));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't read that photo.");
     } finally {
@@ -141,6 +180,26 @@ export default function SnapToSolve({ topic }: { topic?: string }) {
               </ol>
             </div>
           ))}
+        </div>
+      )}
+      {mistakes === null && savedMistakes.length > 0 && (
+        <div className="mt-4">
+          <p className="text-sm font-bold text-ink-900">Mistakes saved from earlier photos</p>
+          <p className="mt-1 text-xs text-ink-500">
+            Wrong Answer Autopsy uses these across sessions — they are the AI&apos;s best-effort
+            reading, so check them yourself.
+          </p>
+          <ul className="mt-2 space-y-1 text-sm text-ink-700">
+            {savedMistakes.slice(0, 5).map((m, i) => (
+              <li key={i} className="rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-900">
+                <span className="font-bold">{m.questionRef}</span> — {m.whatWentWrong}
+                {m.topic ? <span className="text-ink-400"> · {m.topic}</span> : null}
+              </li>
+            ))}
+          </ul>
+          {savedMistakes.length > 5 && (
+            <p className="mt-1 text-xs text-ink-400">+ {savedMistakes.length - 5} more saved.</p>
+          )}
         </div>
       )}
     </section>

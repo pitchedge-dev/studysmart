@@ -92,6 +92,16 @@ export function ageTierById(id: string | null | undefined): AgeTier {
   return AGE_TIERS.find((t) => t.id === id) ?? AGE_TIERS[2]; // default: Middle
 }
 
+/** Prompt guidance for a tier: the wording/safety instruction PLUS
+ *  the tutor tone — the two halves of "how this tier should sound".
+ *  Routes append this to their system prompt so the tone is actually
+ *  read and applied, not just defined (see /api/guide-extra for the
+ *  moderation-gate half of the same tier). */
+export function tierGuidance(tierId: string | null | undefined): string {
+  const tier = ageTierById(tierId);
+  return `${tier.promptModifier} Tutor tone: ${tier.tutorTone}`;
+}
+
 /** School Plan accounts: auto-detect the tier from the school's grade range. */
 export function tierForGradeRange(minGrade: number | null, maxGrade: number | null): AgeTierId {
   if (minGrade === null || maxGrade === null) return "middle";

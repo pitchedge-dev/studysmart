@@ -73,13 +73,14 @@ function sleep(ms: number): Promise<void> {
 
 async function fetchEnrichmentOnce(
   text: string,
-  images: string[]
+  images: string[],
+  ageTier?: string
 ): Promise<EnrichmentFields | null> {
   try {
     const res = await fetch("/api/enrich", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, images }),
+      body: JSON.stringify({ text, images, ageTier }),
     });
     if (!res.ok) {
       console.warn(
@@ -126,13 +127,14 @@ export async function requestEnrichment(args: {
   text: string;
   images?: string[];
   isStale?: () => boolean;
+  ageTier?: string;
 }): Promise<EnrichmentFields | null> {
   const images = args.images ?? [];
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     if (args.isStale?.()) return null;
     if (attempt > 0) await sleep(RETRY_DELAYS_MS[attempt - 1]);
     if (args.isStale?.()) return null;
-    const fields = await fetchEnrichmentOnce(args.text, images);
+    const fields = await fetchEnrichmentOnce(args.text, images, args.ageTier);
     if (fields) return fields;
   }
   return null;

@@ -42,6 +42,10 @@ export default function GrowthBadges({
   const [certificateFor, setCertificateFor] = useState<string | null>(null);
   const top = topImproved(entries, 3);
   const medals = ["🥇", "🥈", "🥉"];
+  // No start-of-period score is stored anywhere, so when every entry
+  // has startScore null the ranking is by Pomodoro minutes only — say
+  // so instead of calling it measured growth.
+  const growthMeasured = entries.some((e) => e.startScore !== null && e.endScore !== null);
 
   if (entries.length === 0) {
     return (
@@ -57,7 +61,9 @@ export default function GrowthBadges({
         <TrendingUp className="h-5 w-5 text-brand-600" /> Growth &amp; Effort Badges — {periodLabel}
       </p>
       <p className="mt-1 text-sm font-medium text-ink-500">
-        Top 3 most-improved, by score growth + Pomodoro minutes. Ranked from the numbers above — nothing estimated.
+        {growthMeasured
+          ? "Top 3 most-improved, by score growth + Pomodoro minutes. Ranked from the numbers above — nothing estimated."
+          : "Top 3 by Pomodoro minutes — this ranks effort, not improvement."}
       </p>
       <ol className="mt-3 space-y-2">
         {top.map((e, i) => {

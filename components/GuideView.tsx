@@ -78,6 +78,9 @@ import GuideSlots from "./GuideSlots";
 import ConceptMapView from "./ConceptMapView";
 import SnapToSolve from "./SnapToSolve";
 import ExamWarmup from "./ExamWarmup";
+import GuideBatch3Tools from "./GuideBatch3Tools";
+import FinalTestCard from "./FinalTestCard";
+import type { AutopsyAttempt } from "@/lib/autopsy";
 import { citationCoverage } from "@/lib/sourceGrounding";
 import {
   buildArenaExportSourceFromResult,
@@ -393,6 +396,49 @@ export default function GuideView({
     setArenaReady(true);
   }
 
+  /** Battle My Mistakes (Batch 3, item 6): a solo AI Boss Battle
+   *  built ONLY from the questions this student actually missed on
+   *  this guide copy (the weak concepts' last missed question +
+   *  correct answer) — the same handler the inline guide has, so the
+   *  saved-guide route offers it too. Nothing is invented: a concept
+   *  with no recorded miss never appears. Hands the export to the
+   *  parent when it wired onTurnIntoArena, else stores it as a
+   *  pending export like turnIntoArena does. */
+  function handleBattleMistakes() {
+    const weak = weakConcepts(guideErrors.records);
+    const missed = weak.filter((r) => r.lastQuestion && r.lastCorrect);
+    if (missed.length === 0) return;
+    const content = [
+      `# ${result.guideTitle ?? "My Mistakes"} — Boss Battle (my missed questions only)`,
+      ...missed.map(
+        (r) =>
+          `Q: ${r.lastQuestion}\nCorrect answer: ${r.lastCorrect}${r.lastExplanation ? `\nWhy: ${r.lastExplanation}` : ""}`
+      ),
+    ].join("\n\n");
+    const source: ArenaExportSource = {
+      topic: `${result.guideTitle ?? "My Mistakes"} — My Mistakes`,
+      content,
+    };
+    if (onTurnIntoArena) {
+      onTurnIntoArena(source);
+      return;
+    }
+    writePendingArenaExport(source);
+    setArenaReady(true);
+  }
+
+  /** MiniExplainer's "Turn into Battle Arena" (Batch 3): the same
+   *  handoff as turnIntoArena, for one explainer topic + content. */
+  function launchArenaFromTools(topic: string, content: string) {
+    const source: ArenaExportSource = { topic, content };
+    if (onTurnIntoArena) {
+      onTurnIntoArena(source);
+      return;
+    }
+    writePendingArenaExport(source);
+    setArenaReady(true);
+  }
+
   async function setPublic(next: boolean) {
     if (!guideId || publishing) return;
     setPublishing(true);
@@ -620,6 +666,26 @@ export default function GuideView({
     practiceProgress.correct +
     checkpointProgress.correct +
     quiz.filter((q, i) => answers[i] === q.correctAnswer).length;
+
+  /** Autopsy attempts (Batch 3, item 4) from this view's practice
+   *  quiz — the same shape the inline guide builds. No seconds are
+   *  measured here (the quiz shows all questions at once with no
+   *  per-question timer), so secondsSpent is left out and the
+   *  autopsy skips its timing checks rather than guessing. */
+  const quizAttempts: AutopsyAttempt[] = useMemo(() => {
+    return quiz
+      .map((q, qi) => {
+        const picked = answers[qi];
+        if (!picked) return null;
+        return {
+          question: q.question,
+          picked,
+          correctAnswer: q.correctAnswer,
+          correct: picked === q.correctAnswer,
+        } as AutopsyAttempt;
+      })
+      .filter((a): a is AutopsyAttempt => a !== null);
+  }, [quiz, answers]);
 
   // Table of contents: guide sections + modules + concepts + key terms.
   const toc: TocEntry[] = useMemo(() => {
@@ -1423,6 +1489,7 @@ export default function GuideView({
                           definition={concept.formulaOrDefinition}
                           explanation={concept.explanation}
                           educationLevel={meta?.educationLevel ?? ""}
+                          ageTier={ageTier}
                           onAnswer={(_strong, result) =>
                             handleTeachBack(mod.title, concept.title, result)
                           }
@@ -1800,22 +1867,32 @@ export default function GuideView({
           <ConceptMapView result={result} />
           <SnapToSolve topic={result.guideTitle} />
           <ExamWarmup result={result} />
-          {guideId ? (
-            <div className="card p-5 sm:p-6">
-              <h2 className="text-base font-bold tracking-tight text-ink-900">Graded Final Exam Simulator</h2>
-              <p className="mt-1 text-sm leading-relaxed text-ink-600">
-                A timed, auto-graded final test drawn from this guide — letter grade, breakdown, and every question
-                explained afterwards.
-              </p>
-              <Link href={`/final-test/${guideId}`} className="btn-primary mt-3 inline-flex">
-                <GraduationCap className="h-4 w-4" /> Take the graded final test
-              </Link>
-            </div>
-          ) : (
-            <p className="rounded-xl bg-ink-50 px-4 py-3 text-sm text-ink-600">
-              Save this guide to take its graded final test — the test page needs a saved guide to draw questions from.
-            </p>
-          )}
+          {/* Batch 3 in-guide tools (Dec 5, job 5 — guide-path
+              symmetry): mini-explainers, mind map, autopsy, Battle My
+              Mistakes, debate — the same tools the fresh inline guide
+              has. The "Still confused?" offer inside is the
+              MiniExplainer auto-open wiring: a concept missed twice
+              gets an automatic explainer offer. MiniExplainer itself
+              has no auto-open prop yet (its open state is parent
+              controlled), so this is the wiring its current props
+              support. */}
+          <GuideBatch3Tools
+            result={result}
+            records={guideErrors.records}
+            quizAttempts={quizAttempts}
+            educationLevel={meta?.educationLevel}
+            onLaunchArena={launchArenaFromTools}
+            onBattleMistakes={handleBattleMistakes}
+          />
+
+          {/* Graded Final Test (Dec 5, job 5 — guide-path symmetry):
+              the same FinalTestCard the fresh inline guide shows
+              right after the practice quiz. A saved guide links
+              straight to /final-test/[id]; an unsaved in-session
+              guide stashes the guide in this tab's sessionStorage
+              instead — the old block below linked nowhere for unsaved
+              guides. */}
+          <FinalTestCard guideId={guideId} result={result} />
 
           {/* Sources — every source actually used in this guide: the
               materials uploaded when it was made, the verified videos
@@ -1845,6 +1922,7 @@ export default function GuideView({
         guideId={guideId}
         isOwner={isOwner}
         userId={userId}
+        ageTier={ageTier}
         // Keep the study time and the given resources on the guide when
         // Builder Bot saves a new version — see withPreservedFields.
         onGuideUpdated={(next) =>

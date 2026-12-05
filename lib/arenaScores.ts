@@ -22,6 +22,7 @@ import {
   type AppUser,
 } from "@/lib/supabase";
 import { sumCupTotals, weekendCupWindow } from "./weekendCup";
+import type { GhostRecording } from "./multiplayer";
 
 export type ArenaScoreRow = {
   id: string;
@@ -371,6 +372,85 @@ export async function fetchArenaTitles(): Promise<{
 }
 
 /* ---- Device-local results (signed-out play, local guest players) ---- */
+
+/* ---------------- Ghost Challenges (Battle Arena multiplayer) ------------- */
+
+/**
+ * A recorded result as a GhostRecording for a Ghost Challenge.
+ * HONEST LIMIT, read before relying on it: arena_scores stores
+ * aggregates only (score, correct, answered, question count) — NOT
+ * per-question results or timings. So a ghost built from a row has
+ * no perQuestion data, and lib/multiplayer.ts runs it on an
+ * estimated pace (final score spread evenly over the questions).
+ * The UI must label that pace as estimated; it is never the
+ * friend's real per-question progress.
+ */
+function rowToGhost(row: ArenaScoreRow): GhostRecording {
+  return {
+    userId: row.user_id,
+    displayName: row.display_name || row.username || "Anonymous",
+    score: row.score,
+    accuracy: Number(row.accuracy) || 0,
+    bestStreak: row.best_streak,
+    correct: row.correct,
+    answered: row.answered,
+    questionCount: row.question_count,
+    playedAt: row.played_at,
+  };
+}
+
+/**
+ * One player's best recorded result on an arena — the ghost to race.
+ * Returns null when they have no recorded result on that game, or
+ * when the table / Supabase is unavailable. Never throws.
+ */
+export async function fetchBestGhostForUser(
+  userId: string,
+  gameTitle: string
+): Promise<GhostRecording | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("arena_scores")
+    .select(
+      "id, user_id, username, display_name, game_title, game_type, topic, mode, score, accuracy, best_streak, correct, answered, question_count, played_at"
+    )
+    .eq("user_id", userId)
+    .eq("game_title", gameTitle)
+    .order("score", { ascending: false })
+    .order("played_at", { ascending: false })
+    .limit(1);
+  if (error) {
+    if (isTableMissingError(error)) return null;
+    console.error("[arenaScores] ghost load failed:", error.message);
+    return null;
+  }
+  const row = (data ?? [])[0] as ArenaScoreRow | undefined;
+  return row ? rowToGhost(row) : null;
+}
+
+/**
+ * Ghost candidates for an arena: each player's single best recorded
+ * result on that game, best first. Only real recorded results — an
+ * empty list means nobody has finished this game yet, and the UI
+ * says so instead of inventing a ghost.
+ */
+export async function fetchGhostCandidates(
+  gameTitle: string,
+  limit = 10
+): Promise<{ ghosts: GhostRecording[]; tableMissing: boolean }> {
+  const { rows, tableMissing } = await fetchScoreRows({
+    gameTitle,
+    limit: 100,
+  });
+  if (tableMissing) return { ghosts: [], tableMissing: true };
+  return {
+    ghosts: bestPerPlayer(rows)
+      .slice(0, limit)
+      .map((row) => rowToGhost(row)),
+    tableMissing: false,
+  };
+}
 
 function readLocal(): LocalArenaResult[] {
   try {

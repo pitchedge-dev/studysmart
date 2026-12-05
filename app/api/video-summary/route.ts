@@ -8,6 +8,7 @@ import {
   OVERLOADED_MESSAGE,
 } from "@/lib/providers";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import {
   classifyChatError,
   type ChatAttemptRecord,
@@ -42,6 +43,7 @@ type VideoSummaryBody = {
    *  only — the file itself is never sent here and is never
    *  transcribed. */
   fileName?: unknown;
+  ageTier?: unknown;
 };
 
 function buildPrompt(input: {
@@ -97,6 +99,12 @@ export async function POST(req: NextRequest) {
       isEducationLevel(body.educationLevel)
         ? body.educationLevel
         : "";
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(
+      typeof body.ageTier === "string" ? body.ageTier : undefined
+    );
+    const tierNote = tierGuidance(tier.id);
 
     if (!videoUrl && !transcript && !topicInput) {
       // An uploaded file alone has no content the server can read:
@@ -197,7 +205,7 @@ export async function POST(req: NextRequest) {
           model,
           zodSchema: VideoSummarySchema,
           system:
-            "You summarize educational videos for a student. Return ONLY the requested JSON object — no extra text, no markdown. Never invent facts, timestamps, formulas, or sources.",
+            `You summarize educational videos for a student. Return ONLY the requested JSON object — no extra text, no markdown. Never invent facts, timestamps, formulas, or sources. ${tierNote}`,
           prompt: buildPrompt({
             topic,
             educationLevel,
@@ -215,6 +223,15 @@ export async function POST(req: NextRequest) {
         if (!summary) {
           throw new Error(
             "Model response failed validation (TL;DR was not exactly 3 sentences, or the summary was incomplete)"
+          );
+        }
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // summary is refused honestly, never shown.
+        const check = moderateText(JSON.stringify(summary), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That summary was held back: it tripped the age-appropriate content check. Try a different video." },
+            { status: 422 }
           );
         }
         const response: {

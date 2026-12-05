@@ -3,7 +3,11 @@
 import { useEffect, useState } from "react";
 import { Loader2, Swords, X } from "lucide-react";
 import ExplainerPlayer from "@/components/ExplainerPlayer";
-import type { ExplainerScene } from "@/lib/videoExplainer";
+import {
+  capMiniVideoScenes,
+  totalVideoSeconds,
+  type ExplainerScene,
+} from "@/lib/videoExplainer";
 
 /**
  * In-guide popup mini-video (Batch 3, item 10): a 20–45s explainer
@@ -13,7 +17,16 @@ import type { ExplainerScene } from "@/lib/videoExplainer";
  * "Watch 30-Second Explainer" pill, or automatically offered when a
  * student clicks "Still confused" or misses a practice question
  * twice (the parent decides when to open it — this component only
- * renders the popup).
+ * renders the popup; see shouldAutoOpenMiniVideo in
+ * lib/videoExplainer.ts for the rule, and the parent's onClose is
+ * the dismiss signal, so a dismissed module never auto-opens
+ * again).
+ *
+ * LENGTH: the fetched script is capped to 20–45s here (see
+ * capMiniVideoScenes) — a "quick" script can come back up to 72s,
+ * and the cap drops whole trailing scenes until it fits. The
+ * heading shows the real length, never "30 seconds" when the video
+ * is shorter or longer than that.
  */
 export default function MiniExplainer({
   open,
@@ -67,7 +80,11 @@ export default function MiniExplainer({
         const data = (await res.json()) as { title?: string; scenes?: ExplainerScene[]; error?: string };
         if (!res.ok) throw new Error(data.error ?? "Couldn't make the mini-video.");
         setTitle(data.title ?? topic);
-        setScenes(data.scenes ?? []);
+        // Enforce the 20–45s mini-video length: drop whole trailing
+        // scenes until the video fits (a "quick" script can come
+        // back up to 72s). Nothing is invented to pad a short
+        // video — the real length is shown under the heading.
+        setScenes(capMiniVideoScenes(data.scenes ?? []).scenes);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Couldn't make the mini-video."))
       .finally(() => setLoading(false));
@@ -76,12 +93,15 @@ export default function MiniExplainer({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="30-second explainer video">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Mini explainer video">
       <div className="w-full max-w-2xl rounded-2xl bg-white p-4 shadow-xl dark:bg-ink-800 sm:p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-base font-extrabold tracking-tight text-ink-900">Watch 30-Second Explainer</p>
-            <p className="text-xs font-medium text-ink-400">{topic}</p>
+            <p className="text-base font-extrabold tracking-tight text-ink-900">Watch Mini Explainer</p>
+            <p className="text-xs font-medium text-ink-400">
+              {topic}
+              {scenes ? ` · about ${Math.round(totalVideoSeconds(scenes))}s` : ""}
+            </p>
           </div>
           <button type="button" onClick={onClose} className="rounded-full p-2 text-ink-500 hover:bg-ink-100" aria-label="Close explainer">
             <X className="h-5 w-5" />
@@ -89,7 +109,7 @@ export default function MiniExplainer({
         </div>
         {loading && (
           <p className="flex items-center gap-2 py-10 text-sm font-medium text-ink-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Making your 30-second explainer…
+            <Loader2 className="h-4 w-4 animate-spin" /> Making your mini explainer…
           </p>
         )}
         {error && <p className="py-6 text-sm font-medium text-red-600">{error}</p>}

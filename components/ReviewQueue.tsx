@@ -8,6 +8,7 @@ import {
   Loader2,
   RotateCcw,
   Sparkles,
+  Timer,
   XCircle,
 } from "lucide-react";
 import { masteryLevel } from "@/lib/mastery";
@@ -19,8 +20,11 @@ import {
   type GuideErrorRecord,
 } from "@/lib/errorTracking";
 import {
+  brainSaverDue,
   dueConcepts,
   loadAllErrors,
+  loadBrainSaverOptIn,
+  saveBrainSaverOptIn,
   type DueConcept,
   type Sm2Grade,
 } from "@/lib/review";
@@ -606,6 +610,130 @@ export default function ReviewQueue({
             className="btn-primary mx-auto mt-4"
           >
             <BookOpen className="h-4 w-4" /> Back to the queue
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Brain-Saver drip (Dec 5, job 5) — the real in-app due-review queue
+ * that replaces the old opt-in checkbox (which promised a drip and
+ * delivered nothing).
+ *
+ * Opted-in students see their due reviews on the Study Hub daily,
+ * built from the concepts they actually got wrong (their struggling
+ * concepts, via brainSaverDue in lib/review.ts — capped at 5, about
+ * 5 minutes of light review). One tap opens the full Review queue
+ * to start the session. Labelled honestly: there is no push
+ * notification — the queue on the Hub IS the drip, and it only
+ * appears when the student opens the Hub. Opted-out students see
+ * nothing but the opt-in itself.
+ */
+export function BrainSaverDrip({
+  userId,
+  onOpenReview,
+}: {
+  userId: string | null;
+  /** Jump to the full Review queue to start the session. */
+  onOpenReview: () => void;
+}) {
+  const [optedIn, setOptedIn] = useState<boolean | null>(null);
+  const [due, setDue] = useState<DueConcept[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setOptedIn(loadBrainSaverOptIn());
+  }, []);
+
+  useEffect(() => {
+    if (optedIn !== true) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    loadAllErrors(userId)
+      .then((entries) => {
+        if (!cancelled) setDue(brainSaverDue(entries, true));
+      })
+      .catch(() => {
+        if (!cancelled) setDue([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, optedIn]);
+
+  function toggle(next: boolean) {
+    saveBrainSaverOptIn(next);
+    setOptedIn(next);
+    if (!next) setDue([]);
+  }
+
+  return (
+    <div className="card p-4 sm:p-5">
+      <h2 className="flex items-center gap-2 text-base font-bold tracking-tight text-ink-900">
+        <Timer className="h-5 w-5 text-brand-600" /> Brain-Saver — 5-minute daily drip
+      </h2>
+      <p className="mt-1 text-sm leading-relaxed text-ink-500">
+        During breaks, your hardest concepts show up for 5 minutes of light review — only the concepts you
+        actually got wrong. There is no push notification: the reviews below are the drip, and they appear here
+        on the Hub whenever you open it.
+      </p>
+      <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm text-ink-700">
+        <input
+          type="checkbox"
+          checked={optedIn === true}
+          onChange={(e) => toggle(e.target.checked)}
+          className="mt-0.5 accent-brand-600"
+        />
+        <span>
+          <span className="font-bold">Opt in to the daily Brain-Saver drip.</span>{" "}
+          Your due reviews will wait for you here each day.
+        </span>
+      </label>
+
+      {optedIn === true && loading && (
+        <p className="mt-3 flex items-center gap-2 text-sm text-ink-400">
+          <Loader2 className="h-4 w-4 animate-spin" /> Checking what is due…
+        </p>
+      )}
+
+      {optedIn === true && !loading && due.length === 0 && (
+        <p className="mt-3 rounded-xl bg-ink-50 px-3 py-2 text-sm leading-relaxed text-ink-600 dark:bg-ink-800">
+          Nothing due today — answer some practice questions first. The concepts you miss will show up here for
+          break-time review.
+        </p>
+      )}
+
+      {optedIn === true && !loading && due.length > 0 && (
+        <div className="mt-3 space-y-2">
+          <p className="text-sm font-bold text-ink-900">
+            Due for review today ({due.length}):
+          </p>
+          <ul className="space-y-2">
+            {due.map((d) => (
+              <li
+                key={`${d.guideKey}::${d.record.conceptTitle}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ink-100 px-3 py-2 text-sm"
+              >
+                <span className="font-semibold text-ink-900">{d.record.conceptTitle}</span>
+                <span className="text-xs font-medium text-ink-400">
+                  Missed {d.record.misses} time{d.record.misses === 1 ? "" : "s"}
+                  {d.overdueDays > 0
+                    ? ` · due ${d.overdueDays} day${d.overdueDays === 1 ? "" : "s"} ago`
+                    : " · due today"}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <button type="button" onClick={onOpenReview} className="btn-primary btn-sm mt-1">
+            <Sparkles className="h-4 w-4" /> Start 5-minute review
           </button>
         </div>
       )}

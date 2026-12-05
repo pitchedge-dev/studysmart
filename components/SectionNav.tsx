@@ -16,6 +16,8 @@ import {
   NAV_GROUPS,
   type SectionId,
 } from "@/lib/navGroups";
+import { ageLabelsFor } from "@/lib/ageLabels";
+import type { AgeTierId } from "@/lib/ageTier";
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
 
 /**
@@ -48,6 +50,7 @@ export default function SectionNav({
   goToSection,
   dueCount,
   onHomeworkTool,
+  ageTier,
 }: {
   section: SectionId;
   goToSection: (next: SectionId) => void;
@@ -56,7 +59,15 @@ export default function SectionNav({
    *  Homework Help with that tool preselected (the parent also
    *  navigates to the "homework" section). */
   onHomeworkTool?: (tool: HomeworkToolId) => void;
+  /** Age/grade tier for the nav labels (lib/ageLabels.ts) — K–2
+   *  gets simpler words, 9–12 exam terms, 18+ plain academic
+   *  labels. Defaults to Middle when the caller does not pass it. */
+  ageTier?: AgeTierId;
 }) {
+  // Age-tier labels: the tier affects the words on screen, not just
+  // AI prompts. A missing key falls back to the canonical label, so
+  // a label lookup can never blank a tab.
+  const labels = ageLabelsFor(ageTier);
   // Open state is the lib/navDropdown.ts machine: it remembers HOW
   // the menu was opened (hover / click / keyboard), so a click can
   // never close the menu that hover just opened.
@@ -96,7 +107,7 @@ export default function SectionNav({
       aria-label="Sections"
       className="hidden border-t border-ink-100/80 lg:block"
     >
-      {/* Four headings now fit without scrolling, so no overflow-x
+      {/* Six headings now fit without scrolling, so no overflow-x
           here — an overflow container would clip the dropdown panels
           below. */}
       <div className="mx-auto flex max-w-5xl items-center gap-1 px-4 py-1.5 sm:px-6">
@@ -118,12 +129,20 @@ export default function SectionNav({
                     : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
                 }`}
               >
-                <Icon className="h-4 w-4" /> {item.label}
+                <Icon className="h-4 w-4" /> {labels.nav[item.id] ?? item.label}
               </button>
             );
           }
 
           const isOpen = openGroup === group.id;
+          // Dropdown heading label, tier-adapted: Homework Help and
+          // More are the only multi-item groups.
+          const groupLabel =
+            group.id === "homework"
+              ? labels.nav.homework
+              : group.id === "more"
+                ? labels.nav.more
+                : group.label;
           const groupActive = group.items.some((i) => i.id === section);
           const groupDue =
             group.items.some((i) => i.id === "review") && dueCount > 0;
@@ -166,7 +185,7 @@ export default function SectionNav({
                     : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
                 }`}
               >
-                <GroupIcon className="h-4 w-4" /> {group.label}
+                <GroupIcon className="h-4 w-4" /> {groupLabel}
                 {groupDue && (
                   <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                     {dueCount}
@@ -185,11 +204,19 @@ export default function SectionNav({
                 <div className="absolute left-0 top-full z-40 min-w-56 pt-1">
                   <div
                     role="menu"
-                    aria-label={group.label}
+                    aria-label={groupLabel}
                     className="overflow-hidden rounded-2xl border border-ink-100 bg-white py-1.5 shadow-lg"
                   >
                     {group.items.map((item, index) => {
                     const Icon = item.icon;
+                    // Tier-adapted label for plain section items.
+                    // Homework sub-tool items keep their tool name,
+                    // and "Ask a question" keeps its action wording —
+                    // neither is a section label.
+                    const itemLabel =
+                      item.homeworkTool || item.label === "Ask a question"
+                        ? item.label
+                        : (labels.nav[item.id] ?? item.label);
                     return (
                       <button
                         key={item.id}
@@ -238,7 +265,7 @@ export default function SectionNav({
                             : "text-ink-600 hover:bg-ink-100/70"
                         }`}
                       >
-                        <Icon className="h-4 w-4" /> {item.label}
+                        <Icon className="h-4 w-4" /> {itemLabel}
                         {item.id === "review" && dueCount > 0 && (
                           <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                             {dueCount}

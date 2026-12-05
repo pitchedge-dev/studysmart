@@ -55,6 +55,8 @@ import { STUDY_HOURS_OPTIONS, studyHoursLabel } from "@/lib/studyTime";
 import {
   fetchArenaBoard,
   fetchArenaTitles,
+  fetchBestGhostForUser,
+  fetchGhostCandidates,
   fetchMyBest,
   fetchOverallBoard,
   fetchRank,
@@ -66,11 +68,35 @@ import {
   type LocalArenaResult,
 } from "@/lib/arenaScores";
 import {
+  applyBossCorrectAnswer,
+  applyBossHit,
+  applyWager,
+  buildJoinUrl,
+  capWager,
+  createBossBattle,
+  ghostScoreAfterQuestions,
+  isAheadOfGhost,
+  isBossDefeated,
+  isPlayerDefeated,
+  isTie,
+  isValidJoinCode,
+  makeJoinCode,
+  normaliseJoinCode,
+  pickTiebreakerQuestions,
+  resolveSuddenDeathRound,
+  tiedPlayerIndices,
+  type BossBattleState,
+  type BossDifficulty,
+  type GhostRecording,
+} from "@/lib/multiplayer";
+import {
   getMyProfile,
+  getSupabase,
   saveGuideToAccount,
   setGuidePublic,
   type AppUser,
 } from "@/lib/supabase";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 
 export type GameQuestion = {
   question: string;
@@ -115,6 +141,21 @@ export type GameTemplate = {
 
 type Mode = "1 Player" | "2 Player Local" | "Multiplayer";
 type PlayMode = "trivia" | "flashcards" | "matching" | "blitz";
+
+/** Sudden-death overtime state: the tied players take turns answering
+ *  the same re-asked tiebreaker question; the first player to lead
+ *  after a full round wins. `roundScores` accumulates overtime points
+ *  per player (added to `baseScores` when the game finally finishes). */
+type OvertimeState = {
+  questions: GameQuestion[];
+  qIndex: number;
+  /** Position within tiedPlayers — whose turn it is to answer. */
+  turnIdx: number;
+  tiedPlayers: number[];
+  baseScores: number[];
+  roundScores: number[];
+  selected: string | null;
+};
 
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
@@ -365,6 +406,54 @@ export default function BattleArena({
   const playIdRef = useRef(0);
   const recordedPlayRef = useRef(-1);
 
+  // ---- Battle Arena multiplayer (lobbies, Ghost, Wager, Sudden
+  // Death, Boss Battles). Local single-device play is untouched by
+  // all of this — it works exactly as before with none of it set. ----
+  /** Lobby the player is in (null = not in a lobby). The player list
+   *  is the source of truth from the arena_lobby_players table. */
+  const [lobbyId, setLobbyId] = useState<string | null>(null);
+  const [lobbyCode, setLobbyCode] = useState<string | null>(null);
+  const [lobbyPlayers, setLobbyPlayers] = useState<
+    Array<{ userId: string; displayName: string; score: number }>
+  >([]);
+  /** "live" only when the Realtime channel is SUBSCRIBED; "polling"
+   *  when the lobby exists but the live channel didn't connect (the
+   *  table is still polled every 10s); "unavailable" when migration
+   *  0023 hasn't been applied live yet. Never claims live when it
+   *  isn't. */
+  const [lobbyTransport, setLobbyTransport] = useState<
+    "idle" | "live" | "polling" | "unavailable"
+  >("idle");
+  const [lobbyNote, setLobbyNote] = useState<string | null>(null);
+  const [lobbyBusy, setLobbyBusy] = useState(false);
+  const [joinInput, setJoinInput] = useState("");
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const lobbyChannelRef = useRef<RealtimeChannel | null>(null);
+  /** Ghost Challenge: a friend's recorded result to race. */
+  const [ghost, setGhost] = useState<GhostRecording | null>(null);
+  const [ghostCandidates, setGhostCandidates] = useState<GhostRecording[]>([]);
+  const [ghostLoading, setGhostLoading] = useState(false);
+  const [ghostNote, setGhostNote] = useState<string | null>(null);
+  /** Wager Mode: a bet on the final round, capped at 50% of points. */
+  const [wagerBet, setWagerBet] = useState(0);
+  const [wagerPlaced, setWagerPlaced] = useState(false);
+  const [wagerResult, setWagerResult] = useState<{
+    bet: number;
+    delta: number;
+  } | null>(null);
+  /** Whether the last answered question was correct — the wager
+   *  settles on the final answer, so pick()/time-out record it here. */
+  const lastAnswerCorrectRef = useRef<boolean | null>(null);
+  /** Boss Battle (solo only): a real boss entity with HP on both sides. */
+  const [bossEnabled, setBossEnabled] = useState(false);
+  const [bossDifficulty, setBossDifficulty] =
+    useState<BossDifficulty>("medium");
+  const [bossState, setBossState] = useState<BossBattleState | null>(null);
+  const [bossOutcome, setBossOutcome] = useState<"won" | "lost" | null>(null);
+  /** Sudden Death overtime (a tie at the end, 2+ players). */
+  const [overtime, setOvertime] = useState<OvertimeState | null>(null);
+  const [overtimeNote, setOvertimeNote] = useState<string | null>(null);
+
   // Flashcards state
   const [cardIndex, setCardIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -445,6 +534,49 @@ export default function BattleArena({
     setLocalBests(getLocalBests());
   }, []);
 
+  // A scanned QR code lands here as ?join=CODE: open the Arena in
+  // Multiplayer with the code pre-filled, so the friend only has to
+  // tap Join. An invalid code is ignored silently — the field stays
+  // empty and local play is unaffected.
+  useEffect(() => {
+    try {
+      const code = new URLSearchParams(window.location.search).get("join");
+      if (code && isValidJoinCode(code)) {
+        setMode("Multiplayer");
+        setJoinInput(normaliseJoinCode(code));
+      }
+    } catch {
+      // No usable query string — nothing to pre-fill.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Lobby polling: the player list is re-read from the
+  // arena_lobby_players table every 10s while in a lobby, so the
+  // room stays truthful even when the Realtime channel never
+  // connects (then the transport reads "polling", not "live").
+  useEffect(() => {
+    if (!lobbyId) return;
+    const id = setInterval(() => {
+      void refreshLobbyPlayers(lobbyId);
+    }, 10000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lobbyId]);
+
+  // Leave the Realtime channel when the component unmounts.
+  useEffect(() => {
+    return () => {
+      const ch = lobbyChannelRef.current;
+      if (ch) {
+        const sb = getSupabase();
+        if (sb) void sb.removeChannel(ch);
+        lobbyChannelRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Reset everything about a play-through (scores, lives, streaks, stats).
   function resetPlayState(playerN: number) {
     playIdRef.current += 1;
@@ -469,6 +601,16 @@ export default function BattleArena({
     setMatchScore(0);
     setMatchMessage(null);
     setMisses([]);
+    // Multiplayer play-through state resets too: the wager is per
+    // game, the boss starts at full HP again, and any overtime ends.
+    setWagerBet(0);
+    setWagerPlaced(false);
+    setWagerResult(null);
+    lastAnswerCorrectRef.current = null;
+    setBossOutcome(null);
+    setOvertime(null);
+    setOvertimeNote(null);
+    setBossState(bossEnabled ? createBossBattle(bossDifficulty) : null);
   }
 
   // Load a saved / published game passed in from Your Study Guides or Browse.
@@ -751,6 +893,11 @@ export default function BattleArena({
       if (!res.ok) throw new Error(data.error || "Failed to generate the game.");
       const g = cleanGame(data as GameData);
       setGame(g);
+      // A new game means a new ghost: the old one raced a different
+      // game, so it is cleared (load the new game's ghosts below).
+      setGhost(null);
+      setGhostCandidates([]);
+      setGhostNote(null);
       // Honest count: the route reports how many questions short of
       // the requested length the game is (0 = the full game).
       const shortfall =
@@ -956,6 +1103,458 @@ export default function BattleArena({
     }
   }
 
+  // ---- Battle Arena multiplayer: lobbies, Ghost, Wager, Sudden
+  // Death, Boss Battles. The lobby is a waiting room only — the game
+  // is generated and played per device, and live score sync across
+  // devices is NOT built yet; the panel says so plainly. ----
+
+  /** Re-read a lobby's player list from the table (the source of
+   *  truth for "who is in the room"). Returns false when the lobby
+   *  tables don't exist yet (migration 0023 not applied). */
+  async function refreshLobbyPlayers(id: string): Promise<boolean> {
+    const sb = getSupabase();
+    if (!sb) return false;
+    const { data, error } = await sb
+      .from("arena_lobby_players")
+      .select("user_id, display_name, score")
+      .eq("lobby_id", id)
+      .order("joined_at", { ascending: true });
+    if (error) {
+      if (error.code === "42P01") {
+        setLobbyTransport("unavailable");
+        setLobbyNote(
+          "Multiplayer lobbies need a database update (migration 0023) that hasn't been applied yet — local play still works."
+        );
+      }
+      return false;
+    }
+    setLobbyPlayers(
+      ((data ?? []) as Array<{
+        user_id: string;
+        display_name: string;
+        score: number;
+      }>).map((r) => ({
+        userId: r.user_id,
+        displayName: r.display_name || "Anonymous",
+        score: r.score ?? 0,
+      }))
+    );
+    return true;
+  }
+
+  /** Subscribe to the lobby's Realtime presence channel. "live" is
+   *  set ONLY on SUBSCRIBED; anything else leaves the transport on
+   *  polling, and the 10s table poll keeps the player list honest. */
+  function subscribeLobbyPresence(code: string, id: string) {
+    const sb = getSupabase();
+    if (!sb || !user) return;
+    const prev = lobbyChannelRef.current;
+    if (prev) void sb.removeChannel(prev);
+    const channel = sb.channel(`arena-lobby:${code}`, {
+      config: { presence: { key: user.id } },
+    });
+    lobbyChannelRef.current = channel;
+    channel
+      .on("presence", { event: "sync" }, () => {
+        setLobbyTransport("live");
+        void refreshLobbyPlayers(id);
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          setLobbyTransport("live");
+          void channel.track({
+            display_name:
+              user.user_metadata?.display_name ||
+              user.user_metadata?.username ||
+              "Anonymous",
+          });
+          void refreshLobbyPlayers(id);
+        } else {
+          // Not live — the 10s poll is the fallback, and the panel
+          // says "polling" instead of pretending otherwise.
+          setLobbyTransport((t) => (t === "live" ? "polling" : t));
+        }
+      });
+  }
+
+  /** Build the QR code for a lobby (client-side only — the `qrcode`
+   *  package draws the code from the join URL; no third-party QR
+   *  service is ever called). A failure just leaves no QR image. */
+  async function showQrFor(code: string) {
+    try {
+      const QRCode = (await import("qrcode")).default;
+      const url = await QRCode.toDataURL(
+        buildJoinUrl(window.location.origin, code),
+        { width: 220, margin: 1 }
+      );
+      setQrDataUrl(url);
+    } catch {
+      setQrDataUrl(null);
+    }
+  }
+
+  /** Host a lobby: make a code, insert the lobby + yourself as the
+   *  first player, and open the presence channel. Signed-in only —
+   *  a lobby needs an identity in the room. */
+  async function createLobby() {
+    const sb = getSupabase();
+    if (!sb || !user) {
+      setLobbyNote("Sign in to host a lobby — a lobby needs an account to identify you in the room.");
+      return;
+    }
+    setLobbyBusy(true);
+    setLobbyNote(null);
+    const code = makeJoinCode();
+    const { data, error } = await sb
+      .from("arena_lobbies")
+      .insert({ join_code: code, host_id: user.id, game: null, status: "waiting" })
+      .select("id")
+      .single();
+    if (error || !data) {
+      setLobbyBusy(false);
+      if (error?.code === "42P01") {
+        setLobbyTransport("unavailable");
+        setLobbyNote(
+          "Multiplayer lobbies need a database update (migration 0023) that hasn't been applied yet — local play still works."
+        );
+      } else {
+        setLobbyNote("Couldn't create the lobby — try again.");
+      }
+      return;
+    }
+    const id = (data as { id: string }).id;
+    const displayName =
+      (user.user_metadata?.display_name as string | undefined) ||
+      (user.user_metadata?.username as string | undefined) ||
+      "Anonymous";
+    const joined = await sb.from("arena_lobby_players").insert({
+      lobby_id: id,
+      user_id: user.id,
+      display_name: displayName.slice(0, 100),
+      score: 0,
+    });
+    setLobbyBusy(false);
+    if (joined.error) {
+      setLobbyNote("The lobby was created, but joining it as a player failed — try joining with the code.");
+    }
+    setLobbyId(id);
+    setLobbyCode(code);
+    setLobbyTransport("polling");
+    setLobbyPlayers([{ userId: user.id, displayName, score: 0 }]);
+    void showQrFor(code);
+    subscribeLobbyPresence(code, id);
+  }
+
+  /** Join a lobby by its 6-character code. */
+  async function joinLobbyCode(rawCode: string) {
+    const code = normaliseJoinCode(rawCode);
+    if (!isValidJoinCode(code)) {
+      setLobbyNote("That doesn't look like a join code — it should be 6 characters, no 0/O, 1/I or l.");
+      return;
+    }
+    const sb = getSupabase();
+    if (!sb || !user) {
+      setLobbyNote("Sign in to join a lobby — a lobby needs an account to identify you in the room.");
+      return;
+    }
+    setLobbyBusy(true);
+    setLobbyNote(null);
+    const { data, error } = await sb
+      .from("arena_lobbies")
+      .select("id, join_code, status")
+      .eq("join_code", code)
+      .eq("status", "waiting")
+      .maybeSingle();
+    if (error || !data) {
+      setLobbyBusy(false);
+      if (error?.code === "42P01") {
+        setLobbyTransport("unavailable");
+        setLobbyNote(
+          "Multiplayer lobbies need a database update (migration 0023) that hasn't been applied yet — local play still works."
+        );
+      } else {
+        setLobbyNote(`No waiting lobby with code ${code} — check the code with your host, or host one yourself.`);
+      }
+      return;
+    }
+    const row = data as { id: string; join_code: string; status: string };
+    const displayName =
+      (user.user_metadata?.display_name as string | undefined) ||
+      (user.user_metadata?.username as string | undefined) ||
+      "Anonymous";
+    const joined = await sb.from("arena_lobby_players").insert({
+      lobby_id: row.id,
+      user_id: user.id,
+      display_name: displayName.slice(0, 100),
+      score: 0,
+    });
+    setLobbyBusy(false);
+    if (joined.error && joined.error.code !== "23505") {
+      setLobbyNote("Couldn't join that lobby — try again.");
+      return;
+    }
+    setLobbyId(row.id);
+    setLobbyCode(row.join_code);
+    setLobbyTransport("polling");
+    void showQrFor(row.join_code);
+    await refreshLobbyPlayers(row.id);
+    subscribeLobbyPresence(row.join_code, row.id);
+  }
+
+  /** Leave the lobby (removes your player row and the channel). */
+  async function leaveLobby() {
+    const sb = getSupabase();
+    const ch = lobbyChannelRef.current;
+    if (ch && sb) {
+      void sb.removeChannel(ch);
+      lobbyChannelRef.current = null;
+    }
+    if (sb && lobbyId && user) {
+      await sb
+        .from("arena_lobby_players")
+        .delete()
+        .eq("lobby_id", lobbyId)
+        .eq("user_id", user.id);
+    }
+    setLobbyId(null);
+    setLobbyCode(null);
+    setLobbyPlayers([]);
+    setLobbyTransport("idle");
+    setLobbyNote(null);
+    setQrDataUrl(null);
+  }
+
+  /** Load the recorded results on this game that can be raced as
+   *  ghosts. Only real finished games appear — an empty list means
+   *  nobody has finished this game yet. */
+  async function loadGhostCandidates() {
+    if (!game) return;
+    setGhostLoading(true);
+    setGhostNote(null);
+    const res = await fetchGhostCandidates(game.title, 10);
+    setGhostLoading(false);
+    if (res.tableMissing) {
+      setGhostNote("Ghost Challenges need the leaderboard database update before recorded results can be raced.");
+      return;
+    }
+    setGhostCandidates(res.ghosts);
+    if (res.ghosts.length === 0) {
+      setGhostNote("Nobody has finished this game yet — play it once, and your own best becomes a ghost to race.");
+    }
+  }
+
+  /** Race your own best recorded result on this game. */
+  async function raceOwnBest() {
+    if (!game || !user) return;
+    setGhostLoading(true);
+    setGhostNote(null);
+    const mine = await fetchBestGhostForUser(user.id, game.title);
+    setGhostLoading(false);
+    if (!mine) {
+      setGhostNote("You haven't finished this game yet — play it once first, then race your best.");
+      return;
+    }
+    setGhost(mine);
+    setGhostNote(null);
+  }
+
+  /** Start sudden-death overtime after a tie: the tied players
+   *  answer re-asked tiebreaker questions from the same game until
+   *  one of them leads. */
+  function startOvertime(finalScores: number[]) {
+    if (!game) return;
+    const tied = tiedPlayerIndices(finalScores);
+    const questions = pickTiebreakerQuestions(game.questions, new Set(), 5);
+    if (questions.length === 0) {
+      // No questions to break the tie with — the tie stands.
+      setOvertimeNote("Tied at the top, and there are no questions left for a tiebreaker — the tie stands.");
+      finishGame(finalScores);
+      return;
+    }
+    setOvertime({
+      questions,
+      qIndex: 0,
+      turnIdx: 0,
+      tiedPlayers: tied,
+      baseScores: finalScores,
+      roundScores: Array(playerCount).fill(0),
+      selected: null,
+    });
+    setOvertimeNote(
+      `Tied at ${Math.max(...finalScores)} points — sudden death! ${tied.map((i) => `Player ${i + 1}`).join(" and ")} answer tiebreaker questions until one of you leads.`
+    );
+  }
+
+  /** Answer the current overtime tiebreaker question. */
+  function pickOvertime(option: string) {
+    if (!overtime || overtime.selected || !game) return;
+    const q = overtime.questions[overtime.qIndex];
+    if (!q) return;
+    const playerIdx = overtime.tiedPlayers[overtime.turnIdx] ?? 0;
+    const correct = sameAnswer(option, q.correctAnswer);
+    onAnswer?.(correct);
+    setOvertime((prev) => {
+      if (!prev) return prev;
+      const roundScores = [...prev.roundScores];
+      if (correct) roundScores[playerIdx] = (roundScores[playerIdx] ?? 0) + q.points;
+      return { ...prev, selected: option, roundScores };
+    });
+    playArenaSound(correct ? "correct" : "wrong", muted);
+  }
+
+  /** Advance overtime: next tied player on the same question, or the
+   *  next question once everyone has answered — resolving the round
+   *  as soon as one tied player leads. */
+  function nextOvertime() {
+    if (!overtime) return;
+    const { tiedPlayers, turnIdx, qIndex, questions, baseScores, roundScores } = overtime;
+    if (turnIdx + 1 < tiedPlayers.length) {
+      setOvertime({ ...overtime, turnIdx: turnIdx + 1, selected: null });
+      return;
+    }
+    const totals = baseScores.map((s, i) => s + (roundScores[i] ?? 0));
+    const winner = resolveSuddenDeathRound(baseScores, roundScores);
+    if (winner !== null) {
+      setOvertimeNote(`Sudden death — Player ${winner + 1} takes it, ${totals[winner]} to ${Math.max(...tiedPlayers.filter((i) => i !== winner).map((i) => totals[i]))}!`);
+      setOvertime(null);
+      finishGame(totals);
+      return;
+    }
+    if (qIndex + 1 < questions.length) {
+      setOvertime({ ...overtime, qIndex: qIndex + 1, turnIdx: 0, selected: null });
+      return;
+    }
+    setOvertimeNote("Sudden death ran out of tiebreakers with the tie unbroken — the tie stands.");
+    setOvertime(null);
+    finishGame(totals);
+  }
+
+  /** Finish a game: bounty, results callbacks, and the leaderboard
+   *  record. `finalScores` is the authoritative score list (wager
+   *  and overtime adjustments already applied); the state scores are
+   *  synced to it first so the results screen shows the same numbers
+   *  that were recorded. */
+  function finishGame(finalScores: number[]) {
+    if (!game) return;
+    setScores(finalScores);
+    setFinished(true);
+    // Bounty Hunter (4+ players): the top scorer holds the bounty.
+    // Beating the previous holder's score steals it for DOUBLE bonus
+    // points (+100 instead of the usual +50 steal bonus). The new
+    // holder is stored per game title for the next round.
+    if (bountyMode && playerCount >= 4) {
+      const topIndex = finalScores.reduce((best, s, i) => (s > finalScores[best] ? i : best), 0);
+      const topScore = finalScores[topIndex] ?? 0;
+      if (bountyHolder && topScore > bountyHolder.score) {
+        const bonus = 100;
+        setScores((prev) => {
+          const next = [...prev];
+          next[topIndex] = (next[topIndex] ?? 0) + bonus;
+          return next;
+        });
+        const holder = { playerIndex: topIndex, score: topScore + bonus };
+        setBountyHolder(holder);
+        setBountyNote(`🎯 Player ${topIndex + 1} stole the High-Value Bounty from Player ${bountyHolder.playerIndex + 1} — +${bonus} bonus points (double)!`);
+        try {
+          window.localStorage.setItem(`studysmart-arena-bounty:${game.title}`, JSON.stringify(holder));
+        } catch {
+          // Storage unavailable — the bounty just won't persist.
+        }
+      } else if (!bountyHolder && topScore > 0) {
+        const holder = { playerIndex: topIndex, score: topScore };
+        setBountyHolder(holder);
+        setBountyNote(`🎯 Player ${topIndex + 1} takes the High-Value Bounty (${topScore} pts) — beat it next round to steal it for double bonus points!`);
+        try {
+          window.localStorage.setItem(`studysmart-arena-bounty:${game.title}`, JSON.stringify(holder));
+        } catch {
+          // Storage unavailable — the bounty just won't persist.
+        }
+      } else {
+        setBountyNote(null);
+      }
+    } else {
+      setBountyNote(null);
+    }
+    onGameFinished?.(
+      playerStats.reduce((n, s) => n + s.correct, 0),
+      playerStats.reduce((n, s) => n + s.answered, 0)
+    );
+    // Leaderboard: Player 1 is the signed-in account holder (in 1 Player,
+    // the only player). Record once per play-through, in the background —
+    // a failed save never blocks the results screen.
+    const myStats = playerStats[0] ?? {
+      correct: 0,
+      answered: 0,
+      bestStreak: 0,
+      bonus: 0,
+    };
+    const myScore = finalScores[0] ?? 0;
+    const title = (game.title || "Battle Arena").slice(0, 200);
+    const topic = (templatesSource || guideTopic || "").slice(0, 500);
+    if (
+      myStats.answered > 0 &&
+      game.questions.length > 0 &&
+      recordedPlayRef.current !== playIdRef.current
+    ) {
+      recordedPlayRef.current = playIdRef.current;
+      const accuracy = myStats.correct / myStats.answered;
+      if (user) {
+        setPlacementBusy(true);
+        void recordArenaScore({
+          user,
+          gameTitle: title,
+          gameType: game.gameType,
+          topic: topic || null,
+          mode,
+          score: myScore,
+          accuracy,
+          bestStreak: myStats.bestStreak,
+          correct: myStats.correct,
+          answered: myStats.answered,
+          questionCount: game.questions.length,
+          // Weekend Cup: counts toward the player's school total.
+          schoolId: mySchoolId,
+        }).then(async (saved) => {
+          if (!saved) {
+            setPlacementBusy(false);
+            return;
+          }
+          const rank = await fetchRank({
+            gameTitle: title,
+            score: myScore,
+            excludeUserId: user.id,
+          });
+          if (rank !== null) setPlacement({ rank, gameTitle: title });
+          setPlacementBusy(false);
+        });
+      } else {
+        // Signed out: the best score stays on this device only.
+        recordLocalResult({
+          gameTitle: title,
+          label: "You",
+          score: myScore,
+          accuracy,
+        });
+        setLocalBests(getLocalBests());
+      }
+      // 2-player / multiplayer: the other local players' scores stay on
+      // this device only — a guest name must never appear on the shared
+      // board.
+      if (playerCount > 1) {
+        playerStats.forEach((s, i) => {
+          if (i === 0 || s.answered === 0) return;
+          recordLocalResult({
+            gameTitle: title,
+            label: `Player ${i + 1}`,
+            score: finalScores[i] ?? 0,
+            accuracy: s.correct / s.answered,
+          });
+        });
+        setLocalBests(getLocalBests());
+      }
+    }
+  }
+
   // Timer for timed games (trivia mode only): counts down once per second.
   // It runs ONLY while the current question is actually on screen and
   // answerable — never while the game is still building/saving (the
@@ -1007,6 +1606,10 @@ export default function BattleArena({
     );
     setLives((prev) => Math.max(0, prev - 1));
     playArenaSound("wrong", muted);
+    // A time-out is a wrong answer for the wager (the final answer
+    // was not correct) and for the boss (the boss hits the player).
+    lastAnswerCorrectRef.current = false;
+    setBossState((prev) => (prev ? applyBossHit(prev) : prev));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeLeft]);
 
@@ -1047,6 +1650,7 @@ export default function BattleArena({
     // match would mark a right answer wrong.
     if (sameAnswer(option, q.correctAnswer)) {
       onAnswer?.(true);
+      lastAnswerCorrectRef.current = true;
       // Points scale with speed (up to +50% of the base for a fast answer)
       // and streaks pay a combo bonus: 3 in a row = +25, 4 = +50, and so on.
       const speedBonus =
@@ -1066,6 +1670,11 @@ export default function BattleArena({
         setPowerUps((prev) => [...prev, kind]);
       }
       setLastAward({ base: q.points, speed: speedBonus, combo: comboBonus, total });
+      // Boss Battle: a correct answer damages the boss — more with a
+      // longer streak (10 base + 2 per streak step past the first).
+      setBossState((prev) =>
+        prev ? applyBossCorrectAnswer(prev, newStreak) : prev
+      );
       setScores((prev) => {
         const next = [...prev];
         next[turn] += total;
@@ -1093,6 +1702,9 @@ export default function BattleArena({
     } else {
       // A miss breaks the streak and costs a life.
       onAnswer?.(false);
+      lastAnswerCorrectRef.current = false;
+      // Boss Battle: a wrong answer lets the boss hit the player.
+      setBossState((prev) => (prev ? applyBossHit(prev) : prev));
       setMisses((prev) => [
         ...prev,
         {
@@ -1147,123 +1759,38 @@ export default function BattleArena({
     setTimedOut(false);
     setLastAward(null);
     setRemovedOptions([]);
-    if (current + 1 >= game.questions.length || lives <= 0) {
-      setFinished(true);
-      // Bounty Hunter (4+ players): the top scorer holds the bounty.
-      // Beating the previous holder's score steals it for DOUBLE bonus
-      // points (+100 instead of the usual +50 steal bonus). The new
-      // holder is stored per game title for the next round.
-      if (bountyMode && playerCount >= 4) {
-        const topIndex = scores.reduce((best, s, i) => (s > scores[best] ? i : best), 0);
-        const topScore = scores[topIndex] ?? 0;
-        if (bountyHolder && topScore > bountyHolder.score) {
-          const bonus = 100;
-          setScores((prev) => {
-            const next = [...prev];
-            next[topIndex] = (next[topIndex] ?? 0) + bonus;
-            return next;
-          });
-          const holder = { playerIndex: topIndex, score: topScore + bonus };
-          setBountyHolder(holder);
-          setBountyNote(`🎯 Player ${topIndex + 1} stole the High-Value Bounty from Player ${bountyHolder.playerIndex + 1} — +${bonus} bonus points (double)!`);
-          try {
-            window.localStorage.setItem(`studysmart-arena-bounty:${game.title}`, JSON.stringify(holder));
-          } catch {
-            // Storage unavailable — the bounty just won't persist.
-          }
-        } else if (!bountyHolder && topScore > 0) {
-          const holder = { playerIndex: topIndex, score: topScore };
-          setBountyHolder(holder);
-          setBountyNote(`🎯 Player ${topIndex + 1} takes the High-Value Bounty (${topScore} pts) — beat it next round to steal it for double bonus points!`);
-          try {
-            window.localStorage.setItem(`studysmart-arena-bounty:${game.title}`, JSON.stringify(holder));
-          } catch {
-            // Storage unavailable — the bounty just won't persist.
-          }
-        } else {
-          setBountyNote(null);
-        }
-      } else {
-        setBountyNote(null);
-      }
-      onGameFinished?.(
-        playerStats.reduce((n, s) => n + s.correct, 0),
-        playerStats.reduce((n, s) => n + s.answered, 0)
+    const isLast = current + 1 >= game.questions.length || lives <= 0;
+    // Wager Mode settles first: a bet placed on the final round pays
+    // out whether the game ends on questions, lives, or a boss defeat.
+    let finalScores = [...scores];
+    if (isLast && wagerPlaced && wagerBet > 0) {
+      const settled = applyWager(
+        finalScores[turn] ?? 0,
+        wagerBet,
+        lastAnswerCorrectRef.current === true
       );
-      // Leaderboard: Player 1 is the signed-in account holder (in 1 Player,
-      // the only player). Record once per play-through, in the background —
-      // a failed save never blocks the results screen.
-      const myStats = playerStats[0] ?? {
-        correct: 0,
-        answered: 0,
-        bestStreak: 0,
-        bonus: 0,
-      };
-      const myScore = scores[0] ?? 0;
-      const title = (game.title || "Battle Arena").slice(0, 200);
-      const topic = (templatesSource || guideTopic || "").slice(0, 500);
-      if (
-        myStats.answered > 0 &&
-        game.questions.length > 0 &&
-        recordedPlayRef.current !== playIdRef.current
-      ) {
-        recordedPlayRef.current = playIdRef.current;
-        const accuracy = myStats.correct / myStats.answered;
-        if (user) {
-          setPlacementBusy(true);
-          void recordArenaScore({
-            user,
-            gameTitle: title,
-            gameType: game.gameType,
-            topic: topic || null,
-            mode,
-            score: myScore,
-            accuracy,
-            bestStreak: myStats.bestStreak,
-            correct: myStats.correct,
-            answered: myStats.answered,
-            questionCount: game.questions.length,
-            // Weekend Cup: counts toward the player's school total.
-            schoolId: mySchoolId,
-          }).then(async (saved) => {
-            if (!saved) {
-              setPlacementBusy(false);
-              return;
-            }
-            const rank = await fetchRank({
-              gameTitle: title,
-              score: myScore,
-              excludeUserId: user.id,
-            });
-            if (rank !== null) setPlacement({ rank, gameTitle: title });
-            setPlacementBusy(false);
-          });
-        } else {
-          // Signed out: the best score stays on this device only.
-          recordLocalResult({
-            gameTitle: title,
-            label: "You",
-            score: myScore,
-            accuracy,
-          });
-          setLocalBests(getLocalBests());
-        }
-        // 2-player / multiplayer: the other local players' scores stay on
-        // this device only — a guest name must never appear on the shared
-        // board.
-        if (playerCount > 1) {
-          playerStats.forEach((s, i) => {
-            if (i === 0 || s.answered === 0) return;
-            recordLocalResult({
-              gameTitle: title,
-              label: `Player ${i + 1}`,
-              score: scores[i] ?? 0,
-              accuracy: s.correct / s.answered,
-            });
-          });
-          setLocalBests(getLocalBests());
-        }
+      finalScores = [...finalScores];
+      finalScores[turn] = settled.points;
+      setWagerResult({ bet: wagerBet, delta: settled.delta });
+      setWagerBet(0);
+      setWagerPlaced(false);
+    }
+    // Boss battle: the game ends the moment the boss hits 0 HP (you
+    // win) or your HP hits 0 (the boss wins) — checked on Next, after
+    // the answer that dealt the damage.
+    if (bossState && (isBossDefeated(bossState) || isPlayerDefeated(bossState))) {
+      setBossOutcome(isBossDefeated(bossState) ? "won" : "lost");
+      finishGame(finalScores);
+      return;
+    }
+    if (isLast) {
+      // Sudden Death: a tie at the top with 2+ players goes to
+      // overtime tiebreaker questions instead of ending the game.
+      if (playerCount > 1 && isTie(finalScores)) {
+        startOvertime(finalScores);
+        return;
       }
+      finishGame(finalScores);
     } else {
       setCurrent(current + 1);
       setSelected(null);
@@ -1279,6 +1806,9 @@ export default function BattleArena({
 
   function restart() {
     setGame(null);
+    setGhost(null);
+    setGhostCandidates([]);
+    setGhostNote(null);
     setTemplates(null);
     setChosenTemplate(null);
     setTemplatesError(null);
@@ -1313,6 +1843,10 @@ export default function BattleArena({
   }
 
   const question = game?.questions[current];
+  /** The sudden-death tiebreaker question on screen (if any). */
+  const overtimeQuestion = overtime
+    ? overtime.questions[overtime.qIndex]
+    : undefined;
   const cards = game?.cards ?? [];
   const matchDone = cards.length > 0 && matched.size === cards.length;
   const rankedPlayers = playerStats
@@ -1715,6 +2249,156 @@ export default function BattleArena({
               </span>
             </label>
           )}
+          {/* Boss Battle (solo only): fight a real boss with HP —
+              correct answers damage it (more on a streak), wrong
+              answers let it hit you. The game ends when either side
+              hits 0 HP. */}
+          {mode === "1 Player" && (
+            <div className="mt-3 rounded-xl border border-ink-100 bg-white px-3 py-2.5 text-sm leading-relaxed shadow-sm">
+              <label className="flex cursor-pointer items-start gap-2 font-medium text-ink-900">
+                <input
+                  type="checkbox"
+                  checked={bossEnabled}
+                  onChange={(e) => setBossEnabled(e.target.checked)}
+                  className="mt-1 accent-rose-600"
+                />
+                <span>
+                  <span className="font-bold">Boss Battle.</span> Fight a
+                  boss with real HP — your correct answers damage it,
+                  its hits cost you HP.
+                </span>
+              </label>
+              {bossEnabled && (
+                <div className="mt-2 flex flex-wrap gap-2 pl-6">
+                  {(["easy", "medium", "hard"] as BossDifficulty[]).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setBossDifficulty(d)}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium capitalize ${
+                        bossDifficulty === d
+                          ? "bg-gradient-to-b from-rose-500 to-rose-600 text-white shadow-glow"
+                          : "bg-ink-100 text-ink-700 hover:bg-ink-200"
+                      }`}
+                    >
+                      {d} · {d === "easy" ? "50 HP" : d === "medium" ? "100 HP" : "150 HP"}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {/* Multiplayer lobby (Multiplayer mode): host a room and share
+              the code + QR, or join a friend's room with their code.
+              The lobby is a waiting room — it shows who has joined.
+              Live score sync across devices is NOT built yet: each
+              player plays the game on their own device once the host
+              starts it. The panel never claims otherwise. */}
+          {mode === "Multiplayer" && (
+            <div className="mt-3 rounded-xl border border-ink-100 bg-white px-3 py-3 text-sm leading-relaxed shadow-sm">
+              <p className="font-bold text-ink-900">Multiplayer lobby</p>
+              {lobbyTransport === "unavailable" ? (
+                <p className="mt-1 text-ink-400">
+                  Multiplayer lobbies need a database update (migration
+                  0023) that hasn&apos;t been applied yet — local play
+                  still works.
+                </p>
+              ) : !lobbyId ? (
+                <div className="mt-2 space-y-2">
+                  <p className="text-ink-400">
+                    Host a room and share the code (or QR) with friends,
+                    or join a room with a friend&apos;s code. Everyone
+                    plays the game on their own device.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void createLobby()}
+                      disabled={lobbyBusy || !user}
+                      className="btn-primary"
+                    >
+                      <Users className="h-4 w-4" />{" "}
+                      {lobbyBusy ? "Creating…" : "Host a lobby"}
+                    </button>
+                    <input
+                      value={joinInput}
+                      onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
+                      placeholder="Enter 6-char code"
+                      maxLength={6}
+                      aria-label="Join code"
+                      className="input w-40 uppercase"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void joinLobbyCode(joinInput)}
+                      disabled={lobbyBusy || !user || !isValidJoinCode(joinInput)}
+                      className="btn-secondary"
+                    >
+                      Join lobby
+                    </button>
+                  </div>
+                  {!user && (
+                    <p className="text-xs text-ink-400">
+                      Sign in to host or join a lobby — a lobby needs an
+                      account to identify you in the room.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  <p>
+                    <span className="font-bold">Room code: {lobbyCode}</span>
+                    {" · "}
+                    {lobbyPlayers.length} player{lobbyPlayers.length === 1 ? "" : "s"} in the room
+                    {" · "}
+                    {lobbyTransport === "live"
+                      ? "Live — players joining show up instantly."
+                      : "Polling every 10s — the live channel didn't connect, so new players show up within 10 seconds."}
+                  </p>
+                  {qrDataUrl && (
+                    <div>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={qrDataUrl}
+                        alt={`QR code to join lobby ${lobbyCode}`}
+                        width={160}
+                        height={160}
+                        className="rounded-xl ring-1 ring-ink-100"
+                      />
+                      <p className="mt-1 text-xs text-ink-400">
+                        Scan to join — it opens this site with code{" "}
+                        {lobbyCode} pre-filled.
+                      </p>
+                    </div>
+                  )}
+                  <ul className="space-y-1">
+                    {lobbyPlayers.map((p) => (
+                      <li key={p.userId} className="font-medium text-ink-900">
+                        {p.displayName}
+                        {user && p.userId === user.id ? " (you)" : ""}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-ink-400">
+                    Waiting for players… Generate the game below when
+                    everyone is in — each player plays it on their own
+                    device. Live score sync across devices isn&apos;t
+                    built yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void leaveLobby()}
+                    className="btn-ghost"
+                  >
+                    Leave lobby
+                  </button>
+                </div>
+              )}
+              {lobbyNote && (
+                <p className="mt-2 text-xs font-medium text-amber-700">{lobbyNote}</p>
+              )}
+            </div>
+          )}
           {showTournament && (
             <div className="mt-3">
               <TournamentBracket />
@@ -1929,6 +2613,77 @@ export default function BattleArena({
 
       {game && !finished && (
         <div className="mt-5">
+          {/* Sudden Death overtime — the normal question view below is
+              gated on !overtime while this runs. Tiebreaker questions
+              are re-asked from the game just played (there are no
+              unseen questions left at the end of a game). */}
+          {overtime && overtimeQuestion && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 sm:p-5">
+              <h3 className="text-lg font-extrabold tracking-tight">
+                Sudden Death — overtime
+              </h3>
+              {overtimeNote && (
+                <p className="mt-1 text-sm font-medium text-amber-900">{overtimeNote}</p>
+              )}
+              <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                Tiebreaker {overtime.qIndex + 1} of {overtime.questions.length} — re-asked
+                from the game you just played. Player{" "}
+                {(overtime.tiedPlayers[overtime.turnIdx] ?? 0) + 1}, your turn:{" "}
+                {overtime.tiedPlayers.map((i) => `Player ${i + 1}: ${(overtime.baseScores[i] ?? 0) + (overtime.roundScores[i] ?? 0)} pts`).join(" · ")}
+              </p>
+              <p className="mt-3 text-base font-bold leading-relaxed text-ink-900">
+                {overtimeQuestion.question}
+              </p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {overtimeQuestion.options.map((opt) => {
+                  const isCorrect = sameAnswer(opt, overtimeQuestion.correctAnswer);
+                  const isPicked = opt === overtime.selected;
+                  let cls = "";
+                  if (overtime.selected) {
+                    if (isCorrect) cls = "option-correct arena-flash";
+                    else if (isPicked) cls = "option-wrong arena-shake";
+                    else cls = "option-dimmed";
+                  }
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => pickOvertime(opt)}
+                      disabled={!!overtime.selected}
+                      className={`option-btn ${cls}`}
+                    >
+                      <span>{opt}</span>
+                      {overtime.selected && isCorrect && (
+                        <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" />
+                      )}
+                      {overtime.selected && isPicked && !isCorrect && (
+                        <XCircle className="h-5 w-5 shrink-0 text-red-600" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {overtime.selected && (
+                <div className="feedback-neutral mt-4">
+                  <p>
+                    <strong>Explanation:</strong> {overtimeQuestion.explanation}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={nextOvertime}
+                      className="btn-primary"
+                    >
+                      {overtime.turnIdx + 1 < overtime.tiedPlayers.length ||
+                      overtime.qIndex + 1 < overtime.questions.length
+                        ? "Continue"
+                        : "See Results"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-lg font-extrabold tracking-tight">{game.title}</h3>
             <span className="chip">
@@ -1992,6 +2747,170 @@ export default function BattleArena({
             )}
           </div>
 
+          {/* Boss Battle HP bars: both sides' HP, always visible during
+              play so the fight is real, not a label. Correct answers
+              damage the boss (more on a streak); wrong answers and
+              time-outs let it hit you for 10 HP. */}
+          {bossState && (
+            <div className="mt-3 space-y-2 rounded-xl border border-rose-100 bg-rose-50/60 p-3">
+              <div>
+                <div className="flex justify-between text-xs font-bold text-rose-900">
+                  <span>{bossState.boss.name}</span>
+                  <span>
+                    {bossState.boss.hp} / {bossState.boss.maxHp} HP
+                  </span>
+                </div>
+                <div className="progress-track mt-1">
+                  <div
+                    className="progress-fill"
+                    style={{
+                      width: `${(bossState.boss.hp / bossState.boss.maxHp) * 100}%`,
+                      background: "#f43f5e",
+                    }}
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex justify-between text-xs font-bold text-emerald-900">
+                  <span>You</span>
+                  <span>
+                    {bossState.playerHp} / {bossState.playerMaxHp} HP
+                  </span>
+                </div>
+                <div className="progress-track mt-1">
+                  <div
+                    className="progress-fill"
+                    style={{
+                      width: `${(bossState.playerHp / bossState.playerMaxHp) * 100}%`,
+                      background: "#059669",
+                    }}
+                  />
+                </div>
+              </div>
+              <p className="text-xs leading-relaxed text-rose-800">
+                Correct answers damage the boss (10 + 2 per streak step);
+                wrong answers let it hit you for 10 HP. The game ends
+                when either side hits 0 HP.
+              </p>
+            </div>
+          )}
+
+          {/* Ghost Challenge: race a friend's RECORDED result on this
+              game. The ghost's bar is an ESTIMATED pace — the
+              leaderboard stores final scores, not per-question timing,
+              so the ghost's score is spread evenly over the questions.
+              It is never presented as their real per-question play. */}
+          <div className="mt-3 rounded-xl border border-ink-100 bg-white p-3 shadow-sm">
+            <p className="text-sm font-bold text-ink-900">Ghost Challenge</p>
+            {!ghost ? (
+              <div className="mt-1 space-y-2">
+                <p className="text-xs leading-relaxed text-ink-400">
+                  Race a friend&apos;s recorded result on this game — the
+                  ghost&apos;s bar moves as you play.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void loadGhostCandidates()}
+                    disabled={ghostLoading}
+                    className="btn-secondary"
+                  >
+                    {ghostLoading ? "Loading…" : "Find ghosts for this game"}
+                  </button>
+                  {user && (
+                    <button
+                      type="button"
+                      onClick={() => void raceOwnBest()}
+                      disabled={ghostLoading}
+                      className="btn-ghost"
+                    >
+                      Race my own best
+                    </button>
+                  )}
+                </div>
+                {ghostCandidates.length > 0 && (
+                  <ul className="space-y-1">
+                    {ghostCandidates.map((g) => (
+                      <li
+                        key={g.userId}
+                        className="flex flex-wrap items-center justify-between gap-2 text-sm"
+                      >
+                        <span>
+                          {g.displayName} — {g.score} pts ·{" "}
+                          {Math.round(g.accuracy * 100)}% · {g.correct}/
+                          {g.answered} correct
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGhost(g);
+                            setGhostNote(null);
+                          }}
+                          className="btn-ghost px-2 py-0.5 text-xs"
+                        >
+                          Race this ghost
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : (
+              <div className="mt-1 space-y-2">
+                {/* The ghost's live progress is only meaningful in trivia
+                    (one question at a time, in order) — in flashcards /
+                    matching / Blitz there is no "question N" to pace it
+                    against, so no bar is shown there. */}
+                {playMode === "trivia" ? (
+                  <>
+                    <p className="text-sm">
+                      <span className="font-bold">Ghost — {ghost.displayName}:</span>{" "}
+                      ~{ghostScoreAfterQuestions(ghost, current + (selected ? 1 : 0))} pts
+                      after {current + (selected ? 1 : 0)} question
+                      {current + (selected ? 1 : 0) === 1 ? "" : "s"} · You:{" "}
+                      {scores[0] ?? 0} pts —{" "}
+                      {isAheadOfGhost(scores[0] ?? 0, ghost, current + (selected ? 1 : 0))
+                        ? "you're ahead!"
+                        : "the ghost is ahead."}
+                    </p>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(100, (ghostScoreAfterQuestions(ghost, current + (selected ? 1 : 0)) / Math.max(1, ghost.score)) * 100)}%`,
+                          background: "#8b5cf6",
+                        }}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-sm">
+                    Racing <span className="font-bold">{ghost.displayName}</span> —{" "}
+                    {ghost.score} pts ({ghost.correct}/{ghost.answered} correct).
+                    The ghost&apos;s live bar runs during trivia play.
+                  </p>
+                )}
+                <p className="text-xs leading-relaxed text-ink-400">
+                  Estimated pace from {ghost.displayName}&apos;s final score
+                  of {ghost.score} pts ({ghost.correct}/{ghost.answered}{" "}
+                  correct) — per-question timing isn&apos;t recorded, so
+                  this is their score spread evenly, not their real
+                  question-by-question play.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setGhost(null)}
+                  className="btn-ghost px-2 py-0.5 text-xs"
+                >
+                  Stop racing
+                </button>
+              </div>
+            )}
+            {ghostNote && (
+              <p className="mt-1 text-xs font-medium text-amber-700">{ghostNote}</p>
+            )}
+          </div>
+
           {/* 60-Second Blitz (Batch 3, item 2): the same game questions,
               rapid-fire — 60 seconds, +3s per 5-in-a-row streak. XP is
               recorded per correct answer through onAnswer (the standard
@@ -2013,7 +2932,7 @@ export default function BattleArena({
             </div>
           )}
 
-          {playMode === "trivia" && question && (
+          {playMode === "trivia" && question && !overtime && (
             <div key={current} className="arena-slide-in mt-4">
               <div className="progress-track mt-3">
                 <div
@@ -2107,6 +3026,55 @@ export default function BattleArena({
               <p className="mt-4 text-base font-bold leading-relaxed text-ink-900">
                 {question.question}
               </p>
+              {/* Wager Mode — final round only: bet up to half of the
+                  current player's points on this last question. Win it
+                  and the bet is added; lose it and the bet is taken
+                  away. The bet locks once placed. */}
+              {current + 1 >= game.questions.length && !selected && (scores[turn] ?? 0) > 0 && (
+                <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/70 p-3">
+                  {wagerPlaced ? (
+                    <p className="text-sm font-medium text-violet-900">
+                      Bet placed: {wagerBet} pts on this final question —
+                      answer it right and you win {wagerBet} pts, miss it
+                      and you lose {wagerBet} pts.
+                    </p>
+                  ) : (
+                    <div>
+                      <p className="text-sm font-medium text-violet-900">
+                        <span className="font-bold">Wager Mode — final round.</span>{" "}
+                        Player {turn + 1} has {scores[turn] ?? 0} pts. Bet up
+                        to {capWager(scores[turn] ?? 0, Number.MAX_SAFE_INTEGER)} pts
+                        (half your points) on this question.
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <input
+                          type="range"
+                          min={0}
+                          max={capWager(scores[turn] ?? 0, Number.MAX_SAFE_INTEGER)}
+                          step={5}
+                          value={wagerBet}
+                          onChange={(e) => setWagerBet(Number(e.target.value))}
+                          aria-label="Wager amount"
+                          className="w-48 accent-violet-600"
+                        />
+                        <span className="text-sm font-bold text-violet-900">
+                          {wagerBet} pts
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (wagerBet > 0) setWagerPlaced(true);
+                          }}
+                          disabled={wagerBet <= 0}
+                          className="btn-secondary"
+                        >
+                          Place bet
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {question.options.filter((o) => !removedOptions.includes(o)).map((opt) => {
                   const isCorrect = sameAnswer(opt, question.correctAnswer);
@@ -2337,6 +3305,24 @@ export default function BattleArena({
           {bountyNote && (
             <p className="mx-auto mt-2 max-w-md rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900 ring-1 ring-inset ring-amber-200">
               {bountyNote}
+            </p>
+          )}
+          {bossOutcome && bossState && (
+            <p className="mx-auto mt-2 max-w-md rounded-xl bg-rose-50 px-3 py-2 text-sm font-bold text-rose-900 ring-1 ring-inset ring-rose-200">
+              {bossOutcome === "won"
+                ? `Boss beaten! You defeated ${bossState.boss.name} (${bossState.boss.difficulty}, ${bossState.boss.maxHp} HP) with ${bossState.playerHp} HP to spare.`
+                : `${bossState.boss.name} beat you — the boss had ${bossState.boss.hp} HP left. Try again on an easier difficulty!`}
+            </p>
+          )}
+          {wagerResult && (
+            <p className="mx-auto mt-2 max-w-md rounded-xl bg-violet-50 px-3 py-2 text-sm font-bold text-violet-900 ring-1 ring-inset ring-violet-200">
+              Wager settled: you bet {wagerResult.bet} pts on the final
+              question and {wagerResult.delta >= 0 ? `won +${wagerResult.delta}` : `lost ${wagerResult.delta}`} pts.
+            </p>
+          )}
+          {overtimeNote && (
+            <p className="mx-auto mt-2 max-w-md rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900 ring-1 ring-inset ring-amber-200">
+              {overtimeNote}
             </p>
           )}
           {rankedPlayers[0] && (

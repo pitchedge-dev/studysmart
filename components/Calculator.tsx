@@ -5,8 +5,10 @@ import {
   Calculator as CalculatorIcon,
   Download,
   FunctionSquare,
+  Grid2x2,
   Grid3X3,
   Sigma,
+  Spline,
   Table2,
   Trash2,
 } from "lucide-react";
@@ -15,14 +17,20 @@ import {
   describeData,
   detectParameters,
   evaluateExpression,
+  findIntersections,
   formatNumber,
   fractionToString,
   lineOfBestFit,
+  matrixAdd,
+  matrixDeterminant,
+  matrixInverse,
+  matrixMultiply,
   sampleFunction,
   solveLinearSystem,
   solveQuadratic,
   solveTriangle,
   type AngleMode,
+  type Matrix,
 } from "@/lib/calculator";
 import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
 
@@ -610,13 +618,215 @@ function FormulaTab() {
   );
 }
 
-export type CalculatorTab = "graphing" | "scientific" | "solvers" | "formulas";
+export type CalculatorTab = "graphing" | "scientific" | "solvers" | "formulas" | "matrix" | "intersections";
+
+function MatrixGrid({
+  label,
+  size,
+  values,
+  onChange,
+}: {
+  label: string;
+  size: 2 | 3;
+  values: string[][];
+  onChange: (values: string[][]) => void;
+}) {
+  return (
+    <div>
+      <p className="text-sm font-bold">{label}</p>
+      <div className="mt-2 inline-grid gap-1.5" style={{ gridTemplateColumns: `repeat(${size}, minmax(0, 1fr))` }}>
+        {values.map((row, r) =>
+          row.map((v, c) => (
+            <input
+              key={`${r}-${c}`}
+              value={v}
+              onChange={(e) =>
+                onChange(values.map((row2, r2) => (r2 === r ? row2.map((v2, c2) => (c2 === c ? e.target.value : v2)) : row2)))
+              }
+              inputMode="decimal"
+              aria-label={`${label} row ${r + 1} column ${c + 1}`}
+              className="w-16 rounded-xl border border-ink-200 px-2 py-1.5 text-center font-mono text-sm"
+            />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function renderMatrix(m: Matrix) {
+  return (
+    <span className="inline-grid gap-x-3 gap-y-1 font-mono text-sm font-bold" style={{ gridTemplateColumns: `repeat(${m[0].length}, auto)` }}>
+      {m.map((row, r) => row.map((v, c) => <span key={`${r}-${c}`}>{formatNumber(v)}</span>))}
+    </span>
+  );
+}
+
+const MATRIX_DEFAULTS: Record<2 | 3, { a: string[][]; b: string[][] }> = {
+  2: { a: [["1", "2"], ["3", "4"]], b: [["5", "6"], ["7", "8"]] },
+  3: {
+    a: [["1", "2", "3"], ["0", "1", "4"], ["5", "6", "0"]],
+    b: [["1", "0", "0"], ["0", "1", "0"], ["0", "0", "1"]],
+  },
+};
+
+function MatrixTab() {
+  const [size, setSize] = useState<2 | 3>(2);
+  const [a, setA] = useState<string[][]>(MATRIX_DEFAULTS[2].a);
+  const [b, setB] = useState<string[][]>(MATRIX_DEFAULTS[2].b);
+  const [result, setResult] = useState<{ label: string; matrix?: Matrix; scalar?: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function parse(values: string[][]): Matrix | null {
+    const m = values.map((row) => row.map((v) => Number(v)));
+    if (m.flat().some((n) => !Number.isFinite(n))) return null;
+    return m;
+  }
+
+  function run(
+    label: string,
+    fn: (a: Matrix, b: Matrix) => { ok: true; value: Matrix } | { ok: false; error: string }
+  ) {
+    setError(null);
+    setResult(null);
+    const ma = parse(a);
+    const mb = parse(b);
+    if (ma === null || mb === null) {
+      setError("Enter a number in every cell — empty or non-number cells can't be calculated.");
+      return;
+    }
+    const r = fn(ma, mb);
+    if (r.ok === false) setError(r.error);
+    else setResult({ label, matrix: r.value });
+  }
+
+  function runSingle(
+    label: string,
+    which: "a" | "b",
+    fn: (m: Matrix) => { ok: true; value: Matrix | number } | { ok: false; error: string }
+  ) {
+    setError(null);
+    setResult(null);
+    const m = parse(which === "a" ? a : b);
+    if (m === null) {
+      setError("Enter a number in every cell — empty or non-number cells can't be calculated.");
+      return;
+    }
+    const r = fn(m);
+    if (r.ok === false) setError(r.error);
+    else if (typeof r.value === "number") setResult({ label, scalar: r.value });
+    else setResult({ label, matrix: r.value });
+  }
+
+  function changeSize(next: 2 | 3) {
+    setSize(next);
+    setA(MATRIX_DEFAULTS[next].a);
+    setB(MATRIX_DEFAULTS[next].b);
+    setResult(null);
+    setError(null);
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2 text-sm">
+        <button type="button" onClick={() => changeSize(2)} className={size === 2 ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>2×2</button>
+        <button type="button" onClick={() => changeSize(3)} className={size === 3 ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>3×3</button>
+      </div>
+      <div className="flex flex-wrap gap-6">
+        <MatrixGrid label="Matrix A" size={size} values={a} onChange={setA} />
+        <MatrixGrid label="Matrix B" size={size} values={b} onChange={setB} />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => run("A + B", matrixAdd)} className="btn-primary btn-sm">A + B</button>
+        <button type="button" onClick={() => run("A × B", matrixMultiply)} className="btn-primary btn-sm">A × B</button>
+        <button type="button" onClick={() => runSingle("det(A)", "a", matrixDeterminant)} className="btn-secondary btn-sm">det(A)</button>
+        <button type="button" onClick={() => runSingle("det(B)", "b", matrixDeterminant)} className="btn-secondary btn-sm">det(B)</button>
+        <button type="button" onClick={() => runSingle("A⁻¹", "a", matrixInverse)} className="btn-secondary btn-sm">A⁻¹</button>
+        <button type="button" onClick={() => runSingle("B⁻¹", "b", matrixInverse)} className="btn-secondary btn-sm">B⁻¹</button>
+      </div>
+      {error && <p className="text-sm font-medium text-red-600">{error}</p>}
+      {result && (
+        <div className="rounded-xl bg-brand-50/70 p-3 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/40">
+          <p className="text-sm font-bold">{result.label} =</p>
+          <div className="mt-1">
+            {result.matrix !== undefined
+              ? renderMatrix(result.matrix)
+              : <span className="font-mono text-sm font-bold">{formatNumber(result.scalar ?? 0)}</span>}
+          </div>
+        </div>
+      )}
+      <p className="text-xs text-ink-500">
+        Add and multiply work on two matrices of the same size; determinant and inverse work on one matrix at a time.
+        A matrix with determinant 0 has no inverse — the calculator says so instead of making one up.
+      </p>
+    </div>
+  );
+}
+
+function IntersectionsTab() {
+  const [fExpr, setFExpr] = useState("x^2");
+  const [gExpr, setGExpr] = useState("x");
+  const [xMin, setXMin] = useState("-10");
+  const [xMax, setXMax] = useState("10");
+  const [mode, setMode] = useState<AngleMode>("rad");
+  const [result, setResult] = useState<ReturnType<typeof findIntersections> | null>(null);
+
+  function find() {
+    setResult(findIntersections(fExpr, gExpr, Number(xMin), Number(xMax), mode));
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm leading-relaxed text-ink-500">
+        Where do two curves cross? Type both functions of x and the calculator finds their intersection points
+        numerically — no guessing, and parallel lines honestly report no intersections.
+      </p>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label className="flex items-center gap-1.5">y = <input value={fExpr} onChange={(e) => setFExpr(e.target.value)} placeholder="x^2" aria-label="First function" className="w-36 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" /></label>
+        <label className="flex items-center gap-1.5">y = <input value={gExpr} onChange={(e) => setGExpr(e.target.value)} placeholder="x" aria-label="Second function" className="w-36 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" /></label>
+        <button type="button" onClick={() => setMode(mode === "rad" ? "deg" : "rad")} className="btn-secondary btn-sm">{mode === "rad" ? "Radians" : "Degrees"}</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label className="flex items-center gap-1.5">x from <input value={xMin} onChange={(e) => setXMin(e.target.value)} inputMode="decimal" aria-label="Search from x" className="w-20 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" /></label>
+        <label className="flex items-center gap-1.5">to <input value={xMax} onChange={(e) => setXMax(e.target.value)} inputMode="decimal" aria-label="Search to x" className="w-20 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" /></label>
+        <button type="button" onClick={find} className="btn-primary btn-sm">Find intersections</button>
+      </div>
+      {result && result.ok === false && <p className="text-sm font-medium text-red-600">{result.error}</p>}
+      {result && result.ok && result.identical && (
+        <p className="rounded-xl bg-brand-50/70 p-3 text-sm leading-relaxed ring-1 ring-inset ring-brand-100 dark:bg-brand-950/40">
+          These are the same curve — they meet at every point, so there is no list of intersections to show.
+        </p>
+      )}
+      {result && result.ok && !result.identical && result.points.length === 0 && (
+        <p className="rounded-xl bg-ink-50 p-3 text-sm leading-relaxed dark:bg-ink-800">
+          No intersections in x = {formatNumber(Number(xMin))} to {formatNumber(Number(xMax))} — for example,
+          parallel lines never meet. Try a wider range, or check the functions.
+        </p>
+      )}
+      {result && result.ok && !result.identical && result.points.length > 0 && (
+        <div className="rounded-xl bg-brand-50/70 p-3 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/40">
+          <p className="text-sm font-bold">
+            {result.points.length} intersection{result.points.length === 1 ? "" : "s"}:
+          </p>
+          <ul className="mt-1 list-disc space-y-1 pl-5 font-mono text-sm">
+            {result.points.map((p, i) => (
+              <li key={i}>({formatNumber(p.x)}, {formatNumber(p.y)})</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-ink-500">Points are found numerically, so the last digits are approximate.</p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
- * Desmos-style calculator suite (Batch 4, B7). Four internal tabs:
- * Graphing (hand-rolled canvas plotter), Scientific & Fraction,
- * Solvers, and a Formula & Constants cheat sheet. All maths is really
- * computed by lib/calculator.ts — nothing is faked.
+ * Desmos-style calculator suite (Batch 4, B7 + Dec 5 matrix &
+ * intersections). Six internal tabs: Graphing (hand-rolled canvas
+ * plotter), Scientific & Fraction, Solvers, a Formula & Constants
+ * cheat sheet, Matrix (2×2 / 3×3 add, multiply, determinant,
+ * inverse), and Intersections (where two plotted functions cross).
+ * All maths is really computed by lib/calculator.ts — nothing is faked.
  *
  * `permission` comes from the teacher's assignment setting: "full"
  * shows everything, "scientific" hides the grapher, "none" shows an
@@ -650,6 +860,8 @@ export default function Calculator({
     { id: "scientific", label: "Scientific & Fraction", icon: CalculatorIcon },
     { id: "solvers", label: "Solvers", icon: Sigma },
     { id: "formulas", label: "Formulas & Constants", icon: FunctionSquare },
+    { id: "matrix", label: "Matrix", icon: Grid2x2 },
+    { id: "intersections", label: "Intersections", icon: Spline },
   ];
 
   return (
@@ -673,6 +885,8 @@ export default function Calculator({
         {tab === "scientific" && <ScientificTab />}
         {tab === "solvers" && <SolversTab />}
         {tab === "formulas" && <FormulaTab />}
+        {tab === "matrix" && <MatrixTab />}
+        {tab === "intersections" && <IntersectionsTab />}
       </div>
     </div>
   );

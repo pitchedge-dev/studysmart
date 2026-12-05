@@ -7,6 +7,7 @@ import {
   safeErrorDetail,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
 import { withDeadline } from "@/lib/withDeadline";
 // The candidate shape lives in lib/routeSchemas.ts (moved there so the
 // strict-schema logic test can import the real definition).
@@ -166,8 +167,12 @@ async function searchWithDataApi(
 
 /** Path 2 — no key: ask Gemini (lite models, one small call) for candidate
  *  video IDs, then verify every single one with oEmbed. Anything unverified
- *  is dropped — a hallucinated ID can never reach the page. */
-async function suggestAndVerify(topic: string): Promise<VerifiedVideo[]> {
+ *  is dropped — a hallucinated ID can never reach the page. The model's
+ *  suggested titles are never shown (oEmbed titles are authoritative),
+ *  but the suggestion itself is still moderated at this tier before
+ *  verification, so a flagged suggestion round is dropped like a
+ *  failed attempt. */
+async function suggestAndVerify(topic: string, tierId: AgeTierId): Promise<VerifiedVideo[]> {
   // Video suggestions route to the videos category: Gemini first
   // (broadest knowledge of real videos), then Groq, then OpenRouter.
   const models = getModelsFor("videos");
@@ -188,6 +193,12 @@ async function suggestAndVerify(topic: string): Promise<VerifiedVideo[]> {
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(10000),
       });
+      // Moderation gate (same pattern as /api/generate) on the
+      // suggestion itself — a flagged round is dropped, never shown.
+      if (!moderateText(JSON.stringify(object), tierId).ok) {
+        console.error("[/api/videos suggest] suggestion failed moderation, dropping round");
+        continue;
+      }
       const verified = (
         await Promise.all(object.candidates.map(verifyViaOEmbed))
       ).filter((v): v is VerifiedVideo => v !== null);
@@ -252,7 +263,8 @@ async function verifyKhanVideo(
  *  render, and the Khan Academy search link still helps. */
 async function suggestKhanVideos(
   topic: string,
-  apiKey?: string
+  apiKey?: string,
+  tierId: AgeTierId = "middle"
 ): Promise<VerifiedVideo[]> {
   if (apiKey) {
     try {
@@ -282,6 +294,12 @@ async function suggestKhanVideos(
         maxRetries: 0,
         abortSignal: AbortSignal.timeout(10000),
       });
+      // Moderation gate (same pattern as /api/generate) on the
+      // suggestion itself — a flagged round is dropped, never shown.
+      if (!moderateText(JSON.stringify(object), tierId).ok) {
+        console.error("[/api/videos khan suggest] suggestion failed moderation, dropping round");
+        continue;
+      }
       const verified = (
         await Promise.all(object.candidates.map(verifyKhanVideo))
       ).filter((v): v is VerifiedVideo => v !== null);
@@ -327,7 +345,12 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const cacheKey = topic.toLowerCase();
+  // Age tier (Batch 4, B8) for the suggestion moderation gate —
+  // the Data API path is not AI text (YouTube's own results, with
+  // safeSearch=moderate) and is not moderated here. Defaults to
+  // Middle when the client sends none.
+  const tier = ageTierById(req.nextUrl.searchParams.get("ageTier"));
+  const cacheKey = `${tier.id}:${topic.toLowerCase()}`;
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
     return NextResponse.json(cached.payload);
@@ -361,16 +384,16 @@ export async function GET(req: NextRequest) {
           // Data API failed (bad key, quota, network) — fall through to the
           // suggestion + oEmbed path instead of failing the section.
           console.error("[/api/videos data-api] failed, falling back:", safeErrorDetail(err));
-          return await suggestAndVerify(topic);
+          return await suggestAndVerify(topic, tier.id);
         }
       }
-      return await suggestAndVerify(topic);
+      return await suggestAndVerify(topic, tier.id);
     } catch (err) {
       console.error("[/api/videos] failed:", safeErrorDetail(err));
       return [];
     }
   })();
-  const khanPromise = suggestKhanVideos(topic, apiKey).catch((err) => {
+  const khanPromise = suggestKhanVideos(topic, apiKey, tier.id).catch((err) => {
     console.error("[/api/videos khan] failed:", safeErrorDetail(err));
     return [] as VerifiedVideo[];
   });

@@ -239,3 +239,138 @@ export function schoolInvoiceSplit(): InvoiceSplit {
 export function formatUsd(amount: number): string {
   return `$${amount.toFixed(2)}`;
 }
+
+// ---------------------------------------------------------------------------
+// Teacher portal (Dec 5, gap-closure job 3) — pure helpers.
+// ---------------------------------------------------------------------------
+
+/** Short stand-in shown when no display name exists for a user id. */
+export function truncateUserId(userId: string): string {
+  return `${userId.slice(0, 8)}…`;
+}
+
+export type ProfileName = {
+  displayName?: string | null;
+  username?: string | null;
+};
+
+/**
+ * Display name for a tracker/roster row. display_name wins, then
+ * username; the truncated user id is the LAST resort — only when no
+ * profile (or no name on it) exists. Never invents a name.
+ */
+export function resolveStudentDisplayName(
+  userId: string,
+  profiles: Map<string, ProfileName> | Record<string, ProfileName> | null | undefined
+): string {
+  const p =
+    profiles instanceof Map ? profiles.get(userId) : profiles?.[userId];
+  const name = (p?.displayName ?? p?.username ?? "").trim();
+  return name || truncateUserId(userId);
+}
+
+/**
+ * Bulk VIP codes (Dec 5): N distinct redeemable codes for one school.
+ * Every code must match the redeem format `^[A-Z0-9]{2,12}-VIP30$`
+ * (see parseVipCode / /api/school/pilot-redeem), so each code is the
+ * school prefix plus a 2-digit suffix, truncated to fit the 12-char
+ * prefix limit. The single-code generator (vipCodeForSchool) is the
+ * unsuffixed form; bulk codes never collide with it.
+ */
+export function bulkVipCodes(prefix: string, count: number): string[] {
+  const n = Math.max(0, Math.min(99, Math.floor(count)));
+  if (n === 0) return [];
+  const base = prefix
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 10);
+  if (!base) return [];
+  const codes: string[] = [];
+  for (let i = 1; i <= n; i++) {
+    const code = `${base}${String(i).padStart(2, "0")}-VIP${PILOT_DAYS}`;
+    if (parseVipCode(code)) codes.push(code);
+  }
+  return codes;
+}
+
+// ---------------------------------------------------------------------------
+// Study Kit push (Dec 5): a bundle is one saved guide + the flashcards
+// built from its key concepts + its practice quiz, pushed to a class
+// period as one Hint-Only school task. The bundle is only buildable
+// when all three parts really exist on the saved guide row — a guide
+// with no quiz (or no key concepts) cannot claim a quiz (or
+// flashcards), so it is listed as not pushable instead.
+// ---------------------------------------------------------------------------
+
+export type StudyKitGuideInput = {
+  id: string;
+  topic: string;
+  guide?: Record<string, unknown> | null;
+  quiz?: unknown;
+};
+
+export type StudyKitBundle = {
+  guideId: string;
+  title: string;
+  flashcardCount: number;
+  quizQuestionCount: number;
+  /** Task title + description for the school_tasks creation path. */
+  taskTitle: string;
+  taskDescription: string;
+};
+
+function countQuizQuestions(quiz: unknown): number {
+  if (quiz && typeof quiz === "object") {
+    const q = (quiz as Record<string, unknown>).questions;
+    if (Array.isArray(q)) return q.length;
+  }
+  return 0;
+}
+
+function countFlashcards(guide: Record<string, unknown> | null | undefined): number {
+  if (!guide) return 0;
+  const concepts = guide.keyConcepts;
+  return Array.isArray(concepts) ? concepts.length : 0;
+}
+
+/**
+ * Build the pushable Study Kit bundle for a saved guide row, or null
+ * (with the reason) when a part is missing. "Verified" here means the
+ * saved row actually carries guide content, flashcards and quiz
+ * questions — the teacher picked a real guide, not a placeholder.
+ */
+export function studyKitBundleForGuide(
+  row: StudyKitGuideInput
+): { bundle: StudyKitBundle | null; missingReason: string | null } {
+  const flashcardCount = countFlashcards(row.guide);
+  const quizQuestionCount = countQuizQuestions(row.quiz);
+  const hasGuide =
+    !!row.guide &&
+    (Array.isArray(row.guide.modules) ||
+      Array.isArray(row.guide.keyConcepts));
+  if (!hasGuide) {
+    return { bundle: null, missingReason: "no guide content saved yet" };
+  }
+  if (flashcardCount === 0) {
+    return { bundle: null, missingReason: "no key concepts to make flashcards from" };
+  }
+  if (quizQuestionCount === 0) {
+    return { bundle: null, missingReason: "no practice quiz saved on this guide" };
+  }
+  const title = row.topic.trim() || "Study guide";
+  return {
+    bundle: {
+      guideId: row.id,
+      title,
+      flashcardCount,
+      quizQuestionCount,
+      taskTitle: `Study Kit: ${title}`,
+      taskDescription:
+        `Study Kit — guide "${title}" with ${flashcardCount} flashcards ` +
+        `and a ${quizQuestionCount}-question practice quiz. ` +
+        `Hint-Only: the tutor gives hints, never the answer.`,
+    },
+    missingReason: null,
+  };
+}

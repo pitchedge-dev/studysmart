@@ -698,9 +698,30 @@ export type ReadMoreLink = {
   label: string;
   url: string;
   group: ReadMoreGroup;
-  /** Plain note about what the link does. */
+  /** "search" opens that source's search for the topic; "browse"
+   *  opens a verified browse page (the source has no verified
+   *  topic-search URL). Either way the link is NOT a direct article
+   *  — see READ_MORE_DISCLAIMER. */
+  kind: "search" | "browse";
+  /** Plain note about what the link does. Never claims the link IS
+   *  a specific article — it only ever says what searching or
+   *  browsing that source will find. */
   note: string;
 };
+
+/**
+ * The one honest line for the Read More section (the component
+ * renders this under the heading): these links are searches, not
+ * direct articles. A verified-article resolver would need a server
+ * route that fetches and parses each source's search page (a
+ * browser fetch is CORS-blocked and the sources' search pages are
+ * not oEmbed-verifiable the way /api/videos verifies YouTube
+ * videos), so until such a route exists the section says plainly
+ * what the links are instead of claiming articles it never
+ * verified.
+ */
+export const READ_MORE_DISCLAIMER =
+  "These are search links to each source, not direct articles — open a search and pick the article that matches your topic.";
 
 export function britannicaSearchUrl(topic: string): string {
   return `https://www.britannica.com/search?query=${encodeURIComponent(topic)}`;
@@ -735,7 +756,9 @@ export function isStemTopic(topic: string): boolean {
  *  Britannica + CK-12 (real search URLs). Deep Dive is OpenStax
  *  (browse by subject — no verified topic search exists) +
  *  Smithsonian (real search URL) + PhET (browse page, STEM topics
- *  only). */
+ *  only). Every link's label says "Search" or "Browse" and its note
+ *  describes searching that source — none of them names a specific
+ *  article, because no article URL was verified for this topic. */
 export function buildReadMoreLinks(topic: string): ReadMoreLink[] {
   const t = topic.trim();
   if (!t) return [];
@@ -746,7 +769,8 @@ export function buildReadMoreLinks(topic: string): ReadMoreLink[] {
       label: `Search Britannica for ${t}`,
       url: britannicaSearchUrl(t),
       group: "quick",
-      note: "A short, fact-checked overview from Encyclopædia Britannica.",
+      kind: "search",
+      note: "Search Britannica's fact-checked articles for a short overview of your topic.",
     },
     {
       id: "ck12",
@@ -754,7 +778,8 @@ export function buildReadMoreLinks(topic: string): ReadMoreLink[] {
       label: `Search CK-12 for ${t}`,
       url: ck12SearchUrl(t),
       group: "quick",
-      note: "Free textbook-style lessons and practice from CK-12.",
+      kind: "search",
+      note: "Search CK-12's free textbook-style lessons and practice for your topic.",
     },
     {
       id: "openstax",
@@ -762,6 +787,7 @@ export function buildReadMoreLinks(topic: string): ReadMoreLink[] {
       label: "Browse OpenStax textbooks by subject",
       url: OPENSTAX_SUBJECTS_URL,
       group: "deep",
+      kind: "browse",
       note: "OpenStax has no topic search link we could verify — browse its free textbooks and pick the subject that matches.",
     },
     {
@@ -770,7 +796,8 @@ export function buildReadMoreLinks(topic: string): ReadMoreLink[] {
       label: `Search the Smithsonian for ${t}`,
       url: smithsonianSearchUrl(t),
       group: "deep",
-      note: "Articles, objects and explainers from the Smithsonian Institution.",
+      kind: "search",
+      note: "Search the Smithsonian's articles, objects and explainers for your topic.",
     },
   ];
   if (isStemTopic(t)) {
@@ -780,6 +807,7 @@ export function buildReadMoreLinks(topic: string): ReadMoreLink[] {
       label: "Browse PhET interactive simulations",
       url: PHET_BROWSE_URL,
       group: "deep",
+      kind: "browse",
       note: "Hands-on science and maths simulations from the University of Colorado — browse and pick the one for your topic.",
     });
   }

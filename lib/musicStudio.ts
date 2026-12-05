@@ -16,7 +16,14 @@
  *   only from the /api/music-part route (AI breakdown of what the
  *   student actually supplied), and scores come only from the
  *   pitch test / performance measurements.
+ * - A shareable recording link is only ever a URL Supabase Storage
+ *   actually returned for an uploaded file (see
+ *   uploadRecordingToStorage). No link is fabricated, and when the
+ *   recordings bucket does not exist yet the UI says so in one
+ *   honest line instead of offering a link that goes nowhere.
  */
+import { generateSightReading } from "./sightReading";
+import { getSupabase } from "./supabase";
 
 // ---------------------------------------------------------------------------
 // Instruments + parts (the dropdowns — nothing is pre-selected in the UI)
@@ -600,4 +607,210 @@ export function saveScorecard(
     // Storage unavailable — the scorecard stays on screen only.
   }
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Sight-reading challenge — the real play window (Dec 5 gap closure).
+//
+// The challenge was labelled "Daily 60-Second Sight-Reading", but
+// no part of it lasts 60 seconds: generateSightReading
+// (lib/sightReading.ts) builds 16 notes at 1 beat (beginner, 60
+// BPM), 16 notes at 0.5 beats (intermediate, 80 BPM) or 24 notes
+// at 0.5 beats (advanced, 100 BPM), after a 15-second scan and a
+// 4-beat count-in. The real play window is therefore 16s / 6s /
+// 7.2s, and the whole challenge is ~35s / ~24s / ~25s. The honest
+// title drops "60-Second" (the label, not the behaviour, was
+// wrong — the exercise itself is unchanged), and these helpers pin
+// the real window from the same generator the challenge uses, so
+// the label can never drift from the exercise again. The Section
+// title itself lives in components/MusicStudioExtras.tsx — see the
+// report for the one-line change that applies this title there.
+// ---------------------------------------------------------------------------
+
+/** Honest title for the daily sight-reading challenge — no
+ *  "60-Second": no part of the challenge lasts 60 seconds. */
+export const SIGHT_READING_CHALLENGE_TITLE = "Daily Sight-Reading Challenge";
+
+/** Seconds the student gets to scan the music before the count-in. */
+export const SIGHT_READING_SCAN_SECONDS = 15;
+
+export type SightReadingLevel = "beginner" | "intermediate" | "advanced";
+
+/**
+ * Seconds of playing in the challenge at this level — the window
+ * the mic listens for, from the first note to the last. Derived
+ * from the same generator the challenge runs, so it is the real
+ * window, not a label: beginner 16s, intermediate 6s, advanced
+ * 7.2s.
+ */
+export function sightReadingPlaySeconds(level: SightReadingLevel): number {
+  const exercise = generateSightReading("piano", level, 20260101);
+  const totalBeats = exercise.notes.reduce(
+    (n, t) => Math.max(n, t.beat + t.beats),
+    0
+  );
+  return (totalBeats / exercise.bpm) * 60;
+}
+
+/**
+ * Whole challenge, start to finish, at this level: the 15-second
+ * scan + the 4-beat count-in + the play window. Beginner ~35s,
+ * intermediate ~24s, advanced ~24.6s — never 60s.
+ */
+export function sightReadingTotalSeconds(level: SightReadingLevel): number {
+  const exercise = generateSightReading("piano", level, 20260101);
+  const countInSeconds = (4 / exercise.bpm) * 60;
+  return SIGHT_READING_SCAN_SECONDS + countInSeconds + sightReadingPlaySeconds(level);
+}
+
+/** One honest line describing the challenge's real timing, for the
+ *  section text under the title. */
+export function sightReadingChallengeBlurb(level: SightReadingLevel): string {
+  const play = sightReadingPlaySeconds(level);
+  const playText =
+    Number.isInteger(play) || play < 10
+      ? `${Math.round(play)} seconds`
+      : `${play.toFixed(1)} seconds`;
+  return `15 seconds to scan, a 4-beat count-in, then about ${playText} of playing.`;
+}
+
+// ---------------------------------------------------------------------------
+// Shareable recording links — Supabase Storage (Dec 5 gap closure).
+//
+// The recording is a MediaRecorder blob on the device. Sharing
+// uploads it to the PUBLIC "recordings" bucket in Supabase Storage
+// and returns the public URL — a link anyone with it can open. The
+// bucket itself must be created in the Supabase dashboard (public
+// bucket named "recordings"); this code only ever uploads to it.
+// When Supabase is not configured at all, or the bucket does not
+// exist yet, there is no link to offer: the upload reports
+// "not-configured" / "bucket-missing" and the UI shows the one
+// honest line (RECORDING_SHARE_UNAVAILABLE_MESSAGE) while download
+// keeps working. No URL is ever fabricated.
+// ---------------------------------------------------------------------------
+
+/** Supabase Storage bucket for shared performance recordings.
+ *  Must exist as a PUBLIC bucket — create it in the Supabase
+ *  dashboard (Storage → New bucket → name "recordings", Public).
+ *  Until it exists, sharing stays download-only (see below). */
+export const MUSIC_RECORDINGS_BUCKET = "recordings";
+
+/** The one honest line shown when sharing is unavailable — either
+ *  Supabase is not configured or the recordings bucket has not
+ *  been created yet. Download still works. */
+export const RECORDING_SHARE_UNAVAILABLE_MESSAGE =
+  "Sharing needs the recordings bucket — download works now";
+
+export type RecordingShareResult =
+  | { ok: true; url: string }
+  | {
+      ok: false;
+      reason: "not-configured" | "bucket-missing" | "upload-failed";
+    };
+
+/** Safe file name for a recording: timestamp + slug of the piece
+ *  title, .webm. Nothing the student typed reaches the path
+ *  unescaped. */
+export function recordingShareFileName(
+  pieceTitle: string,
+  recordedAtIso: string
+): string {
+  const slug =
+    pieceTitle
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60) || "untitled-piece";
+  const stamp =
+    recordedAtIso.replace(/[^0-9]/g, "").slice(0, 14) ||
+    String(Date.now());
+  return `${stamp}-${slug}.webm`;
+}
+
+/** Storage path for a recording: one folder per account (or
+ *  "anonymous" signed out), so one student's recordings never
+ *  overwrite another's. */
+export function recordingStoragePath(
+  userId: string | null,
+  fileName: string
+): string {
+  const owner = (userId ?? "anonymous").replace(/[^a-zA-Z0-9_-]/g, "");
+  return `${owner || "anonymous"}/${fileName}`;
+}
+
+/** True when a Supabase Storage error means the bucket does not
+ *  exist (yet). Storage answers "Bucket not found" (message) with
+ *  a 404 status — either signal counts, so a renamed bucket or a
+ *  dashboard that has not created it yet is reported honestly
+ *  instead of as a generic upload failure. */
+export function isBucketMissingError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as {
+    message?: unknown;
+    statusCode?: unknown;
+    status?: unknown;
+  };
+  const message =
+    typeof e.message === "string" ? e.message.toLowerCase() : "";
+  if (message.includes("bucket") && message.includes("not found")) {
+    return true;
+  }
+  const code =
+    typeof e.statusCode === "number"
+      ? e.statusCode
+      : typeof e.statusCode === "string"
+        ? Number(e.statusCode)
+        : typeof e.status === "number"
+          ? e.status
+          : NaN;
+  return code === 404;
+}
+
+/**
+ * Upload a performance recording to the public recordings bucket
+ * and return its shareable URL. The upload is the student's own
+ * action (they tap "Copy share link") — nothing uploads on its
+ * own. Returns { ok: false } with the reason when Supabase is not
+ * configured, the bucket is missing, or the upload itself failed;
+ * the caller shows the honest line for the first two and a plain
+ * retry message for the last.
+ */
+export async function uploadRecordingToStorage(
+  blob: Blob,
+  args: { pieceTitle: string; userId: string | null; recordedAtIso?: string }
+): Promise<RecordingShareResult> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, reason: "not-configured" };
+  const fileName = recordingShareFileName(
+    args.pieceTitle,
+    args.recordedAtIso ?? new Date().toISOString()
+  );
+  const path = recordingStoragePath(args.userId, fileName);
+  try {
+    const { error } = await sb.storage
+      .from(MUSIC_RECORDINGS_BUCKET)
+      .upload(path, blob, {
+        contentType: blob.type || "audio/webm",
+        upsert: false,
+      });
+    if (error) {
+      if (isBucketMissingError(error)) {
+        return { ok: false, reason: "bucket-missing" };
+      }
+      console.error("[music-studio] recording upload failed:", error.message);
+      return { ok: false, reason: "upload-failed" };
+    }
+    const { data } = sb.storage
+      .from(MUSIC_RECORDINGS_BUCKET)
+      .getPublicUrl(path);
+    if (!data?.publicUrl) return { ok: false, reason: "upload-failed" };
+    return { ok: true, url: data.publicUrl };
+  } catch (err) {
+    if (isBucketMissingError(err)) {
+      return { ok: false, reason: "bucket-missing" };
+    }
+    console.error("[music-studio] recording upload failed:", err);
+    return { ok: false, reason: "upload-failed" };
+  }
 }

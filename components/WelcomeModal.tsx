@@ -8,24 +8,9 @@ import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 /**
  * Welcome popup — shown the first time the app is opened, and reopenable
  * any time from the header ("How it works") or the command palette
- * ("Show welcome"). It says, in plain words, how StudySMART is powered,
- * introduces the three bots, and lists the headline features. Short and
- * skimmable — a welcome card, not an essay.
- *
- * "How it is powered", stated honestly from lib/providers.ts: every guide
- * is generated fresh by AI the moment you ask — nothing here is premade.
- * Google Gemini answers first, and Groq, OpenRouter, Cerebras, NVIDIA,
- * Cohere, Cloudflare, Novita, SiliconFlow, Hugging Face, Zhipu, Qwen,
- * AI21, Upstage, MiniMax and Sarvam
- * are wired in as free backup providers, plus Pollinations — which needs
- * no key at all and is tried early in the chain as a safety net — so if
- * one is busy or out of free calls another one takes over. (Which of
- * them actually have keys set is an env-var matter — the popup claims
- * the wiring, not the keys.)
- * (Vercel AI Gateway was removed 2026-11-26: it needs a card on file.
- * Moonshot, AIML API, SambaNova and DeepSeek were removed from every
- * chain 2026-11-27: billing-dead — free credits exhausted / card
- * required.)
+ * ("Show welcome"). Short and skimmable — a welcome card, not an essay.
+ * It introduces the three bots and lists what you can do here. It does
+ * not explain how the site is built or which providers power it.
  */
 
 export const WELCOME_STORAGE_KEY = "studysmart-welcome-seen";
@@ -128,23 +113,6 @@ export default function WelcomeModal({
                 {PRIVACY_REASSURANCE}
               </p>
             </div>
-          </div>
-
-          <div className="mt-5 rounded-2xl border border-brand-100 bg-brand-50/60 p-4">
-            <p className="text-sm font-bold tracking-tight text-ink-900">
-              How it&apos;s powered
-            </p>
-            <p className="mt-1.5 text-sm leading-relaxed text-ink-600">
-              Every guide is generated fresh by AI the moment you ask — nothing
-              here is premade. Google Gemini answers first, and Groq,
-              OpenRouter, Cerebras, NVIDIA, Cohere, Cloudflare,
-              Novita, SiliconFlow, Hugging Face, Zhipu, Qwen, AI21,
-              Upstage, MiniMax and Sarvam are
-              wired in as free backup providers, plus Pollinations —
-              which needs no key at all and is tried early in the chain
-              as a safety net. If one is busy or out of free calls,
-              another takes over automatically.
-            </p>
           </div>
 
           <div className="mt-5">

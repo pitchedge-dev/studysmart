@@ -26,6 +26,16 @@ import type { GenerateResult } from "@/app/page";
  *
  * 60-Second Brain Dump: a 60-second timer + free-write box — dump
  * everything you remember, then check it against the guide.
+ *
+ * THE one Brain Dump (Dec 5, job 5 — merged): GuideSlots and
+ * GuideExtras used to carry two separate copies. There is now one
+ * implementation, exported below as BrainDump, and it writes every
+ * saved dump to the same localStorage key GuideExtras' readiness
+ * meter reads (`studysmart-guide-extras:<guideKey>:brain-dumps`) —
+ * so a dump written here lifts the Test Readiness score, and a dump
+ * written in GuideExtras shows up here too. GuideExtras still has
+ * its own copy inline (that file is outside this job's file list);
+ * swapping it to <BrainDump> is a ~10-line change for the parent.
  */
 
 export type ReadingTheme = "default" | "dark" | "sepia" | "dyslexic";
@@ -36,6 +46,180 @@ const THEME_LABELS: Array<{ id: ReadingTheme; label: string }> = [
   { id: "sepia", label: "Sepia" },
   { id: "dyslexic", label: "OpenDyslexic" },
 ];
+
+/**
+ * The ONE 60-Second Brain Dump (Dec 5, job 5 — merged from the two
+ * copies that lived in GuideSlots and GuideExtras).
+ *
+ * A 60-second timer + free-write box: dump everything remembered
+ * about the guide from memory, no peeking. When the timer ends (or
+ * the student taps Save), the dump is stored in the readiness
+ * meter's key (`studysmart-guide-extras:<guideKey>:brain-dumps`,
+ * capped at 3 counting toward readiness — see lib/readiness.ts),
+ * so it feeds the Test Readiness score wherever the meter renders.
+ * A `studysmart:brain-dump-saved` window event is fired so a
+ * mounted meter can refresh live.
+ */
+export function BrainDump({ guideKey }: { guideKey: string | null }) {
+  const storageKey = `studysmart-guide-extras:${guideKey ?? "session"}:brain-dumps`;
+  const [dumps, setDumps] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dumpText, setDumpText] = useState("");
+  const dumpTextRef = useRef("");
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [running, setRunning] = useState(false);
+  const [dumpDone, setDumpDone] = useState(false);
+  const [savedThisRun, setSavedThisRun] = useState(false);
+
+  // One-second countdown while running; at 0 the run ends and what
+  // was written is saved automatically (if anything was written).
+  useEffect(() => {
+    if (!running) return;
+    if (secondsLeft === null || secondsLeft <= 0) {
+      setRunning(false);
+      setDumpDone(true);
+      return;
+    }
+    const id = window.setTimeout(
+      () => setSecondsLeft((s) => (s === null ? null : s - 1)),
+      1000
+    );
+    return () => window.clearTimeout(id);
+  }, [running, secondsLeft]);
+
+  useEffect(() => {
+    if (!dumpDone || savedThisRun) return;
+    const text = dumpTextRef.current.trim();
+    if (!text) return;
+    setSavedThisRun(true);
+    setDumps((prev) => {
+      const next = [...prev, text];
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Storage unavailable — the dump just won't persist.
+      }
+      return next;
+    });
+    try {
+      window.dispatchEvent(
+        new CustomEvent("studysmart:brain-dump-saved", {
+          detail: { guideKey, count: dumps.length + 1 },
+        })
+      );
+    } catch {
+      // Event dispatch never blocks the dump.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dumpDone, savedThisRun, storageKey]);
+
+  function startDump() {
+    setDumpText("");
+    dumpTextRef.current = "";
+    setDumpDone(false);
+    setSavedThisRun(false);
+    setSecondsLeft(60);
+    setRunning(true);
+  }
+
+  function saveNow() {
+    const text = dumpText.trim();
+    if (!text) return;
+    setSavedThisRun(true);
+    setDumpDone(true);
+    setRunning(false);
+    setSecondsLeft(0);
+    setDumps((prev) => {
+      const next = [...prev, text];
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Storage unavailable — the dump just won't persist.
+      }
+      return next;
+    });
+    try {
+      window.dispatchEvent(
+        new CustomEvent("studysmart:brain-dump-saved", {
+          detail: { guideKey, count: dumps.length + 1 },
+        })
+      );
+    } catch {
+      // Event dispatch never blocks the dump.
+    }
+  }
+
+  const wordCount = dumpText.trim().split(/\s+/).filter(Boolean).length;
+
+  return (
+    <div className="card p-4 sm:p-5">
+      <h3 className="flex items-center gap-2 text-sm font-bold tracking-tight text-ink-900">
+        <Brain className="h-4 w-4 text-brand-600" /> 60-second brain dump
+      </h3>
+      <p className="mt-1 text-xs leading-relaxed text-ink-400">
+        Before you look at the guide again: write down everything you remember about this topic in 60 seconds. Then
+        compare what you wrote with the guide — the gaps are what to study next. {dumps.length} dump
+        {dumps.length === 1 ? "" : "s"} saved so far (each one lifts your readiness).
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={startDump}
+          className="btn-primary px-3 py-1.5 text-sm"
+          disabled={running}
+        >
+          {secondsLeft === null ? "Start the 60-second dump" : dumpDone ? "Dump again" : `${secondsLeft}s left — keep writing`}
+        </button>
+        {running && <span className="text-sm font-bold">{secondsLeft}s</span>}
+        {dumpDone && (
+          <span className="text-sm font-semibold text-ink-700">
+            Time! You wrote {wordCount} word{wordCount === 1 ? "" : "s"}
+            {savedThisRun ? " — saved." : " — now check them against the guide above."}
+          </span>
+        )}
+      </div>
+      {secondsLeft !== null && (
+        <textarea
+          value={dumpText}
+          onChange={(e) => {
+            setDumpText(e.target.value);
+            dumpTextRef.current = e.target.value;
+          }}
+          rows={4}
+          className="input mt-3 w-full"
+          placeholder="Everything you remember, no peeking…"
+          aria-label="Brain dump — everything you remember about this topic"
+        />
+      )}
+      {secondsLeft !== null && !savedThisRun && (
+        <button
+          type="button"
+          className="btn-secondary btn-sm mt-2"
+          disabled={!dumpText.trim()}
+          onClick={saveNow}
+        >
+          Save this dump
+        </button>
+      )}
+      {dumps.length > 0 && (
+        <ul className="mt-2 space-y-1 text-xs text-ink-500">
+          {dumps.slice(-3).map((d, i) => (
+            <li key={i} className="rounded-lg bg-ink-50 px-2 py-1 dark:bg-ink-800">
+              &ldquo;{d.slice(0, 120)}{d.length > 120 ? "…" : ""}&rdquo;
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export default function GuideSlots({
   result,
@@ -55,10 +239,6 @@ export default function GuideSlots({
   const [speaking, setSpeaking] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(true);
   const [confidence, setConfidence] = useState<number | null>(null);
-  const [dumpText, setDumpText] = useState("");
-  const [dumpSecondsLeft, setDumpSecondsLeft] = useState<number | null>(null);
-  const [dumpDone, setDumpDone] = useState(false);
-  const dumpTimer = useRef<number | null>(null);
 
   const concepts = (result.modules ?? []).flatMap((m) =>
     (m.concepts ?? []).map((c) => ({ title: c.title, module: m.title }))
@@ -93,7 +273,6 @@ export default function GuideSlots({
       } catch {
         // Ignore.
       }
-      if (dumpTimer.current) window.clearInterval(dumpTimer.current);
     };
   }, []);
 
@@ -150,23 +329,6 @@ export default function GuideSlots({
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utter);
     setSpeaking(true);
-  }
-
-  function startDump() {
-    setDumpText("");
-    setDumpDone(false);
-    setDumpSecondsLeft(60);
-    if (dumpTimer.current) window.clearInterval(dumpTimer.current);
-    dumpTimer.current = window.setInterval(() => {
-      setDumpSecondsLeft((s) => {
-        if (s === null || s <= 1) {
-          if (dumpTimer.current) window.clearInterval(dumpTimer.current);
-          setDumpDone(true);
-          return 0;
-        }
-        return s - 1;
-      });
-    }, 1000);
   }
 
   return (
@@ -321,36 +483,9 @@ export default function GuideSlots({
         </div>
       </div>
 
-      {/* 60-Second Brain Dump */}
-      <div className="card p-4 sm:p-5">
-        <h3 className="flex items-center gap-2 text-sm font-bold tracking-tight text-ink-900">
-          <Brain className="h-4 w-4 text-brand-600" /> 60-second brain dump
-        </h3>
-        <p className="mt-1 text-xs leading-relaxed text-ink-400">
-          Before you look at the guide again: write down everything you remember about this topic in 60 seconds. Then
-          compare what you wrote with the guide — the gaps are what to study next.
-        </p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={startDump} className="btn-primary px-3 py-1.5 text-sm" disabled={dumpSecondsLeft !== null && !dumpDone}>
-            {dumpSecondsLeft === null ? "Start the 60-second dump" : dumpDone ? "Dump again" : `${dumpSecondsLeft}s left — keep writing`}
-          </button>
-          {dumpDone && (
-            <span className="text-sm font-semibold text-ink-700">
-              Time! You wrote {dumpText.trim().split(/\s+/).filter(Boolean).length} words — now check them against the guide above.
-            </span>
-          )}
-        </div>
-        {dumpSecondsLeft !== null && (
-          <textarea
-            value={dumpText}
-            onChange={(e) => setDumpText(e.target.value)}
-            rows={4}
-            className="input mt-3 w-full"
-            placeholder="Everything you remember, no peeking…"
-            aria-label="Brain dump — everything you remember about this topic"
-          />
-        )}
-      </div>
+      {/* 60-Second Brain Dump — the one shared implementation (see
+          BrainDump above): saves feed the readiness meter. */}
+      <BrainDump guideKey={guideKey} />
     </div>
   );
 }

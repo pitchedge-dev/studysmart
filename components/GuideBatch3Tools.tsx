@@ -1,9 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Clapperboard, GitBranch, MessageSquareWarning, Swords } from "lucide-react";
 import type { GenerateResult } from "@/app/page";
 import { weakConcepts, type GuideErrorRecord } from "@/lib/errorTracking";
+import {
+  dismissMiniVideoAutoOpen,
+  emptyMiniVideoAutoOpenState,
+  markMiniVideoAutoOpened,
+  shouldAutoOpenMiniVideo,
+  type MiniVideoAutoOpenState,
+} from "@/lib/videoExplainer";
 import type { AutopsyAttempt } from "@/lib/autopsy";
 import AutopsyCard from "@/components/AutopsyCard";
 import MindMapView from "@/components/MindMapView";
@@ -14,9 +21,11 @@ import DebateMode from "@/components/DebateMode";
  * Batch 3 in-guide tools (rendered under the inline guide in the
  * Study Hub — NOT inside GuideView, which Batch 4 owns):
  *
- *  - "Watch 30-Second Explainer" pill per module → MiniExplainer
+ *  - "Watch Mini Explainer" pill per module → MiniExplainer
  *    popup (scroll position preserved). A concept missed twice
- *    gets an automatic "Still confused?" offer.
+ *    gets an automatic "Still confused?" offer, and a module missed
+ *    twice auto-opens its mini-video once (dismissed on close, never
+ *    twice per module).
  *  - Drag-and-drop Mind Map view toggle for the guide.
  *  - Wrong Answer Autopsy card from the practice-quiz attempts the
  *    parent measured (with real per-question seconds).
@@ -40,8 +49,10 @@ export default function GuideBatch3Tools({
   onBattleMistakes: () => void;
 }) {
   const [showMindMap, setShowMindMap] = useState(false);
-  const [explainerFor, setExplainerFor] = useState<{ topic: string; notes: string } | null>(null);
+  const [explainerFor, setExplainerFor] = useState<{ topic: string; notes: string; moduleKey?: string; autoOpened?: boolean } | null>(null);
   const [showDebate, setShowDebate] = useState(false);
+  const [miniVideoAutoOpen, setMiniVideoAutoOpen] =
+    useState<MiniVideoAutoOpenState>(emptyMiniVideoAutoOpenState);
 
   const weak = useMemo(() => weakConcepts(records), [records]);
   const twiceMissed = useMemo(() => weak.filter((r) => r.misses >= 2), [weak]);
@@ -59,6 +70,40 @@ export default function GuideBatch3Tools({
   const isDebateSubject =
     /history|english|literature|social studies|civics|government/i.test(result.topicType ?? "") ||
     /history|english/i.test(topic);
+
+  /* Misses per module, from the error records. */
+  const missesByModule = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of records)
+      map.set(r.moduleTitle, Math.max(map.get(r.moduleTitle) ?? 0, r.misses));
+    return map;
+  }, [records]);
+
+  /* Mini-video auto-open (Dec 5, job 6): a module missed twice opens
+     its explainer once, on its own. Closing it dismisses that module
+     for good — it never auto-opens twice. */
+  useEffect(() => {
+    if (explainerFor) return;
+    for (const [moduleTitle, misses] of missesByModule) {
+      if (!shouldAutoOpenMiniVideo(misses, moduleTitle, miniVideoAutoOpen)) continue;
+      const module = modules.find((m) => m.title === moduleTitle);
+      if (!module) continue;
+      setMiniVideoAutoOpen((s) => markMiniVideoAutoOpened(s, moduleTitle));
+      setExplainerFor({
+        topic: `${topic} — ${module.title}`,
+        notes: [
+          module.title,
+          module.intro ?? "",
+          ...module.concepts.map((c) => `${c.title}: ${c.formulaOrDefinition}. Example: ${c.example}`),
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        moduleKey: moduleTitle,
+        autoOpened: true,
+      });
+      break;
+    }
+  }, [missesByModule, miniVideoAutoOpen, explainerFor, modules, topic]);
 
   return (
     <div className="space-y-4">
@@ -81,7 +126,7 @@ export default function GuideBatch3Tools({
                 }
                 className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-amber-800 ring-1 ring-inset ring-amber-300"
               >
-                <Clapperboard className="h-3.5 w-3.5" /> {r.conceptTitle} — watch 30s explainer
+                <Clapperboard className="h-3.5 w-3.5" /> {r.conceptTitle} — watch mini explainer
               </button>
             ))}
           </div>
@@ -91,7 +136,7 @@ export default function GuideBatch3Tools({
       {/* 30-second explainer pills, one per module. */}
       {modules.length > 0 && (
         <div className="card p-4">
-          <p className="text-sm font-extrabold text-ink-900">Watch a 30-second explainer for any module</p>
+          <p className="text-sm font-extrabold text-ink-900">Watch a mini explainer for any module</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {modules.map((m) => (
               <button
@@ -168,7 +213,11 @@ export default function GuideBatch3Tools({
       {explainerFor && (
         <MiniExplainer
           open
-          onClose={() => setExplainerFor(null)}
+          onClose={() => {
+            const autoKey = explainerFor?.autoOpened ? explainerFor.moduleKey : undefined;
+            if (autoKey) setMiniVideoAutoOpen((s) => dismissMiniVideoAutoOpen(s, autoKey));
+            setExplainerFor(null);
+          }}
           topic={explainerFor.topic}
           notes={explainerFor.notes}
           educationLevel={educationLevel}

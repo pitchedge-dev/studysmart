@@ -27,6 +27,7 @@ import {
   formatFileSize,
   formatTimestamp,
   parseYouTubeVideoId,
+  READ_MORE_DISCLAIMER,
   summaryToPlainText,
   youTubeWatchUrl,
   type CardMark,
@@ -999,6 +1000,9 @@ export default function VideoResearchHub({
             <BookOpen className="h-5 w-5 text-brand-600" />
             Read More — {summary.topic}
           </h3>
+          <p className="mt-1 text-sm leading-relaxed text-ink-400">
+            {READ_MORE_DISCLAIMER}
+          </p>
 
           <div className="mt-4">
             <p className="text-sm font-bold tracking-tight text-ink-900">

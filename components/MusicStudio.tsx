@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { recordActivityNow, XP_PER_SECTION } from "@/lib/activity";
 import MusicStudioExtras from "@/components/MusicStudioExtras";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   processHomeworkFile,
@@ -47,6 +48,8 @@ import {
   SCORE_CATEGORY_LABELS,
   toneScoreFromDynamics,
   PITCH_MIN_CONFIDENCE,
+  RECORDING_SHARE_UNAVAILABLE_MESSAGE,
+  uploadRecordingToStorage,
   type CategoryScores,
   type MusicInstrument,
   type MusicNote,
@@ -79,6 +82,12 @@ import {
  * - There is no recording-upload backend, so there is no shareable
  *   recording link. Sharing is the downloaded file plus a copied
  *   plain-text scorecard summary. No link is ever fabricated.
+ *   (Dec 5 gap closure: sharing now uploads the recording to the
+ *   public "recordings" bucket in Supabase Storage — see
+ *   uploadRecordingToStorage in lib/musicStudio.ts — and returns
+ *   the real public URL. Until that bucket is created in the
+ *   Supabase dashboard, the UI shows one honest line instead of a
+ *   share button and download keeps working.)
  * - The app has no URL scheme for opening Music Studio directly
  *   (the only deep link in app/page.tsx is ?arena=1 for Battle
  *   Arena), so no "Open Music Studio" link is offered either.
@@ -346,6 +355,19 @@ export default function MusicStudio({
   const recordedChunksRef = useRef<Blob[]>([]);
   const [recording, setRecording] = useState(false);
   const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
+  /** The recorded file itself, kept so "Copy share link" can
+   *  upload it — the object URL above is only for playback /
+   *  download and cannot be uploaded. */
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  /** Share-link state: idle → uploading → copied (link shown) /
+   *  unavailable (Supabase not configured, or the recordings
+   *  bucket does not exist yet — one honest line, download still
+   *  works) / failed (upload error — a plain retry message). */
+  const [shareStatus, setShareStatus] = useState<
+    "idle" | "uploading" | "copied" | "unavailable" | "failed"
+  >("idle");
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(true);
   const [backingOn, setBackingOn] = useState(false);
   const [perfError, setPerfError] = useState<string | null>(null);
@@ -795,6 +817,10 @@ export default function MusicStudio({
     setPerfError(null);
     setScorecard(null);
     setRecordedUrl(null);
+    setRecordedBlob(null);
+    setShareStatus("idle");
+    setShareUrl(null);
+    setShareMessage(null);
     setXpAwarded(false);
     // The mic is needed for timing / dynamics / gap measurement.
     // If it is denied, the performance still records nothing
@@ -829,6 +855,7 @@ export default function MusicStudio({
       const blob = new Blob(recordedChunksRef.current, {
         type: recorder.mimeType || "audio/webm",
       });
+      setRecordedBlob(blob);
       setRecordedUrl(URL.createObjectURL(blob));
     };
     perfRef.current = {
@@ -952,6 +979,44 @@ export default function MusicStudio({
     a.click();
   }
 
+  /**
+   * Share the recording: upload the file to the public recordings
+   * bucket in Supabase Storage and copy the real public URL. This
+   * is the student's own tap — nothing uploads on its own. When
+   * Supabase is not configured, or the bucket has not been created
+   * in the dashboard yet, there is no link to offer: the status
+   * becomes "unavailable" and the UI shows the one honest line
+   * while download keeps working. No URL is ever fabricated.
+   */
+  async function shareRecording(): Promise<void> {
+    if (!recordedBlob || shareStatus === "uploading") return;
+    setShareStatus("uploading");
+    setShareMessage(null);
+    const result = await uploadRecordingToStorage(recordedBlob, {
+      pieceTitle: pieceTitle.trim() || "Untitled piece",
+      userId,
+    });
+    if (result.ok) {
+      setShareUrl(result.url);
+      try {
+        await navigator.clipboard.writeText(result.url);
+        setShareStatus("copied");
+        setShareMessage("Share link copied — anyone with the link can play the recording.");
+      } catch {
+        // Clipboard blocked: the link is shown below to copy by hand.
+        setShareStatus("copied");
+        setShareMessage("Share link ready — copy it below.");
+      }
+      return;
+    }
+    if (result.reason === "not-configured" || result.reason === "bucket-missing") {
+      setShareStatus("unavailable");
+      return;
+    }
+    setShareStatus("failed");
+    setShareMessage("Couldn't upload the recording — try again, or download it instead.");
+  }
+
   async function copyScorecardSummary(): Promise<void> {
     if (!scorecard || !notes) return;
     const summary = buildScorecardSummary({
@@ -990,6 +1055,10 @@ export default function MusicStudio({
     setNotes(null);
     setScorecard(null);
     setRecordedUrl(null);
+    setRecordedBlob(null);
+    setShareStatus("idle");
+    setShareUrl(null);
+    setShareMessage(null);
     setConfirmed([]);
     setPitchResults({});
     setPitchSkipped([]);
@@ -1685,7 +1754,9 @@ export default function MusicStudio({
             Play the whole part from the top. The metronome keeps the
             beat; your onsets are measured against it, and the mic
             measures dynamics and the gaps between notes. The recording
-            is saved as a file on your device — nothing is uploaded.
+            is saved as a file on your device. Sharing uploads a copy
+            to the recordings bucket and gives you a link — nothing is
+            uploaded unless you tap &ldquo;Copy share link&rdquo;.
           </p>
 
           <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-ink-200 p-4 dark:border-ink-700">
@@ -1739,13 +1810,57 @@ export default function MusicStudio({
           )}
 
           {recordedUrl && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={downloadRecording}
-            >
-              <Download className="h-4 w-4" /> Download recording (.webm)
-            </button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={downloadRecording}
+                >
+                  <Download className="h-4 w-4" /> Download recording (.webm)
+                </button>
+                {isSupabaseConfigured() ? (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void shareRecording()}
+                    disabled={shareStatus === "uploading" || !recordedBlob}
+                  >
+                    <Link2 className="h-4 w-4" />{" "}
+                    {shareStatus === "uploading"
+                      ? "Uploading…"
+                      : shareStatus === "copied"
+                        ? "Copy share link again"
+                        : "Copy share link"}
+                  </button>
+                ) : (
+                  <span className="text-xs leading-relaxed text-ink-500">
+                    {RECORDING_SHARE_UNAVAILABLE_MESSAGE}
+                  </span>
+                )}
+              </div>
+              {shareStatus === "copied" && shareUrl && (
+                <p className="text-sm text-ink-500">
+                  {shareMessage}{" "}
+                  <a
+                    href={shareUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="break-all font-semibold text-brand-600 underline"
+                  >
+                    {shareUrl}
+                  </a>
+                </p>
+              )}
+              {shareStatus === "unavailable" && (
+                <p className="text-xs leading-relaxed text-ink-500">
+                  {RECORDING_SHARE_UNAVAILABLE_MESSAGE}
+                </p>
+              )}
+              {shareStatus === "failed" && shareMessage && (
+                <p className="text-sm text-red-600">{shareMessage}</p>
+              )}
+            </div>
           )}
 
           {scorecard && (
@@ -1796,8 +1911,9 @@ export default function MusicStudio({
                 )}
               </div>
               <p className="text-xs leading-relaxed text-ink-500">
-                There is no shareable link for the recording — download
-                the file above, or copy the summary to paste anywhere.
+                To share the recording, use &ldquo;Copy share link&rdquo;
+                above — or download the file and copy the summary to
+                paste anywhere.
               </p>
             </div>
           )}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { BookOpen, Clapperboard, Download, Loader2, Play, Swords, Upload } from "lucide-react";
 import type { AgeTierId } from "@/lib/ageTier";
 import ExplainerPlayer from "@/components/ExplainerPlayer";
+import { processHomeworkFile } from "@/lib/homeworkUploads";
 import {
   EXPLAINER_STYLES,
   sceneDurationSeconds,
@@ -23,13 +24,26 @@ import {
  * the browser's speech synthesis (live TTS), Chromebook-friendly
  * (no install, no heavy files).
  *
+ * Importing a file reuses the homework-file path
+ * (lib/homeworkUploads.ts — processHomeworkFile): a PDF's text is
+ * extracted in the browser with pdfjs-dist (first 20 pages,
+ * 20,000 chars), a .txt / .md file is read as text, and a PDF with
+ * no extractable text (e.g. a scanned page) is refused with a plain
+ * message telling the student to take a photo of the page instead.
+ * Photos cannot be read into a video — the explainer is built from
+ * text — so an image picked here is refused with a plain message
+ * rather than silently ignored.
+ *
  * Download Video (.webm): MediaRecorder captures the animated
  * canvas. Honest limit, stated in the UI: the download captures the
  * ANIMATION only — the spoken narration cannot be recorded from
  * speech synthesis by the browser, so the downloaded video is
- * silent. "Turn Video Into Flashcards" builds flip cards from the
- * scenes; "Launch Battle Arena From This Video" hands the script to
- * the Arena via the parent. XP on watch-to-end, via onWatchComplete.
+ * silent — and it saves as .webm only: the browser cannot convert
+ * the recording to .mp4, so no .mp4 download is offered or
+ * promised anywhere in this file. "Turn Video Into Flashcards"
+ * builds flip cards from the scenes; "Launch Battle Arena From
+ * This Video" hands the script to the Arena via the parent. XP on
+ * watch-to-end, via onWatchComplete.
  *
  * Live provider APIs only — no custom video model is built here.
  */
@@ -57,6 +71,8 @@ export default function VideoStudio({
   const [recording, setRecording] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
+  /** A picked file is being read (PDF text extraction is async). */
+  const [importBusy, setImportBusy] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -86,19 +102,41 @@ export default function VideoStudio({
     }
   }
 
-  function handleFile(file: File | undefined) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = String(reader.result ?? "");
-      setNotes((prev) => [prev.trim(), `--- From file: ${file.name} ---\n${text.slice(0, 20000)}`].filter(Boolean).join("\n\n"));
-    };
-    reader.onerror = () => setError(`Could not read ${file.name}.`);
-    if (/\.pdf$/i.test(file.name)) {
-      setError("PDFs need text extraction — paste the text, or upload a .txt / .md file.");
-      return;
+  /** Import a notes file: PDF text is extracted in the browser via
+   *  the homework-file path (lib/homeworkUploads.ts —
+   *  processHomeworkFile), .txt / .md are read as text. A PDF with
+   *  no extractable text is refused with a plain message, and a
+   *  photo is refused too — the explainer is built from text, so
+   *  an image has nothing to contribute here. */
+  async function handleFile(file: File | undefined) {
+    if (!file || importBusy) return;
+    setImportBusy(true);
+    setError(null);
+    try {
+      const result = await processHomeworkFile(file);
+      if ("error" in result) {
+        setError(result.error);
+        return;
+      }
+      const attachment = result.attachment;
+      if (attachment.kind === "image") {
+        setError(
+          "Photos can't be read into a video — the explainer is built from text. Attach a PDF or a .txt / .md file, or paste the text."
+        );
+        return;
+      }
+      const text = attachment.text ?? "";
+      setNotes((prev) =>
+        [
+          prev.trim(),
+          `--- From file: ${attachment.name}${attachment.truncated ? " (text trimmed to the first 20,000 characters)" : ""} ---\n${text}`,
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+      );
+    } finally {
+      setImportBusy(false);
     }
-    reader.readAsText(file);
   }
 
   function turnIntoFlashcards() {
@@ -133,7 +171,7 @@ export default function VideoStudio({
       const blob = new Blob(chunks, { type: "video/webm" });
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);
-      setDownloadNote("Downloaded video is silent — the browser can't record the spoken narration. Captions are baked into the animation.");
+      setDownloadNote("Downloaded video is silent — the browser can't record the spoken narration. Captions are baked into the animation. It saves as .webm only — the browser can't convert the recording to .mp4.");
       setRecording(false);
     };
     setRecording(true);
@@ -261,15 +299,18 @@ export default function VideoStudio({
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
             {loading ? "Making your video…" : "Generate explainer video"}
           </button>
-          <button type="button" onClick={() => fileInputRef.current?.click()} className="btn-secondary">
-            <Upload className="h-4 w-4" /> Import notes file (.txt / .md)
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="btn-secondary" disabled={importBusy}>
+            <Upload className="h-4 w-4" /> {importBusy ? "Reading file…" : "Import notes file (.txt / .md / .pdf)"}
           </button>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md"
+            accept=".txt,.md,.pdf"
             className="hidden"
-            onChange={(e) => handleFile(e.target.files?.[0])}
+            onChange={(e) => {
+              void handleFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
           />
         </div>
         {error && <p className="text-sm font-medium text-red-600">{error}</p>}

@@ -6,6 +6,7 @@ import {
 import { diffGuideEdit, isAdditiveRequest, restoreRemovedContent } from "@/lib/builderBot";
 import { sanitizeGuide } from "@/lib/guideQuality";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import {
   getModelsFor,
   isOverloadedError,
@@ -47,11 +48,12 @@ function compactGuide(guide: GuideJson): GuideJson {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { guideId, instruction, guide, history } = body as {
+    const { guideId, instruction, guide, history, ageTier } = body as {
       guideId?: unknown;
       instruction?: unknown;
       guide?: unknown;
       history?: unknown;
+      ageTier?: string;
     };
 
     if (typeof guideId !== "string" || guideId.trim().length === 0) {
@@ -98,6 +100,11 @@ export async function POST(req: NextRequest) {
     }
 
     const guideJson = JSON.stringify(compactGuide(guide), null, 1);
+    // Age tier (Batch 4, B8): the tier's wording instruction AND its
+    // tutor tone go into the prompt — tutorTone is read here, not
+    // just defined. Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const historyText =
       cleanHistory.length > 0
         ? `\n\nEarlier edits in this conversation (most recent last):\n${cleanHistory
@@ -118,7 +125,9 @@ RULES — follow all of them:
 5. If the student asks for something you cannot do (for example, adding a whole new subject that is not in the guide), say so in your summary and return the guide unchanged.
 
 CURRENT GUIDE (JSON):
-${guideJson}${historyText}`;
+${guideJson}${historyText}
+
+${tierNote}`;
 
     const prompt = `Change request: ${instruction.trim()}
 
@@ -164,12 +173,26 @@ Return the summary, the change list, and the complete updated guide.`;
         // cleaned: no refusal / blank / broken content can sneak in
         // through an edit.
         finalGuide = sanitizeGuide(finalGuide);
+        const finalSummary = restoredNote
+          ? `${object.summary} ${restoredNote}`
+          : object.summary;
+        // Moderation gate (same pattern as /api/generate): check the
+        // finished edit before it reaches the student. A flagged
+        // edit is refused honestly instead of being saved/shown.
+        const check = moderateText(
+          JSON.stringify({ updatedGuide: finalGuide, summary: finalSummary }),
+          tier.id
+        );
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That edit was held back: it tripped the age-appropriate content check. Try wording the change differently." },
+            { status: 422 }
+          );
+        }
         const diff = diffGuideEdit(guide, finalGuide);
         return NextResponse.json({
           updatedGuide: finalGuide,
-          summary: restoredNote
-            ? `${object.summary} ${restoredNote}`
-            : object.summary,
+          summary: finalSummary,
           changes: diff.changes,
           destructive: diff.destructive,
           destructiveDetail: diff.destructiveDetail ?? null,

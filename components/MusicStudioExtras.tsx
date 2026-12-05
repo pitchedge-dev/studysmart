@@ -16,6 +16,7 @@ import {
   frequencyToNearestNote,
   noteNameToFrequency,
   PITCH_MIN_CONFIDENCE,
+  SIGHT_READING_CHALLENGE_TITLE,
   type MusicNote,
 } from "@/lib/musicStudio";
 import {
@@ -383,7 +384,7 @@ function SightReadingChallenge({ instrument }: { instrument: string }) {
   }
 
   return (
-    <Section title="Daily 60-Second Sight-Reading Challenge" icon={<Music className="h-5 w-5 text-brand-600" />}>
+    <Section title={SIGHT_READING_CHALLENGE_TITLE} icon={<Music className="h-5 w-5 text-brand-600" />}>
       <p className="text-ink-600">
         Four measures for {inst} ({level}), in {exercise.key} at {exercise.bpm} BPM — the same challenge all day, so you can retry it. 15 seconds to scan, a count-in, then play it while the mic listens. Scored from real pitch and rhythm accuracy.
       </p>

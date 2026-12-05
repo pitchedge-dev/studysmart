@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, LogOut, ShieldCheck, User, X } from "lucide-react";
+import { Loader2, LogOut, Mail, ShieldCheck, User, X } from "lucide-react";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
 import {
@@ -295,6 +295,9 @@ export default function AuthModal({
                   className="btn-secondary btn-sm"
                 >
                   <ShieldCheck className="h-4 w-4" /> Teacher Portal
+                </a>
+                <a href="/admin/outreach" className="btn-secondary btn-sm">
+                  <Mail className="h-4 w-4" /> Founder Outreach
                 </a>
                 <a href="/schools" className="btn-secondary btn-sm">
                   <User className="h-4 w-4" /> Classroom

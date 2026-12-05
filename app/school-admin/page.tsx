@@ -7,22 +7,29 @@ import {
   SCHOOL_PRICE_MONTHLY_USD,
   SCHOOL_PRICE_YEARLY_USD,
   SCHOOL_STANDARD_NEXT_YEAR_MONTHLY_USD,
+  bulkVipCodes,
   formatUsd,
   isPilotActive,
   pilotDaysRemaining,
+  resolveStudentDisplayName,
+  schoolCodePrefix,
+  studyKitBundleForGuide,
   vipCodeForSchool,
   type RegisteredSchool,
   type SchoolRole,
 } from "@/lib/school";
 import {
+  addSchoolDomain,
   answerQuestion,
   createSchoolTask,
   createStaffThread,
   createVipCode,
   findSchoolByEmail,
   getMySchoolMembership,
+  getStudentDisplayNames,
   getStudentTracker,
   joinSchool,
+  listSchoolDomains,
   listSchoolMembers,
   listSchoolQuestions,
   listSchoolTasks,
@@ -30,6 +37,7 @@ import {
   listSchools,
   listStaffMessages,
   listStaffThreads,
+  listStudentMetrics,
   listTaskProgress,
   listVipCodes,
   postStaffMessage,
@@ -41,11 +49,13 @@ import {
   type SchoolTask,
   type StaffMessage,
   type StaffThread,
+  type StudentMetricsByUser,
   type StudentTrackerRow,
   type VipCodeRow,
 } from "@/lib/schoolSupabase";
 import { parseSchedule } from "@/lib/schoolSchedule";
-import { getSupabase } from "@/lib/supabase";
+import { buildGradebookCsv, trackerRowsToGradebookRows } from "@/lib/gradebook";
+import { getSupabase, listMyGuides, type StudyGuideRow } from "@/lib/supabase";
 import SchoolPilotRedeem from "@/components/SchoolPilotRedeem";
 import FoundingSchoolsBanner from "@/components/FoundingSchoolsBanner";
 import SchoolInvoiceSplit from "@/components/SchoolInvoiceSplit";
@@ -86,12 +96,14 @@ import ConfessionsPoll from "@/components/ConfessionsPoll";
  * subject-adaptive symbol palette, publish (assign / printable PDF /
  * Battle Arena game) (Dec 5).
  *
- * HONEST GAPS in the tracker (b): Music Studio /100, Teach-Back /10,
- * Brain Dump accuracy, Pomodoro minutes and Tab-Lock streaks are NOT
- * shown as numbers here, because those scores live only on the
- * student's device / in-session today — they are not stored in a
- * teacher-readable Supabase table. Showing a 0 or a guess would be
- * inventing data. The section says so plainly instead.
+ * Tracker honesty (b, Dec 5): Music Studio /100 and Pomodoro minutes
+ * come from the student's own device, synced best-effort into
+ * student_metrics (migration 0024) — until a student has synced, or
+ * the migration is not applied live yet, those cells say "not
+ * measured". Teach-Back /10, Brain Dump accuracy and Tab-Lock streaks
+ * have no stored source anywhere yet, so they stay "not measured"
+ * too — the section says so plainly instead of inventing a number.
+ * The tracker polls every 10s while it is open.
  */
 
 type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts" | "class-tools" | "assignment-builder";
@@ -327,17 +339,9 @@ export default function SchoolAdminPage() {
       )}
       {/* Teaching Tools (Batch 3): bell-ringer, gradebook export,
           growth badges, accommodations, confessions poll. Growth
-          badges need measured per-student scores — until the tracker
-          supplies them, the panel says so instead of guessing. */}
-      {section === "teaching" && (
-        <div className="space-y-4">
-          <BellRingerTool />
-          <GradebookExport />
-          <GrowthBadges entries={[]} periodLabel="This period" />
-          <AccommodationsPanel studentName="" />
-          <ConfessionsPoll period={`${school.id}-period-1`} topics={[]} />
-        </div>
-      )}
+          badges, accommodations and the poll are fed from the live
+          tracker data (see TeachingToolsSection) — never empty props. */}
+      {section === "teaching" && <TeachingToolsSection school={school} />}
       {section === "alerts" && <SilentHelpAlerts schoolId={school.id} />}
       {/* Class Tools (Batch 4, B5): reading-level splitter, nudges,
           study groups, exit ticket, standards tagger, retake tickets. */}
@@ -456,6 +460,35 @@ function RegisterSchoolForm({
 }
 
 // ---------------------------------------------------------------------------
+// Shared: display names for a list of user ids (profiles lookup).
+// Returns the profiles map; callers resolve each id with
+// resolveStudentDisplayName, which falls back to the truncated id
+// ONLY when no profile exists. Loads once per id list.
+// ---------------------------------------------------------------------------
+
+function useDisplayNames(userIds: string[]) {
+  const [names, setNames] = useState<
+    Map<string, { displayName: string | null; username: string | null }>
+  >(new Map());
+  const key = userIds.join(",");
+  useEffect(() => {
+    if (userIds.length === 0) {
+      setNames(new Map());
+      return;
+    }
+    let live = true;
+    getStudentDisplayNames(userIds).then((m) => {
+      if (live) setNames(m);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return names;
+}
+
+// ---------------------------------------------------------------------------
 // (a) Schedule + period switcher + rosters.
 // ---------------------------------------------------------------------------
 
@@ -521,6 +554,7 @@ function ScheduleSection({
 
   const current = periods[selected];
   const rosterByRole = (role: SchoolRole) => members.filter((m) => m.role === role);
+  const names = useDisplayNames(members.map((m) => m.user_id));
 
   return (
     <div className="space-y-4">
@@ -646,7 +680,7 @@ function ScheduleSection({
               <ul className="text-sm text-ink-600 dark:text-ink-300">
                 {rosterByRole(role).map((m) => (
                   <li key={m.id}>
-                    {m.user_id.slice(0, 8)}… · {m.status}
+                    {resolveStudentDisplayName(m.user_id, names)} · {m.status}
                   </li>
                 ))}
               </ul>
@@ -681,23 +715,66 @@ function PreviewParsed({ text }: { text: string }) {
 
 function TrackerSection({ school }: { school: RegisteredSchool }) {
   const [rows, setRows] = useState<StudentTrackerRow[]>([]);
+  const [metrics, setMetrics] = useState<StudentMetricsByUser>(new Map());
+  const [names, setNames] = useState<
+    Map<string, { displayName: string | null; username: string | null }>
+  >(new Map());
   const [studentCount, setStudentCount] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      const members = await listSchoolMembers(school.id);
-      const students = members.filter((m) => m.role === "student" && m.status === "approved");
-      setStudentCount(students.length);
-      setRows(await getStudentTracker(students.map((s) => s.user_id), 7));
-      setLoaded(true);
-    })();
+  const refresh = useCallback(async () => {
+    const members = await listSchoolMembers(school.id);
+    const students = members.filter((m) => m.role === "student" && m.status === "approved");
+    setStudentCount(students.length);
+    const ids = students.map((s) => s.user_id);
+    const [trackerRows, profiles, synced] = await Promise.all([
+      getStudentTracker(ids, 7),
+      getStudentDisplayNames(ids),
+      listStudentMetrics(ids, 7),
+    ]);
+    setRows(trackerRows);
+    setNames(profiles);
+    setMetrics(synced);
+    setLoaded(true);
   }, [school.id]);
+
+  // Poll every 10s while the tracker is open — activity lands as
+  // students study, instead of the one load at mount.
+  useEffect(() => {
+    refresh();
+    const id = window.setInterval(refresh, 10_000);
+    return () => window.clearInterval(id);
+  }, [refresh]);
 
   const totalXp = rows.reduce((a, r) => a + r.xp_7d, 0);
   const allStruggling = rows.flatMap((r) =>
     r.struggling_concepts.map((c) => ({ concept: c, user: r.user_id }))
   );
+  const displayName = (userId: string) => resolveStudentDisplayName(userId, names);
+  const musicOf = (userId: string): number | null =>
+    metrics.get(userId)?.music_overall?.value ?? null;
+  const syncedCount = rows.filter(
+    (r) => musicOf(r.user_id) !== null || r.focus_minutes_7d !== null
+  ).length;
+
+  const exportTrackerCsv = () => {
+    const musicScores = new Map<string, number | null>();
+    for (const r of rows) musicScores.set(r.user_id, musicOf(r.user_id));
+    const nameMap = new Map<string, string>();
+    for (const r of rows) nameMap.set(r.user_id, displayName(r.user_id));
+    const csv = buildGradebookCsv(trackerRowsToGradebookRows(rows, nameMap, musicScores));
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gradebook-tracker.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+    setExportMsg(
+      `Exported ${rows.length} student(s) from the tracker. Final-test and arena scores aren't in this export — use the Teaching Tools export for those.`
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -713,38 +790,62 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
         ) : (
           <>
             <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
-              {studentCount} students · {totalXp} XP earned this week.
+              {studentCount} students · {totalXp} XP earned this week · updates every 10 seconds
+              {syncedCount > 0 ? ` · ${syncedCount} student(s) synced Music / Pomodoro from their device` : ""}
             </p>
-            <table className="mt-3 w-full text-sm">
-              <thead>
-                <tr className="text-left text-ink-500 dark:text-ink-400">
-                  <th className="pb-1">Student</th>
-                  <th className="pb-1 text-right">XP</th>
-                  <th className="pb-1 text-right">Quiz accuracy</th>
-                  <th className="pb-1 text-right">Guides</th>
-                  <th className="pb-1 text-right">Sections done</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const acc =
-                    r.questions_answered_7d > 0
-                      ? Math.round((r.questions_correct_7d / r.questions_answered_7d) * 100)
-                      : null;
-                  return (
-                    <tr key={r.user_id} className="border-t border-ink-100 dark:border-ink-700">
-                      <td className="py-1.5">{r.user_id.slice(0, 8)}…</td>
-                      <td className="py-1.5 text-right">{r.xp_7d}</td>
-                      <td className="py-1.5 text-right">
-                        {acc === null ? "—" : `${acc}% (${r.questions_correct_7d}/${r.questions_answered_7d})`}
-                      </td>
-                      <td className="py-1.5 text-right">{r.guides_generated_7d}</td>
-                      <td className="py-1.5 text-right">{r.sections_completed_7d}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead>
+                  <tr className="text-left text-ink-500 dark:text-ink-400">
+                    <th className="pb-1">Student</th>
+                    <th className="pb-1 text-right">XP</th>
+                    <th className="pb-1 text-right">Quiz accuracy</th>
+                    <th className="pb-1 text-right">Guides</th>
+                    <th className="pb-1 text-right">Sections done</th>
+                    <th className="pb-1 text-right">Music /100</th>
+                    <th className="pb-1 text-right">Teach-Back /10</th>
+                    <th className="pb-1 text-right">Brain Dump</th>
+                    <th className="pb-1 text-right">Pomodoro min</th>
+                    <th className="pb-1 text-right">Tab-Lock streak</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const acc =
+                      r.questions_answered_7d > 0
+                        ? Math.round((r.questions_correct_7d / r.questions_answered_7d) * 100)
+                        : null;
+                    const music = musicOf(r.user_id);
+                    return (
+                      <tr key={r.user_id} className="border-t border-ink-100 dark:border-ink-700">
+                        <td className="py-1.5 font-semibold">{displayName(r.user_id)}</td>
+                        <td className="py-1.5 text-right">{r.xp_7d}</td>
+                        <td className="py-1.5 text-right">
+                          {acc === null ? "—" : `${acc}% (${r.questions_correct_7d}/${r.questions_answered_7d})`}
+                        </td>
+                        <td className="py-1.5 text-right">{r.guides_generated_7d}</td>
+                        <td className="py-1.5 text-right">{r.sections_completed_7d}</td>
+                        <td className="py-1.5 text-right">{music === null ? "not measured" : `${music} /100`}</td>
+                        <td className="py-1.5 text-right">not measured</td>
+                        <td className="py-1.5 text-right">not measured</td>
+                        <td className="py-1.5 text-right">
+                          {r.focus_minutes_7d === null ? "not measured" : `${r.focus_minutes_7d} min`}
+                        </td>
+                        <td className="py-1.5 text-right">not measured</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <button
+              type="button"
+              onClick={exportTrackerCsv}
+              className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+            >
+              Export gradebook CSV from tracker
+            </button>
+            {exportMsg && <p className="mt-2 text-sm font-semibold">{exportMsg}</p>}
           </>
         )}
       </section>
@@ -762,7 +863,7 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
           <ul className="mt-2 list-disc pl-5 text-sm text-amber-900 dark:text-amber-100">
             {allStruggling.map((s, i) => (
               <li key={i}>
-                {s.concept} — student {s.user.slice(0, 8)}…
+                {s.concept} — {displayName(s.user)}
               </li>
             ))}
           </ul>
@@ -770,15 +871,128 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
       </section>
 
       <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
-        <h2 className="font-bold text-ink-900 dark:text-white">Not yet visible to teachers</h2>
+        <h2 className="font-bold text-ink-900 dark:text-white">What the tracker shows</h2>
         <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
-          Music Studio /100 scores, Teach-Back /10 scores, Brain Dump accuracy, Pomodoro minutes
-          and Tab-Lock streaks are measured on the student&apos;s device today and are not stored
-          in a teacher-readable table — so this dashboard shows them as &ldquo;not measured
-          here&rdquo; instead of inventing a number. Wiring them in needs a small follow-up
-          migration that saves each score to Supabase when the student earns it.
+          Music scores and focus minutes appear once a student&apos;s device has shared them. Teach-Back, Brain Dump and Tab-Lock aren&apos;t shown yet.
         </p>
       </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// (g) Teaching Tools — fed from the live tracker, never empty props.
+// Growth badges rank the students with measured activity; the
+// accommodations panel gets a real roster student (pickable); the
+// confessions poll votes on the class's real struggling concepts.
+// When there is nothing to show, each panel says so honestly instead
+// of rendering with empty data.
+// ---------------------------------------------------------------------------
+
+function TeachingToolsSection({ school }: { school: RegisteredSchool }) {
+  const [entries, setEntries] = useState<
+    Array<{ name: string; startScore: number | null; endScore: number | null; pomodoroMinutes: number }>
+  >([]);
+  const [students, setStudents] = useState<Array<{ id: string; name: string }>>([]);
+  const [topics, setTopics] = useState<string[]>([]);
+  const [periodLabel, setPeriodLabel] = useState(`${school.id}-period-1`);
+  const [loaded, setLoaded] = useState(false);
+  const [selectedStudent, setSelectedStudent] = useState("");
+
+  useEffect(() => {
+    (async () => {
+      const members = await listSchoolMembers(school.id);
+      const approved = members.filter((m) => m.role === "student" && m.status === "approved");
+      const ids = approved.map((s) => s.user_id);
+      const [trackerRows, profiles, periods] = await Promise.all([
+        getStudentTracker(ids, 7),
+        getStudentDisplayNames(ids),
+        listSchedulePeriods(school.id),
+      ]);
+      setStudents(
+        approved.map((s) => ({ id: s.user_id, name: resolveStudentDisplayName(s.user_id, profiles) }))
+      );
+      const active = trackerRows.filter(
+        (r) => r.questions_answered_7d > 0 || r.xp_7d > 0 || (r.focus_minutes_7d ?? 0) > 0
+      );
+      setEntries(
+        active.map((r) => ({
+          name: resolveStudentDisplayName(r.user_id, profiles),
+          // No start-of-period score is stored anywhere, so growth is
+          // not measured for this period — GrowthBadges says so and
+          // ranks by Pomodoro minutes instead of inventing growth.
+          startScore: null,
+          endScore:
+            r.questions_answered_7d > 0
+              ? Math.round((r.questions_correct_7d / r.questions_answered_7d) * 100)
+              : null,
+          pomodoroMinutes: r.focus_minutes_7d ?? 0,
+        }))
+      );
+      const seen = new Set<string>();
+      const concepts: string[] = [];
+      for (const r of trackerRows) {
+        for (const c of r.struggling_concepts) {
+          if (!seen.has(c)) {
+            seen.add(c);
+            concepts.push(c);
+          }
+        }
+      }
+      setTopics(concepts.slice(0, 5));
+      if (periods.length > 0) {
+        setPeriodLabel(periods[0].class_name || periods[0].period || `${school.id}-period-1`);
+      }
+      setLoaded(true);
+    })();
+  }, [school.id]);
+
+  useEffect(() => {
+    if (!selectedStudent && students.length > 0) setSelectedStudent(students[0].name);
+  }, [students, selectedStudent]);
+
+  return (
+    <div className="space-y-4">
+      <BellRingerTool />
+      <GradebookExport />
+      <GrowthBadges entries={entries} periodLabel="Last 7 days" />
+      {loaded && students.length === 0 ? (
+        <p className="rounded-2xl border border-ink-200 bg-white p-4 text-sm text-ink-500 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-400">
+          No approved students yet — accommodations and the confessions poll appear once students
+          join the school.
+        </p>
+      ) : (
+        <>
+          {students.length > 0 && (
+            <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+              <label className="block text-sm font-bold text-ink-900 dark:text-white" htmlFor="accommodation-student">
+                Accommodations — pick a student
+              </label>
+              <select
+                id="accommodation-student"
+                value={selectedStudent}
+                onChange={(e) => setSelectedStudent(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+              >
+                {students.map((s) => (
+                  <option key={s.id} value={s.name}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {selectedStudent && <AccommodationsPanel key={selectedStudent} studentName={selectedStudent} />}
+          {topics.length === 0 ? (
+            <p className="rounded-2xl border border-ink-200 bg-white p-4 text-sm text-ink-500 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-400">
+              Class Confessions poll — no struggling concepts recorded yet, so there is nothing to
+              vote on. It appears here once the tracker has real topics from wrong answers.
+            </p>
+          ) : (
+            <ConfessionsPoll period={periodLabel} topics={topics} />
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -936,6 +1150,19 @@ function TasksSection({
   const [progress, setProgress] = useState<Record<string, { done: number; total: number; flagged: number }>>({});
   const [questions, setQuestions] = useState<SchoolQuestion[]>([]);
   const [answerText, setAnswerText] = useState<Record<string, string>>({});
+  // Study Kit push (Dec 5): the teacher's own saved guides, each
+  // checked for a real guide + flashcards + practice quiz bundle.
+  const [myGuides, setMyGuides] = useState<StudyGuideRow[]>([]);
+  const [kitGuideId, setKitGuideId] = useState("");
+  const [kitClassName, setKitClassName] = useState("");
+  const [kitPeriods, setKitPeriods] = useState<SchedulePeriodRow[]>([]);
+  const [kitBusy, setKitBusy] = useState(false);
+  const [kitMsg, setKitMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    listMyGuides(userId).then(setMyGuides);
+    listSchedulePeriods(school.id).then(setKitPeriods);
+  }, [userId, school.id]);
 
   const refresh = useCallback(async () => {
     const list = await listSchoolTasks(school.id);
@@ -1048,6 +1275,99 @@ function TasksSection({
         >
           {busy ? "Sharing…" : "Share task"}
         </button>
+      </section>
+
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Push a Study Kit to a class</h2>
+        <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+          One click sends a bundle — a saved guide, its flashcards and its practice quiz — to a
+          class period as a Hint-Only task. Only guides that really have all three parts can be
+          pushed.
+        </p>
+        {myGuides.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+            No saved guides yet. Generate a guide first — it appears here once it is saved to
+            your account.
+          </p>
+        ) : (
+          <>
+            <select
+              value={kitGuideId}
+              onChange={(e) => setKitGuideId(e.target.value)}
+              className="mt-2 w-full rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+              aria-label="Guide to push as a Study Kit"
+            >
+              <option value="">Pick a guide…</option>
+              {myGuides.map((g) => {
+                const { bundle, missingReason } = studyKitBundleForGuide(g);
+                return (
+                  <option key={g.id} value={g.id} disabled={!bundle}>
+                    {g.topic}
+                    {bundle
+                      ? ` — ${bundle.flashcardCount} flashcards · ${bundle.quizQuestionCount}-question quiz`
+                      : ` — not pushable: ${missingReason}`}
+                  </option>
+                );
+              })}
+            </select>
+            <div className="mt-2 flex gap-2">
+              <select
+                value={kitClassName}
+                onChange={(e) => setKitClassName(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+                aria-label="Class period"
+              >
+                <option value="">Whole school (no class)</option>
+                {kitPeriods.map((p) => (
+                  <option key={p.id} value={p.class_name}>
+                    {p.class_name}
+                    {p.period ? ` (Period ${p.period})` : ""}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={kitBusy || !kitGuideId}
+                onClick={async () => {
+                  const guide = myGuides.find((g) => g.id === kitGuideId);
+                  if (!guide) return;
+                  const { bundle } = studyKitBundleForGuide(guide);
+                  if (!bundle) return;
+                  setKitBusy(true);
+                  setKitMsg(null);
+                  const task = await createSchoolTask(
+                    {
+                      school_id: school.id,
+                      created_by: userId,
+                      title: bundle.taskTitle,
+                      description: bundle.taskDescription,
+                      class_name: kitClassName.trim(),
+                      due_date: null,
+                      hint_only: true,
+                      guide_id: bundle.guideId,
+                      calculator_permission: "full",
+                    },
+                    token
+                  );
+                  setKitBusy(false);
+                  if (task) {
+                    setNotice(
+                      `Study Kit “${bundle.title}” pushed${kitClassName ? ` to ${kitClassName}` : ""} as a Hint-Only task (${bundle.flashcardCount} flashcards, ${bundle.quizQuestionCount}-question quiz).`
+                    );
+                    setKitGuideId("");
+                    refresh();
+                  } else {
+                    setKitMsg("Could not push the kit — the school tables may not be set up yet (migration 0016).");
+                  }
+                }}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {kitBusy ? "Pushing…" : "Push Study Kit"}
+              </button>
+            </div>
+            {kitMsg && <p className="mt-2 text-sm font-semibold text-red-600">{kitMsg}</p>}
+          </>
+        )}
       </section>
 
       <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
@@ -1324,10 +1644,20 @@ function PlanSection({
   const [members, setMembers] = useState<SchoolMembership[]>([]);
   const [codes, setCodes] = useState<VipCodeRow[]>([]);
   const [foundingCount, setFoundingCount] = useState<number | undefined>(undefined);
+  // Bulk VIP codes (Dec 5): generate N distinct codes at once.
+  const [bulkCount, setBulkCount] = useState(5);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+  // Extra domains (Dec 5, migration 0022): null = table not applied yet.
+  const [domains, setDomains] = useState<string[] | null>(null);
+  const [newDomain, setNewDomain] = useState("");
+  const [domainMsg, setDomainMsg] = useState<string | null>(null);
+  const names = useDisplayNames(members.map((m) => m.user_id));
 
   const refresh = useCallback(async () => {
     setMembers(await listSchoolMembers(school.id));
     setCodes(await listVipCodes(school.id));
+    setDomains(await listSchoolDomains(school.id));
     const all = await listSchools();
     setFoundingCount(all.filter((s) => s.foundingLocked).length);
   }, [school.id]);
@@ -1430,7 +1760,7 @@ function PlanSection({
               <ul className="mt-2 space-y-2">
                 {pendingTeachers.map((m) => (
                   <li key={m.id} className="flex items-center justify-between text-sm">
-                    <span>{m.user_id.slice(0, 8)}… — teacher request</span>
+                    <span>{resolveStudentDisplayName(m.user_id, names)} — teacher request</span>
                     <span className="flex gap-2">
                       <button
                         type="button"
@@ -1465,7 +1795,7 @@ function PlanSection({
                 <h3 className="text-sm font-bold">Approved teachers</h3>
                 <ul className="text-sm text-ink-600 dark:text-ink-300">
                   {approvedTeachers.map((m) => (
-                    <li key={m.id}>{m.user_id.slice(0, 8)}…</li>
+                    <li key={m.id}>{resolveStudentDisplayName(m.user_id, names)}</li>
                   ))}
                 </ul>
               </div>
@@ -1515,6 +1845,51 @@ function PlanSection({
                 ))}
               </ul>
             )}
+            <div className="mt-4 border-t border-ink-100 pt-3 dark:border-ink-700">
+              <h3 className="text-sm font-bold text-ink-900 dark:text-white">Generate codes in bulk</h3>
+              <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+                One code per class or campus — each is a distinct redeemable VIP code for this
+                school, generated by running the same single-code creation in a loop.
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-sm">
+                  Codes
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={bulkCount}
+                    onChange={(e) => setBulkCount(Math.max(1, Math.min(99, Number(e.target.value) || 1)))}
+                    className="w-20 rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={async () => {
+                    setBulkBusy(true);
+                    setBulkMsg(null);
+                    const wanted = bulkVipCodes(schoolCodePrefix(school.name, school.domain), bulkCount);
+                    let made = 0;
+                    for (const code of wanted) {
+                      const row = await createVipCode(school.id, code, userId, token);
+                      if (row) made += 1;
+                    }
+                    setBulkBusy(false);
+                    setBulkMsg(
+                      made === wanted.length
+                        ? `Generated ${made} VIP code${made === 1 ? "" : "s"} — see the list above.`
+                        : `Generated ${made} of ${wanted.length} codes — ${wanted.length - made} already existed or could not be saved.`
+                    );
+                    refresh();
+                  }}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                >
+                  {bulkBusy ? "Generating…" : `Generate ${bulkCount} code${bulkCount === 1 ? "" : "s"}`}
+                </button>
+              </div>
+              {bulkMsg && <p className="mt-2 text-sm font-semibold">{bulkMsg}</p>}
+            </div>
             <div className="mt-4">
               <SchoolPilotRedeem
                 onRedeem={redeem}
@@ -1522,6 +1897,57 @@ function PlanSection({
                 foundingCount={foundingCount}
               />
             </div>
+          </section>
+
+          <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+            <h2 className="font-bold text-ink-900 dark:text-white">School domains</h2>
+            <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+              Students and teachers sign in with a school email. Primary domain:{" "}
+              <span className="font-semibold">@{school.domain}</span>
+              {domains !== null && domains.length > 0 && (
+                <>
+                  {" · also: "}
+                  {domains.map((d) => (
+                    <span key={d} className="font-semibold">@{d} </span>
+                  ))}
+                </>
+              )}
+            </p>
+            {domains === null ? (
+              <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">
+                Extra domains need the pending migration (0022, schools_domains) applied first —
+                until then only @{school.domain} works, and nothing else is listed or added here.
+              </p>
+            ) : (
+              <>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    value={newDomain}
+                    onChange={(e) => setNewDomain(e.target.value)}
+                    placeholder="e.g. riversstudents.org"
+                    className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newDomain.trim()}
+                    onClick={async () => {
+                      const ok = await addSchoolDomain(school.id, newDomain, token);
+                      if (ok) {
+                        setDomainMsg(`Added @${newDomain.trim().toLowerCase()} — sign-ins from that domain now match this school.`);
+                        setNewDomain("");
+                        refresh();
+                      } else {
+                        setDomainMsg("Could not add that domain — check the spelling, or it may already belong to another school.");
+                      }
+                    }}
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                  >
+                    Add domain
+                  </button>
+                </div>
+                {domainMsg && <p className="mt-2 text-sm font-semibold">{domainMsg}</p>}
+              </>
+            )}
           </section>
         </>
       )}

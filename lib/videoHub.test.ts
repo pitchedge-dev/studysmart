@@ -15,8 +15,10 @@
  */
 import assert from "node:assert";
 import {
+  buildReadMoreLinks,
   deckCounterPosition,
   parseYouTubeVideoId,
+  READ_MORE_DISCLAIMER,
   resolveSummaryTopic,
   validateVideoSummary,
 } from "./videoHub";
@@ -127,6 +129,70 @@ assert.strictEqual(
   deckCounterPosition(2, 3),
   3,
   "a weak-cards review run of 3 ends at 3 of 3"
+);
+
+// ---------------------------------------------------------------------------
+// Read More — REGRESSION (audit 2026-12-05): the section is headed
+// "Read More" and its links are search links, not direct articles.
+// Every link must say so in its own label ("Search …" / "Browse …")
+// and kind, its note must describe searching that source (never
+// claim the link IS a specific article), and the section disclaimer
+// must say it outright. A verified-article resolver would need a
+// server route that fetches and parses each source's search page
+// (a browser fetch is CORS-blocked; the sources are not
+// oEmbed-verifiable the way /api/videos verifies YouTube videos),
+// so the honest fix is the label — no article URL is ever invented.
+// ---------------------------------------------------------------------------
+
+assert.ok(
+  READ_MORE_DISCLAIMER.includes("search links"),
+  "the Read More disclaimer says the links are search links"
+);
+assert.ok(
+  READ_MORE_DISCLAIMER.includes("not direct articles"),
+  "the Read More disclaimer says the links are not direct articles"
+);
+
+for (const topic of ["Photosynthesis", "Quadratic equations", "The French Revolution"]) {
+  const links = buildReadMoreLinks(topic);
+  assert.ok(links.length >= 4, `Read More offers links for "${topic}"`);
+  for (const link of links) {
+    assert.ok(
+      link.kind === "search" || link.kind === "browse",
+      `${link.id} has a search/browse kind`
+    );
+    assert.ok(
+      link.kind === "search"
+        ? link.label.startsWith("Search")
+        : link.label.startsWith("Browse"),
+      `${link.id} label starts with "Search" or "Browse" to match its kind ("${link.label}")`
+    );
+    // The label names the source and the topic (or the browse
+    // destination) — never a specific article title.
+    assert.ok(
+      !/article:/i.test(link.label),
+      `${link.id} label never claims a specific article ("${link.label}")`
+    );
+    assert.ok(
+      /search|browse/i.test(link.note),
+      `${link.id} note describes searching/browsing, not a specific article ("${link.note}")`
+    );
+  }
+}
+
+// STEM topics get the PhET browse link; non-STEM topics do not.
+assert.ok(
+  buildReadMoreLinks("Photosynthesis").some((l) => l.id === "phet"),
+  "a STEM topic gets the PhET browse link"
+);
+assert.ok(
+  !buildReadMoreLinks("The French Revolution").some((l) => l.id === "phet"),
+  "a non-STEM topic gets no PhET link"
+);
+assert.deepStrictEqual(
+  buildReadMoreLinks("   "),
+  [],
+  "a blank topic builds no Read More links"
 );
 
 // ---------------------------------------------------------------------------

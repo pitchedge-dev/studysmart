@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 // The practice shape lives in lib/routeSchemas.ts (moved there so the
 // strict-schema logic test can import the real definition).
 import { PersonalizedPracticeSchema } from "@/lib/routeSchemas";
@@ -41,10 +42,11 @@ const WeakConceptSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { guideTitle, educationLevel, weakConcepts } = body as {
+    const { guideTitle, educationLevel, weakConcepts, ageTier } = body as {
       guideTitle?: string;
       educationLevel?: string;
       weakConcepts?: unknown;
+      ageTier?: string;
     };
 
     const parsed = z.array(WeakConceptSchema).min(1).max(3).safeParse(weakConcepts);
@@ -96,6 +98,10 @@ export async function POST(req: NextRequest) {
       typeof educationLevel === "string" && educationLevel.trim()
         ? `Write at the ${educationLevel.trim()} level. `
         : "";
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const titleHint =
       typeof guideTitle === "string" && guideTitle.trim()
         ? `The study guide is titled "${guideTitle.trim()}". `
@@ -112,7 +118,7 @@ export async function POST(req: NextRequest) {
           // salvages a truncated response instead of failing the attempt
           // (see lib/safeGenerate.ts).
           zodSchema: PersonalizedPracticeSchema,
-          system: `You are StudySMART's personalized practice tutor. ${titleHint}${levelHint}The student got these concepts wrong on their own copy of this study guide — build fresh practice that targets exactly those weak spots. Write NEW questions (never reuse the question they already missed), two per weak concept, up to six total. Make the questions directly test the misunderstanding shown by their wrong answer, and explain in each answer why the right answer is right and why their previous wrong answer was wrong. For EVERY question, add one whyWrong entry for EACH wrong option, saying why that option is wrong — never explain only the correct answer. Match each question's difficulty to the mastery note on its concept (Recall / Apply / Analyse) and tag it with that difficulty. Keep every question and explanation short and at the right level. Do not invent topics beyond these concepts.`,
+          system: `You are StudySMART's personalized practice tutor. ${titleHint}${levelHint}${tierNote} The student got these concepts wrong on their own copy of this study guide — build fresh practice that targets exactly those weak spots. Write NEW questions (never reuse the question they already missed), two per weak concept, up to six total. Make the questions directly test the misunderstanding shown by their wrong answer, and explain in each answer why the right answer is right and why their previous wrong answer was wrong. For EVERY question, add one whyWrong entry for EACH wrong option, saying why that option is wrong — never explain only the correct answer. Match each question's difficulty to the mastery note on its concept (Recall / Apply / Analyse) and tag it with that difficulty. Keep every question and explanation short and at the right level. Do not invent topics beyond these concepts.`,
           prompt: `The student's weak concepts:\n\n${weakText}`,
           maxTokens: 4096,
           maxRetries: 2,
@@ -154,6 +160,15 @@ export async function POST(req: NextRequest) {
           // Nothing usable — try the next model in the chain.
           throw new Error(
             "Model returned practice questions whose answers did not match their options."
+          );
+        }
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // practice set is refused honestly, never shown.
+        const check = moderateText(JSON.stringify(questions), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That practice was held back: it tripped the age-appropriate content check. Try again." },
+            { status: 422 }
           );
         }
         return NextResponse.json({ questions });

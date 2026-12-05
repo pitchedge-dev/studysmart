@@ -475,10 +475,7 @@ export default function Achievements({
       </div>
 
       <p className="text-xs leading-relaxed text-ink-400">
-        Study hours count completed 25-minute focus sessions only — time spent
-        reading or with the app open is not measured, so it is never counted.
-        Teach-Back scores are not stored anywhere, so they have no
-        achievements yet.
+        Study hours count completed 25-minute focus sessions only.
       </p>
 
       {certificate && (

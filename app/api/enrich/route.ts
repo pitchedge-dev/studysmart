@@ -10,6 +10,7 @@ import {
 import { EnrichmentSchema, GenerateResultSchema } from "@/lib/guideSchema";
 import { sanitizeGuide } from "@/lib/guideQuality";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import {
   attemptTimeoutMs,
   ENRICH_ATTEMPT_MS,
@@ -47,9 +48,10 @@ const ENRICHMENT_PROMPT = `You are StudySMART. A study guide is being generated 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { text, images } = body as {
+    const { text, images, ageTier } = body as {
       text?: string;
       images?: string[];
+      ageTier?: string;
     };
 
     const hasText = typeof text === "string" && text.trim().length > 0;
@@ -65,6 +67,11 @@ export async function POST(req: NextRequest) {
     if (liteModels.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
+
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
 
     const textPart = hasText
       ? `User-supplied material:\n\n${text}`
@@ -96,7 +103,7 @@ export async function POST(req: NextRequest) {
           // salvages a truncated response instead of failing the attempt
           // (see lib/safeGenerate.ts).
           zodSchema: EnrichmentSchema,
-          system: ENRICHMENT_PROMPT,
+          system: `${ENRICHMENT_PROMPT}\n\n${tierNote}`,
           messages: [{ role: "user", content }],
           maxTokens: 2048,
           maxRetries: 0,
@@ -119,6 +126,26 @@ export async function POST(req: NextRequest) {
           modules: [],
           ...object,
         } as unknown as z.infer<typeof GenerateResultSchema>);
+        // Moderation gate (same pattern as /api/generate): check the
+        // finishing sections before they reach the student. A flagged
+        // pass is refused honestly — the core guide stays, the
+        // sections simply stay absent.
+        const check = moderateText(
+          JSON.stringify({
+            objectives: cleaned.objectives ?? [],
+            cheatSheet: cleaned.cheatSheet,
+            realWorldApplications: cleaned.realWorldApplications ?? [],
+            faq: cleaned.faq ?? [],
+            finalReview: cleaned.finalReview,
+          }),
+          tier.id
+        );
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "The finishing sections were held back: they tripped the age-appropriate content check." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({
           objectives: cleaned.objectives ?? [],
           cheatSheet: cleaned.cheatSheet,

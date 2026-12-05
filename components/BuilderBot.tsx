@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Hammer, Loader2, RotateCcw, Send, Sparkles, Undo2, X } from "lucide-react";
 import { updateGuideContent } from "@/lib/supabase";
+import type { AgeTierId } from "@/lib/ageTier";
 import type { GenerateResult } from "@/app/page";
 
 type ChatMessage = {
@@ -61,6 +62,7 @@ export default function BuilderBot({
   guideId,
   isOwner,
   userId,
+  ageTier,
   onGuideUpdated,
 }: {
   open: boolean;
@@ -69,6 +71,8 @@ export default function BuilderBot({
   guideId: string | null;
   isOwner: boolean;
   userId: string | null;
+  /** Student's age/grade tier — the edit API adapts tone + vocabulary. */
+  ageTier?: AgeTierId;
   onGuideUpdated: (guide: GenerateResult) => void;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -187,6 +191,7 @@ export default function BuilderBot({
           instruction,
           guide: guideRef.current,
           history,
+          ageTier,
         }),
       });
       const data = await res.json();

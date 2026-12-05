@@ -7,6 +7,7 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import { logCostRoute } from "@/lib/costRouter";
 
 export const maxDuration = 60;
@@ -39,7 +40,7 @@ const BellRingerSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { lessonSummary, className } = body as { lessonSummary?: string; className?: string };
+    const { lessonSummary, className, ageTier } = body as { lessonSummary?: string; className?: string; ageTier?: string };
     const summary = typeof lessonSummary === "string" ? lessonSummary.trim() : "";
     if (!summary) {
       return NextResponse.json({ error: "Paste a short summary of yesterday's lesson." }, { status: 400 });
@@ -49,10 +50,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
     console.log("[/api/bell-ringer] cost route:", logCostRoute("bell-ringer"));
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const system =
       `You write a bell-ringer for ${typeof className === "string" && className.trim() ? className.trim() : "a class"}: 3 quick warmup questions from YESTERDAY'S lesson below. ` +
       `Each question is multiple-choice (3–4 options, one correct answer) plus one sentence on why it matters. ` +
       `Every question must come from the lesson summary only — never invent a fact beyond it. If the summary only supports fewer than 3 questions, write fewer and say so in whyItMatters. ` +
+      `${tierNote} ` +
       `Yesterday's lesson:\n${summary.slice(0, 4000)}`;
     let lastErr: unknown = null;
     for (const model of models.slice(0, 3)) {
@@ -66,6 +72,15 @@ export async function POST(req: NextRequest) {
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(20000),
         });
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // bell-ringer is refused honestly, never projected.
+        const check = moderateText(JSON.stringify(object), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That bell-ringer was held back: it tripped the age-appropriate content check. Try a different lesson summary." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({ questions: object.questions, className: className ?? null });
       } catch (err) {
         lastErr = err;

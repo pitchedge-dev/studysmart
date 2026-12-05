@@ -21,6 +21,8 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 import { computeReadiness, revealNextHint, type HintLadderState } from "@/lib/readiness";
+import { BrainDump } from "./GuideSlots";
+import { ageLabelsFor } from "@/lib/ageLabels";
 import { daysUntilTest, extractKeyTerms, guideContextText, isNightBeforeMode } from "@/lib/guideExtras";
 import type { AgeTierId } from "@/lib/ageTier";
 import type { GenerateResult } from "@/app/page";
@@ -140,6 +142,11 @@ export default function GuideExtras({
   studyModeLocks?: { blockHints?: boolean; blockRelevel?: boolean };
 }) {
   const tier: AgeTierId = ageTier ?? "middle";
+  // Age-tier UI labels (Dec 5 gap closure): the tier adapts the
+  // words on screen, not just AI prompts — K–2 gets simpler words,
+  // 9–12 exam terms, 18+ plain academic labels. Label adaptation
+  // only here; no other behaviour changes.
+  const labels = ageLabelsFor(tier).guide;
   const modules = result.modules ?? [];
   const quiz = result.quiz ?? [];
   const terms = useMemo(
@@ -174,16 +181,15 @@ export default function GuideExtras({
     checkpointsTotal,
   });
 
-  /* --- Brain Dump 60-second canvas --- */
-  const [dumpText, setDumpText] = useState("");
-  const [dumpSeconds, setDumpSeconds] = useState(60);
-  const [dumpRunning, setDumpRunning] = useState(false);
+  /* --- Brain Dump: the one shared implementation lives in
+       GuideSlots. A dump saved there fires
+       "studysmart:brain-dump-saved", so the count below (which feeds
+       the readiness meter) reloads instead of going stale. --- */
   useEffect(() => {
-    if (!dumpRunning) return;
-    if (dumpSeconds <= 0) { setDumpRunning(false); return; }
-    const id = window.setTimeout(() => setDumpSeconds((s) => s - 1), 1000);
-    return () => window.clearTimeout(id);
-  }, [dumpRunning, dumpSeconds]);
+    const reload = () => setBrainDumps(loadJson(`${storagePrefix}:brain-dumps`, []));
+    window.addEventListener("studysmart:brain-dump-saved", reload);
+    return () => window.removeEventListener("studysmart:brain-dump-saved", reload);
+  }, [storagePrefix]);
 
   /* --- ELI5 ↔ Honors/AP slider --- */
   const [level, setLevel] = useState<"eli5" | "standard" | "honors">("standard");
@@ -273,7 +279,7 @@ export default function GuideExtras({
       <div className="card p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-base font-bold">
-            <GraduationCap className="h-5 w-5 text-brand-600" /> Test Readiness
+            <GraduationCap className="h-5 w-5 text-brand-600" /> {labels.testReadiness}
           </h2>
           <span className="rounded-full bg-brand-50 px-3 py-1 text-sm font-extrabold text-brand-700">
             {readiness.score}% · predicted {readiness.predictedGrade}
@@ -343,7 +349,7 @@ export default function GuideExtras({
           Reading-level simplifiers are blocked during Study Mode.
         </p>
       ) : (
-      <Section title="Reading level — ELI5 ↔ Honors/AP" icon={<Sparkles className="h-4 w-4" />} defaultOpen={false}>
+      <Section title={labels.readingLevel} icon={<Sparkles className="h-4 w-4" />} defaultOpen={false}>
         <p className="text-ink-600">
           Re-level the guide&apos;s wording without changing the facts. ELI5 uses very simple words; Honors/AP uses precise academic language.
         </p>
@@ -386,7 +392,7 @@ export default function GuideExtras({
       )}
 
       {/* Highlighting + sticky notes + key-term blur */}
-      <Section title="Highlight, sticky notes & key-term recall" icon={<Highlighter className="h-4 w-4" />} defaultOpen={false}>
+      <Section title={labels.highlight} icon={<Highlighter className="h-4 w-4" />} defaultOpen={false}>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setBlurMode((v) => !v)} className="btn-secondary btn-sm" aria-pressed={blurMode}>
             {blurMode ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />} {blurMode ? "Show key terms" : "Hide key terms (blur mode)"}
@@ -467,51 +473,15 @@ export default function GuideExtras({
         </div>
       </Section>
 
-      {/* 60-second Brain Dump */}
-      <Section title="60-Second Brain Dump" icon={<Brain className="h-4 w-4" />} defaultOpen={false}>
-        <p className="text-ink-600">
-          Write everything you remember about this guide from memory — no peeking. {brainDumps.length} dump{brainDumps.length === 1 ? "" : "s"} saved so far (each one lifts your readiness).
-        </p>
-        <div className="mt-3 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => { setDumpSeconds(60); setDumpRunning(true); }}
-            disabled={dumpRunning}
-            className="btn-primary btn-sm"
-          >
-            <Timer className="h-4 w-4" /> {dumpRunning ? `${dumpSeconds}s left` : "Start 60-second dump"}
-          </button>
-          {dumpRunning && <span className="text-sm font-bold">{dumpSeconds}s</span>}
-        </div>
-        <textarea
-          value={dumpText}
-          onChange={(e) => setDumpText(e.target.value)}
-          rows={4}
-          placeholder="From memory: what is this guide about? Key terms, ideas, examples…"
-          className="input mt-2 w-full"
-        />
-        <button
-          type="button"
-          className="btn-secondary btn-sm mt-2"
-          disabled={!dumpText.trim()}
-          onClick={() => {
-            setBrainDumps((prev) => [...prev, dumpText.trim()]);
-            setDumpText("");
-            setDumpRunning(false);
-            setDumpSeconds(60);
-          }}
-        >
-          Save this dump
-        </button>
-        {brainDumps.length > 0 && (
-          <ul className="mt-2 space-y-1 text-xs text-ink-500">
-            {brainDumps.slice(-3).map((d, i) => <li key={i} className="rounded-lg bg-ink-50 px-2 py-1 dark:bg-ink-800">“{d.slice(0, 120)}{d.length > 120 ? "…" : ""}”</li>)}
-          </ul>
-        )}
+      {/* 60-second Brain Dump — the one shared implementation, from
+          GuideSlots (its own saves fire "studysmart:brain-dump-saved",
+          which reloads the count above for the readiness meter). */}
+      <Section title={labels.brainDump} icon={<Brain className="h-4 w-4" />} defaultOpen={false}>
+        <BrainDump guideKey={guideKey ?? null} />
       </Section>
 
       {/* Spot the Lie */}
-      <Section title="Spot the Lie" icon={<Swords className="h-4 w-4" />} defaultOpen={false}>
+      <Section title={labels.spotTheLie} icon={<Swords className="h-4 w-4" />} defaultOpen={false}>
         <p className="text-ink-600">Five statements from this guide — four are true, one is a lie the guide itself contradicts. Find it.</p>
         <button
           type="button"
@@ -555,7 +525,7 @@ export default function GuideExtras({
       </Section>
 
       {/* Career & pop-culture connector */}
-      <Section title="Real-World Career & Pop-Culture Connector" icon={<Briefcase className="h-4 w-4" />} defaultOpen={false}>
+      <Section title={labels.career} icon={<Briefcase className="h-4 w-4" />} defaultOpen={false}>
         <p className="text-ink-600">See where this topic shows up in real jobs — video game design, sports analytics, music production, tech startups.</p>
         <button
           type="button"
@@ -585,7 +555,7 @@ export default function GuideExtras({
       </Section>
 
       {/* Dinner-table quiz card */}
-      <Section title="Teach My Parent / Friend — Dinner-Table Quiz Card" icon={<UtensilsCrossed className="h-4 w-4" />} defaultOpen={false}>
+      <Section title={labels.dinnerQuiz} icon={<UtensilsCrossed className="h-4 w-4" />} defaultOpen={false}>
         <p className="text-ink-600">Five rapid-fire verbal questions with answers — ask them at the dinner table and see who gets them right.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
@@ -634,7 +604,7 @@ export default function GuideExtras({
 
       {/* What If? Counterfactual Sandbox */}
       {showWhatIf && (
-        <Section title="What If? Counterfactual Sandbox" icon={<Lightbulb className="h-4 w-4" />} defaultOpen={false}>
+        <Section title={labels.whatIf} icon={<Lightbulb className="h-4 w-4" />} defaultOpen={false}>
           <p className="text-ink-600">Change one variable in this history / civics / science topic and follow the cause-and-effect chain.</p>
           <div className="mt-3 flex gap-2">
             <input
@@ -668,7 +638,7 @@ export default function GuideExtras({
       )}
 
       {/* Compare Two Concepts */}
-      <Section title="Compare Two Concepts" icon={<Check className="h-4 w-4" />} defaultOpen={false}>
+      <Section title={labels.compare} icon={<Check className="h-4 w-4" />} defaultOpen={false}>
         <p className="text-ink-600">A side-by-side matrix of two concepts from this guide — one click, no typing needed.</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <select value={topicA} onChange={(e) => setTopicA(e.target.value)} className="rounded-xl border border-ink-200 px-2 py-2 text-sm" aria-label="First concept">
@@ -706,7 +676,7 @@ export default function GuideExtras({
       </Section>
 
       {/* Prerequisite Refresher */}
-      <Section title="Prerequisite Refresher" icon={<GraduationCap className="h-4 w-4" />} defaultOpen={false}>
+      <Section title={labels.prereq} icon={<GraduationCap className="h-4 w-4" />} defaultOpen={false}>
         <p className="text-ink-600">Stuck because a foundational skill is missing? Name the concept and get a 2-minute refresher card.</p>
         <div className="mt-3 flex gap-2">
           <input
@@ -746,7 +716,7 @@ export default function GuideExtras({
         </p>
       ) : (
       quiz.length > 0 && (
-        <Section title="Stuck on a question? 3-Level Hint Ladder" icon={<Lightbulb className="h-4 w-4" />} defaultOpen={false}>
+        <Section title={labels.hintLadder} icon={<Lightbulb className="h-4 w-4" />} defaultOpen={false}>
           <p className="text-ink-600">Pick a practice question. Hints reveal one rung at a time — nudge, then the rule, then the first step. The full answer is never given.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <select
@@ -798,12 +768,12 @@ export default function GuideExtras({
       )}
 
       {/* Break Brain-Saver */}
-      <Section title="Break Brain-Saver — 5-minute weekly drip" icon={<Timer className="h-4 w-4" />} defaultOpen={false}>
+      <Section title={labels.brainSaver} icon={<Timer className="h-4 w-4" />} defaultOpen={false}>
         <label className="flex cursor-pointer items-start gap-2 text-ink-700">
           <input type="checkbox" checked={brainSaver} onChange={(e) => setBrainSaver(e.target.checked)} className="mt-1 accent-brand-600" />
           <span>
-            <span className="font-bold">Opt in to the weekly Brain-Saver drip.</span>{" "}
-            During breaks, your hardest concepts show up for 5 minutes of light review — only the concepts you actually got wrong.
+            <span className="font-bold">Opt in to the Brain-Saver drip.</span>{" "}
+            Due reviews appear on your Hub each day — 5 minutes of light review on the concepts you actually got wrong. There is no push notification, only the in-app queue.
           </span>
         </label>
         {brainSaver && (

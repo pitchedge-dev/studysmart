@@ -7,6 +7,7 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 
 export const maxDuration = 60;
 
@@ -55,7 +56,7 @@ const SnapToSolveSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { image, topic } = body as { image?: string; topic?: string };
+    const { image, topic, ageTier } = body as { image?: string; topic?: string; ageTier?: string };
     if (typeof image !== "string" || !image.startsWith("data:image/")) {
       return NextResponse.json({ error: "Send a photo of your graded work as an image." }, { status: 400 });
     }
@@ -63,11 +64,16 @@ export async function POST(req: NextRequest) {
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const system =
       `You look at a photo of a student's graded work (topic: ${typeof topic === "string" && topic.trim() ? topic : "the student's subject"}). ` +
       `Find the questions that are marked wrong — teacher crosses, circles, corrections, or wrong answers the student can see. ` +
       `For each mistake (at most 5): questionRef (the question number if visible, otherwise the question text as read), whatWentWrong (what the student wrote and why it is wrong), misconception (the likely misunderstanding behind it), confidence (low/medium/high — low when the handwriting or the mark is hard to read), and exactly 3 NEW practice problems on the same skill (question, correctAnswer, explanation) so the student can re-learn it. ` +
-      `RULES: never invent a question number or answer you cannot see in the photo. If a mark is unclear, say so with low confidence instead of guessing. If NOTHING in the photo is marked wrong, return an empty mistakes list and say so in unreadableNote. Never claim perfect detection.`;
+      `RULES: never invent a question number or answer you cannot see in the photo. If a mark is unclear, say so with low confidence instead of guessing. If NOTHING in the photo is marked wrong, return an empty mistakes list and say so in unreadableNote. Never claim perfect detection. ` +
+      `${tierNote}`;
     let lastErr: unknown = null;
     for (const model of models.slice(0, 3)) {
       try {
@@ -88,6 +94,15 @@ export async function POST(req: NextRequest) {
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(20000),
         });
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // reading is refused honestly, never shown.
+        const check = moderateText(JSON.stringify(object), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That reading was held back: it tripped the age-appropriate content check. Try a clearer photo." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({ mistakes: object.mistakes, unreadableNote: object.unreadableNote });
       } catch (err) {
         lastErr = err;

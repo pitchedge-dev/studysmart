@@ -182,6 +182,60 @@ export function dueCount(
   return dueConcepts(entries).length;
 }
 
+/* ------------------------------------------------------------------ */
+/* Brain-Saver drip (Dec 5, job 5) — the old "Break Brain-Saver"    */
+/* section was only an opt-in checkbox with no real drip behind it.  */
+/* The drip is now a real in-app queue: opted-in students see their  */
+/* due reviews on the Study Hub daily, built from the concepts they  */
+/* actually got wrong (their struggling concepts, via dueConcepts    */
+/* above). There is no push notification — the queue is the drip,    */
+/* and the UI says so honestly. Opted-out students see nothing.     */
+/* ------------------------------------------------------------------ */
+
+/** localStorage key for the opt-in — the same key the old checkbox
+ *  in GuideExtras wrote, so an earlier opt-in carries over. */
+export const BRAIN_SAVER_OPT_IN_KEY = "studysmart:brain-saver-opt-in";
+
+/** About 5 minutes of light review: one quick question per concept. */
+export const BRAIN_SAVER_MAX_REVIEWS = 5;
+
+export function loadBrainSaverOptIn(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem(BRAIN_SAVER_OPT_IN_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveBrainSaverOptIn(optedIn: boolean): void {
+  try {
+    window.localStorage.setItem(
+      BRAIN_SAVER_OPT_IN_KEY,
+      optedIn ? "true" : "false"
+    );
+  } catch {
+    // Storage unavailable — the choice just won't persist.
+  }
+}
+
+/**
+ * Today's Brain-Saver drip: the student's struggling concepts that
+ * are due for review, most overdue first, capped at
+ * `BRAIN_SAVER_MAX_REVIEWS` (≈5 minutes). Opted-out students get an
+ * empty list — the drip never shows a review nobody asked for.
+ * Pure (no storage, no network): the caller loads the entries with
+ * loadAllErrors and the opt-in with loadBrainSaverOptIn.
+ */
+export function brainSaverDue(
+  entries: Array<{ guideKey: string; record: GuideErrorRecord }>,
+  optedIn: boolean,
+  maxReviews: number = BRAIN_SAVER_MAX_REVIEWS
+): DueConcept[] {
+  if (optedIn === false) return [];
+  return dueConcepts(entries).slice(0, Math.max(0, maxReviews));
+}
+
 /** Review forecast: how many weak concepts come due on each of the
  *  next `days` days, from their stored next-review dates. Concepts with
  *  no date are due today. Only the user's own records, nothing invented. */

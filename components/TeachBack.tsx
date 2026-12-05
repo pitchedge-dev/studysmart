@@ -11,6 +11,7 @@ import {
   Sparkles,
   XCircle,
 } from "lucide-react";
+import type { AgeTierId } from "@/lib/ageTier";
 
 /**
  * "Teach it back" (Feynman / self-explanation pattern).
@@ -41,12 +42,15 @@ export default function TeachBack({
   definition,
   explanation,
   educationLevel,
+  ageTier,
   onAnswer,
 }: {
   conceptTitle: string;
   definition: string;
   explanation?: string;
   educationLevel?: string;
+  /** Student's age/grade tier — the grading API adapts tone + vocabulary. */
+  ageTier?: AgeTierId;
   /** Called once per grading with whether the explanation was strong. */
   onAnswer: (strong: boolean, result: TeachBackResult) => void;
 }) {
@@ -71,6 +75,7 @@ export default function TeachBack({
           explanation: explanation ?? "",
           studentExplanation: text,
           educationLevel: educationLevel ?? "",
+          ageTier,
         }),
       });
       const data = await res.json();

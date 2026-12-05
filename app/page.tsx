@@ -89,7 +89,7 @@ import ThemePicker from "@/components/ThemePicker";
 import StreakWidget from "@/components/StreakWidget";
 import CommandPalette, { type PaletteAction } from "@/components/CommandPalette";
 import SectionNav from "@/components/SectionNav";
-import ReviewQueue from "@/components/ReviewQueue";
+import ReviewQueue, { BrainSaverDrip } from "@/components/ReviewQueue";
 import FocusTimer from "@/components/FocusTimer";
 import PomodoroPill from "@/components/PomodoroPill";
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
@@ -114,6 +114,7 @@ import {
   listTaskFeedback,
   listTaskProgress,
   setTaskProgress,
+  syncMyMetricsToSupabase,
   type SchoolFeedback,
   type SchoolTask,
   type StudySquad,
@@ -186,6 +187,7 @@ import BookmarkletPanel from "@/components/BookmarkletPanel";
 import WrappedRecap from "@/components/WrappedRecap";
 import ThemeShop from "@/components/ThemeShop";
 import GuideBatch3Tools from "@/components/GuideBatch3Tools";
+import GuideSlots from "@/components/GuideSlots";
 import WalkQuiz from "@/components/WalkQuiz";
 import GroupWhiteboard from "@/components/GroupWhiteboard";
 import SilentHelpButton from "@/components/SilentHelpButton";
@@ -430,6 +432,26 @@ export default function Home() {
   // Streaks + XP + daily goal, from real activity only (0 for a new user).
   const activity = useActivity(user?.id ?? null);
 
+  /* Teacher metrics sync (Dec 5, job 3): a student's own device
+     syncs Music /100 + Pomodoro minutes to Supabase so the teacher
+     tracker can read them. Best-effort, once per sign-in, never
+     blocks the page. */
+  useEffect(() => {
+    if (!user?.id) return;
+    const userId = user.id;
+    let cancelled = false;
+    void (async () => {
+      const sb = getSupabase();
+      if (!sb) return;
+      const { data } = await sb.auth.getSession();
+      if (cancelled) return;
+      await syncMyMetricsToSupabase(userId, data.session?.access_token ?? null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
   // Achievements — evaluated from real activity only (see
   // lib/achievements.ts). Study hours come from measured focus-timer
   // sessions; nothing here is granted for opening the app.
@@ -611,6 +633,7 @@ export default function Home() {
     images: string[];
     generated: GenerateResult;
     savedId: string | null;
+    ageTier: string;
   } | null>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1274,12 +1297,14 @@ export default function Home() {
     generated: GenerateResult;
     savedId: string | null;
     generation: number;
+    ageTier: string;
   }): Promise<GenerateResult | null> {
     lastEnrichInputRef.current = args;
     setEnrichmentStatus("pending");
     const enrichment = await requestEnrichment({
       text: args.notes,
       images: args.images,
+      ageTier: args.ageTier,
       isStale: () => enrichmentTokenRef.current !== args.generation,
     });
     if (!enrichment) {
@@ -1673,6 +1698,7 @@ export default function Home() {
         generated,
         savedId,
         generation,
+        ageTier: effectiveAgeTier,
       });
       void enrichPromise.then((enriched) => {
         if (enrichmentTokenRef.current !== generation) return;
@@ -1757,6 +1783,7 @@ export default function Home() {
         generated: saved,
         savedId: guideId ?? null,
         generation,
+        ageTier: effectiveAgeTier,
       });
       void enrichPromise.then((enriched) => {
         if (enrichmentTokenRef.current !== generation) return;
@@ -2254,6 +2281,7 @@ export default function Home() {
           goToSection={goToSection}
           dueCount={dueCount}
           onHomeworkTool={goToHomeworkTool}
+          ageTier={effectiveAgeTier}
         />
 
         {menuOpen && (
@@ -3048,7 +3076,7 @@ export default function Home() {
           )}
 
           {resultView === "guide" && result && (
-            <div className="mt-6 space-y-5">
+            <div id="guide-root" className="mt-6 space-y-5">
               {result.guideTitle && (
                 <div
                   id="overview"
@@ -3240,7 +3268,19 @@ export default function Home() {
               />
 
               <MasterySummary records={guideErrors.records} totalConcepts={totalCards} />
-              <StudyPlan testTiming={testTiming} modules={modules} studyHours={result.studyHours} />
+              <StudyPlan testTiming={testTiming} testDate={testDate || undefined} modules={modules} studyHours={result.studyHours} />
+
+              {/* In-guide slots (Dec 5, job 5 — guide-path symmetry):
+                  reading themes, pin-to-top, Commute Cram, confidence
+                  pulse check, 60-second brain dump — the same slots
+                  the saved-guide route shows. The guideKey matches
+                  the one GuideExtras uses on this page, so Brain
+                  Dumps written here feed its readiness meter. */}
+              <GuideSlots
+                result={result}
+                guideKey={`${result.guideTitle}::${result.studyGuide.length}`}
+                studyModeLocks={activeStudyMode?.locks}
+              />
 
               {result.summary && (
                 <div className="card p-5 sm:p-6">
@@ -3493,6 +3533,7 @@ export default function Home() {
                                 definition={concept.formulaOrDefinition}
                                 explanation={concept.explanation}
                                 educationLevel={educationLevel}
+                                ageTier={effectiveAgeTier}
                                 onAnswer={(_strong, result) =>
                                   handleTeachBack(
                                     mod.title,
@@ -4252,6 +4293,11 @@ export default function Home() {
           on the Study Hub, available before a guide exists. */}
       {section === "generate" && !result && !loading && (
         <div className="mt-6 space-y-5">
+          {/* Brain-Saver drip (Dec 5, job 5): the real in-app
+              due-review queue — opted-in students see today's due
+              reviews here on the Hub daily. No push notification;
+              the queue below is the drip. */}
+          <BrainSaverDrip userId={user?.id ?? null} onOpenReview={() => goToSection("review")} />
           <LabSimulator />
           <MegaMerge userId={user?.id ?? null} />
           <BookmarkletPanel />

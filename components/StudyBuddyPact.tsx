@@ -2,6 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { Check, Copy, Users } from "lucide-react";
+import { getSupabase } from "@/lib/supabase";
+import { syncMyMetricsToSupabase } from "@/lib/schoolSupabase";
+import {
+  fetchStudyBuddyPact,
+  normalizePactCode,
+  partnerEntry,
+  upsertStudyBuddyPact,
+} from "@/lib/studyGroups";
 
 const STORAGE_KEY = "studysmart:study-buddy-pact:v1";
 
@@ -46,12 +54,14 @@ function randomCode(): string {
  * up, set a daily goal (e.g. 15 flashcards or 1 Pomodoro), and check
  * in when it is done.
  *
- * Honest scope: the pact lives in this browser. Your own completion
- * and streak are tracked for real. Your partner's completion can only
- * be seen here when they confirm it — either they mark it done on
- * this device, or you tap "Partner did it" after they tell you.
- * There is no server sync yet, so this widget never claims to know
- * what your partner did on their own device.
+ * Server sync (Dec 5, migration 0025): the pact code maps to one
+ * shared study_buddy_pacts row; each device upserts its own member
+ * entry, so your partner's check-ins appear here without them having
+ * to tell you. When the server is unavailable — signed out, offline,
+ * or the migration not applied yet — the pact keeps working
+ * local-only and says so; the manual "Partner did it" confirmation
+ * still works either way, because a sync can never prove what your
+ * partner did on their own device.
  */
 export default function StudyBuddyPact() {
   const [pact, setPact] = useState<Pact | null>(null);
@@ -60,8 +70,73 @@ export default function StudyBuddyPact() {
   const [goalCount, setGoalCount] = useState(15);
   const [codeInput, setCodeInput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [myName, setMyName] = useState("Me");
+  const [userId, setUserId] = useState<string | null>(null);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
 
-  useEffect(() => { setPact(loadPact()); }, []);
+  useEffect(() => {
+    const local = loadPact();
+    setPact(local);
+    (async () => {
+      const sb = getSupabase();
+      if (!sb) return;
+      const { data } = await sb.auth.getSession();
+      const user = data.session?.user ?? null;
+      if (!user) return;
+      const name =
+        ((user.user_metadata?.display_name as string | undefined) ||
+          user.email?.split("@")[0] ||
+          "Me").trim() || "Me";
+      setMyName(name);
+      setUserId(user.id);
+      // Best-effort: sync this device's measured scores (Music /100,
+      // Pomodoro minutes) so the teacher tracker can read them.
+      void syncMyMetricsToSupabase(user.id, data.session?.access_token ?? null);
+      // Pull the partner's check-ins from the shared pact row, if any.
+      if (local) {
+        const row = await fetchStudyBuddyPact(local.code);
+        if (row) {
+          const mine = row.members.find(
+            (m) => m.name.trim().toLowerCase() === name.toLowerCase()
+          );
+          const partner = partnerEntry(row.members, name);
+          const next: Pact = {
+            ...local,
+            doneDates: Array.from(
+              new Set([...local.doneDates, ...(mine?.doneDates ?? [])])
+            ).sort(),
+            partnerDoneDates: Array.from(
+              new Set([...local.partnerDoneDates, ...(partner?.doneDates ?? [])])
+            ).sort(),
+          };
+          save(next);
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Push my check-ins to the shared row (best-effort, never throws). */
+  async function pushMyProgress(next: Pact) {
+    if (!userId) return;
+    const merged = await upsertStudyBuddyPact(
+      {
+        pact_code: next.code,
+        goal: next.goal,
+        goal_kind: next.goalKind,
+        goal_count: next.goalCount,
+        members: [],
+      },
+      myName,
+      next.doneDates,
+      userId
+    );
+    setSyncNote(
+      merged === null
+        ? "Saved on this device only — server sync is unavailable right now (signed out, offline, or migration 0025 not applied yet). Your partner can still confirm manually below."
+        : null
+    );
+  }
 
   function save(next: Pact | null) {
     setPact(next);
@@ -90,15 +165,20 @@ export default function StudyBuddyPact() {
 
   function createPact() {
     if (!partnerName.trim()) return;
-    save({
+    const next: Pact = {
       partnerName: partnerName.trim(),
       goal: `${goalCount} ${goalKind === "flashcards" ? "flashcards" : goalKind === "pomodoro" ? "Pomodoro session" : ""}${goalCount > 1 && goalKind === "pomodoro" ? "s" : ""}`,
       goalKind,
       goalCount,
-      code: codeInput.trim() ? codeInput.trim().toUpperCase() : randomCode(),
+      code: codeInput.trim() ? normalizePactCode(codeInput) : randomCode(),
       doneDates: [],
       partnerDoneDates: [],
-    });
+    };
+    save(next);
+    // Joining an existing code merges into the shared row; a fresh
+    // code creates it. Either way the pact works local-only if the
+    // server is unavailable.
+    void pushMyProgress(next);
   }
 
   return (
@@ -163,7 +243,9 @@ export default function StudyBuddyPact() {
               type="button"
               onClick={() => {
                 if (iDidIt) return;
-                save({ ...pact, doneDates: [...pact.doneDates, today] });
+                const next = { ...pact, doneDates: [...pact.doneDates, today] };
+                save(next);
+                void pushMyProgress(next);
               }}
               disabled={iDidIt}
               className={iDidIt ? "btn-secondary btn-sm opacity-60" : "btn-primary btn-sm"}
@@ -184,8 +266,9 @@ export default function StudyBuddyPact() {
           </div>
           <p className="text-ink-500">
             Your streak: <span className="font-bold text-ink-800">{streak} day{streak === 1 ? "" : "s"}</span>
-            {partnerDidIt && iDidIt ? " · Both of you did it today — pact complete! 🎉" : " · When your partner finishes, tap their button above to mark it (they confirm it to you directly — this widget can't see their device)."}
+            {partnerDidIt && iDidIt ? " · Both of you did it today — pact complete! 🎉" : " · When your partner finishes, their check-in appears here automatically if they are synced — or tap their button above to mark it (they confirm it to you directly)."}
           </p>
+          {syncNote && <p className="text-xs font-medium text-amber-700">{syncNote}</p>}
           <button type="button" onClick={() => save(null)} className="text-xs font-bold text-red-600">End this pact</button>
         </div>
       )}

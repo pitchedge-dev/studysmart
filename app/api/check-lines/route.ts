@@ -7,6 +7,7 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 
 export const maxDuration = 60;
 
@@ -41,7 +42,7 @@ const CheckLinesSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { problem, lines } = body as { problem?: string; lines?: string[] };
+    const { problem, lines, ageTier } = body as { problem?: string; lines?: string[]; ageTier?: string };
     const cleanLines = (Array.isArray(lines) ? lines : [])
       .map((l) => (typeof l === "string" ? l.trim() : ""))
       .filter((l) => l.length > 0)
@@ -54,12 +55,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
     const numbered = cleanLines.map((l, i) => `Line ${i + 1}: ${l}`).join("\n");
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const system =
       `You check a student's maths working line by line. ` +
       (typeof problem === "string" && problem.trim() ? `The problem: "${problem}". ` : "") +
       `Check each line IN ORDER against the line(s) before it. The FIRST line that is wrong gets verdict "wrong" with a note saying exactly what is wrong there (wrong arithmetic, wrong rule, a sign error, a dropped term — name it). Every line after the first wrong one gets verdict "unchecked" with an empty note, because it rests on the broken step. Lines before the first error get "ok" with a one-sentence note confirming the step. ` +
       `Return the same number of lines, in the same order, with the original line text. correctAnswer is the right final answer when the working reaches one, otherwise null. ` +
-      `Never just give the final answer without checking the lines — the point is finding WHERE the working broke.`;
+      `Never just give the final answer without checking the lines — the point is finding WHERE the working broke. ` +
+      `${tierNote}`;
     let lastErr: unknown = null;
     for (const model of models.slice(0, 3)) {
       try {
@@ -72,6 +78,15 @@ export async function POST(req: NextRequest) {
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(15000),
         });
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // check is refused honestly, never shown.
+        const check = moderateText(JSON.stringify(object), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That feedback was held back: it tripped the age-appropriate content check. Try writing your working again." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({ lines: object.lines, correctAnswer: object.correctAnswer });
       } catch (err) {
         lastErr = err;

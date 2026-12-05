@@ -22,7 +22,7 @@ import {
   solveTriangle,
 } from "./calculator";
 import { computeReadiness, predictedGradeFor, revealNextHint, xpForHintLevel, type HintLadderState } from "./readiness";
-import { ageTierById, moderateText, tierForGradeRange } from "./ageTier";
+import { ageTierById, moderateText, tierForGradeRange, tierGuidance } from "./ageTier";
 import { advanceWinner, buildBracket, pendingMatches, seedPairings } from "./tournament";
 import { centsOff, convertUnits as convertUnits2, generateSightReading, hzToMidi, scoreSightReading } from "./sightReading";
 import { weekendCupWindow, sumCupTotals } from "./weekendCup";
@@ -129,6 +129,17 @@ assert.equal(moderateText("This is shit.", "college-adult").ok, false);
 assert.equal(moderateText("Let's talk about alcohol.", "middle").ok, false);
 assert.equal(moderateText("Let's talk about alcohol.", "college-adult").ok, true);
 assert.equal(moderateText("See https://example.com for more.", "middle").ok, false);
+
+/* ---- tutorTone is actually read: tierGuidance carries both the
+ *  prompt modifier AND the tier's tutor tone into the system prompt,
+ *  and differs per tier (Dec 5 gap closure). ---- */
+for (const tier of ["early-elementary", "upper-elementary", "middle", "high", "college-adult"] as const) {
+  const guidance = tierGuidance(tier);
+  assert.ok(guidance.includes(ageTierById(tier).promptModifier), `${tier} guidance misses promptModifier`);
+  assert.ok(guidance.includes(ageTierById(tier).tutorTone), `${tier} guidance misses tutorTone`);
+}
+assert.ok(!tierGuidance("early-elementary").includes(ageTierById("high").tutorTone));
+assert.ok(tierGuidance("nonsense").includes(ageTierById("middle").tutorTone));
 
 /* ---- tournament bracket ---- */
 assert.deepEqual(seedPairings(8), [[1, 8], [2, 7], [3, 6], [4, 5]]);

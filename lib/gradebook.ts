@@ -7,7 +7,6 @@
  * supplies only scores that were actually measured — a missing score
  * stays blank in the CSV, never a 0 or a guess.
  */
-
 export type GradebookRowInput = {
   studentName: string;
   finalTestScore: number | null; // percent, 0–100
@@ -44,4 +43,40 @@ export function buildGradebookCsv(rows: GradebookRowInput[]): string {
     );
   }
   return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Tracker-based export (Dec 5, gap-closure job 3): build the same CSV
+// from the teacher tracker's measured rows instead of manual paste.
+// Only scores the tracker actually measured are filled in — the
+// tracker carries no final-test score and no arena numbers, so those
+// stay blank here (the manual-paste export remains the fallback for
+// them). Music Studio /100 comes from the synced student_metrics
+// rows the caller passes in; a student with no synced music score
+// gets a blank, never a 0.
+// ---------------------------------------------------------------------------
+
+export function trackerRowsToGradebookRows(
+  rows: Array<{ user_id: string }>,
+  displayNames: Map<string, string> | Record<string, string>,
+  musicScores?: Map<string, number | null> | Record<string, number | null>
+): GradebookRowInput[] {
+  const nameOf = (userId: string): string => {
+    const n =
+      displayNames instanceof Map ? displayNames.get(userId) : displayNames[userId];
+    return (n ?? "").trim() || `${userId.slice(0, 8)}…`;
+  };
+  const musicOf = (userId: string): number | null => {
+    if (!musicScores) return null;
+    const v =
+      musicScores instanceof Map ? musicScores.get(userId) : musicScores[userId];
+    return typeof v === "number" && Number.isFinite(v) ? v : null;
+  };
+  return rows.map((r) => ({
+    studentName: nameOf(r.user_id),
+    finalTestScore: null,
+    musicStudioScore: musicOf(r.user_id),
+    arenaGamesPlayed: null,
+    arenaWinRate: null,
+  }));
 }

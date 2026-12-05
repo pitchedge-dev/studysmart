@@ -30,24 +30,28 @@ import {
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
 
 /**
- * Nav bar (Dec 3 restructure, Batch 4 A2): the four things students
- * use most are top-level tabs — Study Hub, Flashcards, Homework Help
- * (dropdown of its sub-tools), Battle Arena — and everything else
- * lives under "More". Every old section still exists exactly once,
- * with the same id and label — they are only grouped, never removed
+ * Nav bar (Dec 3 restructure, Batch 4 A2; Dec 5 gap closure): the
+ * sections students use most are top-level tabs — Study Hub,
+ * Flashcards, Homework Help (dropdown of its sub-tools), Battle
+ * Arena, Music Studio, Video Studio — and everything else lives
+ * under "More". Every old section still exists exactly once, with
+ * the same id and label — they are only grouped, never removed
  * or renamed. The old "Learn / Play / Friends / You" grouping is
  * gone; keyboard shortcuts (G then X) and command-palette entries
  * still address the sections directly — the grouping is presentation
- * only.
+ * only. Every section is reachable in ≤2 taps from the hub: one tap
+ * for a top-level tab, two for an item inside "More" (open, tap).
  *
  *   Study Hub    → Generate (direct button)
  *   Flashcards   → Flashcards (direct button)
  *   Homework Help → Ask a question + the 12 Homework Help sub-tools
  *                  (each opens Homework Help with that tool selected)
  *   Battle Arena → Battle Arena (direct button)
- *   More         → Your Study Guides, Browse, Review, Music Studio,
- *                  Video & Research Hub, Video Studio, Friends,
- *                  Progress, Achievements, Pricing
+ *   Music Studio → Music Studio (direct button)
+ *   Video Studio → Video Studio (direct button)
+ *   More         → Your Study Guides, Browse, Review,
+ *                  Video & Research Hub, Friends, Progress,
+ *                  Achievements, Pricing
  *
  * Groups with more than one item render as a dropdown (see
  * components/SectionNav.tsx); single-item groups render as a direct
@@ -129,6 +133,21 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: Swords,
     items: [{ id: "arena", label: "Battle Arena", icon: Swords }],
   },
+  // Dec 5 gap closure — the spec says top-level: Music Studio and
+  // Video Studio move out of "More" into their own direct buttons.
+  // Same ids, same labels, only regrouped.
+  {
+    id: "music",
+    label: "Music Studio",
+    icon: Music,
+    items: [{ id: "music", label: "Music Studio", icon: Music }],
+  },
+  {
+    id: "video-studio",
+    label: "Video Studio",
+    icon: Clapperboard,
+    items: [{ id: "video-studio", label: "Video Studio", icon: Clapperboard }],
+  },
   {
     id: "more",
     label: "More",
@@ -137,9 +156,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "my-guides", label: "Your Study Guides", icon: Library },
       { id: "browse", label: "Browse", icon: Globe },
       { id: "review", label: "Review", icon: RotateCcw },
-      { id: "music", label: "Music Studio", icon: Music },
       { id: "video-hub", label: "Video & Research Hub", icon: Clapperboard },
-      { id: "video-studio", label: "Video Studio", icon: Clapperboard },
       { id: "friends", label: "Friends", icon: Users },
       { id: "progress", label: "Progress", icon: TrendingUp },
       { id: "achievements", label: "Achievements", icon: Trophy },

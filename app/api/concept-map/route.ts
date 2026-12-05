@@ -7,6 +7,7 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 
 export const maxDuration = 60;
 
@@ -44,9 +45,10 @@ const ConceptMapSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { guideTitle, concepts } = body as {
+    const { guideTitle, concepts, ageTier } = body as {
       guideTitle?: string;
       concepts?: Array<{ title?: string; definition?: string }>;
+      ageTier?: string;
     };
     const list = (Array.isArray(concepts) ? concepts : [])
       .filter((c) => c && typeof c.title === "string" && c.title.trim())
@@ -64,10 +66,15 @@ export async function POST(req: NextRequest) {
     const conceptText = list
       .map((c, i) => `${i + 1}. ${c.title}${c.definition ? ` — ${c.definition}` : ""}`)
       .join("\n");
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const system =
       `You build a concept map from the concepts below (guide: "${typeof guideTitle === "string" && guideTitle.trim() ? guideTitle : "study guide"}"). ` +
       `Return nodes (one per concept, id = its number as a string, label = the concept title, detail = one short phrase saying what it is) and edges (from/to are node ids; label = the relationship in 1–4 words, e.g. "causes", "is a type of", "needs"). ` +
       `Use ONLY the concepts listed — never add a concept, and never invent a relationship the concepts do not support. Keep edges to the clearest relationships (at most 20). ` +
+      `${tierNote} ` +
       `Concepts:\n${conceptText}`;
     let lastErr: unknown = null;
     for (const model of models.slice(0, 3)) {
@@ -84,9 +91,19 @@ export async function POST(req: NextRequest) {
         // Drop edges that point at nodes that do not exist — a broken
         // edge is worse than a missing one.
         const ids = new Set(object.nodes.map((n) => n.id));
+        const edges = object.edges.filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to);
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // map is refused honestly, never shown.
+        const check = moderateText(JSON.stringify({ nodes: object.nodes, edges }), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That concept map was held back: it tripped the age-appropriate content check." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({
           nodes: object.nodes,
-          edges: object.edges.filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to),
+          edges,
         });
       } catch (err) {
         lastErr = err;

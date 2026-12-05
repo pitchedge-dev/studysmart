@@ -28,6 +28,7 @@ import {
   isMusicPart,
   parseMusicPartJson,
 } from "@/lib/musicStudio";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 
 export const maxDuration = 60;
 
@@ -56,11 +57,12 @@ const NO_VISION_MUSIC_REPLY =
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { instrument, part, title, audioUrl } = body as {
+    const { instrument, part, title, audioUrl, ageTier } = body as {
       instrument?: unknown;
       part?: unknown;
       title?: unknown;
       audioUrl?: unknown;
+      ageTier?: string;
     };
 
     if (!isMusicInstrument(instrument)) {
@@ -146,9 +148,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Age tier (Batch 4, B8) — resolved once, used for the prompt
+    // guidance below and the moderation gate on the reply.
+    const tier = ageTierById(ageTier);
     const system = [
       "You break down one part of a piece of music note by note, for a student learning an instrument.",
       `Instrument: ${instrument}. Part: ${part}. Piece: "${cleanTitle}".`,
+      // Wording instruction + tutor tone for this tier.
+      tierGuidance(tier.id),
       "Return ONLY a JSON object, no other text, in exactly this shape:",
       '{"notes": [{"note": "C4", "letter": "C", "durationBeats": 1, "fingeringHint": "Right-hand thumb on middle C"}]}',
       "Rules:",
@@ -192,6 +199,16 @@ export async function POST(req: NextRequest) {
         const { notes, error } = parseMusicPartJson(text);
         if (error || notes.length === 0) {
           throw new Error(error ?? "The breakdown had no notes in it.");
+        }
+        // Moderation gate (same pattern as /api/generate): check the
+        // fingering hints before they reach the student. A flagged
+        // breakdown is refused honestly, never shown.
+        const check = moderateText(JSON.stringify(notes), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That breakdown was held back: it tripped the age-appropriate content check. Try different notes or lyrics." },
+            { status: 422 }
+          );
         }
         return NextResponse.json({ notes, model: label });
       } catch (err) {

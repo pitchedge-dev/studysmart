@@ -8,6 +8,7 @@ import {
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 // The grading shape lives in lib/routeSchemas.ts (moved there so the
 // strict-schema logic test can import the real definition).
 import { CheckReasoningSchema } from "@/lib/routeSchemas";
@@ -30,11 +31,12 @@ export const maxDuration = 60;
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { image, question, solution, explanation } = body as {
+    const { image, question, solution, explanation, ageTier } = body as {
       image?: string;
       question?: string;
       solution?: string;
       explanation?: string;
+      ageTier?: string;
     };
 
     if (
@@ -69,6 +71,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
 
+    // Age tier (Batch 4, B8): wording instruction + tutor tone.
+    // Defaults to Middle when the client sends none.
+    const tier = ageTierById(ageTier);
+    const tierNote = tierGuidance(tier.id);
     const systemPrompt = `You are StudySMART, an expert tutor checking a student's handwritten reasoning. Look carefully at the handwritten work in the attached image and grade it against the question and the correct solution below.
 
 Grade TWO things, and let both shape the score out of 10:
@@ -79,7 +85,9 @@ Scoring: about half the marks for the work, about half for the process. 9–10: 
 
 Transcribe exactly what the student wrote — do not add steps they did not write, and do not fix their mistakes in the transcription. If the handwriting is blank, too faint, too messy, or cropped so it cannot be read, set readable to false, transcription to an empty string, score to 0, pros to an empty list, cons to a single item saying the handwriting could not be read, and hint to advice to write bigger and clearer. NEVER guess at unreadable writing and NEVER invent what the student wrote.
 
-List pros (what was done well: correct steps, good method, clear working) and cons (what was wrong or missing: skipped steps, wrong method, unclear working, arithmetic slip), each as short plain sentences, at most 5 each. End with one concrete hint for the student's next try.`;
+List pros (what was done well: correct steps, good method, clear working) and cons (what was wrong or missing: skipped steps, wrong method, unclear working, arithmetic slip), each as short plain sentences, at most 5 each. End with one concrete hint for the student's next try.
+
+${tierNote}`;
 
     const userText = [
       `Reasoning question: ${question}`,
@@ -115,6 +123,15 @@ List pros (what was done well: correct steps, good method, clear working) and co
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(25000),
         });
+        // Moderation gate (same pattern as /api/generate): a flagged
+        // check is refused honestly, never shown.
+        const check = moderateText(JSON.stringify(object), tier.id);
+        if (!check.ok) {
+          return NextResponse.json(
+            { error: "That feedback was held back: it tripped the age-appropriate content check. Try writing your reasoning again." },
+            { status: 422 }
+          );
+        }
         return NextResponse.json({
           readable: object.readable,
           transcription: object.transcription,

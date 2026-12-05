@@ -545,3 +545,247 @@ export function solveTriangle(input: {
   }
   return { a: s.a, b: s.b, c: s.c, A: s.A, B: s.B, C: s.C };
 }
+
+/* ------------------------------------------------------------------ */
+/* Matrix calculator (2×2 and 3×3) + curve-intersection finder.      */
+/* Pure math, same as the rest of this file: no canned answers.       */
+/* ------------------------------------------------------------------ */
+
+export type Matrix = number[][];
+
+export type MatrixResult =
+  | { ok: true; value: Matrix }
+  | { ok: false; error: string };
+
+export type NumberResult =
+  | { ok: true; value: number }
+  | { ok: false; error: string };
+
+/** A matrix is valid here when it is square, 2×2 or 3×3, all finite numbers. */
+function matrixError(m: Matrix): string | null {
+  if (!Array.isArray(m) || (m.length !== 2 && m.length !== 3)) {
+    return "Matrices must be 2×2 or 3×3.";
+  }
+  const n = m.length;
+  for (const row of m) {
+    if (!Array.isArray(row) || row.length !== n) {
+      return "Matrices must be square (2×2 or 3×3).";
+    }
+    if (row.some((v) => typeof v !== "number" || !Number.isFinite(v))) {
+      return "Every matrix entry must be a number.";
+    }
+  }
+  return null;
+}
+
+/** Add two same-size matrices, entry by entry. */
+export function matrixAdd(a: Matrix, b: Matrix): MatrixResult {
+  const err = matrixError(a) ?? matrixError(b);
+  if (err) return { ok: false, error: err };
+  if (a.length !== b.length) return { ok: false, error: "Add needs two matrices of the same size." };
+  const n = a.length;
+  const out: Matrix = [];
+  for (let r = 0; r < n; r++) {
+    out.push(a[r].map((v, c) => v + b[r][c]));
+  }
+  return { ok: true, value: out };
+}
+
+/** Multiply two same-size matrices (row × column dot products). */
+export function matrixMultiply(a: Matrix, b: Matrix): MatrixResult {
+  const err = matrixError(a) ?? matrixError(b);
+  if (err) return { ok: false, error: err };
+  if (a.length !== b.length) return { ok: false, error: "Multiply needs two matrices of the same size." };
+  const n = a.length;
+  const out: Matrix = [];
+  for (let r = 0; r < n; r++) {
+    const row: number[] = [];
+    for (let c = 0; c < n; c++) {
+      let sum = 0;
+      for (let k = 0; k < n; k++) sum += a[r][k] * b[k][c];
+      row.push(sum);
+    }
+    out.push(row);
+  }
+  return { ok: true, value: out };
+}
+
+/** Determinant of a 2×2 (ad − bc) or 3×3 (cofactor expansion along row 0). */
+export function matrixDeterminant(m: Matrix): NumberResult {
+  const err = matrixError(m);
+  if (err) return { ok: false, error: err };
+  if (m.length === 2) {
+    return { ok: true, value: m[0][0] * m[1][1] - m[0][1] * m[1][0] };
+  }
+  const [[a, b, c], [d, e, f], [g, h, i]] = m;
+  const value =
+    a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+  return { ok: true, value };
+}
+
+/** Inverse by Gauss–Jordan elimination with partial pivoting.
+ *  A singular matrix (determinant 0) has no inverse — that is
+ *  reported honestly as an error, never faked with a made-up matrix. */
+export function matrixInverse(m: Matrix): MatrixResult {
+  const err = matrixError(m);
+  if (err) return { ok: false, error: err };
+  const n = m.length;
+  // Augment with the identity: [M | I], then reduce M to I.
+  const aug: number[][] = m.map((row, r) => [
+    ...row,
+    ...Array.from({ length: n }, (_, c) => (c === r ? 1 : 0)),
+  ]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r++) {
+      if (Math.abs(aug[r][col]) > Math.abs(aug[pivot][col])) pivot = r;
+    }
+    if (Math.abs(aug[pivot][col]) < 1e-12) {
+      return { ok: false, error: "This matrix has no inverse — its determinant is 0 (singular)." };
+    }
+    if (pivot !== col) {
+      const tmp = aug[col];
+      aug[col] = aug[pivot];
+      aug[pivot] = tmp;
+    }
+    const pivotVal = aug[col][col];
+    for (let c = 0; c < 2 * n; c++) aug[col][c] /= pivotVal;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const factor = aug[r][col];
+      if (factor === 0) continue;
+      for (let c = 0; c < 2 * n; c++) aug[r][c] -= factor * aug[col][c];
+    }
+  }
+  return { ok: true, value: aug.map((row) => row.slice(n)) };
+}
+
+/** One intersection point of two curves. */
+export type IntersectionPoint = { x: number; y: number };
+
+export type IntersectionResult =
+  | {
+      ok: true;
+      /** Intersection points in the searched range, sorted by x. */
+      points: IntersectionPoint[];
+      /** True when the two functions agree (near-)everywhere sampled —
+       *  the curves are the same line/curve, so there are infinitely
+       *  many intersections, not a listable set. */
+      identical: boolean;
+    }
+  | { ok: false; error: string };
+
+/**
+ * Find where y = f(x) and y = g(x) cross, numerically: sample
+ * h(x) = f(x) − g(x) across [xMin, xMax], and refine every sign change
+ * by bisection. Points where either function is undefined (a jump or
+ * a gap) are skipped, never bridged. Parallel lines (and any pair with
+ * no sign change) honestly return an empty list — the UI says so.
+ */
+export function findIntersections(
+  fExpr: string,
+  gExpr: string,
+  xMin = -10,
+  xMax = 10,
+  mode: AngleMode = "rad",
+  steps = 2000
+): IntersectionResult {
+  if (!fExpr.trim() || !gExpr.trim()) {
+    return { ok: false, error: "Enter two functions, e.g. x^2 and x." };
+  }
+  if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMin >= xMax) {
+    return { ok: false, error: "Need an x-range with x-min below x-max." };
+  }
+  if (!Number.isFinite(steps) || steps < 10) {
+    return { ok: false, error: "Need at least 10 sample steps." };
+  }
+  // A bad expression must fail loudly, not silently return "no
+  // intersections" — but a function that is only undefined at some
+  // points (1/x at 0) is fine, so this is decided by whether it
+  // evaluates anywhere in the range, not at one probe point.
+  let firstError: string | null = null;
+  /** h(x) = f(x) − g(x), plus a scale for "is this difference just
+   *  floating-point noise" (|h| ≤ 1e-9 × scale counts as zero — the
+   *  two expressions can be the same function, computed two ways). */
+  const h = (x: number): { d: number; scale: number } | null => {
+    const f = evaluateExpression(fExpr, { x }, mode);
+    const g = evaluateExpression(gExpr, { x }, mode);
+    if (f.ok === false) {
+      if (firstError === null) firstError = `First function: ${f.error}`;
+      return null;
+    }
+    if (g.ok === false) {
+      if (firstError === null) firstError = `Second function: ${g.error}`;
+      return null;
+    }
+    const d = f.value - g.value;
+    if (!Number.isFinite(d)) return null;
+    return { d, scale: Math.max(1, Math.abs(f.value), Math.abs(g.value)) };
+  };
+  const isZero = (v: { d: number; scale: number }): boolean =>
+    Math.abs(v.d) <= 1e-9 * v.scale;
+
+  const roots: number[] = [];
+  let finiteCount = 0;
+  let zeroCount = 0;
+  let prevX = xMin;
+  let prevH = h(xMin);
+  if (prevH !== null) {
+    finiteCount += 1;
+    if (isZero(prevH)) {
+      zeroCount += 1;
+      roots.push(prevX);
+    }
+  }
+  for (let i = 1; i <= steps; i++) {
+    const x = xMin + ((xMax - xMin) * i) / steps;
+    const cur = h(x);
+    if (cur !== null) {
+      finiteCount += 1;
+      if (isZero(cur)) {
+        zeroCount += 1;
+        roots.push(x);
+      } else if (prevH !== null && !isZero(prevH) && cur.d * prevH.d < 0) {
+        // Sign change across [prevX, x] — bisect to a tight root.
+        let lo = prevX;
+        let hi = x;
+        let loH = prevH.d;
+        for (let iter = 0; iter < 80; iter++) {
+          const mid = (lo + hi) / 2;
+          const midH = h(mid);
+          if (midH === null) break;
+          if (isZero(midH)) {
+            lo = mid;
+            hi = mid;
+            break;
+          }
+          if (midH.d * loH < 0) hi = mid;
+          else {
+            lo = mid;
+            loH = midH.d;
+          }
+        }
+        roots.push((lo + hi) / 2);
+      }
+    }
+    prevX = x;
+    prevH = cur;
+  }
+  if (finiteCount === 0) {
+    return { ok: false, error: firstError ?? "Could not evaluate those functions over this range." };
+  }
+  // The curves agree (near-)everywhere sampled: same function, so
+  // infinitely many intersections — say so instead of listing points.
+  if (finiteCount >= 20 && zeroCount / finiteCount > 0.99) {
+    return { ok: true, points: [], identical: true };
+  }
+  // Dedupe roots closer than 1e-6 in x (a touch and a crossing found
+  // twice at a sample boundary), then evaluate y from f.
+  const xs = roots.sort((a, b) => a - b).filter((x, i, arr) => i === 0 || Math.abs(x - arr[i - 1]) > 1e-6);
+  const points: IntersectionPoint[] = [];
+  for (const x of xs) {
+    const r = evaluateExpression(fExpr, { x }, mode);
+    if (r.ok && Number.isFinite(r.value)) points.push({ x, y: r.value });
+  }
+  return { ok: true, points, identical: false };
+}
