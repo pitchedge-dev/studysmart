@@ -16,6 +16,8 @@
  * comes from the model at generation time. These functions only
  * shape, count, and verify what the model returned.
  */
+import { z } from "zod";
+import type { CoreMessage } from "ai";
 import { normalizeAnswer } from "./arenaQuestions";
 
 /** Game lengths the setup screen offers (BattleArena GAME_LENGTHS). */
@@ -64,6 +66,10 @@ export type FullGameRequestInput = {
   includeConcepts?: boolean;
   /** Downscaled data-URL images (max 3) for vision models. */
   images?: string[];
+  /** Small thumbnails of the same photos (max 3, ~320px) — sent
+   *  ONLY to Pollinations, whose free tier caps the whole prompt at
+   *  16,000 chars and 413s on a full-size photo. */
+  imageThumbs?: string[];
   /** A template the student picked (secondary path only). */
   chosenTemplate?: unknown;
   /** Open the finished game straight in the Blitz round. */
@@ -94,6 +100,9 @@ export function buildFullGameRequest(
     ...(input.images && input.images.length > 0
       ? { images: input.images }
       : {}),
+    ...(input.imageThumbs && input.imageThumbs.length > 0
+      ? { imageThumbs: input.imageThumbs }
+      : {}),
   };
   if (input.chosenTemplate !== undefined) {
     body.chosenTemplate = input.chosenTemplate;
@@ -115,6 +124,7 @@ export function buildTemplatesRequest(input: {
   includeQuiz?: boolean;
   includeConcepts?: boolean;
   images?: string[];
+  imageThumbs?: string[];
 }): Record<string, unknown> {
   return {
     topicOrNotes: input.source,
@@ -127,6 +137,9 @@ export function buildTemplatesRequest(input: {
     includeConcepts: input.includeConcepts,
     ...(input.images && input.images.length > 0
       ? { images: input.images }
+      : {}),
+    ...(input.imageThumbs && input.imageThumbs.length > 0
+      ? { imageThumbs: input.imageThumbs }
       : {}),
   };
 }
@@ -278,9 +291,26 @@ export type GameBatchPlan = {
   wanted: number;
 };
 
-/** Split a requested question count into 10-question slices. */
+/** Split a requested question count into 5-question slices.
+ *
+ * SECOND SHORTFALL FIX (live re-test Dec 5 10:25–11:06): with
+ * 10-question slices, Marathon built 20/30 and Standard 10/20 —
+ * exactly one slice each landed and the rest failed. The batching
+ * math: one slice asks a model for ~2,500–3,000 output tokens
+ * inside a 12s per-attempt cap, so a slow free-tier provider times
+ * out mid-slice and the whole slice is lost (the next model starts
+ * the same 10-question ask from scratch). A 5-question slice needs
+ * roughly half the output tokens, so it is roughly twice as likely
+ * to finish inside the 12s cap — and with 6 parallel slices for a
+ * Marathon, one lost slice costs 5 questions, not 10, and the
+ * top-up pass (also 5 at a time now) can refill it. The 50s
+ * function deadline still bounds everything; smaller slices are
+ * strictly more time-efficient within it, not more work. If free
+ * provider capacity is still the ceiling, the honest shortfall
+ * stays — but each slice is now the smallest useful unit, so the
+ * gap is the providers', not the batching's. */
 export function planGameBatches(count: number): GameBatchPlan[] {
-  const CHUNK = 10;
+  const CHUNK = 5;
   const total = Math.max(1, Math.floor(count));
   const n = Math.max(1, Math.ceil(total / CHUNK));
   return Array.from({ length: n }, (_, i) => {
@@ -308,6 +338,199 @@ export function canGenerateGame(input: {
 /** Why a game build failed — so the student gets a SPECIFIC error
  *  (timeout vs providers-down) instead of one generic line. */
 export type GameErrorKind = "timeout" | "overloaded" | "provider";
+
+// ---------------------------------------------------------------------------
+// Game description honesty (P2, live re-test Dec 5 10:25–11:06).
+//
+// The model's gameDescription comes from the FIRST slice, which was
+// asked for its own slice size — so a 20-question game arrived
+// described as "Race through 10 questions". The description is the
+// model's words, but the COUNT in it must match the game actually
+// served: any "N questions" mention is corrected to the served
+// count, and a missing description gets a plain count-accurate one.
+// ---------------------------------------------------------------------------
+
+/**
+ * Correct a generated game description's question count to the
+ * number of questions actually served. Other wording is untouched.
+ */
+export function fixGameDescription(
+  description: string | undefined | null,
+  actualCount: number
+): string {
+  const count = Math.max(0, Math.floor(actualCount));
+  if (!description || !description.trim()) {
+    return `Play through ${count} questions.`;
+  }
+  const fixed = description.replace(
+    /\b\d+\s+questions?\b/gi,
+    `${count} questions`
+  );
+  return fixed;
+}
+
+// ---------------------------------------------------------------------------
+// Vision read of attached photos (P1, live re-test Dec 5 10:25–11:06).
+//
+// An image-only game failed twice ("I couldn't read the photo") and
+// image+topic fell back to topic-only in all 3 attempts — the photo
+// was unreadable every time, although it is a clean PNG of notes.
+// Three defects in the old read (all in the route):
+//   1. The strict zod schema rejected a good read outright: a model
+//      that listed 13 facts tripped `.max(12)`, and a truncated
+//      512-token reply failed validation — the whole read was thrown
+//      away instead of keeping the topic + the facts that did parse.
+//      parseImageNotesText below is LENIENT: topic + facts, facts
+//      clamped to 12, never a rejection of a usable read.
+//   2. The attempt loop BROKE on the first non-retryable error —
+//      and a 12s timeout is NOT in isRetryableProviderError's list,
+//      so one slow first model skipped the second model entirely.
+//      The route now tries every vision model it has, whatever the
+//      first one's failure was.
+//   3. maxTokens 512 was too small for topic + 12 facts (a truncated
+//      reply is a failed reply); the route now allows 1024.
+// ---------------------------------------------------------------------------
+
+/** Max facts kept from one photo read (matches the prompt's ask). */
+export const IMAGE_NOTES_MAX_FACTS = 12;
+
+/** Max images per game request (the browser downscales them first;
+ *  the hosted function body limit is ~4.5 MB, so each image is also
+ *  capped by length). */
+export const MAX_GAME_IMAGES = 3;
+export const MAX_GAME_IMAGE_CHARS = 2_000_000;
+
+/** The vision read of attached photos: what the notes actually show. */
+export const ImageNotesSchema = z.object({
+  /** The topic the notes are about, in the student's own words. */
+  topic: z.string(),
+  /** The key facts, formulas, terms and labels visible in the photos. */
+  keyFacts: z.array(z.string()).max(IMAGE_NOTES_MAX_FACTS),
+});
+
+export type ImageNotes = z.infer<typeof ImageNotesSchema>;
+
+/**
+ * Lenient parse of a vision model's raw reply: find the JSON object
+ * in the text (whole text first, then the first {...} span), keep a
+ * non-empty topic string and the string facts, clamped to
+ * IMAGE_NOTES_MAX_FACTS. Returns null only when there is no usable
+ * topic at all — a read with a topic but no facts is still a read
+ * (the game is built from the topic). Never throws.
+ */
+export function parseImageNotesText(text: string | null | undefined): ImageNotes | null {
+  if (!text || typeof text !== "string") return null;
+  const candidates: string[] = [text];
+  const firstBrace = text.indexOf("{");
+  const lastBrace = text.lastIndexOf("}");
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    candidates.push(text.slice(firstBrace, lastBrace + 1));
+  }
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (!parsed || typeof parsed !== "object") continue;
+      const obj = parsed as Record<string, unknown>;
+      const topic = typeof obj.topic === "string" ? obj.topic.trim() : "";
+      if (!topic) continue;
+      const facts = Array.isArray(obj.keyFacts)
+        ? obj.keyFacts
+            .filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+            .map((f) => f.trim())
+            .slice(0, IMAGE_NOTES_MAX_FACTS)
+        : [];
+      return { topic, keyFacts: facts };
+    } catch {
+      // Not JSON — try the next candidate.
+    }
+  }
+  return null;
+}
+
+/** Format a vision read as the topic text the game build runs on. */
+export function formatImageNotes(notes: ImageNotes): string {
+  const facts = (notes.keyFacts ?? []).filter(Boolean);
+  return `Topic: ${notes.topic}\nKey facts:\n${facts
+    .map((f) => `- ${f}`)
+    .join("\n")}`;
+}
+
+/** How many vision models the photo read tries before giving up
+ *  (first success wins; the shared 50s deadline is the real bound —
+ *  at a 12s cap per attempt, ~3 attempts fit before the game build
+ *  still needs its budget). Was 2: with only Gemini 3.8 + 3.6 tried,
+ *  one bad day for Gemini meant the photo was unreadable, full stop.
+ *  Five covers the key-gated leaders AND the keyless safety net
+ *  (Pollinations) in the effective chain order. */
+export const MAX_VISION_ATTEMPTS = 5;
+
+/** Pollinations' free tier caps the WHOLE prompt at 16,000 chars
+ *  (proven live Dec 5: a 95KB base64 photo 413d). A thumbnail is
+ *  ~13.5KB, so ONE thumbnail plus the prompt fits; two do not.
+ *  The route therefore sends Pollinations the first thumbnail only,
+ *  and only when it fits this budget — otherwise that model is
+ *  skipped, not fed a payload guaranteed to 413. */
+export const POLLINATIONS_FREE_MAX_CHARS = 15000;
+
+/**
+ * Which images one vision model gets — the per-provider payload
+ * rule for the photo read. Every model gets the full 1024px images
+ * EXCEPT Pollinations, whose free tier cannot take them: it gets
+ * the first thumbnail only, and nothing at all when no thumbnail
+ * fits the free-tier budget (the route skips that model instead of
+ * sending a payload guaranteed to fail). `modelLabel` is the
+ * "provider/model" label (see lib/providers.ts modelLabel).
+ * Never throws; never returns a payload over the Pollinations cap.
+ */
+export function imagesForVisionModel(
+  modelLabel: string,
+  images: string[],
+  thumbs: string[]
+): string[] {
+  if (modelLabel.toLowerCase().startsWith("pollinations/")) {
+    const first = (thumbs ?? [])[0];
+    if (!first || first.length > POLLINATIONS_FREE_MAX_CHARS) return [];
+    return [first];
+  }
+  return images;
+}
+
+/** Validate the optional images array: data-URL images only. */
+export function parseGameImages(body: Record<string, unknown>): {
+  images: string[];
+  error?: string;
+} {
+  const raw = body.images;
+  if (raw === undefined) return { images: [] };
+  if (!Array.isArray(raw))
+    return { images: [], error: "Images must be an array of image data URLs." };
+  const images = raw
+    .filter((v): v is string => typeof v === "string" && v.startsWith("data:image/"))
+    .slice(0, MAX_GAME_IMAGES);
+  if (images.length === 0)
+    return { images: [], error: "No usable images were attached — upload a photo or screenshot image." };
+  if (images.some((i) => i.length > MAX_GAME_IMAGE_CHARS)) {
+    return {
+      images: [],
+      error: "One of the images is too large — use a smaller photo or screenshot.",
+    };
+  }
+  return { images };
+}
+
+/** Build the user message for a vision-capable model: the text
+ *  prompt plus the attached images as image content parts. */
+export function buildImageMessage(textPrompt: string, images: string[]): CoreMessage[] {
+  return [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: textPrompt },
+        ...images.map((image) => ({ type: "image" as const, image })),
+      ],
+    },
+  ];
+}
 
 /**
  * Classify a generation failure for the student-facing message.

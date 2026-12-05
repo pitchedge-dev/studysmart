@@ -910,6 +910,21 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
     // none is in this chain. AIML, Moonshot and SambaNova were REMOVED
     // 2026-11-27 — billing-dead, free credits exhausted / card
     // required — so this chain is 12 vision providers, 14 models.)
+    // POLLINATIONS (Dec 5, photo-path expansion): the "openai" model
+    // behind text.pollinations.ai/openai accepts image_url parts —
+    // proven live 2026-12-05 against the real test photo (the probe
+    // reached payload validation, not a vision error) — and it needs
+    // NO key, so it is the keyless vision safety net. Its free tier
+    // caps the WHOLE prompt at 16,000 chars, so it can only ever see
+    // the small thumbnails the Arena sends alongside the full images
+    // (see lib/homeworkUploads.ts THUMBNAIL_LONG_EDGE_PX) — the route
+    // never sends it a full-size photo (that 413s). It sits last in
+    // this list, so resolveSpecs interleaves it last in round one:
+    // with the Vercel keys live the effective order is Gemini 3.8 →
+    // Cohere vision → Pollinations → Gemini 3.6 (the key-gated models
+    // without keys are skipped), and the Arena vision read tries up
+    // to 5 models, so Pollinations is always reached when the leaders
+    // fail. Chain is now 13 vision providers, 15 models.
     reasoning: [
       ["google", "gemini-3.8-flash"],
       ["google", "gemini-3.6-flash"],
@@ -925,6 +940,7 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["huggingface", "meta-llama/Llama-3.2-11B-Vision-Instruct"],
       ["cerebras", "gemma-4-31b"],
       ["cloudflare", "@cf/meta/llama-3.2-11b-vision-instruct"],
+      ["pollinations", "openai"],
     ],
   } as const;
 

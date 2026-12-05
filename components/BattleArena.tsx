@@ -34,6 +34,7 @@ import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
 import { resolveBlitzPlayMode } from "@/lib/blitz";
+import { authedFetch } from "@/lib/authedFetch";
 import {
   buildFullGameRequest,
   buildTemplatesRequest,
@@ -51,7 +52,10 @@ import {
   extractArenaFileText,
   type ArenaUploadedFile,
 } from "@/lib/arenaUpload";
-import { processHomeworkFile } from "@/lib/homeworkUploads";
+import {
+  processHomeworkFile,
+  resizeImageToThumbnailDataUrl,
+} from "@/lib/homeworkUploads";
 import { STUDY_HOURS_OPTIONS, studyHoursLabel } from "@/lib/studyTime";
 import {
   fetchArenaBoard,
@@ -321,7 +325,9 @@ export default function BattleArena({
   /** Uploaded images for the game (Batch 4, A1) — photos/screenshots
    *  the vision models read as part of the material. At most 3; each
    *  is downscaled in the browser before it is sent. */
-  const [arenaImages, setArenaImages] = useState<Array<{ name: string; dataUrl: string }>>([]);
+  const [arenaImages, setArenaImages] = useState<
+    Array<{ name: string; dataUrl: string; thumbUrl: string }>
+  >([]);
   const [arenaFileNotice, setArenaFileNotice] = useState<string | null>(null);
   // Publishing: the saved row id for the game on screen (set when a
   // generated game is auto-saved), and whether that game is published.
@@ -768,7 +774,7 @@ export default function BattleArena({
       return;
     }
     const done: ArenaUploadedFile[] = [];
-    const doneImages: Array<{ name: string; dataUrl: string }> = [];
+    const doneImages: Array<{ name: string; dataUrl: string; thumbUrl: string }> = [];
     for (const file of incoming) {
       // Images go through the homework uploader (resize + data URL)
       // and are sent to vision-capable models with the game request.
@@ -783,7 +789,22 @@ export default function BattleArena({
           continue;
         }
         if (result.attachment.kind === "image" && result.attachment.dataUrl) {
-          doneImages.push({ name: file.name, dataUrl: result.attachment.dataUrl });
+          // A small thumbnail rides along for Pollinations: its free
+          // tier caps the whole prompt at 16,000 chars and 413s on a
+          // full-size photo. A thumbnail that fails to build is not
+          // fatal — the full image still goes, and Pollinations is
+          // simply skipped for that photo.
+          let thumbUrl = "";
+          try {
+            thumbUrl = await resizeImageToThumbnailDataUrl(file);
+          } catch {
+            thumbUrl = "";
+          }
+          doneImages.push({
+            name: file.name,
+            dataUrl: result.attachment.dataUrl,
+            thumbUrl,
+          });
         }
         continue;
       }
@@ -839,7 +860,7 @@ export default function BattleArena({
     setGameShortfall(null);
     setTemplatesSource(source.trim());
     try {
-      const res = await fetch("/api/generate-game", {
+      const res = await authedFetch("/api/generate-game", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
@@ -854,6 +875,10 @@ export default function BattleArena({
             images:
               arenaImages.length > 0
                 ? arenaImages.map((i) => i.dataUrl)
+                : undefined,
+            imageThumbs:
+              arenaImages.some((i) => i.thumbUrl)
+                ? arenaImages.map((i) => i.thumbUrl)
                 : undefined,
           })
         ),
@@ -897,7 +922,7 @@ export default function BattleArena({
     setGameShortfall(null);
     setGameImageWarning(null);
     try {
-      const res = await fetch("/api/generate-game", {
+      const res = await authedFetch("/api/generate-game", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -990,6 +1015,10 @@ export default function BattleArena({
           arenaImages.length > 0
             ? arenaImages.map((i) => i.dataUrl)
             : undefined,
+        imageThumbs:
+          arenaImages.some((i) => i.thumbUrl)
+            ? arenaImages.map((i) => i.thumbUrl)
+            : undefined,
       }),
       source.trim()
     );
@@ -1014,6 +1043,10 @@ export default function BattleArena({
         images:
           arenaImages.length > 0
             ? arenaImages.map((i) => i.dataUrl)
+            : undefined,
+        imageThumbs:
+          arenaImages.some((i) => i.thumbUrl)
+            ? arenaImages.map((i) => i.thumbUrl)
             : undefined,
         chosenTemplate: template,
       }),

@@ -23,6 +23,7 @@ import HomeworkSubTools, { type HomeworkToolId } from "./HomeworkSubTools";
 import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY } from "@/lib/homeworkTutor";
 import type { AgeTierId } from "@/lib/ageTier";
 import { clientRetryDelayMs } from "@/lib/chatFallback";
+import { authedFetch } from "@/lib/authedFetch";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   processHomeworkFile,
@@ -45,6 +46,10 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   attachments?: DisplayAttachment[];
+  /** The route served this reply from the tutor cache (P2 fix,
+   *  Dec 5 — the marker the live re-test looked for and found
+   *  missing). */
+  cached?: boolean;
 };
 
 const MAX_STORED_MESSAGES = 50;
@@ -171,8 +176,8 @@ export default function HomeworkHelp({
   async function postChat(
     msgs: Message[],
     attachments: PreparedAttachment[]
-  ): Promise<string> {
-    const res = await fetch("/api/chat", {
+  ): Promise<{ reply: string; cached: boolean }> {
+    const res = await authedFetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -197,7 +202,7 @@ export default function HomeworkHelp({
         err.retryAfterMs = data.retryAfterMs;
       throw err;
     }
-    return data.reply as string;
+    return { reply: data.reply as string, cached: data.cached === true };
   }
 
   /** Stage one picked file: validate + read + (for images) resize
@@ -271,6 +276,7 @@ export default function HomeworkHelp({
     // same honest error as before — never a fake reply, never an
     // endless loop.
     let reply: string | null = null;
+    let replyCached = false;
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 2 && reply === null; attempt++) {
       if (attempt > 0) {
@@ -290,14 +296,19 @@ export default function HomeworkHelp({
         // The retry re-sends the SAME message with the SAME
         // attachments — a failed first attempt must not lose the
         // photo or file the question was about.
-        reply = await postChat(next, attachments);
+        const result = await postChat(next, attachments);
+        reply = result.reply;
+        replyCached = result.cached;
       } catch (e) {
         lastError = e;
       }
     }
     setRetrying(false);
     if (reply !== null) {
-      setMessages([...next, { role: "assistant", content: reply }]);
+      setMessages([
+        ...next,
+        { role: "assistant", content: reply, cached: replyCached || undefined },
+      ]);
     } else {
       setError(lastError instanceof Error ? lastError.message : "Something went wrong.");
     }
@@ -441,6 +452,11 @@ export default function HomeworkHelp({
                   </span>
                 )}
                 {m.content}
+                {m.role === "assistant" && m.cached ? (
+                  <div className="mt-1 text-[11px] opacity-60">
+                    Cached answer — asked before
+                  </div>
+                ) : null}
               </div>
             ))}
             {loading && (

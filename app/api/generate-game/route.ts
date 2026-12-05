@@ -18,12 +18,24 @@ import {
 } from "@/lib/ai/run";
 import { cleanQuestions, repairQuestion } from "@/lib/arenaQuestions";
 import {
+  buildImageMessage,
   classifyGameError,
   deriveCardsFromQuestions,
+  fixGameDescription,
+  formatImageNotes,
+  ImageNotesSchema,
+  imagesForVisionModel,
+  MAX_VISION_ATTEMPTS,
+  parseGameImages,
+  parseImageNotesText,
   planGameBatches,
   shortfallFor,
 } from "@/lib/arenaGenerate";
+import { modelLabel } from "@/lib/providers";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+// Free-plan enforcement (Dec 5, plans job): server-side usage check
+// before serving, usage recorded only after a game is served.
+import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
 // Game/template shapes live in lib/routeSchemas.ts (moved there so the
 // strict-schema logic test can import the real definitions — Next.js
 // route files may not export anything but route fields).
@@ -44,44 +56,9 @@ export const maxDuration = 60;
 const GAME_TIMEOUT_MESSAGE =
   "The game took too long to build — the AI was slow to respond. Try a shorter game (Quick 10) or try again in a moment.";
 
-/** The vision read of attached photos: what the notes actually show. */
-const ImageNotesSchema = z.object({
-  /** The topic the notes are about, in the student's own words. */
-  topic: z.string(),
-  /** The key facts, formulas, terms and labels visible in the photos. */
-  keyFacts: z.array(z.string()).max(12),
-});
-
-/** Max images per game request (the browser downscales them first;
- *  the hosted function body limit is ~4.5 MB, so each image is also
- *  capped by length). */
-const MAX_GAME_IMAGES = 3;
-const MAX_GAME_IMAGE_CHARS = 2_000_000;
-
-/** Validate the optional images array: data-URL images only. */
-function parseGameImages(body: Record<string, unknown>): { images: string[]; error?: string } {
-  const raw = body.images;
-  if (raw === undefined) return { images: [] };
-  if (!Array.isArray(raw)) return { images: [], error: "Images must be an array of image data URLs." };
-  const images = raw.filter((v): v is string => typeof v === "string" && v.startsWith("data:image/")).slice(0, MAX_GAME_IMAGES);
-  if (images.length === 0) return { images: [], error: "No usable images were attached — upload a photo or screenshot image." };
-  if (images.some((i) => i.length > MAX_GAME_IMAGE_CHARS)) {
-    return { images: [], error: "One of the images is too large — use a smaller photo or screenshot." };
-  }
-  return { images };
-}
-
-/** Build the user message for a vision-capable model: the text
- *  prompt plus the attached images as image content parts. */
-function messageWithImages(textPrompt: string, images: string[]): CoreMessage[] {
-  return [{
-    role: "user",
-    content: [
-      { type: "text", text: textPrompt },
-      ...images.map((image) => ({ type: "image" as const, image })),
-    ],
-  }];
-}
+// Image helpers (validation, vision schema, lenient parse, message
+// builder) live in lib/arenaGenerate.ts so the plain-node tests can
+// exercise the real path — see the P1 vision fix there.
 
 const ChosenTemplateSchema = z.object({
   title: z.string(),
@@ -210,6 +187,14 @@ export async function POST(req: NextRequest) {
     if (imagesError) {
       return NextResponse.json({ error: imagesError }, { status: 400 });
     }
+    // Small thumbnails of the same photos (optional, browser-sent):
+    // ONLY Pollinations ever sees them — its free tier caps the whole
+    // prompt at 16,000 chars and 413s on a full-size photo. A missing
+    // or invalid thumbs field is not an error: the vision read just
+    // skips Pollinations and tries the other models on the full images.
+    const { images: imageThumbs } = parseGameImages({
+      images: body.imageThumbs,
+    });
     const hasImages = images.length > 0;
     // Whether the game/template calls still carry the images (Dec 5
     // fix): after the vision read below extracts the photos' text,
@@ -242,6 +227,23 @@ export async function POST(req: NextRequest) {
       typeof topicType === "string" && topicType.trim()
         ? `The supplied material was classified as: ${topicType.trim()}. `
         : "";
+
+    // Free-plan enforcement (Dec 5, plans job): a signed-in Free user
+    // who already played 10 arena games this week gets a 429 + an
+    // honest limit message and NO generation runs. Signed-out users
+    // serve as before (client localStorage limits apply); Scholar /
+    // school users are unlimited; when the usage table is not applied
+    // live yet the route serves and does not pretend it counted.
+    // Only a FULL game counts against the limit — the template-preview
+    // step is ideas, not a game played.
+    const planGate = await enforcePlanLimit(req.headers, "arena");
+    if (!planGate.allowed) return planGate.response;
+    const recordArenaUse = async (): Promise<void> => {
+      const ctx = planGate.ctx;
+      if (step !== "templates" && ctx.serverEnforced && ctx.user && ctx.sb) {
+        await recordUsageEvent(ctx.sb, ctx.user.id, "arena");
+      }
+    };
 
     // ---- Arena generation options — the SAME options as the study-guide
     // form (education level, test timing, study time, and the two
@@ -304,36 +306,68 @@ export async function POST(req: NextRequest) {
     });
     const cachedGame = await getCached("arena-generation", serviceTier, cacheKeyInput);
     if (cachedGame) {
+      // A cached game still serves a game — count it (full step only).
+      await recordArenaUse();
       return NextResponse.json({ ...(cachedGame as Record<string, unknown>), cached: true });
     }
     slot = await acquireServiceSlot("arena-generation", serviceTier);
 
-    // ---- Vision read (Dec 5 fix): attached photos are read ONCE,
-    // up front, by a small vision call — then the heavy game build
-    // runs on the extracted TEXT through the proven text-only path.
-    // The old code sent the images with every 10-question batch,
-    // and the vision-capable models never led the chain (the Arena
-    // AI's "standard" weight drops the vision list — see
-    // lib/ai/router.ts orderModelsByWeight), so the image parts hit
-    // text-only models first and the batches timed out one by one
-    // until the function died. A small read (512 tokens out) is far
-    // less likely to time out than a 10-question JSON build, and a
-    // failed read no longer kills the game: with a typed topic the
-    // game is built from the topic and the student is told the photo
-    // could not be read.
+    // ---- Vision read (Dec 5 fix, hardened in the P1 re-test fix):
+    // attached photos are read ONCE, up front, by a small vision
+    // call — then the heavy game build runs on the extracted TEXT
+    // through the proven text-only path. Three hardening changes
+    // from the re-test (image-only failed twice, image+topic fell
+    // back 3/3 times):
+    //   1. maxTokens 512 → 1024: topic + 12 facts does not fit in
+    //      512 tokens, so replies truncated and failed validation.
+    //   2. No more `break` on a non-retryable error: a 12s timeout
+    //      is NOT in isRetryableProviderError's list, so one slow
+    //      first model used to skip the second model entirely. Every
+    //      vision model now gets its try; the deadline guard still
+    //      protects the game build.
+    //   3. Lenient fallback: when the strict generateObject call
+    //      fails on a reply that DID come back (too many facts,
+    //      truncated JSON), parseImageNotesText keeps the topic +
+    //      the facts that parsed instead of throwing the read away.
+    //   4. NEW PROVIDERS + MORE ATTEMPTS (Dec 5, photo-path
+    //      expansion): the read used to try only the FIRST TWO vision
+    //      models — Gemini 3.8 + 3.6 — so one bad day for Gemini meant
+    //      the photo was unreadable, full stop. It now tries up to
+    //      MAX_VISION_ATTEMPTS (5) models in chain order, first
+    //      success wins, and Pollinations ("openai", keyless) is in
+    //      the reasoning chain as the safety net — proven live Dec 5
+    //      to accept image_url parts. Pollinations' free tier caps
+    //      the whole prompt at 16,000 chars, so it gets the small
+    //      thumbnail only (imagesForVisionModel); a full-size photo
+    //      would 413. Every attempt is logged with its model label —
+    //      without it, a failure has to be matched by call order.
     async function extractImageText(
-      imgs: string[]
+      imgs: string[],
+      thumbs: string[]
     ): Promise<{ text: string | null }> {
       // The real vision models (reasoning category), not the Arena's
-      // text chain: the first two, breaker-filtered.
+      // text chain: breaker-filtered, first success wins.
       const visionModels = serviceVisionModels(
         "arena-generation",
         serviceTier
-      ).slice(0, 2);
+      ).slice(0, MAX_VISION_ATTEMPTS);
       const prompt =
-        "Read the attached photos of study notes. Transcribe the topic and the key facts, formulas, terms and labels visible in them — including anything written in diagrams. Return only what is actually visible; never invent facts, and never add topics of your own.";
+        "Read the attached photos of study notes. Transcribe the topic and the key facts, formulas, terms and labels visible in them — including anything written in diagrams. Return only what is actually visible; never invent facts, and never add topics of your own. Keep it to at most 12 short facts.";
       for (const model of visionModels) {
         if (deadlineLeft() <= 8000) break;
+        const label = modelLabel(model);
+        const imgsForModel = imagesForVisionModel(label, imgs, thumbs);
+        if (imgsForModel.length === 0) {
+          // Pollinations with no usable thumbnail: sending the full
+          // photo would 413 on its free-tier cap, so skip it.
+          console.error(
+            `[/api/generate-game image-read] skipping ${label}: no thumbnail fits its free-tier payload cap`
+          );
+          continue;
+        }
+        console.error(
+          `[/api/generate-game image-read] trying ${label} (${imgsForModel.length} image${imgsForModel.length === 1 ? "" : "s"})`
+        );
         try {
           const { object } = await attemptWithService(
             "arena-generation",
@@ -345,8 +379,8 @@ export async function POST(req: NextRequest) {
                 zodSchema: ImageNotesSchema,
                 system:
                   "You read photos of a student's study notes and report exactly what they show.",
-                messages: messageWithImages(prompt, imgs),
-                maxTokens: 512,
+                messages: buildImageMessage(prompt, imgsForModel),
+                maxTokens: 1024,
                 maxRetries: 0,
                 abortSignal: AbortSignal.timeout(
                   Math.min(12000, Math.max(1000, deadlineLeft()))
@@ -354,22 +388,35 @@ export async function POST(req: NextRequest) {
               }),
             { isRetryable: isRetryableProviderError }
           );
-          const facts = (object.keyFacts ?? []).filter(Boolean);
-          return {
-            text: `Topic: ${object.topic}\nKey facts:\n${facts
-              .map((f) => `- ${f}`)
-              .join("\n")}`,
-          };
+          console.error(
+            `[/api/generate-game image-read] ${label} read the photo: topic "${object.topic}"`
+          );
+          return { text: formatImageNotes(object) };
         } catch (err) {
-          console.error("[/api/generate-game image-read] attempt failed:", err);
-          if (!isRetryableProviderError(err)) break;
+          console.error(`[/api/generate-game image-read] ${label} attempt failed:`, err);
+          // The model answered but the strict schema rejected it
+          // (too many facts, truncated tail): keep what parsed.
+          const rawText =
+            err instanceof Error
+              ? (err as { text?: unknown }).text
+              : undefined;
+          const lenient =
+            typeof rawText === "string" ? parseImageNotesText(rawText) : null;
+          if (lenient) {
+            console.error(
+              `[/api/generate-game image-read] ${label}: kept a lenient parse after a strict-schema rejection`
+            );
+            return { text: formatImageNotes(lenient) };
+          }
+          // Try the next vision model whatever this failure was —
+          // the deadline guard above is the only stop.
         }
       }
       return { text: null };
     }
 
     if (hasImages) {
-      const extracted = await extractImageText(images);
+      const extracted = await extractImageText(images, imageThumbs);
       if (extracted.text !== null) {
         topicText =
           topicText === "(the attached images — no written notes)"
@@ -418,7 +465,7 @@ export async function POST(req: NextRequest) {
                 zodSchema: TemplatesSchema,
                 system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 3 DIFFERENT game ideas for the supplied topic or notes — make the game types different from each other where the topic allows (for example trivia race, flashcards, matching, quiz showdown, timed speed drill). These are INCOMPLETE previews, not full games: for each idea give only a short title, the game type, one line describing how it plays, and 1–2 sample questions with four options and the correct answer, all taken strictly from the supplied material. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Keep every description to one short line.`,
                 ...(attachImages
-                  ? { messages: messageWithImages(templatePrompt, images) }
+                  ? { messages: buildImageMessage(templatePrompt, images) }
                   : { prompt: templatePrompt }),
                 maxTokens: 1024,
                 maxRetries: 0,
@@ -534,7 +581,7 @@ export async function POST(req: NextRequest) {
                 zodSchema: GameSchema,
                 system,
                 ...(attachImages
-                  ? { messages: messageWithImages(prompt, images) }
+                  ? { messages: buildImageMessage(prompt, images) }
                   : { prompt }),
                 maxTokens: 3072,
                 maxRetries: 0,
@@ -611,23 +658,27 @@ export async function POST(req: NextRequest) {
 
       // Still short after the planned batches (duplicates or broken
       // questions were dropped, or a batch came back short)? Top up
-      // with at most two extra batches, each asking for exactly the
-      // missing questions — same batch mechanism, no separate pass. If
-      // a top-up fails, serve the shorter game rather than failing the
+      // with at most three extra batches, each asking for at most
+      // five questions — the same 5-question slice size as the main
+      // batches (see planGameBatches): a 5-question top-up is far
+      // more likely to finish inside the 12s per-attempt cap than
+      // one asking for the whole missing remainder. If a top-up
+      // fails, serve the shorter game rather than failing the
       // whole build.
       let topUps = 0;
       while (
         merged &&
         merged.questions.length < count &&
-        topUps < 2 &&
+        topUps < 3 &&
         deadlineLeft() > 8000
       ) {
         topUps += 1;
         const missing = count - merged.questions.length;
+        const ask = Math.min(5, missing);
         const prior = merged.questions.map((q) => q.question);
         try {
           const part = await runBatch(
-            `${baseSystem} This is a TOP-UP for the SAME game you started — keep the same title, game type, and style. Generate exactly ${missing} NEW questions for ${players} player(s). The full game needs ${count} questions; ${merged.questions.length} are done. Do not repeat or rephrase any of these earlier questions from this same game:\n${prior
+            `${baseSystem} This is a TOP-UP for the SAME game you started — keep the same title, game type, and style. Generate exactly ${ask} NEW questions for ${players} player(s). The full game needs ${count} questions; ${merged.questions.length} are done. Do not repeat or rephrase any of these earlier questions from this same game:\n${prior
               .map((q, i) => `${i + 1}. ${q}`)
               .join("\n")}\nDo not include cards — part 1 already has them.`,
             basePrompt
@@ -657,7 +708,7 @@ export async function POST(req: NextRequest) {
     ) {
       try {
         const rescue = await runBatch(
-          `${baseSystem} Generate exactly ${Math.min(10, count)} questions for ${players} player(s).`,
+          `${baseSystem} Generate exactly ${Math.min(5, count)} questions for ${players} player(s).`,
           basePrompt,
           10000
         );
@@ -719,7 +770,11 @@ export async function POST(req: NextRequest) {
     const response = {
       title: object.title,
       gameType: object.gameType,
-      gameDescription: object.gameDescription,
+      // P2 fix (live re-test Dec 5): the model's description came
+      // from the first slice, so a 20-question game was described
+      // as "Race through 10 questions". Correct the count to the
+      // questions actually served.
+      gameDescription: fixGameDescription(object.gameDescription, questions.length),
       timedSecondsPerQuestion: object.timedSecondsPerQuestion,
       cards,
       // Cleaned at every batch, so no duplicates and no unanswerable
@@ -734,6 +789,9 @@ export async function POST(req: NextRequest) {
       ...(imageWarning ? { imageWarning } : {}),
     };
     await setCached("arena-generation", serviceTier, cacheKeyInput, response);
+    // The game landed — only now is the use counted, so a failed
+    // build never eats quota.
+    await recordArenaUse();
     return NextResponse.json(response);
   } catch (err) {
     const busy = serviceErrorResponse(err);

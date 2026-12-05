@@ -14,6 +14,8 @@ import {
 } from "@/lib/supabase";
 import ThemePicker from "@/components/ThemePicker";
 import AiHealthStatus from "@/components/AiHealthStatus";
+import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
+import ManageSubscriptionButton from "@/components/ManageSubscriptionButton";
 import type { StyleId } from "@/lib/style";
 
 function isValidUsername(value: string): boolean {
@@ -303,6 +305,25 @@ export default function AuthModal({
                 <a href="/schools" className="btn-secondary btn-sm">
                   <User className="h-4 w-4" /> Classroom
                 </a>
+              </div>
+            </div>
+            {/* Plan & billing (Dec 5, plans job; full Stripe spec):
+                Scholar upgrade goes straight to Stripe Checkout, and
+                subscribers manage or cancel from Stripe's Customer
+                Billing Portal. Both buttons report honestly when
+                checkout / the portal isn't connected yet. */}
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
+                Plan &amp; billing
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                Free gives you 2 study guides a week, 4 homework problems a
+                day, and 10 Battle Arena games a week. Scholar ($5.99/month)
+                makes everything unlimited.
+              </p>
+              <div className="mt-2 flex flex-wrap items-start gap-2">
+                <ScholarCheckoutButton />
+                <ManageSubscriptionButton />
               </div>
             </div>
             {/* AI health (Dec 5, per-section AIs): the desktop "You"

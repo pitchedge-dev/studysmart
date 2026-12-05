@@ -86,6 +86,9 @@ import {
 // failures (bad input, no models) still answer plain JSON, exactly
 // as before; the stream starts only once generation itself starts.
 import { createProgressStream } from "@/lib/generationProgress";
+// Free-plan enforcement (Dec 5, plans job): server-side usage check
+// before serving, usage recorded only after a guide is served.
+import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
 // Simplified fallback shape lives in lib/routeSchemas.ts (moved there
 // so the strict-schema logic test can import the real definition —
 // Next.js route files may not export anything but route fields).
@@ -250,6 +253,21 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    // Free-plan enforcement (Dec 5, plans job): a signed-in Free user
+    // who already used their 2 guides this week gets a 429 + an
+    // honest limit message and NO generation runs. Signed-out users
+    // serve as before (client localStorage limits apply); Scholar /
+    // school users are unlimited; when the usage table is not applied
+    // live yet the route serves and does not pretend it counted.
+    const planGate = await enforcePlanLimit(req.headers, "guide");
+    if (!planGate.allowed) return planGate.response;
+    const recordGuideUse = async (): Promise<void> => {
+      const ctx = planGate.ctx;
+      if (ctx.serverEnforced && ctx.user && ctx.sb) {
+        await recordUsageEvent(ctx.sb, ctx.user.id, "guide");
+      }
+    };
 
     // Per-section AI service (Dec 5): the Guide AI runs on its own
     // service tier with its own cache, queue and 5-deep fallback
@@ -454,6 +472,8 @@ export async function POST(req: NextRequest) {
         // from the Guide AI's cache without calling any provider.
         const cachedGuide = await getCached("guide-generation", serviceTier, cacheKeyInput);
         if (cachedGuide) {
+          // A cached guide still serves a guide — count it.
+          await recordGuideUse();
           progress.emit({ type: "done", guide: cachedGuide });
           progress.close();
           return;
@@ -926,6 +946,9 @@ export async function POST(req: NextRequest) {
     // cache first, so an identical request next time never calls a
     // provider.
     await setCached("guide-generation", serviceTier, cacheKeyInput, doneGuide);
+    // The guide landed — only now is the use counted, so a failed
+    // generation never eats quota.
+    await recordGuideUse();
     progress.emit({ type: "done", guide: doneGuide });
     progress.close();
     } catch (err) {

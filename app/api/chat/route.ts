@@ -22,8 +22,14 @@ import {
   summarizeChatAttempts,
   type ChatAttemptRecord,
 } from "@/lib/chatFallback";
-import { buildChatSystemPrompt } from "@/lib/homeworkTutor";
+import {
+  buildChatSystemPrompt,
+  tutorCacheKeyInput,
+} from "@/lib/homeworkTutor";
 import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
+// Free-plan enforcement (Dec 5, plans job): server-side usage check
+// before serving, usage recorded only after a reply is served.
+import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
 import {
   buildImageNote,
   formatTextAttachments,
@@ -151,6 +157,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ reply: NO_VISION_REPLY });
     }
 
+    // Free-plan enforcement (Dec 5, plans job): a signed-in Free user
+    // who already sent 4 homework problems today gets a 429 + an
+    // honest limit message and NO model call runs. Signed-out users
+    // serve as before (client localStorage limits apply); Scholar /
+    // school users are unlimited; when the usage table is not applied
+    // live yet the route serves and does not pretend it counted.
+    // (The no-vision reply above is not a served answer, so it is
+    // neither gated nor counted.)
+    const planGate = await enforcePlanLimit(req.headers, "homework");
+    if (!planGate.allowed) return planGate.response;
+    const recordHomeworkUse = async (): Promise<void> => {
+      const ctx = planGate.ctx;
+      if (ctx.serverEnforced && ctx.user && ctx.sb) {
+        await recordUsageEvent(ctx.sb, ctx.user.id, "homework");
+      }
+    };
+
     const guideContext =
       typeof studyGuide === "string" && studyGuide.trim().length > 0
         ? `Here is the student's current study guide. Use it as the context for your answers, rewrites, and explanations:\n\n${studyGuide}`
@@ -206,11 +229,20 @@ export async function POST(req: NextRequest) {
     const startedAt = Date.now();
     const attempts: ChatAttemptRecord[] = [];
     let lastErr: unknown = null;
-    // Identical tutor questions (same history, guide and
-    // attachments) are served from the Tutor AI's cache — no
-    // provider call. The key includes the attachment data, so two
-    // different homework photos never share an answer.
-    const cacheKeyInput = JSON.stringify({
+    // Identical tutor questions are served from the Tutor AI's
+    // cache — no provider call. P2 FIX (live re-test Dec 5): the key
+    // used to be the FULL conversation history, so a repeat question
+    // inside a growing conversation could never produce the same key
+    // twice and could never hit (the health endpoint's memoryEntries
+    // 0 is expected on a fresh Vercel instance and says nothing
+    // about this). tutorCacheKeyInput keys on the LATEST user
+    // message + the guide/system prompt + the attachments instead,
+    // and returns null for short context-dependent follow-ups
+    // ("why?", "more"), which always go to the model. A null key
+    // means: no cache consult, no cache store. The key includes the
+    // attachment data, so two different homework photos never share
+    // an answer.
+    const cacheInput = tutorCacheKeyInput({
       system,
       messages,
       attachments: attachments.map((a) => ({
@@ -219,8 +251,14 @@ export async function POST(req: NextRequest) {
         data: (a as { dataUrl?: string; text?: string }).dataUrl ?? (a as { text?: string }).text ?? "",
       })),
     });
-    const cachedReply = await getCached("tutor-chat", serviceTier, cacheKeyInput);
+    const cacheKeyInput = cacheInput ? JSON.stringify(cacheInput) : null;
+    const cachedReply =
+      cacheKeyInput !== null
+        ? await getCached("tutor-chat", serviceTier, cacheKeyInput)
+        : null;
     if (typeof cachedReply === "string" && cachedReply.length > 0) {
+      // A cached reply still answers a homework problem — count it.
+      await recordHomeworkUse();
       return NextResponse.json({ reply: cachedReply, cached: true });
     }
     slot = await acquireServiceSlot("tutor-chat", serviceTier);
@@ -260,7 +298,12 @@ export async function POST(req: NextRequest) {
               "I can't help with that one — let's pick a different question or topic to work on.",
           });
         }
-        await setCached("tutor-chat", serviceTier, cacheKeyInput, text);
+        if (cacheKeyInput !== null) {
+          await setCached("tutor-chat", serviceTier, cacheKeyInput, text);
+        }
+        // The reply landed — only now is the use counted, so a failed
+        // attempt never eats quota.
+        await recordHomeworkUse();
         return NextResponse.json({ reply: text });
       } catch (err) {
         lastErr = err;

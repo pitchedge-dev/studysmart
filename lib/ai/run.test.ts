@@ -21,6 +21,8 @@ import {
 import { ServiceBusyError } from "./queue";
 import { breakerForService, resetAllBreakers } from "./breaker";
 import { modelKeyOf } from "./router";
+import { getVisionModels } from "../providers";
+import { serviceVisionModels } from "./run";
 import { aiCacheSet, resetMemoryCache } from "./cache";
 import { cacheKeyFor } from "./cache";
 import { healthSnapshot, resetHealth } from "./health";
@@ -237,6 +239,34 @@ async function main() {
     }).tier,
     "easy",
     "dispatcher must route small jobs to Easy with zero providers available"
+  );
+
+  // Vision chain (Dec 5, photo-path expansion): Pollinations
+  // ("openai", keyless) is in the reasoning/vision chain as the
+  // safety net — with NO env keys set (this test process), it is the
+  // ONLY vision model that resolves, so a photo read always has at
+  // least one model to try even with no keys at all. The label is
+  // the "provider/model" spec key, which is what the Arena vision
+  // read matches on when it decides which images to send. The
+  // breaker is reset first: earlier sections of this test record
+  // failures and cool models down, and a cooled-down Pollinations
+  // would be filtered out of the service list below.
+  resetAllBreakers();
+  const vision = getVisionModels();
+  assert.ok(vision.length >= 1, "vision chain must not be empty with no keys");
+  assert.ok(
+    vision.some(
+      (m) =>
+        modelKeyOf(m) === "pollinations/openai" ||
+        (m.provider === "pollinations" && m.modelId === "openai")
+    ),
+    "Pollinations must be in the vision chain"
+  );
+  const arenaVision = serviceVisionModels("arena-generation", "complex");
+  assert.ok(arenaVision.length >= 1);
+  assert.ok(
+    arenaVision.some((m) => modelKeyOf(m) === "pollinations/openai"),
+    "the Arena vision read must be able to reach Pollinations"
   );
 
   resetAllBreakers();

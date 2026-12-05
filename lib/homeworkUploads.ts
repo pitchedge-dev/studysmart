@@ -65,6 +65,18 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMAGE_LONG_EDGE = 1024;
 /** JPEG quality for the resized image (0.8). */
 export const IMAGE_JPEG_QUALITY = 0.8;
+/** Thumbnails for the keyless vision providers (Dec 5, photo-path
+ *  expansion): Pollinations' free tier caps the WHOLE prompt at
+ *  16,000 chars, so a full 1024px photo (~100KB base64) can never
+ *  reach it — it 413s. The Arena therefore sends a small thumbnail
+ *  of each photo alongside the full image (see
+ *  resizeImageToThumbnailDataUrl): 320px on the long edge, JPEG
+ *  quality 0.5 — the real test photo downscales to ~13.5KB base64,
+ *  inside the cap with room for the prompt. The route sends the
+ *  thumbnail ONLY to Pollinations; every other vision model gets the
+ *  full 1024px image. */
+export const THUMBNAIL_LONG_EDGE_PX = 320;
+export const THUMBNAIL_JPEG_QUALITY = 0.5;
 /** Max extracted text kept per text/PDF file (20,000 chars). */
 export const MAX_TEXT_CHARS = 20000;
 /** Max PDF pages read for a homework attachment (20). */
@@ -384,6 +396,31 @@ export async function resizeImageToDataUrl(file: File): Promise<string> {
   if (!ctx) throw new Error("That image couldn't be opened.");
   ctx.drawImage(img, 0, 0, width, height);
   return canvas.toDataURL("image/jpeg", IMAGE_JPEG_QUALITY);
+}
+
+/** Downscale an image to a SMALL thumbnail (at most 320px on the
+ *  long edge, JPEG quality 0.5) for the keyless vision providers.
+ *  Pollinations' free tier caps the whole prompt at 16,000 chars —
+ *  a full 1024px photo is ~100KB base64 and 413s — so the Arena
+ *  sends one thumbnail per photo alongside the full image, and the
+ *  route sends the thumbnail only to Pollinations. A 1200x900 photo
+ *  of notes becomes ~320x240 at ~13.5KB base64: small enough to fit,
+ *  still legible for a title and bullet facts. Browser-only (canvas),
+ *  like resizeImageToDataUrl. */
+export async function resizeImageToThumbnailDataUrl(file: File): Promise<string> {
+  const img = await loadImage(file);
+  const longest = Math.max(img.naturalWidth, img.naturalHeight);
+  const scale =
+    longest > THUMBNAIL_LONG_EDGE_PX ? THUMBNAIL_LONG_EDGE_PX / longest : 1;
+  const width = Math.max(1, Math.round(img.naturalWidth * scale));
+  const height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("That image couldn't be opened.");
+  ctx.drawImage(img, 0, 0, width, height);
+  return canvas.toDataURL("image/jpeg", THUMBNAIL_JPEG_QUALITY);
 }
 
 /** Validate, read and (for images) resize one picked file. Returns

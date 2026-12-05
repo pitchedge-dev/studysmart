@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, Lightbulb, Loader2, Send, X } from "lucide-react";
 import type { AgeTierId } from "@/lib/ageTier";
+import { authedFetch } from "@/lib/authedFetch";
 
-type Message = { role: "user" | "assistant"; content: string };
+type Message = { role: "user" | "assistant"; content: string; cached?: boolean };
 
 export default function TutorPanel({
   open,
@@ -61,7 +62,7 @@ export default function TutorPanel({
     setMessages(next);
     setLoading(true);
     try {
-      const res = await fetch("/api/chat", {
+      const res = await authedFetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -74,7 +75,10 @@ export default function TutorPanel({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "The tutor could not respond.");
-      setMessages([...next, { role: "assistant", content: data.reply }]);
+      setMessages([
+        ...next,
+        { role: "assistant", content: data.reply, cached: data.cached === true },
+      ]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
     } finally {
@@ -163,6 +167,11 @@ export default function TutorPanel({
             }`}
           >
             {m.content}
+            {m.role === "assistant" && m.cached ? (
+              <div className="mt-1 text-[11px] opacity-60">
+                Cached answer — asked before
+              </div>
+            ) : null}
           </div>
         ))}
         {loading && (

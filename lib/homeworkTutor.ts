@@ -91,6 +91,57 @@ export function buildChatSystemPrompt(input: ChatPromptInput): string {
   return `${base}${input.hintMode ? HINT_MODE_PROMPT : ""}`;
 }
 
+/** Minimum length (non-space chars) of a question for it to be
+ *  cacheable — short follow-ups ("why?", "more", "explain") are
+ *  context-dependent and must always go to the model. */
+export const TUTOR_CACHE_MIN_QUESTION_CHARS = 20;
+
+export type TutorCacheKeyInput = {
+  system: string;
+  /** The latest user message (the question being answered). */
+  question: string;
+  attachments: unknown;
+};
+
+/**
+ * Build the /api/chat cache-key input — or null when the request
+ * must not be cached.
+ *
+ * P2 FIX (live re-test Dec 5 10:25–11:06): the route keyed the
+ * cache on the FULL conversation history (system + every message +
+ * attachments), so a repeat question inside a growing conversation
+ * never produced the same key twice and could never hit — and the
+ * health endpoint's memoryEntries 0 (fresh Vercel instance, empty
+ * in-memory tier) made it look like caching was dead entirely. The
+ * key is now the LATEST user message + the guide/system prompt +
+ * attachments: asking the same question again — in the same chat or
+ * a fresh one — hits the cache, and the UI marks it "Cached answer".
+ * Short follow-ups are excluded (see TUTOR_CACHE_MIN_QUESTION_CHARS):
+ * "why?" after a different answer must not return a stale cached
+ * reply. The system prompt carries the guide text, so a cached
+ * answer is always tied to the guide it was answered from.
+ */
+export function tutorCacheKeyInput(input: {
+  system: string;
+  messages: Array<{ role: string; content: string | unknown }>;
+  attachments: unknown;
+}): TutorCacheKeyInput | null {
+  let latestUser: string | null = null;
+  for (let i = input.messages.length - 1; i >= 0; i--) {
+    const m = input.messages[i];
+    if (m.role === "user") {
+      latestUser = typeof m.content === "string" ? m.content : null;
+      break;
+    }
+  }
+  if (latestUser === null) return null;
+  const question = latestUser.trim();
+  if (question.replace(/\s+/g, "").length < TUTOR_CACHE_MIN_QUESTION_CHARS) {
+    return null;
+  }
+  return { system: input.system, question, attachments: input.attachments };
+}
+
 /** Minimal storage surface, so the helpers below are testable with a
  *  fake store and run in the browser against window.localStorage. */
 export interface SketchStore {

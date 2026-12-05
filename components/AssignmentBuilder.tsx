@@ -25,6 +25,7 @@ import {
   type SchedulePeriodRow,
 } from "@/lib/schoolSupabase";
 import { DEFAULT_STUDY_MODE_SETTINGS } from "@/lib/studyMode";
+import { authedFetch } from "@/lib/authedFetch";
 import type { RegisteredSchool } from "@/lib/school";
 import SymbolPalette from "@/components/SymbolPalette";
 import BattleArena, { type GameData } from "@/components/BattleArena";
@@ -253,7 +254,7 @@ export default function AssignmentBuilder({
           : q.prompt.trim()
             ? `Draft a question on this idea: "${q.prompt.trim()}".`
             : `Draft one fresh question at a normal class level.`;
-      const res = await fetch("/api/chat", {
+      const res = await authedFetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -500,7 +501,7 @@ export default function AssignmentBuilder({
     let note: string | null = null;
     if (need > 0) {
       try {
-        const res = await fetch("/api/generate-game", {
+        const res = await authedFetch("/api/generate-game", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

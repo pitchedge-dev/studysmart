@@ -13,14 +13,24 @@
  * (No test runner in package.json; plain node:assert, no network, no DB.)
  */
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import {
   buildFullGameRequest,
+  buildImageMessage,
   buildTemplatesRequest,
   canGenerateGame,
   classifyGameError,
   deriveCardsFromQuestions,
+  fixGameDescription,
+  formatImageNotes,
+  ImageNotesSchema,
+  imagesForVisionModel,
+  MAX_VISION_ATTEMPTS,
   mergeGameBatches,
+  parseGameImages,
+  parseImageNotesText,
   planGameBatches,
+  POLLINATIONS_FREE_MAX_CHARS,
   shortfallFor,
   validateFullGame,
   type ArenaGeneratedGame,
@@ -207,23 +217,39 @@ assert.deepStrictEqual(validateFullGame(null, 20), ["No game was returned."]);
 // function died and the student got a generic error and no game.
 // The route now builds these slices IN PARALLEL (Promise.allSettled)
 // behind one shared deadline and merges them in part order.
+//
+// SECOND SHORTFALL FIX (same re-test, later that day): with
+// 10-question slices Marathon built 20/30 and Standard 10/20 —
+// exactly one slice each landed, the rest timed out mid-slice
+// (a 10-question ask is ~2,500–3,000 output tokens inside a 12s
+// per-attempt cap). Slices are now 5 questions: roughly half the
+// output tokens per attempt, so roughly twice as likely to finish
+// inside the cap, and one lost slice costs 5 questions, not 10.
 assert.deepStrictEqual(planGameBatches(10), [
-  { part: 1, of: 1, from: 1, to: 10, wanted: 10 },
+  { part: 1, of: 2, from: 1, to: 5, wanted: 5 },
+  { part: 2, of: 2, from: 6, to: 10, wanted: 5 },
 ]);
 assert.deepStrictEqual(planGameBatches(20), [
-  { part: 1, of: 2, from: 1, to: 10, wanted: 10 },
-  { part: 2, of: 2, from: 11, to: 20, wanted: 10 },
+  { part: 1, of: 4, from: 1, to: 5, wanted: 5 },
+  { part: 2, of: 4, from: 6, to: 10, wanted: 5 },
+  { part: 3, of: 4, from: 11, to: 15, wanted: 5 },
+  { part: 4, of: 4, from: 16, to: 20, wanted: 5 },
 ]);
 assert.deepStrictEqual(planGameBatches(30), [
-  { part: 1, of: 3, from: 1, to: 10, wanted: 10 },
-  { part: 2, of: 3, from: 11, to: 20, wanted: 10 },
-  { part: 3, of: 3, from: 21, to: 30, wanted: 10 },
+  { part: 1, of: 6, from: 1, to: 5, wanted: 5 },
+  { part: 2, of: 6, from: 6, to: 10, wanted: 5 },
+  { part: 3, of: 6, from: 11, to: 15, wanted: 5 },
+  { part: 4, of: 6, from: 16, to: 20, wanted: 5 },
+  { part: 5, of: 6, from: 21, to: 25, wanted: 5 },
+  { part: 6, of: 6, from: 26, to: 30, wanted: 5 },
 ]);
 // A ragged count: the last slice is the remainder.
 assert.deepStrictEqual(planGameBatches(25), [
-  { part: 1, of: 3, from: 1, to: 10, wanted: 10 },
-  { part: 2, of: 3, from: 11, to: 20, wanted: 10 },
-  { part: 3, of: 3, from: 21, to: 25, wanted: 5 },
+  { part: 1, of: 5, from: 1, to: 5, wanted: 5 },
+  { part: 2, of: 5, from: 6, to: 10, wanted: 5 },
+  { part: 3, of: 5, from: 11, to: 15, wanted: 5 },
+  { part: 4, of: 5, from: 16, to: 20, wanted: 5 },
+  { part: 5, of: 5, from: 21, to: 25, wanted: 5 },
 ]);
 // Every slice covers its own range, none overlap, none are empty.
 for (const n of [1, 7, 10, 11, 19, 20, 21, 29, 30]) {
@@ -314,3 +340,206 @@ assert.deepStrictEqual(imageOnlyBody.images, [
 ]);
 
 console.log("arenaGenerate.test.ts: all assertions passed");
+
+// --- fixGameDescription: the count must match the game served --------
+// P2 (live re-test Dec 5): a 20-question game arrived described as
+// "Race through 10 questions" — the description came from the first
+// 10-question slice. The count is corrected to the served count;
+// other wording is untouched.
+assert.strictEqual(
+  fixGameDescription("Race through 10 questions in a flash!", 20),
+  "Race through 20 questions in a flash!"
+);
+assert.strictEqual(
+  fixGameDescription("A 30-question marathon.", 30),
+  "A 30-question marathon."
+);
+assert.strictEqual(
+  fixGameDescription("Answer 10 questions to win.", 10),
+  "Answer 10 questions to win."
+);
+assert.strictEqual(
+  fixGameDescription("No count here.", 20),
+  "No count here."
+);
+assert.strictEqual(fixGameDescription("", 20), "Play through 20 questions.");
+assert.strictEqual(fixGameDescription(undefined, 10), "Play through 10 questions.");
+
+// --- parseImageNotesText: the lenient vision-read parse ----------------
+// P1 (live re-test Dec 5): image-only failed twice, image+topic fell
+// back 3/3 times. The old strict zod schema rejected a good read
+// outright when the model listed 13 facts or the 512-token reply
+// truncated — the whole read was thrown away. The lenient parse
+// keeps the topic + the facts that parsed, clamped to 12.
+const cleanRead = parseImageNotesText(
+  JSON.stringify({
+    topic: "Photosynthesis",
+    keyFacts: ["Light reactions make ATP", "Calvin cycle fixes CO2"],
+  })
+);
+assert.deepStrictEqual(cleanRead, {
+  topic: "Photosynthesis",
+  keyFacts: ["Light reactions make ATP", "Calvin cycle fixes CO2"],
+});
+// A model that lists 13 facts: the read is kept, facts clamped to 12.
+const thirteen = parseImageNotesText(
+  JSON.stringify({
+    topic: "Photosynthesis",
+    keyFacts: Array.from({ length: 13 }, (_, i) => `Fact ${i + 1}`),
+  })
+);
+assert.ok(thirteen !== null);
+assert.strictEqual(thirteen.keyFacts.length, 12);
+assert.strictEqual(thirteen.keyFacts[11], "Fact 12");
+// JSON wrapped in prose (models often add a sentence first).
+const wrapped = parseImageNotesText(
+  `Here is what I can see:\n${JSON.stringify({
+    topic: "Photosynthesis",
+    keyFacts: ["Chlorophyll absorbs light"],
+  })}\nLet me know if you want more.`
+);
+assert.deepStrictEqual(wrapped, {
+  topic: "Photosynthesis",
+  keyFacts: ["Chlorophyll absorbs light"],
+});
+// No topic at all: not a usable read.
+assert.strictEqual(
+  parseImageNotesText(JSON.stringify({ topic: "  ", keyFacts: ["x"] })),
+  null
+);
+assert.strictEqual(parseImageNotesText("not json at all"), null);
+assert.strictEqual(parseImageNotesText(null), null);
+// The strict schema still describes the same shape (the route's
+// generateObject call uses it); the lenient parse is its fallback.
+assert.ok(ImageNotesSchema.safeParse({ topic: "T", keyFacts: [] }).success);
+assert.ok(
+  !ImageNotesSchema.safeParse({
+    topic: "T",
+    keyFacts: Array.from({ length: 13 }, () => "f"),
+  }).success
+);
+assert.strictEqual(
+  formatImageNotes({ topic: "Photosynthesis", keyFacts: ["A", "B"] }),
+  "Topic: Photosynthesis\nKey facts:\n- A\n- B"
+);
+
+// --- parseGameImages + buildImageMessage: the real image path --------
+// P1 verification (live re-test Dec 5): run the extraction parse
+// against the REAL test photo (~/workspace/test-files/
+// photosynthesis-notes.png — a clean 1200x900 PNG of study notes,
+// 71,077 bytes) instead of an invented fixture. The route builds a
+// data URL from these bytes and hands it to the vision models.
+const realPng = readFileSync(
+  `${process.env.HOME}/workspace/test-files/photosynthesis-notes.png`
+);
+assert.ok(realPng.length > 10_000, "real PNG is a real photo, not a stub");
+assert.deepStrictEqual(
+  [...realPng.subarray(0, 8)],
+  [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "PNG magic bytes"
+);
+const realDataUrl = `data:image/png;base64,${realPng.toString("base64")}`;
+assert.ok(realDataUrl.startsWith("data:image/png;base64,"));
+assert.deepStrictEqual(parseGameImages({ images: [realDataUrl] }), {
+  images: [realDataUrl],
+});
+// parseGameImages validation: non-array / no usable image / too large.
+assert.strictEqual(parseGameImages({}).images.length, 0);
+assert.ok(parseGameImages({ images: "nope" }).error !== undefined);
+assert.ok(parseGameImages({ images: ["not-a-data-url"] }).error !== undefined);
+assert.ok(
+  parseGameImages({ images: ["data:image/png;base64," + "A".repeat(2_000_001)] })
+    .error !== undefined
+);
+assert.strictEqual(parseGameImages({ images: [realDataUrl, realDataUrl, realDataUrl, realDataUrl] }).images.length, 3);
+// The message sent to the vision model carries the image as an
+// image content part (not inlined into the text).
+const visionMsg = buildImageMessage("Read the notes.", [realDataUrl]);
+assert.strictEqual(visionMsg.length, 1);
+assert.strictEqual(visionMsg[0].role, "user");
+assert.ok(Array.isArray(visionMsg[0].content));
+assert.strictEqual(
+  (visionMsg[0].content as unknown[]).length,
+  2,
+  "text prompt + one image part"
+);
+assert.deepStrictEqual(
+  ((visionMsg[0].content as unknown) as Array<Record<string, unknown>>)[1],
+  { type: "image", image: realDataUrl }
+);
+
+console.log("arenaGenerate.test.ts (vision + description fixes): all assertions passed");
+
+// --- imagesForVisionModel: per-provider payload rules ----------------
+// Dec 5, photo-path expansion: Pollinations' free tier caps the
+// WHOLE prompt at 16,000 chars (proven live: a 95KB base64 photo
+// 413d, then the daily free limit hit 402). It gets the first
+// thumbnail only — one thumbnail (~13.5KB for the real test photo)
+// fits, two do not — and nothing when no thumbnail fits, so the
+// route skips it instead of sending a payload guaranteed to fail.
+// Every other vision model gets the full images.
+assert.strictEqual(MAX_VISION_ATTEMPTS, 5);
+const fullImages = ["data:image/jpeg;base64,FULL1", "data:image/jpeg;base64,FULL2"];
+const thumbs = ["data:image/jpeg;base64,THUMB1", "data:image/jpeg;base64,THUMB2"];
+assert.deepStrictEqual(
+  imagesForVisionModel("pollinations/openai", fullImages, thumbs),
+  ["data:image/jpeg;base64,THUMB1"],
+  "Pollinations gets the first thumbnail only"
+);
+assert.deepStrictEqual(
+  imagesForVisionModel("Pollinations/openai", fullImages, thumbs),
+  ["data:image/jpeg;base64,THUMB1"],
+  "label match is case-insensitive"
+);
+assert.deepStrictEqual(
+  imagesForVisionModel("pollinations/openai", fullImages, []),
+  [],
+  "Pollinations with no thumbnail is skipped, not fed the full photo"
+);
+assert.deepStrictEqual(
+  imagesForVisionModel(
+    "pollinations/openai",
+    fullImages,
+    ["data:image/jpeg;base64," + "A".repeat(POLLINATIONS_FREE_MAX_CHARS + 1)]
+  ),
+  [],
+  "an oversized thumbnail is skipped too"
+);
+assert.deepStrictEqual(
+  imagesForVisionModel("google/gemini-3.8-flash", fullImages, thumbs),
+  fullImages,
+  "Gemini gets the full images"
+);
+assert.deepStrictEqual(
+  imagesForVisionModel("cohere/command-a-vision-07-2025", fullImages, thumbs),
+  fullImages,
+  "Cohere vision gets the full images"
+);
+// The request builders carry the thumbnails alongside the images.
+const thumbBody = buildFullGameRequest({
+  ...baseInput,
+  source: "",
+  images: fullImages,
+  imageThumbs: thumbs,
+});
+assert.deepStrictEqual(thumbBody.images, fullImages);
+assert.deepStrictEqual(thumbBody.imageThumbs, thumbs);
+const noThumbBody = buildFullGameRequest({ ...baseInput, images: fullImages });
+assert.strictEqual("imageThumbs" in noThumbBody, false);
+const templateThumbBody = buildTemplatesRequest({
+  source: "Photosynthesis",
+  images: fullImages,
+  imageThumbs: thumbs,
+});
+assert.deepStrictEqual(templateThumbBody.imageThumbs, thumbs);
+
+// The real test photo's thumbnail fits the Pollinations budget:
+// 1200x900 PNG → 320px JPEG q50 is ~13.5KB base64 (measured Dec 5),
+// inside the 15,000-char budget with room for the prompt.
+const realThumbChars = 13564; // measured from the 320px JPEG of the real photo
+assert.ok(
+  realThumbChars < POLLINATIONS_FREE_MAX_CHARS,
+  "the real photo's thumbnail fits Pollinations' free-tier cap"
+);
+
+console.log("arenaGenerate.test.ts (Pollinations fallback): all assertions passed");

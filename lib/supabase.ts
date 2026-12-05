@@ -55,9 +55,29 @@ export function getSupabaseWithToken(
   );
 }
 
+/**
+ * Service-role client for SERVER-ONLY webhook/billing writes
+ * (Dec 5, plans job). The service-role key bypasses RLS by design,
+ * so this client must NEVER be constructed in browser code and its
+ * key (SUPABASE_SERVICE_ROLE_KEY, server env only — never
+ * NEXT_PUBLIC_) must never be logged or returned. Returns null when
+ * the key is absent (local dev without it) — callers fall back to
+ * the SECURITY DEFINER rpc functions (migration 0027), which are the
+ * audited fallback write path. The key itself is set by the parent
+ * in Vercel (Production + Preview), never by this code.
+ */
+export function getSupabaseServiceRole(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return null;
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
 export type AppUser = User;
 
-import type { AgeTierId } from "@/lib/ageTier";
+import type { AgeTierId } from "./ageTier";
 
 export type Profile = {
   user_id: string;
