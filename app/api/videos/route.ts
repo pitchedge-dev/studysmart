@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
-  isOverloadedError,
   isRetryableProviderError,
   safeErrorDetail,
 } from "@/lib/gemini";
+import type { LanguageModel } from "ai";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
 import { withDeadline } from "@/lib/withDeadline";
+import {
+  attemptWithService,
+  serviceModels,
+} from "@/lib/ai/run";
 // The candidate shape lives in lib/routeSchemas.ts (moved there so the
 // strict-schema logic test can import the real definition).
 import { CandidateSchema } from "@/lib/routeSchemas";
@@ -165,34 +168,47 @@ async function searchWithDataApi(
   return videos;
 }
 
-/** Path 2 — no key: ask Gemini (lite models, one small call) for candidate
- *  video IDs, then verify every single one with oEmbed. Anything unverified
- *  is dropped — a hallucinated ID can never reach the page. The model's
- *  suggested titles are never shown (oEmbed titles are authoritative),
- *  but the suggestion itself is still moderated at this tier before
- *  verification, so a flagged suggestion round is dropped like a
- *  failed attempt. */
-async function suggestAndVerify(topic: string, tierId: AgeTierId): Promise<VerifiedVideo[]> {
-  // Video suggestions route to the videos category: Gemini first
-  // (broadest knowledge of real videos), then Groq, then OpenRouter.
-  const models = getModelsFor("videos");
-  if (models.length === 0) return [];
+/** Path 2 — no key: ask the Video Summary AI (Easy tier, one small
+ *  call) for candidate video IDs, then verify every single one with
+ *  oEmbed. Anything unverified is dropped — a hallucinated ID can
+ *  never reach the page. The model's suggested titles are never
+ *  shown (oEmbed titles are authoritative), but the suggestion
+ *  itself is still moderated at this tier before verification, so a
+ *  flagged suggestion round is dropped like a failed attempt.
+ *  No queue slot is held here: this route is a 30s GET with a 15s
+ *  per-path deadline, and a queue slot waits unboundedly — the
+ *  breaker + health recording from attemptWithService still apply. */
+async function suggestAndVerify(
+  topic: string,
+  tierId: AgeTierId,
+  models: LanguageModel[]
+): Promise<VerifiedVideo[]> {
+  // The Easy chain of the Video Summary AI (verification lookups
+  // are small jobs): the resolved models are passed in from GET so
+  // both suggestion paths share one chain.
   let lastErr: unknown = null;
   for (const model of models) {
     try {
-      const { object } = await generateObjectSafe({
+      const { object } = await attemptWithService(
+        "video-summary",
+        "easy",
         model,
-        // The wrapper applies schemaForModel internally (Pollinations gets
-        // the strictified schema, others the zod schema unchanged) and
-        // salvages a truncated response instead of failing the attempt
-        // (see lib/safeGenerate.ts).
-        zodSchema: CandidateSchema,
-        system: `You suggest YouTube videos that explain a study topic. Suggest 3 to 6 real, popular YouTube videos that explain the supplied topic well for a student. Return ONLY videos you are genuinely confident exist, with their exact 11-character video IDs — never guess an ID, never invent a video, never return a placeholder. If you are not confident about a video, leave it out. Prefer well-known educational channels.`,
-        prompt: `Topic to find explainer videos for:\n\n${topic}`,
-        maxTokens: 512,
-        maxRetries: 0,
-        abortSignal: AbortSignal.timeout(10000),
-      });
+        () =>
+          generateObjectSafe({
+            model,
+            // The wrapper applies schemaForModel internally (Pollinations gets
+            // the strictified schema, others the zod schema unchanged) and
+            // salvages a truncated response instead of failing the attempt
+            // (see lib/safeGenerate.ts).
+            zodSchema: CandidateSchema,
+            system: `You suggest YouTube videos that explain a study topic. Suggest 3 to 6 real, popular YouTube videos that explain the supplied topic well for a student. Return ONLY videos you are genuinely confident exist, with their exact 11-character video IDs — never guess an ID, never invent a video, never return a placeholder. If you are not confident about a video, leave it out. Prefer well-known educational channels.`,
+            prompt: `Topic to find explainer videos for:\n\n${topic}`,
+            maxTokens: 512,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(10000),
+          }),
+        { isRetryable: isRetryableProviderError }
+      );
       // Moderation gate (same pattern as /api/generate) on the
       // suggestion itself — a flagged round is dropped, never shown.
       if (!moderateText(JSON.stringify(object), tierId).ok) {
@@ -264,7 +280,8 @@ async function verifyKhanVideo(
 async function suggestKhanVideos(
   topic: string,
   apiKey?: string,
-  tierId: AgeTierId = "middle"
+  tierId: AgeTierId = "middle",
+  models: LanguageModel[] = []
 ): Promise<VerifiedVideo[]> {
   if (apiKey) {
     try {
@@ -277,23 +294,30 @@ async function suggestKhanVideos(
       );
     }
   }
-  const models = getModelsFor("videos");
-  if (models.length === 0) return [];
+  // The Easy chain of the Video Summary AI (same chain as the
+  // general suggestion path, passed in from GET).
   let lastErr: unknown = null;
   for (const model of models) {
     try {
-      const { object } = await generateObjectSafe({
+      const { object } = await attemptWithService(
+        "video-summary",
+        "easy",
         model,
-        // The wrapper applies schemaForModel internally (see
-        // lib/strictSchema.ts) and salvages a truncated response
-        // instead of failing the attempt (lib/safeGenerate.ts).
-        zodSchema: CandidateSchema,
-        system: `You suggest Khan Academy videos that explain a study topic. Suggest 3 to 6 real videos from the Khan Academy YouTube channel ONLY — videos published by Khan Academy itself, not by any other channel. Return ONLY videos you are genuinely confident exist on the Khan Academy channel, with their exact 11-character video IDs — never guess an ID, never invent a video, never return a placeholder. If you are not confident about a Khan Academy video, leave it out.`,
-        prompt: `Topic to find Khan Academy explainer videos for:\n\n${topic}`,
-        maxTokens: 512,
-        maxRetries: 0,
-        abortSignal: AbortSignal.timeout(10000),
-      });
+        () =>
+          generateObjectSafe({
+            model,
+            // The wrapper applies schemaForModel internally (see
+            // lib/strictSchema.ts) and salvages a truncated response
+            // instead of failing the attempt (lib/safeGenerate.ts).
+            zodSchema: CandidateSchema,
+            system: `You suggest Khan Academy videos that explain a study topic. Suggest 3 to 6 real videos from the Khan Academy YouTube channel ONLY — videos published by Khan Academy itself, not by any other channel. Return ONLY videos you are genuinely confident exist on the Khan Academy channel, with their exact 11-character video IDs — never guess an ID, never invent a video, never return a placeholder. If you are not confident about a Khan Academy video, leave it out.`,
+            prompt: `Topic to find Khan Academy explainer videos for:\n\n${topic}`,
+            maxTokens: 512,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(10000),
+          }),
+        { isRetryable: isRetryableProviderError }
+      );
       // Moderation gate (same pattern as /api/generate) on the
       // suggestion itself — a flagged round is dropped, never shown.
       if (!moderateText(JSON.stringify(object), tierId).ok) {
@@ -357,6 +381,13 @@ export async function GET(req: NextRequest) {
   }
 
   const apiKey = process.env.YOUTUBE_API_KEY;
+  // The Video Summary AI's Easy chain, resolved once and shared by
+  // both suggestion paths. Verification lookups are small jobs, so
+  // the tier is Easy explicitly — the video-summary service is
+  // Complex by default (its summaries are full work). No queue slot
+  // is held: this route races each path against a 15s deadline, and
+  // a queue slot waits unboundedly.
+  const videoModels = serviceModels("video-summary", { tier: "easy" });
   // The general videos and the Khan Academy videos are looked up
   // concurrently — the Khan group costs no extra wall time, and a
   // failure in either path still leaves the other (and the search
@@ -384,16 +415,16 @@ export async function GET(req: NextRequest) {
           // Data API failed (bad key, quota, network) — fall through to the
           // suggestion + oEmbed path instead of failing the section.
           console.error("[/api/videos data-api] failed, falling back:", safeErrorDetail(err));
-          return await suggestAndVerify(topic, tier.id);
+          return await suggestAndVerify(topic, tier.id, videoModels);
         }
       }
-      return await suggestAndVerify(topic, tier.id);
+      return await suggestAndVerify(topic, tier.id, videoModels);
     } catch (err) {
       console.error("[/api/videos] failed:", safeErrorDetail(err));
       return [];
     }
   })();
-  const khanPromise = suggestKhanVideos(topic, apiKey, tier.id).catch((err) => {
+  const khanPromise = suggestKhanVideos(topic, apiKey, tier.id, videoModels).catch((err) => {
     console.error("[/api/videos khan] failed:", safeErrorDetail(err));
     return [] as VerifiedVideo[];
   });

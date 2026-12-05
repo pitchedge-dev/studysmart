@@ -164,6 +164,143 @@ function main() {
   assert.notEqual(kEasy, kComplex);
   resetAllBreakers();
 
+  // 10. Tier decisions for the 15 follow-up routes (Dec 5) — the
+  // exact dispatch inputs each route passes. Mandated-Complex
+  // first, then the Brain-decided ones (short input → Easy,
+  // long/multi-step/image → Complex).
+  // Mandated Complex: builder-bot (guide edits), teach-back
+  // (grading), music-part (vision/audio), enrich (guide work),
+  // school/ai-material (teacher material), snap-to-solve (vision),
+  // video-summary (summaries).
+  assert.equal(
+    dispatch({
+      serviceId: "builder-bot",
+      taskKind: "guide-generation",
+      inputLength: 40,
+    }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({
+      serviceId: "teach-back",
+      needsMultiStep: true,
+      inputLength: 200,
+    }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({ serviceId: "music", hasImage: true }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({ serviceId: "music", hasAudio: true }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({
+      serviceId: "guide-generation",
+      taskKind: "guide-generation",
+      hasImage: true,
+      inputLength: 100,
+    }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({
+      serviceId: "teacher-material",
+      taskKind: "teacher-material",
+      inputLength: 80,
+    }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({
+      serviceId: "snap-to-solve",
+      hasImage: true,
+      needsMultiStep: true,
+    }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({ serviceId: "video-summary", inputLength: 100 }).tier,
+    "complex"
+  );
+  // Brain-decided: check-lines — one line Easy, a full page Complex.
+  assert.equal(
+    dispatch({
+      serviceId: "check-lines",
+      taskKind: "single-question-check",
+      inputLength: 60,
+      needsMultiStep: false,
+    }).tier,
+    "easy"
+  );
+  assert.equal(
+    dispatch({
+      serviceId: "check-lines",
+      inputLength: 400,
+      needsMultiStep: true,
+    }).tier,
+    "complex"
+  );
+  // Brain-decided: check-reasoning — a handwriting photo is always
+  // Complex (image + multi-step).
+  assert.equal(
+    dispatch({
+      serviceId: "check-reasoning",
+      hasImage: true,
+      needsMultiStep: true,
+    }).tier,
+    "complex"
+  );
+  // Brain-decided: bell-ringer, concept-map, debate, warmup and
+  // personalized-practice — short input Easy, long input or grading
+  // Complex.
+  assert.equal(
+    dispatch({ serviceId: "warmup", inputLength: 120 }).tier,
+    "easy"
+  );
+  assert.equal(
+    dispatch({ serviceId: "warmup", inputLength: 2000 }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({ serviceId: "concept-map", inputLength: 120 }).tier,
+    "easy"
+  );
+  assert.equal(
+    dispatch({ serviceId: "concept-map", inputLength: 2000 }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({ serviceId: "debate", inputLength: 200 }).tier,
+    "easy"
+  );
+  assert.equal(
+    dispatch({
+      serviceId: "debate",
+      inputLength: 200,
+      needsMultiStep: true,
+    }).tier,
+    "complex"
+  );
+  assert.equal(
+    dispatch({ serviceId: "personalized-practice", inputLength: 200 })
+      .tier,
+    "easy"
+  );
+  assert.equal(
+    dispatch({ serviceId: "personalized-practice", inputLength: 2000 })
+      .tier,
+    "complex"
+  );
+  // /api/videos runs the video-summary service's Easy tier
+  // explicitly (verification lookups) — the route passes tier
+  // "easy" to serviceModels rather than dispatching, because the
+  // service itself is ALWAYS_COMPLEX and dispatch would return
+  // Complex. The Easy tier exists for the service:
+  assert.equal(tierConfig(getService("video-summary"), "easy").weight, "light");
+
   console.log("dispatcher.test.ts: all assertions passed");
 }
 

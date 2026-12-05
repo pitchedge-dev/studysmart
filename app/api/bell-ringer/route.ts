@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import { logCostRoute } from "@/lib/costRouter";
@@ -38,6 +45,9 @@ const BellRingerSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Warmup AI — its own cache,
+  // queue and 5-deep chain. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { lessonSummary, className, ageTier } = body as { lessonSummary?: string; className?: string; ageTier?: string };
@@ -45,7 +55,14 @@ export async function POST(req: NextRequest) {
     if (!summary) {
       return NextResponse.json({ error: "Paste a short summary of yesterday's lesson." }, { status: 400 });
     }
-    const models = getModelsFor("chat");
+    // The StudySMART Brain decides the tier from the lesson
+    // summary's length: a short summary goes Easy, a long one
+    // goes Complex.
+    const serviceTier = dispatch({
+      serviceId: "warmup",
+      inputLength: summary.length,
+    }).tier;
+    const models = serviceModels("warmup", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -60,18 +77,41 @@ export async function POST(req: NextRequest) {
       `Every question must come from the lesson summary only — never invent a fact beyond it. If the summary only supports fewer than 3 questions, write fewer and say so in whyItMatters. ` +
       `${tierNote} ` +
       `Yesterday's lesson:\n${summary.slice(0, 4000)}`;
+    // Identical bell-ringer requests are served from the Warmup AI's
+    // cache — no provider call.
+    const cacheKeyInput = JSON.stringify({
+      summary: summary.slice(0, 4000),
+      className: typeof className === "string" ? className.trim() : "",
+      ageTier: tier.id,
+    });
+    const cached = (await getCached(
+      "warmup",
+      serviceTier,
+      cacheKeyInput
+    )) as Record<string, unknown> | null;
+    if (cached) {
+      return NextResponse.json({ ...cached, cached: true });
+    }
+    slot = await acquireServiceSlot("warmup", serviceTier);
     let lastErr: unknown = null;
-    for (const model of models.slice(0, 3)) {
+    for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "warmup",
+          serviceTier,
           model,
-          zodSchema: BellRingerSchema,
-          system,
-          messages: [{ role: "user", content: "Write the 3 bell-ringer questions." }],
-          maxTokens: 1536,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(20000),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: BellRingerSchema,
+              system,
+              messages: [{ role: "user", content: "Write the 3 bell-ringer questions." }],
+              maxTokens: 1536,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(20000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         // Moderation gate (same pattern as /api/generate): a flagged
         // bell-ringer is refused honestly, never projected.
         const check = moderateText(JSON.stringify(object), tier.id);
@@ -81,7 +121,9 @@ export async function POST(req: NextRequest) {
             { status: 422 }
           );
         }
-        return NextResponse.json({ questions: object.questions, className: className ?? null });
+        const payload = { questions: object.questions, className: className ?? null };
+        await setCached("warmup", serviceTier, cacheKeyInput, payload);
+        return NextResponse.json(payload);
       } catch (err) {
         lastErr = err;
         if (isRetryableProviderError(err)) continue;
@@ -94,7 +136,11 @@ export async function POST(req: NextRequest) {
     console.error("[/api/bell-ringer] all attempts failed:", lastErr);
     return NextResponse.json({ error: "Couldn't build the bell-ringer right now — the AI providers didn't answer." }, { status: 502 });
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/bell-ringer] error:", err);
     return NextResponse.json({ error: "Couldn't build the bell-ringer right now." }, { status: 500 });
+  } finally {
+    slot?.release();
   }
 }

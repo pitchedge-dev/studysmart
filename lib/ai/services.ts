@@ -301,6 +301,7 @@ export const ROUTE_SERVICE_MAP: Record<string, AiServiceId> = {
   "/api/music-part": "music",
   "/api/video-explainer": "video-explainer",
   "/api/video-summary": "video-summary",
+  "/api/videos": "video-summary",
   "/api/school/ai-material": "teacher-material",
   "/api/tag-standards": "teacher-material",
   "/api/syllabus-scan": "syllabus-scan",

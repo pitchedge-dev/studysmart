@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getModelsFor } from "@/lib/providers";
+import { isRetryableProviderError } from "@/lib/providers";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import { createSchoolTask, getMySchoolMembership } from "@/lib/schoolSupabase";
@@ -28,6 +36,10 @@ const AiMaterialSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Teacher Material AI — its own
+  // cache, queue and 5-deep chain. The slot is released in the
+  // finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const schoolId = typeof body?.schoolId === "string" ? body.schoolId : "";
@@ -54,7 +66,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Only your school's teachers or admin can generate AI material." }, { status: 403 });
     }
 
-    const models = getModelsFor("guides");
+    // Teacher material is always Complex — targeted practice for a
+    // whole class, built from the teacher's weak-concept list.
+    const serviceTier = dispatch({
+      serviceId: "teacher-material",
+      taskKind: "teacher-material",
+      inputLength: weakConcepts.join("; ").length,
+    }).tier;
+    const models = serviceModels("teacher-material", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ ok: false, error: "No AI provider is available right now — check the provider keys and try again." }, { status: 503 });
     }
@@ -70,18 +89,43 @@ export async function POST(req: NextRequest) {
       typeof body?.ageTier === "string" ? body.ageTier : undefined
     );
     const tierNote = tierGuidance(tier.id);
-    let generated: z.infer<typeof AiMaterialSchema> | null = null;
+    // Identical material requests are served from the Teacher
+    // Material AI's cache — the generated task is still saved as a
+    // new school task on every request; only the generation is cached.
+    const cacheKeyInput = JSON.stringify({
+      weakConcepts,
+      className,
+      ageTier: tier.id,
+    });
+    const cached = (await getCached(
+      "teacher-material",
+      serviceTier,
+      cacheKeyInput
+    )) as z.infer<typeof AiMaterialSchema> | null;
+    let generated: z.infer<typeof AiMaterialSchema> | null = cached;
     let lastError: unknown = null;
+    if (!generated) {
+      slot = await acquireServiceSlot("teacher-material", serviceTier);
+    }
     for (const model of models) {
+      if (generated) break;
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "teacher-material",
+          serviceTier,
           model,
-          zodSchema: AiMaterialSchema,
-          system: `You write targeted school practice tasks. Only use the concepts the teacher listed. ${tierNote}`,
-          prompt,
-          maxTokens: 2000,
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: AiMaterialSchema,
+              system: `You write targeted school practice tasks. Only use the concepts the teacher listed. ${tierNote}`,
+              prompt,
+              maxTokens: 2000,
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         generated = object;
+        await setCached("teacher-material", serviceTier, cacheKeyInput, object);
         break;
       } catch (err) {
         lastError = err;
@@ -121,7 +165,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "The material was generated but could not be saved as a task." }, { status: 500 });
     }
     return NextResponse.json({ ok: true, task });
-  } catch {
+  } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     return NextResponse.json({ ok: false, error: "Could not generate AI material right now." }, { status: 500 });
+  } finally {
+    slot?.release();
   }
 }

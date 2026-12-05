@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import { logCostRoute } from "@/lib/costRouter";
@@ -37,6 +44,9 @@ const DebateSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Debate AI — its own cache,
+  // queue and 5-deep chain. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { topic, subject, position, notes, history, gradeMe, ageTier } = body as {
@@ -53,7 +63,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Give a topic to debate." }, { status: 400 });
     }
     const cleanSubject = typeof subject === "string" && subject.trim() ? subject.trim() : "History";
-    const models = getModelsFor("chat");
+    // The StudySMART Brain decides the tier: a quick challenge is
+    // a small job (Easy); grading the whole debate is multi-step
+    // reasoning (Complex).
+    const serviceTier = dispatch({
+      serviceId: "debate",
+      inputLength:
+        cleanTopic.length +
+        (typeof notes === "string" ? notes.length : 0) +
+        (Array.isArray(history) ? history.length * 120 : 0),
+      needsMultiStep: gradeMe === true,
+    }).tier;
+    const models = serviceModels("debate", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -78,18 +99,46 @@ export async function POST(req: NextRequest) {
       `\nStudent's notes (the only evidence they may draw on):\n${typeof notes === "string" && notes.trim() ? notes.trim().slice(0, 4000) : "(no notes supplied)"}` +
       (transcript ? `\n\nDebate so far:\n${transcript}` : "") +
       `\n${tierNote}`;
+    // An identical debate round (same topic, position, notes,
+    // history and grade flag) is served from the Debate AI's
+    // cache — no provider call.
+    const cacheKeyInput = JSON.stringify({
+      topic: cleanTopic,
+      subject: cleanSubject,
+      position: typeof position === "string" ? position.trim() : "",
+      notes: typeof notes === "string" ? notes.trim().slice(0, 4000) : "",
+      transcript,
+      gradeMe: gradeMe === true,
+      ageTier: tier.id,
+    });
+    const cached = (await getCached(
+      "debate",
+      serviceTier,
+      cacheKeyInput
+    )) as Record<string, unknown> | null;
+    if (cached) {
+      return NextResponse.json({ ...cached, cached: true });
+    }
+    slot = await acquireServiceSlot("debate", serviceTier);
     let lastErr: unknown = null;
-    for (const model of models.slice(0, 3)) {
+    for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "debate",
+          serviceTier,
           model,
-          zodSchema: DebateSchema,
-          system,
-          messages: [{ role: "user", content: gradeMe ? "Challenge me once more, then grade my persuasiveness." : "Challenge my position." }],
-          maxTokens: 1024,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(20000),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: DebateSchema,
+              system,
+              messages: [{ role: "user", content: gradeMe ? "Challenge me once more, then grade my persuasiveness." : "Challenge my position." }],
+              maxTokens: 1024,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(20000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         // Moderation gate (same pattern as /api/generate): a flagged
         // challenge is refused honestly, never shown.
         const check = moderateText(JSON.stringify(object), tier.id);
@@ -99,7 +148,9 @@ export async function POST(req: NextRequest) {
             { status: 422 }
           );
         }
-        return NextResponse.json({ challenge: object.challenge, evidenceAskedFor: object.evidenceAskedFor, grade: object.grade });
+        const payload = { challenge: object.challenge, evidenceAskedFor: object.evidenceAskedFor, grade: object.grade };
+        await setCached("debate", serviceTier, cacheKeyInput, payload);
+        return NextResponse.json(payload);
       } catch (err) {
         lastErr = err;
         if (isRetryableProviderError(err)) continue;
@@ -112,7 +163,11 @@ export async function POST(req: NextRequest) {
     console.error("[/api/debate] all attempts failed:", lastErr);
     return NextResponse.json({ error: "Couldn't start the debate right now — the AI providers didn't answer." }, { status: 502 });
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/debate] error:", err);
     return NextResponse.json({ error: "Couldn't start the debate right now." }, { status: 500 });
+  } finally {
+    slot?.release();
   }
 }

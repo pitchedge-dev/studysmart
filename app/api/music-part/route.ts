@@ -1,13 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateText, type CoreMessage } from "ai";
 import {
-  getModelsFor,
-  getVisionModels,
   isOverloadedError,
   MISSING_KEY_MESSAGE,
   modelLabel,
   OVERLOADED_MESSAGE,
 } from "@/lib/providers";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import {
   CHAT_TOTAL_BUDGET_MS,
   chatAttemptCapMs,
@@ -38,10 +43,10 @@ const NO_VISION_MUSIC_REPLY =
 /**
  * Break one part of a piece down note by note, for one instrument.
  *
- * The route reuses the app's existing AI chain (lib/providers.ts +
- * lib/chatFallback.ts — the same call pattern as /api/chat): the
- * "chat" models for text, the vision models when a sheet-music
- * photo is attached. No new provider keys, no custom models.
+ * Per-section AI service (Dec 5): Music AI — its own queue and
+ * 5-deep chain (vision models first when a sheet-music photo is
+ * attached). The call pattern (chatFallback budgets, vision
+ * handling) is unchanged from /api/chat.
  *
  * The AI is asked for strict JSON only — { notes: [{ note, letter,
  * durationBeats, fingeringHint }] } — and the reply is validated
@@ -55,6 +60,9 @@ const NO_VISION_MUSIC_REPLY =
  * named piece) instead.
  */
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Music AI — its own queue and
+  // 5-deep chain. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { instrument, part, title, audioUrl, ageTier } = body as {
@@ -126,8 +134,17 @@ export async function POST(req: NextRequest) {
 
     // Vision models when a photo is attached (same honest rule as
     // /api/chat: a text-only model must never guess what the image
-    // shows), otherwise the chat chain.
-    const models = hasImages ? getVisionModels() : getModelsFor("chat");
+    // shows), otherwise the chat chain. Music AI is always Complex
+    // — part breakdowns are vision/multimodal work.
+    const serviceTier = dispatch({
+      serviceId: "music",
+      hasImage: hasImages,
+      hasAudio: cleanAudioUrl !== null,
+    }).tier;
+    const models = serviceModels("music", {
+      tier: serviceTier,
+      needsVision: hasImages,
+    });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -170,6 +187,7 @@ export async function POST(req: NextRequest) {
 
     const userText = `Break down the ${part} part of "${cleanTitle}" for ${instrument}, note by note.${sourceLines.join("")}`;
 
+    slot = await acquireServiceSlot("music", serviceTier);
     const startedAt = Date.now();
     const attempts: ChatAttemptRecord[] = [];
     let lastErr: unknown = null;
@@ -186,16 +204,25 @@ export async function POST(req: NextRequest) {
           seesImages,
           hasImages
         );
-        const { text } = await generateText({
+        // Only the provider call is wrapped: a reply that parses to
+        // no notes is a model-quality failure, not a provider
+        // failure, so it must not cool a healthy model.
+        const { text } = await attemptWithService(
+          "music",
+          serviceTier,
           model,
-          system,
-          messages,
-          maxTokens: 2048,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(
-            Math.min(chatAttemptCapMs(label), remaining)
-          ),
-        });
+          () =>
+            generateText({
+              model,
+              system,
+              messages,
+              maxTokens: 2048,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(
+                Math.min(chatAttemptCapMs(label), remaining)
+              ),
+            })
+        );
         const { notes, error } = parseMusicPartJson(text);
         if (error || notes.length === 0) {
           throw new Error(error ?? "The breakdown had no notes in it.");
@@ -258,6 +285,8 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/music-part] error:", err);
     return NextResponse.json(
       {
@@ -268,6 +297,8 @@ export async function POST(req: NextRequest) {
       },
       { status: 500 }
     );
+  } finally {
+    slot?.release();
   }
 }
 

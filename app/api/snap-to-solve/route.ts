@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 
@@ -54,13 +60,28 @@ const SnapToSolveSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Snap-to-Solve AI — its own
+  // queue and 5-deep chain. The slot is released in the finally
+  // below. No cache: every graded-work photo is a one-off reading.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { image, topic, ageTier } = body as { image?: string; topic?: string; ageTier?: string };
     if (typeof image !== "string" || !image.startsWith("data:image/")) {
       return NextResponse.json({ error: "Send a photo of your graded work as an image." }, { status: 400 });
     }
-    const models = getModelsFor("guides");
+    // Snap-to-Solve reads a photo of graded work — vision plus
+    // multi-step reasoning, so the StudySMART Brain routes it to
+    // Complex with vision models first.
+    const serviceTier = dispatch({
+      serviceId: "snap-to-solve",
+      hasImage: true,
+      needsMultiStep: true,
+    }).tier;
+    const models = serviceModels("snap-to-solve", {
+      tier: serviceTier,
+      needsVision: true,
+    });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -75,25 +96,33 @@ export async function POST(req: NextRequest) {
       `RULES: never invent a question number or answer you cannot see in the photo. If a mark is unclear, say so with low confidence instead of guessing. If NOTHING in the photo is marked wrong, return an empty mistakes list and say so in unreadableNote. Never claim perfect detection. ` +
       `${tierNote}`;
     let lastErr: unknown = null;
-    for (const model of models.slice(0, 3)) {
+    slot = await acquireServiceSlot("snap-to-solve", serviceTier);
+    for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "snap-to-solve",
+          serviceTier,
           model,
-          zodSchema: SnapToSolveSchema,
-          system,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: "This is my graded work — which questions did I get wrong, and why?" },
-                { type: "image", image },
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: SnapToSolveSchema,
+              system,
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    { type: "text", text: "This is my graded work — which questions did I get wrong, and why?" },
+                    { type: "image", image },
+                  ],
+                },
               ],
-            },
-          ],
-          maxTokens: 4096,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(20000),
-        });
+              maxTokens: 4096,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(20000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         // Moderation gate (same pattern as /api/generate): a flagged
         // reading is refused honestly, never shown.
         const check = moderateText(JSON.stringify(object), tier.id);
@@ -116,7 +145,11 @@ export async function POST(req: NextRequest) {
       { status: 502 }
     );
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/snap-to-solve] error:", err);
     return NextResponse.json({ error: "Couldn't read that photo right now." }, { status: 500 });
+  } finally {
+    slot?.release();
   }
 }

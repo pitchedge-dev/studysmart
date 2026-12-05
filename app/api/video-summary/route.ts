@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
   modelLabel,
   OVERLOADED_MESSAGE,
 } from "@/lib/providers";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import {
@@ -84,6 +91,10 @@ function buildPrompt(input: {
 }
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Video Summary AI — its own
+  // cache, queue and 5-deep chain. The slot is released in the
+  // finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = (await req.json()) as VideoSummaryBody;
     const videoUrl =
@@ -179,18 +190,48 @@ export async function POST(req: NextRequest) {
         ? "No transcript was provided, so this summary covers the video's topic from general knowledge — it is NOT a summary of the video itself, and it has no timestamps."
         : "No transcript was provided, so this summary covers the topic from general knowledge — it is NOT a summary of the video itself, and it has no timestamps.";
 
-    // Video summaries route to the practice category: small
-    // structured output, where schema reliability matters most
-    // (same reasoning as /api/videos' candidates). Per-attempt caps
-    // and error classification follow the /api/chat pattern
-    // (lib/chatFallback.ts) — every attempt is recorded, and a
-    // response that fails validation is treated as a retryable
-    // failure so the chain moves to the next model instead of
-    // serving a malformed summary.
-    const models = getModelsFor("practice");
+    // Video summaries route to the Video Summary AI: small
+    // structured output, where schema reliability matters most.
+    // Per-attempt caps and error classification follow the /api/chat
+    // pattern (lib/chatFallback.ts) — every attempt is recorded,
+    // and a response that fails validation is treated as a
+    // retryable failure so the chain moves to the next model
+    // instead of serving a malformed summary.
+    const serviceTier = dispatch({
+      serviceId: "video-summary",
+      inputLength: topic.length + (truncatedTranscript?.length ?? 0),
+    }).tier;
+    const models = serviceModels("video-summary", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
+
+    // Identical summary requests are served from the Video Summary
+    // AI's cache — no provider call. The metadata (source, title,
+    // transcript flag) is recomputed from this request, so a cache
+    // hit returns the same shape as a fresh summary.
+    const cacheKeyInput = JSON.stringify({
+      topic,
+      educationLevel,
+      transcript: truncatedTranscript,
+      videoTitle,
+      ageTier: tier.id,
+    });
+    const cached = (await getCached(
+      "video-summary",
+      serviceTier,
+      cacheKeyInput
+    )) as VideoSummary | null;
+    if (cached) {
+      return NextResponse.json({
+        summary: cached,
+        summarySource,
+        videoTitle,
+        hasTranscript,
+        cached: true,
+      });
+    }
+    slot = await acquireServiceSlot("video-summary", serviceTier);
 
     const startedAt = Date.now();
     const attempts: ChatAttemptRecord[] = [];
@@ -201,24 +242,31 @@ export async function POST(req: NextRequest) {
       const label = modelLabel(model);
       const attemptStartedAt = Date.now();
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "video-summary",
+          serviceTier,
           model,
-          zodSchema: VideoSummarySchema,
-          system:
-            `You summarize educational videos for a student. Return ONLY the requested JSON object — no extra text, no markdown. Never invent facts, timestamps, formulas, or sources. ${tierNote}`,
-          prompt: buildPrompt({
-            topic,
-            educationLevel,
-            transcript: truncatedTranscript,
-            videoTitle,
-            sourceNote,
-          }),
-          maxTokens: 2048,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(
-            Math.min(ATTEMPT_CAP_MS, remaining)
-          ),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: VideoSummarySchema,
+              system:
+                `You summarize educational videos for a student. Return ONLY the requested JSON object — no extra text, no markdown. Never invent facts, timestamps, formulas, or sources. ${tierNote}`,
+              prompt: buildPrompt({
+                topic,
+                educationLevel,
+                transcript: truncatedTranscript,
+                videoTitle,
+                sourceNote,
+              }),
+              maxTokens: 2048,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(
+                Math.min(ATTEMPT_CAP_MS, remaining)
+              ),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         const summary = validateVideoSummary(object, hasTranscript);
         if (!summary) {
           throw new Error(
@@ -245,6 +293,7 @@ export async function POST(req: NextRequest) {
           videoTitle,
           hasTranscript,
         };
+        await setCached("video-summary", serviceTier, cacheKeyInput, summary);
         return NextResponse.json(response);
       } catch (err) {
         lastErr = err;
@@ -296,6 +345,8 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/video-summary] error:", err);
     return NextResponse.json(
       {
@@ -306,5 +357,7 @@ export async function POST(req: NextRequest) {
       },
       { status: 500 }
     );
+  } finally {
+    slot?.release();
   }
 }

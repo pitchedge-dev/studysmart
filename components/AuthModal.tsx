@@ -13,6 +13,7 @@ import {
   type Profile,
 } from "@/lib/supabase";
 import ThemePicker from "@/components/ThemePicker";
+import AiHealthStatus from "@/components/AiHealthStatus";
 import type { StyleId } from "@/lib/style";
 
 function isValidUsername(value: string): boolean {
@@ -304,6 +305,19 @@ export default function AuthModal({
                 </a>
               </div>
             </div>
+            {/* AI health (Dec 5, per-section AIs): the desktop "You"
+                dropdown no longer exists (Job B's nav restructure),
+                so the health view lives here in the signed-in
+                account panel, collapsed by default — the 48-row
+                table would dominate the max-w-md modal. */}
+            <details className="rounded-xl border border-ink-200 p-3">
+              <summary className="cursor-pointer text-sm font-bold">
+                AI services health
+              </summary>
+              <div className="mt-2">
+                <AiHealthStatus />
+              </div>
+            </details>
             {/* Age & grade level (Batch 4, B8): editable here any time.
                 School Plan accounts may also have it auto-detected from
                 the school's grade range — a manual choice here wins. */}

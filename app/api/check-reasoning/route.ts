@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 // The grading shape lives in lib/routeSchemas.ts (moved there so the
@@ -29,6 +35,10 @@ export const maxDuration = 60;
  * Everything is generated on demand; nothing is premade.
  */
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Reasoning Checker AI — its own
+  // queue and 5-deep chain. The slot is released in the finally below.
+  // No cache: every handwriting image is a one-off grading.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { image, question, solution, explanation, ageTier } = body as {
@@ -64,9 +74,17 @@ export async function POST(req: NextRequest) {
     }
 
     // Vision-capable models only: text-only fallback models cannot read
-    // the handwriting image, so they are not in this list. Routes to the
-    // reasoning category: Gemini vision first, then Groq, then OpenRouter.
-    const models = getModelsFor("reasoning");
+    // the handwriting image, so they are not in this list. Reasoning
+    // grading is Complex — it needs vision plus multi-step reasoning.
+    const serviceTier = dispatch({
+      serviceId: "check-reasoning",
+      hasImage: true,
+      needsMultiStep: true,
+    }).tier;
+    const models = serviceModels("check-reasoning", {
+      tier: serviceTier,
+      needsVision: true,
+    });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -99,30 +117,38 @@ ${tierNote}`;
       .join("\n\n");
 
     let lastErr: unknown = null;
+    slot = await acquireServiceSlot("check-reasoning", serviceTier);
     for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "check-reasoning",
+          serviceTier,
           model,
-          // Pollinations is not in the vision chain, but every
-          // generateObject call goes through the wrapper, which applies
-          // schemaForModel internally — so a future provider addition
-          // cannot reintroduce the strict-schema rejection (see
-          // lib/safeGenerate.ts).
-          zodSchema: CheckReasoningSchema,
-          system: systemPrompt,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: userText },
-                { type: "image", image },
+          () =>
+            generateObjectSafe({
+              model,
+              // Pollinations is not in the vision chain, but every
+              // generateObject call goes through the wrapper, which applies
+              // schemaForModel internally — so a future provider addition
+              // cannot reintroduce the strict-schema rejection (see
+              // lib/safeGenerate.ts).
+              zodSchema: CheckReasoningSchema,
+              system: systemPrompt,
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    { type: "text", text: userText },
+                    { type: "image", image },
+                  ],
+                },
               ],
-            },
-          ],
-          maxTokens: 1024,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(25000),
-        });
+              maxTokens: 1024,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(25000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         // Moderation gate (same pattern as /api/generate): a flagged
         // check is refused honestly, never shown.
         const check = moderateText(JSON.stringify(object), tier.id);
@@ -156,6 +182,8 @@ ${tierNote}`;
     }
     throw lastErr;
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/check-reasoning] error:", err);
     return NextResponse.json(
       {
@@ -163,5 +191,7 @@ ${tierNote}`;
       },
       { status: 500 }
     );
+  } finally {
+    slot?.release();
   }
 }

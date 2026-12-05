@@ -6,11 +6,18 @@ import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 // strict-schema logic test can import the real definition).
 import { PersonalizedPracticeSchema } from "@/lib/routeSchemas";
 import {
-  getModelsFor,
   isOverloadedError,
+  isRetryableProviderError,
   MISSING_KEY_MESSAGE,
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 
 export const maxDuration = 60;
 
@@ -40,6 +47,11 @@ const WeakConceptSchema = z.object({
  * Everything is generated on demand; nothing is premade.
  */
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Personalized Practice AI — its
+  // own queue and 5-deep chain. The slot is released in the finally
+  // below. No cache: every request must produce FRESH questions,
+  // never a cached set the student has already seen.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { guideTitle, educationLevel, weakConcepts, ageTier } = body as {
@@ -57,13 +69,6 @@ export async function POST(req: NextRequest) {
       );
     }
     const weak = parsed.data;
-
-    // Practice routes to the practice category: Gemini first (most
-    // reliable structured output), then Groq (strict JSON), then OpenRouter.
-    const models = getModelsFor("practice");
-    if (models.length === 0) {
-      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
-    }
 
     const weakText = weak
       .map((w, i) => {
@@ -94,6 +99,19 @@ export async function POST(req: NextRequest) {
       })
       .join("\n");
 
+    // The StudySMART Brain decides the tier from the weak concepts'
+    // combined length.
+    const serviceTier = dispatch({
+      serviceId: "personalized-practice",
+      inputLength: weakText.length,
+    }).tier;
+    const models = serviceModels("personalized-practice", {
+      tier: serviceTier,
+    });
+    if (models.length === 0) {
+      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+    }
+
     const levelHint =
       typeof educationLevel === "string" && educationLevel.trim()
         ? `Write at the ${educationLevel.trim()} level. `
@@ -109,21 +127,29 @@ export async function POST(req: NextRequest) {
 
     // Walk the model fallback chain — each model tried at most once.
     let lastErr: unknown = null;
+    slot = await acquireServiceSlot("personalized-practice", serviceTier);
     for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "personalized-practice",
+          serviceTier,
           model,
+          () =>
+            generateObjectSafe({
+              model,
 // The wrapper applies schemaForModel internally (Pollinations gets
-          // the strictified schema, others the zod schema unchanged) and
-          // salvages a truncated response instead of failing the attempt
-          // (see lib/safeGenerate.ts).
-          zodSchema: PersonalizedPracticeSchema,
-          system: `You are StudySMART's personalized practice tutor. ${titleHint}${levelHint}${tierNote} The student got these concepts wrong on their own copy of this study guide — build fresh practice that targets exactly those weak spots. Write NEW questions (never reuse the question they already missed), two per weak concept, up to six total. Make the questions directly test the misunderstanding shown by their wrong answer, and explain in each answer why the right answer is right and why their previous wrong answer was wrong. For EVERY question, add one whyWrong entry for EACH wrong option, saying why that option is wrong — never explain only the correct answer. Match each question's difficulty to the mastery note on its concept (Recall / Apply / Analyse) and tag it with that difficulty. Keep every question and explanation short and at the right level. Do not invent topics beyond these concepts.`,
-          prompt: `The student's weak concepts:\n\n${weakText}`,
-          maxTokens: 4096,
-          maxRetries: 2,
-          abortSignal: AbortSignal.timeout(25000),
-        });
+              // the strictified schema, others the zod schema unchanged) and
+              // salvages a truncated response instead of failing the attempt
+              // (see lib/safeGenerate.ts).
+              zodSchema: PersonalizedPracticeSchema,
+              system: `You are StudySMART's personalized practice tutor. ${titleHint}${levelHint}${tierNote} The student got these concepts wrong on their own copy of this study guide — build fresh practice that targets exactly those weak spots. Write NEW questions (never reuse the question they already missed), two per weak concept, up to six total. Make the questions directly test the misunderstanding shown by their wrong answer, and explain in each answer why the right answer is right and why their previous wrong answer was wrong. For EVERY question, add one whyWrong entry for EACH wrong option, saying why that option is wrong — never explain only the correct answer. Match each question's difficulty to the mastery note on its concept (Recall / Apply / Analyse) and tag it with that difficulty. Keep every question and explanation short and at the right level. Do not invent topics beyond these concepts.`,
+              prompt: `The student's weak concepts:\n\n${weakText}`,
+              maxTokens: 4096,
+              maxRetries: 2,
+              abortSignal: AbortSignal.timeout(25000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
 
         // Normalize: the correct answer MUST match one of the options,
         // or the frontend cannot score the question. Fix up near-misses
@@ -188,6 +214,8 @@ export async function POST(req: NextRequest) {
     }
     throw lastErr;
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/personalized-practice] error:", err);
     return NextResponse.json(
       {
@@ -195,5 +223,7 @@ export async function POST(req: NextRequest) {
       },
       { status: 500 }
     );
+  } finally {
+    slot?.release();
   }
 }

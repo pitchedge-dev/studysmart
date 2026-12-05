@@ -88,6 +88,31 @@ function main() {
   }
   assert.equal(serviceForRoute("/api/unknown-route"), "default");
 
+  // The 15 follow-up routes (Dec 5) each resolve to their own
+  // service. /api/videos shares the video-summary service but runs
+  // its Easy tier (verification lookups) — the tier is chosen in
+  // the route itself, not by the map.
+  for (const [route, service] of [
+    ["/api/builder-bot", "builder-bot"],
+    ["/api/teach-back", "teach-back"],
+    ["/api/music-part", "music"],
+    ["/api/bell-ringer", "warmup"],
+    ["/api/check-lines", "check-lines"],
+    ["/api/check-reasoning", "check-reasoning"],
+    ["/api/concept-map", "concept-map"],
+    ["/api/debate", "debate"],
+    ["/api/enrich", "guide-generation"],
+    ["/api/personalized-practice", "personalized-practice"],
+    ["/api/school/ai-material", "teacher-material"],
+    ["/api/snap-to-solve", "snap-to-solve"],
+    ["/api/video-summary", "video-summary"],
+    ["/api/videos", "video-summary"],
+    ["/api/warmup", "warmup"],
+  ] as const) {
+    assert.equal(ROUTE_SERVICE_MAP[route], service, `${route} mis-mapped`);
+    assert.equal(serviceForRoute(route), service);
+  }
+
   console.log("services.test.ts: all assertions passed");
 }
 

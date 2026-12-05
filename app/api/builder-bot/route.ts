@@ -8,12 +8,19 @@ import { sanitizeGuide } from "@/lib/guideQuality";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 
 // Vercel Hobby functions are killed after a short default timeout; allow the
 // full 60s so a real edit can finish instead of dying mid-stream.
@@ -46,6 +53,9 @@ function compactGuide(guide: GuideJson): GuideJson {
 }
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Builder Bot AI — its own cache,
+  // queue and 5-deep chain. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { guideId, instruction, guide, history, ageTier } = body as {
@@ -92,9 +102,14 @@ export async function POST(req: NextRequest) {
           .slice(-MAX_HISTORY_MESSAGES)
       : [];
 
-    // Edits route to the guides category: Gemini first (proven
-    // structured output here), then Groq, then OpenRouter.
-    const models = getModelsFor("guides");
+    // Guide edits are Complex by default: the StudySMART Brain
+    // routes guide-generation work to the Complex tier.
+    const serviceTier = dispatch({
+      serviceId: "builder-bot",
+      taskKind: "guide-generation",
+      inputLength: instruction.trim().length,
+    }).tier;
+    const models = serviceModels("builder-bot", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -133,6 +148,24 @@ ${tierNote}`;
 
 Return the summary, the change list, and the complete updated guide.`;
 
+    // Identical edit requests are served from the Builder Bot AI's
+    // cache — no provider call.
+    const cacheKeyInput = JSON.stringify({
+      guide: compactGuide(guide),
+      instruction: instruction.trim(),
+      history: cleanHistory,
+      ageTier: tier.id,
+    });
+    const cached = (await getCached(
+      "builder-bot",
+      serviceTier,
+      cacheKeyInput
+    )) as Record<string, unknown> | null;
+    if (cached) {
+      return NextResponse.json({ ...cached, cached: true });
+    }
+    slot = await acquireServiceSlot("builder-bot", serviceTier);
+
     // Walk the model fallback chain — each model tried at most once.
     // Retries + a higher token budget + the loosened edit schema (see
     // lib/guideSchema.ts) are what keep a slightly-over-bounds edit
@@ -140,19 +173,26 @@ Return the summary, the change list, and the complete updated guide.`;
     let lastErr: unknown = null;
     for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "builder-bot",
+          serviceTier,
           model,
-// The wrapper applies schemaForModel internally (Pollinations gets
-          // the strictified schema, others the zod schema unchanged) and
-          // salvages a truncated response instead of failing the attempt
-          // (see lib/safeGenerate.ts).
-          zodSchema: BuilderBotEditResultSchema,
-          system,
-          prompt,
-          maxTokens: 8192,
-          maxRetries: 2,
-          abortSignal: AbortSignal.timeout(55000),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              // The wrapper applies schemaForModel internally (Pollinations gets
+              // the strictified schema, others the zod schema unchanged) and
+              // salvages a truncated response instead of failing the attempt
+              // (see lib/safeGenerate.ts).
+              zodSchema: BuilderBotEditResultSchema,
+              system,
+              prompt,
+              maxTokens: 8192,
+              maxRetries: 2,
+              abortSignal: AbortSignal.timeout(55000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         const updatedGuide = object.updatedGuide as unknown as GuideJson;
         // Additive requests must not silently drop existing content:
         // if the model removed anything while adding, put it back
@@ -190,13 +230,15 @@ Return the summary, the change list, and the complete updated guide.`;
           );
         }
         const diff = diffGuideEdit(guide, finalGuide);
-        return NextResponse.json({
+        const payload = {
           updatedGuide: finalGuide,
           summary: finalSummary,
           changes: diff.changes,
           destructive: diff.destructive,
           destructiveDetail: diff.destructiveDetail ?? null,
-        });
+        };
+        await setCached("builder-bot", serviceTier, cacheKeyInput, payload);
+        return NextResponse.json(payload);
       } catch (err) {
         lastErr = err;
         console.error("[/api/builder-bot] attempt failed:", err);
@@ -212,10 +254,14 @@ Return the summary, the change list, and the complete updated guide.`;
     }
     throw lastErr;
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/builder-bot] error:", err);
     return NextResponse.json(
       { error: "Builder Bot could not make that change. Please try again." },
       { status: 500 }
     );
+  } finally {
+    slot?.release();
   }
 }

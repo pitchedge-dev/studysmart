@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
 
@@ -34,6 +41,9 @@ const WarmupSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Warmup AI — its own cache,
+  // queue and 5-deep chain. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { guideTitle, concepts, ageTier } = body as {
@@ -47,7 +57,16 @@ export async function POST(req: NextRequest) {
     if (list.length === 0) {
       return NextResponse.json({ error: "The warmup needs concepts from the guide." }, { status: 400 });
     }
-    const models = getModelsFor("guides");
+    // The StudySMART Brain decides the tier from the concepts'
+    // combined length: a short list goes Easy, a long one Complex.
+    const serviceTier = dispatch({
+      serviceId: "warmup",
+      inputLength: list.reduce(
+        (n, c) => n + (c.title?.length ?? 0) + (c.definition?.length ?? 0),
+        0
+      ),
+    }).tier;
+    const models = serviceModels("warmup", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -64,18 +83,44 @@ export async function POST(req: NextRequest) {
       `Every question must come from these concepts only; never invent a fact beyond them. Keep each question short — this is a 5-minute warmup, not a full test. ` +
       `${tierNote} ` +
       `Concepts:\n${conceptText}`;
+    // Identical warmup requests are served from the Warmup AI's
+    // cache — no provider call.
+    const cacheKeyInput = JSON.stringify({
+      guideTitle: typeof guideTitle === "string" ? guideTitle.trim() : "",
+      concepts: list.map((c) => ({
+        title: c.title?.trim() ?? "",
+        definition: c.definition?.trim() ?? "",
+      })),
+      ageTier: tier.id,
+    });
+    const cached = (await getCached(
+      "warmup",
+      serviceTier,
+      cacheKeyInput
+    )) as Record<string, unknown> | null;
+    if (cached) {
+      return NextResponse.json({ ...cached, cached: true });
+    }
+    slot = await acquireServiceSlot("warmup", serviceTier);
     let lastErr: unknown = null;
-    for (const model of models.slice(0, 3)) {
+    for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "warmup",
+          serviceTier,
           model,
-          zodSchema: WarmupSchema,
-          system,
-          messages: [{ role: "user", content: "Write the 5 warmup questions." }],
-          maxTokens: 2048,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(15000),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: WarmupSchema,
+              system,
+              messages: [{ role: "user", content: "Write the 5 warmup questions." }],
+              maxTokens: 2048,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(15000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         // Moderation gate (same pattern as /api/generate): a flagged
         // warmup is refused honestly, never shown.
         const check = moderateText(JSON.stringify(object), tier.id);
@@ -85,7 +130,9 @@ export async function POST(req: NextRequest) {
             { status: 422 }
           );
         }
-        return NextResponse.json({ questions: object.questions });
+        const payload = { questions: object.questions };
+        await setCached("warmup", serviceTier, cacheKeyInput, payload);
+        return NextResponse.json(payload);
       } catch (err) {
         lastErr = err;
         if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
@@ -98,7 +145,11 @@ export async function POST(req: NextRequest) {
       { status: 502 }
     );
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/warmup] error:", err);
     return NextResponse.json({ error: "Couldn't build the warmup right now." }, { status: 500 });
+  } finally {
+    slot?.release();
   }
 }

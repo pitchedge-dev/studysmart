@@ -7,9 +7,11 @@
  * chain depth per tier. It fetches the endpoint — it never imports
  * lib/ai/* (server-only code).
  *
- * MOUNT (deferred — Job B owns the nav files; add this one line to
- * the desktop "You" dropdown in components/SectionNav.tsx once
- * lib/navGroups.ts is free, or to the admin menu):
+ * MOUNTED (Dec 5 follow-up): the desktop "You" dropdown no longer
+ * exists — Job B's nav restructure removed it — so the component
+ * mounts in the signed-in "Your Account" modal
+ * (components/AuthModal.tsx), inside a collapsed-by-default
+ * <details> so the 48-row table does not dominate the modal:
  *   <AiHealthStatus />
  */
 "use client";
