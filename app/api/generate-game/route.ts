@@ -10,6 +10,10 @@ import {
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
 import { cleanQuestions, repairQuestion } from "@/lib/arenaQuestions";
+import {
+  deriveCardsFromQuestions,
+  shortfallFor,
+} from "@/lib/arenaGenerate";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 // Game/template shapes live in lib/routeSchemas.ts (moved there so the
 // strict-schema logic test can import the real definitions — Next.js
@@ -353,11 +357,31 @@ export async function POST(req: NextRequest) {
     // batch that lost questions asks for replacements in the next one,
     // so the game still reaches the requested count.
     const acceptedQuestions = new Set<string>();
+    // A playable question has EXACTLY 4 distinct options — the
+    // schema says so, and the Arena grades by exact option match.
+    // repairQuestion already drops duplicate options and anything
+    // under 2; this drops the 2–3 and 5+ stragglers too, so a
+    // question with the wrong option count can never reach a player.
     const cleanBatch = (
       questions: z.infer<typeof GameQuestionSchema>[]
-    ) => cleanQuestions(questions, acceptedQuestions);
+    ) =>
+      cleanQuestions(questions, acceptedQuestions).filter(
+        (q) => q.options.length === 4
+      );
+    // Wall-clock guard for the full game (Dec 5 fix): a Marathon
+    // (30) needs 3 batches x 15s plus up to 2 top-ups x 15s, which
+    // can run past the 60s function limit. Batches stop starting
+    // after ~45s of work and the game built so far is served with
+    // an honest shortfall — a short game is never silently passed
+    // off as the full length the student asked for.
+    const FULL_GAME_WALL_MS = 45_000;
+    const fullGameStartedAt = Date.now();
+    const fullGameWallLeft = () => FULL_GAME_WALL_MS - (Date.now() - fullGameStartedAt);
     try {
       for (let c = 0; c < chunkCount; c++) {
+        // Out of wall clock: serve the game built so far, with the
+        // shortfall, rather than timing out and serving nothing.
+        if (fullGameWallLeft() <= 0) break;
         const have = merged ? merged.questions.length : 0;
         // Bring the total up to this batch's planned slice (or the full
         // count on the last batch), including replacements for any
@@ -397,7 +421,8 @@ export async function POST(req: NextRequest) {
       while (
         merged &&
         merged.questions.length < count &&
-        topUps < 2
+        topUps < 2 &&
+        fullGameWallLeft() > 0
       ) {
         topUps += 1;
         const missing = count - merged.questions.length;
@@ -433,16 +458,35 @@ export async function POST(req: NextRequest) {
       throw new Error("Game generation returned no content.");
     }
     const object = merged;
+    const questions = object.questions.slice(0, count);
+    // Cards come from part 1 only, and a matching-type game can come
+    // back with none — then matching and flashcards could never
+    // play. When the student asked for concept cards, derive them
+    // from the generated questions (front = question, back = correct
+    // answer) so every mode plays from the generated set. A
+    // trivia-only game (concepts off) keeps no cards, as asked.
+    const cards =
+      object.cards && object.cards.length > 0
+        ? object.cards
+        : useConcepts
+          ? deriveCardsFromQuestions(questions)
+          : [];
+    // Honest count: the game is sliced to the requested length, and
+    // `shortfall` says plainly how many questions are missing when
+    // the model could not fill it — the Arena shows that instead of
+    // pretending a 17-question game is the Marathon 30 asked for.
     return NextResponse.json({
       title: object.title,
       gameType: object.gameType,
       gameDescription: object.gameDescription,
       timedSecondsPerQuestion: object.timedSecondsPerQuestion,
-      cards: object.cards ?? [],
+      cards,
       // Cleaned at every batch, so no duplicates and no unanswerable
       // questions; sliced to the requested count in case a batch
       // over-delivered.
-      questions: object.questions.slice(0, count),
+      questions,
+      requestedCount: count,
+      shortfall: shortfallFor({ title: object.title, questions }, count),
     });
   } catch (err) {
     console.error("[/api/generate-game] error:", err);

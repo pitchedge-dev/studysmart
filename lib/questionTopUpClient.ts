@@ -1,0 +1,113 @@
+import {
+  countGuideQuestions,
+  MIN_GUIDE_QUESTIONS,
+  missingQuestionCount,
+} from "./questionCount";
+
+/**
+ * Client-side question top-up (Dec 5 fix — the 20-question floor
+ * must hold on a FRESH generation with no user click).
+ *
+ * WHY THIS EXISTS: the in-route top-up in /api/generate only starts
+ * with >= 12s of wall clock left, and a thin guide is exactly the
+ * one whose core pass lands late (live re-test Dec 5: a fresh
+ * Photosynthesis guide shipped with 13 counted questions and the
+ * top-up never ran). So the floor is enforced HERE, after the guide
+ * is generated and saved: this loop calls the top-up mode of
+ * /api/more-practice (which appends fresh questions server-side)
+ * until the guide reaches 20 questions or its attempts run out.
+ * It never throws and never invents a count: on failure it returns
+ * the guide unchanged with reachedFloor false, and the caller keeps
+ * the honest thin-guide note.
+ *
+ * The caller runs this AFTER the /api/enrich finishing pass has
+ * landed, so the final-review questions (5) count before any new
+ * ones are generated — otherwise the loop would over-generate.
+ * `isStale` lets the caller stop the loop when the student has
+ * already generated a newer guide; `onProgress` reports the live
+ * total so the UI can show honest progress ("Adding more
+ * questions… 13/20") instead of a silent spinner.
+ */
+
+/** One top-up attempt is capped at 3 loop iterations: each server
+ *  call asks for exactly the missing number, so one success normally
+ *  reaches the floor; the loop only exists for partial placements
+ *  (duplicates dropped) and transient failures. */
+export const TOP_UP_CLIENT_MAX_ATTEMPTS = 3;
+
+export type TopUpClientResult<T> = {
+  /** The guide after the loop (the input object when nothing landed). */
+  guide: T;
+  /** New questions actually added across all attempts. */
+  added: number;
+  /** Live question total after the loop. */
+  total: number;
+  /** True when the guide now meets the 20-question floor. */
+  reachedFloor: boolean;
+  /** How many server calls were made. */
+  attempts: number;
+};
+
+export async function topUpGuideToFloor<T extends Record<string, unknown>>(args: {
+  guide: T;
+  isStale?: () => boolean;
+  onProgress?: (total: number, target: number) => void;
+}): Promise<TopUpClientResult<T>> {
+  let guide = args.guide;
+  let added = 0;
+  let attempts = 0;
+  for (let attempt = 0; attempt < TOP_UP_CLIENT_MAX_ATTEMPTS; attempt++) {
+    if (args.isStale?.()) break;
+    const total = countGuideQuestions(
+      guide as unknown as Parameters<typeof countGuideQuestions>[0]
+    ).total;
+    if (total >= MIN_GUIDE_QUESTIONS) break;
+    args.onProgress?.(total, MIN_GUIDE_QUESTIONS);
+    attempts += 1;
+    try {
+      const res = await fetch("/api/more-practice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topUp: true, guide }),
+      });
+      const data = (await res.json()) as {
+        guide?: T;
+        added?: number;
+        total?: number;
+        reachedFloor?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.guide) {
+        console.warn("[top-up] attempt failed:", data.error ?? res.status);
+        continue;
+      }
+      guide = data.guide;
+      added += typeof data.added === "number" ? data.added : 0;
+      const newTotal = countGuideQuestions(
+        guide as unknown as Parameters<typeof countGuideQuestions>[0]
+      ).total;
+      args.onProgress?.(newTotal, MIN_GUIDE_QUESTIONS);
+      if (newTotal >= MIN_GUIDE_QUESTIONS) break;
+    } catch (err) {
+      console.warn("[top-up] attempt failed:", err);
+      continue;
+    }
+  }
+  const total = countGuideQuestions(
+    guide as unknown as Parameters<typeof countGuideQuestions>[0]
+  ).total;
+  return {
+    guide,
+    added,
+    total,
+    reachedFloor: total >= MIN_GUIDE_QUESTIONS,
+    attempts,
+  };
+}
+
+/** How many questions a guide still needs (0 when it meets the floor). */
+export function topUpMissing(guide: unknown): number {
+  return missingQuestionCount(
+    guide as Parameters<typeof missingQuestionCount>[0]
+  );
+}

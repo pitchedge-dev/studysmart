@@ -20,6 +20,7 @@ import {
   MessageSquareHeart,
   Moon,
   Pencil,
+  Plus,
   Printer,
   RotateCcw,
   Sparkles,
@@ -72,7 +73,12 @@ import { getTheme, toggleTheme } from "@/lib/theme";
  *  and a final review. The "X / Y correct" progress line next to
  *  it keeps the practice + checkpoint denominator on purpose —
  *  that is what the progress counters actually track. */
-import { countGuideQuestions } from "@/lib/questionCount";
+import {
+  countGuideQuestions,
+  MIN_GUIDE_QUESTIONS,
+  questionFloorNote,
+} from "@/lib/questionCount";
+import { topUpGuideToFloor } from "@/lib/questionTopUpClient";
 import {
   applyStyle,
   getStyle,
@@ -582,6 +588,22 @@ export default function Home() {
   const [enrichmentStatus, setEnrichmentStatus] = useState<
     "idle" | "pending" | "done" | "failed"
   >("idle");
+  // Client-side question top-up status (Dec 5 fix — the floor must
+  // hold on a fresh generation): while the background top-up is
+  // running the guide shows honest progress ("Adding more
+  // questions… 13/20"); when it cannot add enough, the thin-guide
+  // note below stays instead of pretending the guide is complete.
+  const [topUpStatus, setTopUpStatus] = useState<{
+    state: "running" | "done" | "failed";
+    total: number;
+  } | null>(null);
+  // Latest guide on screen, for the background top-up to check
+  // before applying: a Builder Bot edit or a newer generation
+  // changes the object, and the top-up must never clobber it.
+  const resultRef = useRef<GenerateResult | null>(null);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
   // The notes/images the last enrichment ran on, so the Retry button
   // can re-fire it for the same guide.
   const lastEnrichInputRef = useRef<{
@@ -1252,7 +1274,7 @@ export default function Home() {
     generated: GenerateResult;
     savedId: string | null;
     generation: number;
-  }) {
+  }): Promise<GenerateResult | null> {
     lastEnrichInputRef.current = args;
     setEnrichmentStatus("pending");
     const enrichment = await requestEnrichment({
@@ -1266,9 +1288,9 @@ export default function Home() {
       // a stale result must stay silent.
       if (enrichmentTokenRef.current === args.generation)
         setEnrichmentStatus("failed");
-      return;
+      return null;
     }
-    if (enrichmentTokenRef.current !== args.generation) return;
+    if (enrichmentTokenRef.current !== args.generation) return null;
     const fields: EnrichmentFields = {
       objectives: enrichment.objectives ?? [],
       cheatSheet: enrichment.cheatSheet,
@@ -1276,21 +1298,124 @@ export default function Home() {
       faq: enrichment.faq ?? [],
       finalReview: enrichment.finalReview,
     };
-    setResult((prev) =>
-      prev === args.generated ? { ...prev, ...fields } : prev
-    );
+    // The merged guide is built once, here, so the caller can chain
+    // the question top-up on exactly the guide now on screen (the
+    // final-review questions count toward the floor). The identity
+    // check keeps the merge from landing on a newer guide.
+    const merged: GenerateResult = { ...args.generated, ...fields };
+    setResult((prev) => (prev === args.generated ? merged : prev));
     setEnrichmentStatus("done");
     if (args.savedId && user) {
       const current = await getGuideById(args.savedId);
-      if (!current) return;
+      if (!current) return merged;
       const base = current.guide as unknown as GenerateResult;
-      const merged = { ...base, ...fields };
+      const savedMerged = { ...base, ...fields };
       await updateGuideContent({
         id: args.savedId,
         userId: user.id,
-        guide: merged as unknown as Record<string, unknown>,
-        quiz: merged.quiz,
+        guide: savedMerged as unknown as Record<string, unknown>,
+        quiz: savedMerged.quiz,
       });
+    }
+    return merged;
+  }
+
+  /**
+   * Client-side question top-up (Dec 5 fix): after a guide is
+   * generated AND its finishing sections have landed, bring it up
+   * to the 20-question floor in the background — no user click.
+   * Runs outside the /api/generate wall clock, which is exactly
+   * where the in-route pass is skipped (a thin guide's core pass
+   * lands late). `base` is the enriched guide on screen; the loop
+   * stops immediately if a newer guide was generated meanwhile, and
+   * the result is only applied when the guide on screen is still
+   * `base` — a Builder Bot edit made during the top-up is never
+   * clobbered. The topped-up guide is re-saved when the guide was
+   * saved. When the models do not answer, nothing is faked: the
+   * thin-guide note stays and the status says so.
+   */
+  async function topUpGuideAfterGenerate(args: {
+    base: GenerateResult;
+    savedId: string | null;
+    generation: number;
+  }) {
+    if (enrichmentTokenRef.current !== args.generation) return;
+    if (countGuideQuestions(args.base).total >= MIN_GUIDE_QUESTIONS) {
+      setTopUpStatus(null);
+      return;
+    }
+    setTopUpStatus({
+      state: "running",
+      total: countGuideQuestions(args.base).total,
+    });
+    const topped = await topUpGuideToFloor({
+      guide: args.base as unknown as Record<string, unknown>,
+      isStale: () => enrichmentTokenRef.current !== args.generation,
+      onProgress: (total) => {
+        if (enrichmentTokenRef.current === args.generation)
+          setTopUpStatus({ state: "running", total });
+      },
+    });
+    if (enrichmentTokenRef.current !== args.generation) return;
+    // Still the same guide on screen? Only then apply — otherwise
+    // the student has moved on and this result belongs to the past.
+    if (resultRef.current !== args.base) return;
+    if (topped.added > 0) {
+      const next = topped.guide as unknown as GenerateResult;
+      setResult(next);
+      setTopUpStatus({
+        state: topped.reachedFloor ? "done" : "failed",
+        total: topped.total,
+      });
+      if (args.savedId && user) {
+        await updateGuideContent({
+          id: args.savedId,
+          userId: user.id,
+          guide: topped.guide,
+          quiz: next.quiz,
+        });
+      }
+    } else {
+      setTopUpStatus({ state: "failed", total: topped.total });
+    }
+  }
+
+  /** Manual "Generate more questions" — the same top-up loop, on
+   *  demand, for a thin guide on screen (saved or not). The button
+   *  sits next to the thin-guide note; one tap grows the guide to
+   *  the floor when the providers answer, and says so honestly
+   *  when they do not. */
+  async function runTopUpNow() {
+    const current = resultRef.current;
+    if (!current || topUpStatus?.state === "running") return;
+    if (countGuideQuestions(current).total >= MIN_GUIDE_QUESTIONS) return;
+    setTopUpStatus({
+      state: "running",
+      total: countGuideQuestions(current).total,
+    });
+    const topped = await topUpGuideToFloor({
+      guide: current as unknown as Record<string, unknown>,
+      isStale: () => resultRef.current !== current,
+      onProgress: (total) => setTopUpStatus({ state: "running", total }),
+    });
+    if (resultRef.current !== current) return;
+    if (topped.added > 0) {
+      const next = topped.guide as unknown as GenerateResult;
+      setResult(next);
+      setTopUpStatus({
+        state: topped.reachedFloor ? "done" : "failed",
+        total: topped.total,
+      });
+      if (savedGuideId && user) {
+        await updateGuideContent({
+          id: savedGuideId,
+          userId: user.id,
+          guide: topped.guide,
+          quiz: next.quiz,
+        });
+      }
+    } else {
+      setTopUpStatus({ state: "failed", total: topped.total });
     }
   }
 
@@ -1536,13 +1661,28 @@ export default function Home() {
       // finishing pass can no longer push the generation past the
       // 60s timeout. Fire-and-forget: enrichGuideInBackground
       // merges the sections in when they arrive and never throws.
+      // Once they land, the question top-up runs in the background
+      // too (Dec 5 fix): the floor is enforced AFTER generation,
+      // outside the /api/generate wall clock, so a thin guide is
+      // grown to 20 questions with no user click. The chain only
+      // runs while this is still the newest generation.
       const generation = ++enrichmentTokenRef.current;
-      void enrichGuideInBackground({
+      const enrichPromise = enrichGuideInBackground({
         notes,
         images,
         generated,
         savedId,
         generation,
+      });
+      void enrichPromise.then((enriched) => {
+        if (enrichmentTokenRef.current !== generation) return;
+        const base = enriched ?? generated;
+        // Point the ref at the guide now on screen before the
+        // top-up's staleness checks run: the effect that syncs the
+        // ref only fires after a render, which may not have happened
+        // yet for a signed-out guide.
+        resultRef.current = base;
+        void topUpGuideAfterGenerate({ base, savedId, generation });
       });
       // "Generating" popup: the finishing-sections pass has started in
       // the background. The popup closes with `loading` in the finally
@@ -1575,6 +1715,11 @@ export default function Home() {
 
   function openGuide(saved: GenerateResult, guideId?: string | null) {
     setResult(saved);
+    // Keep the top-up staleness ref in step synchronously: the
+    // effect that syncs it only runs after a render, and a
+    // background top-up finishing in that window must see the
+    // guide actually on screen.
+    resultRef.current = saved;
     setAnswers({});
     setPracticeProgress({ answered: 0, correct: 0 });
     setCheckpointByModule({});
@@ -1593,17 +1738,35 @@ export default function Home() {
     // A saved guide that never got its finishing sections (the
     // background enrichment failed when it was generated) gets them
     // now, from the guide's own text — in the background, so opening
-    // the guide never waits on it.
+    // the guide never waits on it. Either way, a thin saved guide
+    // (below the 20-question floor) is topped up in the background
+    // too, once its finishing sections have landed — the same
+    // enforcement as a fresh generation.
     if (hasEnrichment(saved)) {
       setEnrichmentStatus("done");
+      void topUpGuideAfterGenerate({
+        base: saved,
+        savedId: guideId ?? null,
+        generation: enrichmentTokenRef.current,
+      });
     } else {
       const generation = ++enrichmentTokenRef.current;
-      void enrichGuideInBackground({
+      const enrichPromise = enrichGuideInBackground({
         notes: saved.studyGuide,
         images: [],
         generated: saved,
         savedId: guideId ?? null,
         generation,
+      });
+      void enrichPromise.then((enriched) => {
+        if (enrichmentTokenRef.current !== generation) return;
+        const base = enriched ?? saved;
+        resultRef.current = base;
+        void topUpGuideAfterGenerate({
+          base,
+          savedId: guideId ?? null,
+          generation,
+        });
       });
     }
     activity.saveLastGuide({
@@ -3006,6 +3169,61 @@ export default function Home() {
                   stickyTopClass="top-[72px] lg:top-[130px]"
                 />
               )}
+
+              {/* Honest question-floor banner (Dec 5 fix): the count is
+                  computed LIVE from the guide on screen — the old
+                  server-attached note was written before the
+                  enrichment pass landed, so it said "7 questions"
+                  on a guide that really held 13+. One tap on
+                  "Generate more questions" grows a thin guide to
+                  the 20-question floor; the automatic background
+                  top-up normally does this already, so this is the
+                  fallback when it could not. */}
+              {result &&
+                (() => {
+                  const liveNote = questionFloorNote(result);
+                  const liveTotal = countGuideQuestions(result).total;
+                  if (!liveNote && !topUpStatus) return null;
+                  return (
+                    <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-4 text-sm leading-relaxed text-ink-700">
+                      {topUpStatus?.state === "running" && (
+                        <p className="flex items-center gap-2 font-medium">
+                          <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
+                          Adding more questions… {topUpStatus.total}/
+                          {MIN_GUIDE_QUESTIONS} — the guide grows on its
+                          own, keep studying.
+                        </p>
+                      )}
+                      {topUpStatus?.state === "done" && liveTotal >= MIN_GUIDE_QUESTIONS && (
+                        <p className="font-medium text-emerald-700">
+                          Added questions — this guide now has {liveTotal}{" "}
+                          practice questions.
+                        </p>
+                      )}
+                      {topUpStatus?.state === "failed" && liveNote && (
+                        <p className="font-medium">
+                          {liveNote} The automatic top-up could not add
+                          more right now — try the button below, or try
+                          again in a moment.
+                        </p>
+                      )}
+                      {liveNote && topUpStatus?.state !== "running" && (
+                        <p className="font-medium">{liveNote}</p>
+                      )}
+                      {liveNote && (
+                        <button
+                          type="button"
+                          onClick={() => void runTopUpNow()}
+                          disabled={topUpStatus?.state === "running"}
+                          className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600 disabled:opacity-50"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Generate more
+                          questions
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
               {/* Test yourself first — a short diagnostic from this guide's
                   own questions, before studying. See components/PreTest.tsx. */}

@@ -5,6 +5,7 @@ import {
   countGuideQuestions,
   missingQuestionCount,
   type CountableGuide,
+  type CountableModule,
 } from "./questionCount";
 import { isCohereModel } from "./repairModel";
 import { isPollinationsModel } from "./strictSchema";
@@ -113,6 +114,10 @@ export function collectExistingQuestionTexts(
   };
   for (const mod of guide.modules ?? []) {
     for (const group of mod.practice ?? []) add(group.problems);
+    // Checkpoints live in `checkpoint` (see lib/questionCount.ts);
+    // legacy `quiz` is collected too so a top-up never repeats a
+    // question placed there by the first top-up pass.
+    add(mod.checkpoint?.questions);
     add(mod.quiz?.questions);
   }
   add(guide.quiz);
@@ -254,10 +259,19 @@ export function appendTopUpQuestions<T extends CountableGuide>(
     }
   }
 
-  // 3. A 5-question checkpoint on a module that has none.
+  // 3. A 5-question checkpoint on a module that has none. The
+  // checkpoint is written to `mod.checkpoint` — the field the
+  // schema defines and the UI renders (Dec 5 live bug: the first
+  // pass wrote `mod.quiz`, which no view reads, so top-up
+  // checkpoint questions counted in the header but never showed
+  // in the guide — and the next top-up could not see them either).
   for (const mod of next.modules ?? []) {
     if (i >= fresh.length) break;
-    if (mod.quiz?.questions?.length) continue;
+    if (
+      (mod as CountableModule).checkpoint?.questions?.length ||
+      (mod as CountableModule).quiz?.questions?.length
+    )
+      continue;
     if (fresh.length - i < TOP_UP_CHECKPOINT_SIZE) break;
     const checkpointQuestions = [];
     for (let n = 0; n < TOP_UP_CHECKPOINT_SIZE; n++) {
@@ -266,7 +280,9 @@ export function appendTopUpQuestions<T extends CountableGuide>(
       checkpointQuestions.push({ ...q });
     }
     if (checkpointQuestions.length === TOP_UP_CHECKPOINT_SIZE) {
-      (mod as { quiz?: unknown }).quiz = { questions: checkpointQuestions };
+      (mod as { checkpoint?: unknown }).checkpoint = {
+        questions: checkpointQuestions,
+      };
       placed.checkpoint += checkpointQuestions.length;
     }
   }
@@ -366,6 +382,7 @@ export function topUpPrompt(
   };
   for (const mod of guide.modules ?? []) {
     for (const g of mod.practice ?? []) pushReadable(g.problems);
+    pushReadable(mod.checkpoint?.questions);
     pushReadable(mod.quiz?.questions);
   }
   pushReadable(guide.quiz);

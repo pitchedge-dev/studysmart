@@ -17,6 +17,7 @@ import {
   MIN_GUIDE_QUESTIONS,
   countGuideQuestions,
   missingQuestionCount,
+  questionFloorNote,
 } from "./questionCount";
 import {
   TOP_UP_CHECKPOINT_SIZE,
@@ -149,10 +150,125 @@ assert.strictEqual(noQuiz.guide.quiz!.length, 1);
 const checkpointGuide = appendTopUpQuestions(liveCompactGuide, freshQuestions(20), { includeQuiz: true });
 assert.strictEqual(checkpointGuide.added, 20);
 assert.strictEqual(countGuideQuestions(checkpointGuide.guide).total, 25);
+// REGRESSION (Dec 5 live bug): the checkpoint must land on
+// `mod.checkpoint` — the field GuideView renders — NOT on
+// `mod.quiz`, a field no view reads. The f0cd857 top-up wrote it
+// to `quiz`, so its checkpoint questions counted in the header
+// but never showed in the guide.
 const checkpoints = checkpointGuide.guide.modules
-  .map((m) => (m as { quiz?: { questions?: unknown[] } }).quiz?.questions?.length ?? 0)
+  .map((m) => (m as { checkpoint?: { questions?: unknown[] } }).checkpoint?.questions?.length ?? 0)
   .filter((n) => n > 0);
 assert.deepStrictEqual(checkpoints, [TOP_UP_CHECKPOINT_SIZE]);
+assert.strictEqual(
+  (checkpointGuide.guide.modules[0] as { quiz?: unknown }).quiz,
+  undefined
+);
+// The placed checkpoint questions are counted by the same counter
+// the header and the note both use.
+assert.strictEqual(
+  countGuideQuestions(checkpointGuide.guide).moduleQuiz,
+  TOP_UP_CHECKPOINT_SIZE
+);
+
+// --- Dec 5 live re-test shape: header 13, note said 7 --------------------
+// The fresh Photosynthesis guide that failed live (Dec 5 08:29 EST):
+// Practice Quiz 1, Targeted practice 4, checkpoint 6 (3 per module),
+// Curveball 2 — 13 questions in the guide — but the guide itself
+// said "This guide has 7 questions". The 7 came from the
+// server-attached note, computed BEFORE the enrichment pass and
+// from a counter that never counted `mod.checkpoint` (6 questions
+// invisible to it). The header (13) and the note (7) disagreed
+// because they were computed at different times by different
+// counters. After the fix, every count shown comes from
+// countGuideQuestions on the guide on screen, so they agree.
+function checkpointQs(n: number, start: number) {
+  return Array.from({ length: n }, (_, i) => ({
+    question: `Checkpoint question ${start + i} about photosynthesis?`,
+    options: ["Alpha", "Beta", "Gamma", "Delta"],
+    correctAnswer: "Alpha",
+    explanation: `Checkpoint explanation ${start + i}.`,
+  }));
+}
+const liveRetestGuide = {
+  modules: [
+    {
+      moduleNumber: 1,
+      title: "Photosynthesis basics",
+      concepts: [
+        { title: "Chlorophyll", formulaOrDefinition: "The pigment that captures light energy." },
+        { title: "Light reactions", formulaOrDefinition: "Light energy splits water and makes ATP." },
+      ],
+      practice: [
+        { conceptTitle: "Chlorophyll", problems: [{ question: "What pigment captures light in a leaf?", correctAnswer: "Chlorophyll", explanation: "Chlorophyll absorbs light energy." }] },
+        { conceptTitle: "Light reactions", problems: [{ question: "What do the light reactions produce?", correctAnswer: "ATP", explanation: "Light energy makes ATP and NADPH." }] },
+      ],
+      // The module checkpoint — the field the old counter missed.
+      checkpoint: { questions: checkpointQs(3, 1) },
+    },
+    {
+      moduleNumber: 2,
+      title: "The Calvin cycle",
+      concepts: [
+        { title: "Carbon fixation", formulaOrDefinition: "CO2 is fixed into sugar." },
+        { title: "Stomata", formulaOrDefinition: "Pores that let CO2 in." },
+      ],
+      practice: [
+        { conceptTitle: "Carbon fixation", problems: [{ question: "What gas is fixed in the Calvin cycle?", correctAnswer: "CO2", explanation: "CO2 is fixed into sugar." }] },
+        { conceptTitle: "Stomata", problems: [{ question: "What do stomata let into the leaf?", correctAnswer: "CO2", explanation: "Stomata are pores for gas exchange." }] },
+      ],
+      checkpoint: { questions: checkpointQs(3, 4) },
+    },
+  ],
+  quiz: [
+    {
+      question: "Where do the light reactions happen?",
+      options: ["Thylakoid membrane", "Stroma", "Nucleus", "Mitochondrion"],
+      correctAnswer: "Thylakoid membrane",
+      explanation: "The thylakoids hold the light-reaction machinery.",
+    },
+  ],
+  curveballQuestions: [
+    { question: "A plant is kept in green light only. Why does it grow poorly?", correctAnswer: "Chlorophyll absorbs green light poorly.", explanation: "Green light is mostly reflected." },
+    { question: "A farmer adds extra CO2 to a greenhouse. What happens to the Calvin cycle rate?", correctAnswer: "It increases, up to a limit.", explanation: "More CO2 speeds carbon fixation." },
+  ],
+};
+assert.deepStrictEqual(countGuideQuestions(liveRetestGuide), {
+  practice: 4,
+  moduleQuiz: 6,
+  quiz: 1,
+  finalReview: 0,
+  curveball: 2,
+  total: 13,
+});
+// The note now says 13 — the same number the header shows — never 7.
+assert.strictEqual(
+  questionFloorNote(liveRetestGuide),
+  `This guide has 13 questions — below the 20-question floor for a complete study guide. Use "Generate more practice" on any concept to add questions.`
+);
+// The pre-test (3 questions sampled from the guide itself) is NOT
+// a separate bucket — it adds no distinct questions.
+assert.strictEqual(missingQuestionCount(liveRetestGuide), 7);
+// After the enrichment pass lands the final review (5), the same
+// live counter says 18 — the note follows the guide, it is not
+// frozen at generate time.
+const enrichedRetest = {
+  ...liveRetestGuide,
+  finalReview: {
+    questions: Array.from({ length: 5 }, (_, i) => ({
+      question: `Final review question ${i + 1}?`,
+      options: ["Alpha", "Beta", "Gamma", "Delta"],
+      correctAnswer: "Alpha",
+      explanation: `Final review explanation ${i + 1}.`,
+    })),
+  },
+};
+assert.strictEqual(countGuideQuestions(enrichedRetest).total, 18);
+assert.ok(questionFloorNote(enrichedRetest)!.includes("18 questions"));
+// Topping the enriched guide up by the missing 2 reaches the
+// floor, and the note disappears — the floor holds.
+const retestTopped = appendTopUpQuestions(enrichedRetest, freshQuestions(2), { includeQuiz: true });
+assert.strictEqual(countGuideQuestions(retestTopped.guide).total, 20);
+assert.strictEqual(questionFloorNote(retestTopped.guide), null);
 
 // --- topUpPrompt -----------------------------------------------------------
 const prompt = topUpPrompt(

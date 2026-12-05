@@ -17,6 +17,7 @@ import {
   Lightbulb,
   ListTree,
   Loader2,
+  Plus,
   RotateCcw,
   Search,
   Send,
@@ -38,6 +39,12 @@ import {
   hasEnrichment,
   requestEnrichment,
 } from "@/lib/enrichGuide";
+import {
+  countGuideQuestions,
+  MIN_GUIDE_QUESTIONS,
+  questionFloorNote,
+} from "@/lib/questionCount";
+import { topUpGuideToFloor } from "@/lib/questionTopUpClient";
 import { initialsFor } from "@/lib/friends";
 import TargetedPractice, { type StudyModule } from "./TargetedPractice";
 import PersonalizedPractice from "./PersonalizedPractice";
@@ -184,10 +191,51 @@ export default function GuideView({
   );
 
   /** Honest question-floor + source-grounding notes (Dec 1–3
-   *  mega-spec, items 2 + 8): the 20-question floor label from
-   *  /api/generate, and which concepts are (not) traced to an
+   *  mega-spec, items 2 + 8): the 20-question floor label, computed
+   *  LIVE from the guide on screen — the server-attached note was
+   *  written before the enrichment pass landed, so it said "7
+   *  questions" on a guide that really held 13+ (Dec 5 live bug).
+   *  The source-grounding flag covers concepts not traced to an
    *  uploaded file. Both render as plain banners near the top. */
-  const questionNote = result.questionNote ?? null;
+  const questionNote = questionFloorNote(result);
+  // Manual "Generate more questions" (Dec 5 fix): the same top-up
+  // loop the fresh-generation flow runs automatically. A thin guide
+  // opened here grows to the floor on one tap; the result is saved
+  // back to the row when this is the owner's copy.
+  const [topUpStatus, setTopUpStatus] = useState<{
+    state: "running" | "done" | "failed";
+    total: number;
+  } | null>(null);
+  async function runTopUpNow() {
+    if (topUpStatus?.state === "running") return;
+    if (countGuideQuestions(result).total >= MIN_GUIDE_QUESTIONS) return;
+    setTopUpStatus({
+      state: "running",
+      total: countGuideQuestions(result).total,
+    });
+    const topped = await topUpGuideToFloor({
+      guide: result as unknown as Record<string, unknown>,
+      onProgress: (total) => setTopUpStatus({ state: "running", total }),
+    });
+    if (topped.added > 0) {
+      const next = topped.guide as unknown as typeof result;
+      setTopUpStatus({
+        state: topped.reachedFloor ? "done" : "failed",
+        total: topped.total,
+      });
+      onGuideUpdated?.(next);
+      if (isOwner && guideId && userId) {
+        await updateGuideContent({
+          id: guideId,
+          userId,
+          guide: topped.guide,
+          quiz: next.quiz,
+        });
+      }
+    } else {
+      setTopUpStatus({ state: "failed", total: topped.total });
+    }
+  }
   const coverage = citationCoverage({
     modules: modules.map((m) => ({
       concepts: m.concepts.map((c) => ({
@@ -1177,8 +1225,40 @@ export default function GuideView({
               the 20-question floor label from /api/generate, and the
               source-grounding flag for concepts not traced to an
               uploaded file. Both are plain banners, never hidden. */}
-          {questionNote && (
-            <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">{questionNote}</div>
+          {(questionNote || topUpStatus) && (
+            <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+              {topUpStatus?.state === "running" && (
+                <p className="flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Adding more questions… {topUpStatus.total}/
+                  {MIN_GUIDE_QUESTIONS} — the guide grows on its own,
+                  keep studying.
+                </p>
+              )}
+              {topUpStatus?.state === "done" &&
+                countGuideQuestions(result).total >=
+                  MIN_GUIDE_QUESTIONS && (
+                  <p className="font-medium text-emerald-700">
+                    Added questions — this guide now has{" "}
+                    {countGuideQuestions(result).total} practice
+                    questions.
+                  </p>
+                )}
+              {questionNote &&
+                topUpStatus?.state !== "running" && (
+                  <p>{questionNote}</p>
+                )}
+              {questionNote && (
+                <button
+                  type="button"
+                  onClick={() => void runTopUpNow()}
+                  disabled={topUpStatus?.state === "running"}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600 disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Generate more questions
+                </button>
+              )}
+            </div>
           )}
           {coverage.note && (
             <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">

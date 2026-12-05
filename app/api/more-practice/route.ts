@@ -7,6 +7,14 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import {
+  appendTopUpQuestions,
+  countGuideQuestions,
+  missingQuestionCount,
+  selectTopUpModels,
+  topUpPrompt,
+  TopUpQuestionsSchema,
+} from "@/lib/questionTopUp";
 
 export const maxDuration = 60;
 
@@ -40,7 +48,88 @@ export async function POST(req: NextRequest) {
       topic?: string;
       question?: string;
       existingQuestions?: string[];
+      /** Top-up mode (Dec 5 fix — the 20-question floor must hold on a
+       *  fresh generation with no user click): the client sends the
+       *  whole guide and this pass appends fresh questions until it
+       *  reaches 20. Runs OUTSIDE the /api/generate wall clock — the
+       *  in-route top-up is skipped whenever the core pass lands late
+       *  (precisely when the guide is thin), so a client-side pass
+       *  after generation is the enforcement that actually holds. */
+      topUp?: boolean;
+      guide?: unknown;
     };
+
+    // ---- Top-up mode: bring a whole guide up to the 20-question
+    // floor. The client calls this after generation (and after the
+    // /api/enrich finishing pass lands), looping until the count
+    // reaches 20 or its attempts run out. One call asks for exactly
+    // the missing number and appends them with the same placement
+    // rules as the in-route pass (quiz first, then practice groups,
+    // then a section checkpoint). Never a fake count: the response
+    // carries the real total, and when the models do not answer the
+    // call fails honestly (502) so the client keeps the thin guide
+    // and its honest note instead of pretending it is complete.
+    if (body.topUp === true) {
+      const guide = body.guide as Parameters<typeof missingQuestionCount>[0];
+      if (!guide || typeof guide !== "object" || !Array.isArray((guide as { modules?: unknown }).modules)) {
+        return NextResponse.json({ error: "Provide the guide to top up." }, { status: 400 });
+      }
+      const missing = missingQuestionCount(guide);
+      if (missing === 0) {
+        return NextResponse.json({
+          guide,
+          added: 0,
+          total: countGuideQuestions(guide).total,
+          reachedFloor: true,
+        });
+      }
+      const models = getModelsFor("guides");
+      if (models.length === 0) {
+        return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+      }
+      const candidates = selectTopUpModels(models, null);
+      if (candidates.length === 0) {
+        return NextResponse.json(
+          { error: "No question-writing model is available right now — the guide stays as generated. Try again in a moment." },
+          { status: 502 }
+        );
+      }
+      let lastErr: unknown = null;
+      for (const model of candidates.slice(0, 2)) {
+        try {
+          const { system, user } = topUpPrompt(guide, missing);
+          const { object } = await generateObjectSafe({
+            model,
+            zodSchema: TopUpQuestionsSchema,
+            system,
+            messages: [{ role: "user", content: user }],
+            maxTokens: 3072,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(15000),
+          });
+          const placed = appendTopUpQuestions(guide, object.questions ?? [], {
+            includeQuiz: true,
+          });
+          const total = countGuideQuestions(placed.guide).total;
+          return NextResponse.json({
+            guide: placed.guide,
+            added: placed.added,
+            total,
+            reachedFloor: total >= 20,
+          });
+        } catch (err) {
+          lastErr = err;
+          if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
+          break;
+        }
+      }
+      console.error("[/api/more-practice top-up] all attempts failed:", lastErr);
+      return NextResponse.json(
+        { error: "Couldn't add more questions right now — the AI providers didn't answer. Your guide is unchanged; try again in a moment." },
+        { status: 502 }
+      );
+    }
+
     if (typeof question !== "string" || !question.trim()) {
       return NextResponse.json({ error: "Provide the question to make a similar problem for." }, { status: 400 });
     }

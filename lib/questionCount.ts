@@ -22,6 +22,15 @@ export type CountablePracticeGroup = {
 };
 export type CountableModule = {
   practice?: CountablePracticeGroup[];
+  /**
+   * The per-module mastery quiz lives in `checkpoint` (see
+   * ModuleSchema — CheckpointSchema). `quiz` is kept for guides
+   * whose top-up checkpoints were written there by the first
+   * top-up pass (Dec 5, f0cd857) before this was fixed: those
+   * questions are real and must still count, even though the UI
+   * renders `checkpoint`. A module never has both in practice.
+   */
+  checkpoint?: { questions?: CountableQuestion[] };
   quiz?: { questions?: CountableQuestion[] };
 };
 export type CountableGuide = {
@@ -65,6 +74,13 @@ export function countGuideQuestions(guide: CountableGuide | null | undefined): Q
     for (const group of mod.practice ?? []) {
       breakdown.practice += countList(group.problems);
     }
+    // Section checkpoints are the module mastery quizzes — the
+    // field is `checkpoint`, not `quiz` (Dec 5 live bug: this
+    // counted `mod.quiz`, which the schema never has, so a guide
+    // with 6 checkpoint questions showed 6 fewer than it really
+    // had — the header said 13 while the guide held 16+, and the
+    // server-side note said 7). Legacy `quiz` still counts too.
+    breakdown.moduleQuiz += countList(mod.checkpoint?.questions);
     breakdown.moduleQuiz += countList(mod.quiz?.questions);
   }
   breakdown.quiz += countList(guide.quiz);

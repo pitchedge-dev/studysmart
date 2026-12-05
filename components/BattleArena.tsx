@@ -34,6 +34,11 @@ import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
 import { resolveBlitzPlayMode } from "@/lib/blitz";
+import {
+  buildFullGameRequest,
+  buildTemplatesRequest,
+  deriveCardsFromQuestions,
+} from "@/lib/arenaGenerate";
 import { dedupeQuestions, sameAnswer } from "@/lib/arenaQuestions";
 import {
   readPendingArenaExport,
@@ -164,9 +169,18 @@ const CONFETTI_COLORS = [
  *  (keep the first) and any question whose stored correct answer does
  *  not match its options is repaired from its own explanation — or
  *  dropped if it cannot be trusted. A duplicate can never be shown
- *  twice in one game, even if the stored data contains one. */
+ *  twice in one game, even if the stored data contains one. And a
+ *  game with no cards gets them derived from its questions (front =
+ *  question, back = correct answer), so matching and flashcards can
+ *  always play from the generated set — a matching-type game that
+ *  came back card-less used to hide those modes entirely. */
 function cleanGame(g: GameData): GameData {
-  return { ...g, questions: dedupeQuestions(g.questions) };
+  const questions = dedupeQuestions(g.questions);
+  const cards =
+    g.cards && g.cards.length > 0
+      ? g.cards
+      : deriveCardsFromQuestions(questions);
+  return { ...g, questions, cards };
 }
 
 export default function BattleArena({
@@ -216,6 +230,11 @@ export default function BattleArena({
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [templatesSource, setTemplatesSource] = useState("");
   const [chosenTemplate, setChosenTemplate] = useState<GameTemplate | null>(null);
+  /** Honest shortfall for the game on screen: how many questions
+   *  short of the requested length the generator managed (0/null =
+   *  the full game). Shown as a plain notice — a 17-question game
+   *  is never passed off as the Marathon 30 asked for. */
+  const [gameShortfall, setGameShortfall] = useState<number | null>(null);
   const [playMode, setPlayMode] = useState<PlayMode>("trivia");
   /** 60-Second Blitz launch from the setup screen (Dec 5 fix — the
    *  setup screen only offered Quick / Standard / Marathon, and
@@ -558,8 +577,9 @@ export default function BattleArena({
   }
 
   /** Start the Arena from a guide export: carry the guide's options over
-   *  (level, timing, study time → length), then generate the templates
-   *  from the guide's real content. */
+   *  (level, timing, study time → length), then build the FULL game
+   *  straight from the guide's real content — a guide export wants to
+   *  play, not to browse ideas. */
   async function startFromExportSource(source: ArenaExportSource) {
     setArenaEducation(source.educationLevel ?? "");
     setArenaTestTiming(source.testTiming ?? "");
@@ -571,7 +591,7 @@ export default function BattleArena({
     setGamePublished(false);
     setPublishNote(null);
     setGameSavedNote(null);
-    await generateTemplates(source.content, {
+    await generateFullGame(source.content, {
       educationLevel: source.educationLevel ?? "",
       testTiming: source.testTiming ?? "",
       studyHours: source.studyHours ?? "",
@@ -645,10 +665,13 @@ export default function BattleArena({
     }
   }
 
-  // Step 1: fast, incomplete template previews — three game ideas in a few
-  // seconds, generated on demand from the topic (lightest model first).
-  // `opts` lets a guide export pass the guide's own options even before
-  // the form state has caught up; otherwise the form's options are used.
+  // Secondary path: fast, incomplete template previews — three game
+  // ideas in a few seconds, generated on demand from the topic
+  // (lightest model first). "Browse game ideas" only; the primary
+  // "Generate Game" button builds the full game directly (see
+  // generateFullGame). `opts` lets a guide export pass the guide's
+  // own options even before the form state has caught up; otherwise
+  // the form's options are used.
   async function generateTemplates(source: string, opts?: ArenaOptions) {
     if (!source.trim() || templatesLoading || loading) return;
     const o = opts ?? currentArenaOptions();
@@ -659,22 +682,27 @@ export default function BattleArena({
     setFinished(false);
     setTemplates(null);
     setChosenTemplate(null);
+    setGameShortfall(null);
     setTemplatesSource(source.trim());
     try {
       const res = await fetch("/api/generate-game", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          topicOrNotes: sourceWithUploads(source.trim()),
-          step: "templates",
-          topicType: o.topicType ?? topicType,
-          educationLevel: o.educationLevel || undefined,
-          testTiming: o.testTiming || undefined,
-          studyHours: o.studyHours || undefined,
-          includeQuiz: o.includeQuiz,
-          includeConcepts: o.includeConcepts,
-          ...(arenaImages.length > 0 ? { images: arenaImages.map((i) => i.dataUrl) } : {}),
-        }),
+        body: JSON.stringify(
+          buildTemplatesRequest({
+            source: sourceWithUploads(source.trim()),
+            topicType: o.topicType ?? topicType,
+            educationLevel: o.educationLevel,
+            testTiming: o.testTiming,
+            studyHours: o.studyHours,
+            includeQuiz: o.includeQuiz,
+            includeConcepts: o.includeConcepts,
+            images:
+              arenaImages.length > 0
+                ? arenaImages.map((i) => i.dataUrl)
+                : undefined,
+          })
+        ),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to dream up game ideas.");
@@ -690,40 +718,46 @@ export default function BattleArena({
     }
   }
 
-  // Step 2: the user picked a template — the AI finishes the full game
-  // from it (full question set, answers, cards where the type uses them).
-  // `publishAfter` (the Publish button on a template card) publishes the
-  // game to Browse right after it saves — one tap, build + publish.
-  async function chooseTemplate(template: GameTemplate, publishAfter = false) {
+  /**
+   * The ONE full-game fetch: POSTs step=full to /api/generate-game
+   * and lands the finished game. The route builds the FULL question
+   * count for the chosen length (Quick 10 / Standard 20 / Marathon
+   * 30) in chunked batches — never a template preview — and answers
+   * honestly when it comes up short (`shortfall`), which is shown as
+   * a plain notice instead of pretending the game is complete.
+   * `publishAfter` (the Publish button on a template card) publishes
+   * the game to Browse right after it saves — one tap, build +
+   * publish. Both entry points share this: "Generate Game" (no
+   * template) and a template pick (with one).
+   */
+  async function runFullGame(
+    body: Record<string, unknown>,
+    source: string,
+    publishAfter = false
+  ) {
     if (loading) return;
     setError(null);
     setLoading(true);
     setGame(null);
     setFinished(false);
-    setChosenTemplate(template);
+    setGameShortfall(null);
     try {
       const res = await fetch("/api/generate-game", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          topicOrNotes: sourceWithUploads(templatesSource),
-          step: "full",
-          chosenTemplate: template,
-          playerCount,
-          questionCount: gameLength,
-          topicType,
-          educationLevel: arenaEducation || undefined,
-          testTiming: arenaTestTiming || undefined,
-          studyHours: arenaStudyHours || undefined,
-          includeQuiz,
-          includeConcepts,
-          ...(arenaImages.length > 0 ? { images: arenaImages.map((i) => i.dataUrl) } : {}),
-        }),
+        body: JSON.stringify(body),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to generate the game.");
       const g = cleanGame(data as GameData);
       setGame(g);
+      // Honest count: the route reports how many questions short of
+      // the requested length the game is (0 = the full game).
+      const shortfall =
+        typeof data.shortfall === "number" && data.shortfall > 0
+          ? data.shortfall
+          : null;
+      setGameShortfall(shortfall);
       // A "60-Second Blitz" setup launch opens the finished game
       // straight in the Blitz round (see resolveBlitzPlayMode — a
       // question-less game falls back to flashcards); a normal
@@ -734,7 +768,7 @@ export default function BattleArena({
       resetPlayState(playerCount);
       setTimeLeft(g.timedSecondsPerQuestion ?? null);
       // Signed in? Save the game to the account automatically.
-      const rowId = await saveGameToAccount(g, templatesSource);
+      const rowId = await saveGameToAccount(g, source);
       if (publishAfter) {
         if (rowId) {
           const ok = await setGuidePublic(rowId, true);
@@ -753,6 +787,68 @@ export default function BattleArena({
     } finally {
       setLoading(false);
     }
+  }
+
+  /**
+   * PRIMARY generation path (Dec 5 fix): "Generate Game" builds the
+   * FULL game straight from the topic — step=full with the exact
+   * question count for the chosen length — no template pick needed.
+   * The same call serves "60-Second Blitz": the blitz flag is kept
+   * in a ref and opens the finished game straight in the Blitz
+   * round. `opts` lets a guide export pass the guide's own options
+   * even before the form state has caught up.
+   */
+  async function generateFullGame(source: string, opts?: ArenaOptions) {
+    if (!source.trim() || loading) return;
+    const o = opts ?? currentArenaOptions();
+    setTemplates(null);
+    setChosenTemplate(null);
+    setTemplatesSource(source.trim());
+    await runFullGame(
+      buildFullGameRequest({
+        source: sourceWithUploads(source.trim()),
+        gameLength,
+        playerCount,
+        topicType: o.topicType ?? topicType,
+        educationLevel: o.educationLevel,
+        testTiming: o.testTiming,
+        studyHours: o.studyHours,
+        includeQuiz: o.includeQuiz,
+        includeConcepts: o.includeConcepts,
+        images:
+          arenaImages.length > 0
+            ? arenaImages.map((i) => i.dataUrl)
+            : undefined,
+      }),
+      source.trim()
+    );
+  }
+
+  // Secondary path: the user picked a template — the AI finishes the
+  // full game from it (full question set, answers, cards where the
+  // type uses them), through the same runFullGame as the direct path.
+  async function chooseTemplate(template: GameTemplate, publishAfter = false) {
+    setChosenTemplate(template);
+    await runFullGame(
+      buildFullGameRequest({
+        source: sourceWithUploads(templatesSource),
+        gameLength,
+        playerCount,
+        topicType,
+        educationLevel: arenaEducation,
+        testTiming: arenaTestTiming,
+        studyHours: arenaStudyHours,
+        includeQuiz,
+        includeConcepts,
+        images:
+          arenaImages.length > 0
+            ? arenaImages.map((i) => i.dataUrl)
+            : undefined,
+        chosenTemplate: template,
+      }),
+      templatesSource,
+      publishAfter
+    );
   }
 
   /** Publish the finished game on screen to Browse — one tap. The game
@@ -789,6 +885,7 @@ export default function BattleArena({
     setGame(null);
     setFinished(false);
     setError(null);
+    setGameShortfall(null);
   }
 
   // Open a leaderboard: overall (every player's best, all-time) or one
@@ -1271,12 +1368,13 @@ export default function BattleArena({
                 {guideTopic ? ` — ${guideTopic}` : ""}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-brand-700">
-                First you&apos;ll get a few quick game ideas to choose from —
-                then the AI builds the full game from the one you pick.
+                The AI builds the full {gameLength}-question game straight
+                from this guide — every mode (trivia, matching,
+                flashcards, Blitz) plays from the same generated set.
               </p>
               <button
                 type="button"
-                onClick={() => generateTemplates(guideContent)}
+                onClick={() => generateFullGame(guideContent)}
                 className="btn-primary mt-3"
               >
                 <Play className="h-4 w-4" /> Generate Guide Game
@@ -1500,11 +1598,16 @@ export default function BattleArena({
                 </button>
               )
             )}
+            {/* Generate Game (Dec 5 fix) — the PRIMARY path: the API
+                builds the FULL game straight from the topic, with the
+                exact question count for the chosen length. It used to
+                ask only for three template ideas first; the ideas are
+                now the secondary "Browse game ideas" path below. */}
             <button
               type="button"
               onClick={() => {
                 blitzAfterGenerateRef.current = false;
-                void generateTemplates(topic);
+                void generateFullGame(topic);
               }}
               disabled={!topic.trim()}
               className="btn-primary ml-auto"
@@ -1513,20 +1616,34 @@ export default function BattleArena({
             </button>
             {/* 60-Second Blitz (Dec 5 fix) — the setup screen only
                 offered Quick / Standard / Marathon, so Blitz was
-                undiscoverable before a game existed. This starts the
-                same generation flow, then opens the finished game
-                straight in the Blitz round. */}
+                undiscoverable before a game existed. This builds the
+                same full game, then opens it straight in the Blitz
+                round. */}
             <button
               type="button"
               onClick={() => {
                 blitzAfterGenerateRef.current = true;
-                void generateTemplates(topic);
+                void generateFullGame(topic);
               }}
               disabled={!topic.trim()}
               className="btn-secondary"
               title="Generate a game from this topic, then jump straight into a 60-second rapid-fire Blitz round."
             >
               <Zap className="h-4 w-4" /> 60-Second Blitz
+            </button>
+            {/* Secondary path: three quick game ideas to browse first,
+                then the AI finishes the full game from the one picked. */}
+            <button
+              type="button"
+              onClick={() => {
+                blitzAfterGenerateRef.current = false;
+                void generateTemplates(topic);
+              }}
+              disabled={!topic.trim()}
+              className="btn-ghost"
+              title="See three quick game ideas first, then pick one to build the full game from."
+            >
+              <LayoutTemplate className="h-4 w-4" /> Browse game ideas
             </button>
           </div>
           <div>
@@ -1550,8 +1667,8 @@ export default function BattleArena({
               ))}
             </div>
             <p className="mt-1.5 text-xs text-ink-400">
-              Standard is 20 questions. Marathon builds in two parts and can
-              take a little longer.
+              Standard is 20 questions. Marathon builds in three parts and
+              can take a little longer.
               {arenaStudyHours &&
                 lengthForStudyHours(arenaStudyHours) === gameLength &&
                 ` Length set from your ${studyHoursLabel(arenaStudyHours) ?? arenaStudyHours} — change it if you like.`}
@@ -1644,6 +1761,20 @@ export default function BattleArena({
               )}
             </div>
             <div className="flex flex-wrap gap-2">
+              {/* Skip the ideas: build the full game straight from the
+                  topic, with the exact question count for the chosen
+                  length. */}
+              <button
+                type="button"
+                onClick={() => {
+                  blitzAfterGenerateRef.current = false;
+                  void generateFullGame(templatesSource);
+                }}
+                disabled={loading}
+                className="btn-primary"
+              >
+                <Play className="h-4 w-4" /> Build the full game now
+              </button>
               <button
                 type="button"
                 onClick={() => generateTemplates(templatesSource)}
@@ -1813,6 +1944,19 @@ export default function BattleArena({
           </div>
           {game.gameDescription && (
             <p className="mt-1 text-sm leading-relaxed text-ink-400">{game.gameDescription}</p>
+          )}
+          {/* Honest shortfall (Dec 5 fix): when the generator could
+              not fill the requested length, say so plainly — the
+              game is still fully playable, and regenerating may fill
+              it. Never a silent short game passed off as the length
+              asked for. */}
+          {gameShortfall !== null && gameShortfall > 0 && (
+            <p className="mt-2 rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+              The AI could only build {game.questions.length} of the{" "}
+              {game.questions.length + gameShortfall} questions asked for
+              — this game is still playable as it is. Generate again to
+              try for the full set.
+            </p>
           )}
           {gameSavedNote && (
             <p className="mt-1 text-xs font-semibold text-emerald-700">
