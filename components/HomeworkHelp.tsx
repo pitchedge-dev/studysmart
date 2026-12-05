@@ -11,12 +11,15 @@ import {
   Lightbulb,
   Loader2,
   Paperclip,
+  PenLine,
   RotateCcw,
   Send,
+  Wrench,
   X,
 } from "lucide-react";
 import Sketchpad from "./Sketchpad";
 import Calculator from "./Calculator";
+import HomeworkSubTools, { type HomeworkToolId } from "./HomeworkSubTools";
 import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY } from "@/lib/homeworkTutor";
 import { clientRetryDelayMs } from "@/lib/chatFallback";
 import {
@@ -107,6 +110,10 @@ export default function HomeworkHelp({
   /** Graphing & Scientific Calculator sub-tool (Batch 4, B7.1) —
    *  a full-screen split-view workspace under the helper. */
   const [showCalculator, setShowCalculator] = useState(false);
+  /** Homework sub-tools (Batch 4, A5/A6/A8/B2) — mnemonics, citation
+   *  builder, scratchpad line-checking, essay roaster, and more. */
+  const [showTools, setShowTools] = useState(false);
+  const [activeTool, setActiveTool] = useState<HomeworkToolId>("mnemonics");
   const bottomRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -314,6 +321,14 @@ export default function HomeworkHelp({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTools((v) => !v)}
+            className="btn-secondary"
+            aria-expanded={showTools}
+          >
+            <Wrench className="h-4 w-4" /> {showTools ? "Hide sub-tools" : "Sub-tools — mnemonics, citations, essay, code…"}
+          </button>
           <button
             type="button"
             onClick={() => setShowCalculator((v) => !v)}
@@ -571,8 +586,27 @@ export default function HomeworkHelp({
             Your sketch is saved in this browser, so it&apos;s still here if
             you leave and come back. &ldquo;New problem&rdquo; clears it.
           </p>
+          <button
+            type="button"
+            onClick={() => { setActiveTool("scratchpad"); setShowTools(true); }}
+            className="btn-secondary btn-sm mt-2"
+          >
+            <PenLine className="h-4 w-4" /> Check my working, line by line
+          </button>
         </div>
       </div>
+
+      {showTools && (
+        <div className="card mt-4 p-4 sm:p-5">
+          <h3 className="text-base font-bold">Homework Sub-tools</h3>
+          <p className="mt-1 text-sm text-ink-500">
+            Eleven tools that work from what you supply — memory tricks, citations, line-by-line working checks, essay critique, thesis outlines, code hints, roleplay, lab graphs, source decoding, and unit conversion.
+          </p>
+          <div className="mt-4">
+            <HomeworkSubTools studyGuide={studyGuide} initialTool={activeTool} />
+          </div>
+        </div>
+      )}
 
       {showCalculator && (
         <div className="card mt-4 p-4 sm:p-5">

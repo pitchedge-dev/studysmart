@@ -1,0 +1,699 @@
+"use client";
+
+import { useRef, useState } from "react";
+import {
+  BookOpen,
+  Bug,
+  Check,
+  ClipboardCheck,
+  Languages,
+  Lightbulb,
+  Loader2,
+  Mic,
+  PenLine,
+  Quote,
+  FlaskConical,
+  ScrollText,
+  Sigma,
+  Sparkles,
+  Wand2,
+  XCircle,
+} from "lucide-react";
+import { formatCitation, CITATION_STYLES, type CitationSource, type CitationStyle } from "@/lib/citationBuilder";
+import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
+import { formatNumber, lineOfBestFit } from "@/lib/calculator";
+
+/** POST to /api/guide-extra and return the parsed JSON. */
+async function callExtra(kind: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/guide-extra", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind, ...payload }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "The generator could not respond.");
+  return data as Record<string, unknown>;
+}
+
+function useExtraCall() {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function run<T>(kind: string, payload: Record<string, unknown>): Promise<T | null> {
+    setLoading(true);
+    setError(null);
+    try {
+      return (await callExtra(kind, payload)) as unknown as T;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }
+  return { run, loading, error };
+}
+
+function ToolShell({ title, blurb, children }: { title: string; blurb: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-4">
+      <h3 className="text-base font-bold">{title}</h3>
+      <p className="mt-1 text-sm leading-relaxed text-ink-500">{blurb}</p>
+      <div className="mt-3 space-y-3">{children}</div>
+    </div>
+  );
+}
+
+function ErrorLine({ error }: { error: string | null }) {
+  if (!error) return null;
+  return <p className="text-sm font-medium text-red-600">{error}</p>;
+}
+
+function GenerateButton({ loading, disabled, onClick, children }: {
+  loading: boolean; disabled?: boolean; onClick: () => void; children: React.ReactNode;
+}) {
+  return (
+    <button type="button" onClick={onClick} disabled={loading || disabled} className="btn-primary btn-sm">
+      {loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Working…</> : children}
+    </button>
+  );
+}
+
+/* ---------------- A5: Memory Tricks & Mnemonics ---------------- */
+function MnemonicsTool({ studyGuide }: { studyGuide?: string }) {
+  const [topic, setTopic] = useState("");
+  const [result, setResult] = useState<Array<{ for: string; trick: string }> | null>(null);
+  const call = useExtraCall();
+  return (
+    <ToolShell title="Memory Tricks & Mnemonics" blurb="Get a memory trick for a topic — an acronym, rhyme, or vivid image that actually encodes the fact. Every trick comes from your guide, never a canned list.">
+      <div className="flex gap-2">
+        <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Topic, e.g. the order of the planets" className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+        <GenerateButton loading={call.loading} disabled={!topic.trim()} onClick={async () => {
+          const data = await call.run<{ mnemonics: Array<{ for: string; trick: string }> }>("mnemonic", { topic, guideText: studyGuide ?? "" });
+          if (data) setResult(data.mnemonics);
+        }}>
+          <Wand2 className="h-4 w-4" /> Make mnemonics
+        </GenerateButton>
+      </div>
+      <ErrorLine error={call.error} />
+      {result && (
+        <ul className="space-y-2">
+          {result.map((m, i) => (
+            <li key={i} className="rounded-xl bg-ink-50 px-3 py-2 text-sm dark:bg-ink-800">
+              <span className="font-bold">{m.for}:</span> {m.trick}
+            </li>
+          ))}
+        </ul>
+      )}
+    </ToolShell>
+  );
+}
+
+/* ---------------- A6: Citation Builder ---------------- */
+function CitationTool() {
+  const [style, setStyle] = useState<CitationStyle>("mla");
+  const [sources, setSources] = useState<CitationSource[]>([{ title: "", authors: [""], publisher: "", year: "", url: "", accessed: "" }]);
+  const [copied, setCopied] = useState(false);
+  const bibliography = sources
+    .filter((s) => s.title.trim())
+    .map((s) => formatCitation({ ...s, authors: (s.authors ?? []).filter((a) => a.trim()) }, style))
+    .join("\n");
+  return (
+    <ToolShell title="Citation Builder" blurb="Build a bibliography in MLA (9th ed.), APA (7th ed.), or Chicago (17th ed.) from sources you actually used. Missing fields are simply left out — nothing is invented to fill a gap.">
+      <div className="flex flex-wrap gap-1.5">
+        {CITATION_STYLES.map((s) => (
+          <button key={s.id} type="button" onClick={() => setStyle(s.id)} className={style === s.id ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>{s.label}</button>
+        ))}
+      </div>
+      {sources.map((src, i) => (
+        <div key={i} className="rounded-xl border border-ink-200 p-3">
+          <p className="text-xs font-bold uppercase tracking-wide text-ink-500">Source {i + 1}</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <input value={src.title} onChange={(e) => setSources((prev) => prev.map((s, j) => j === i ? { ...s, title: e.target.value } : s))} placeholder="Title (required)" className="rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+            <input value={(src.authors ?? [""])[0] ?? ""} onChange={(e) => setSources((prev) => prev.map((s, j) => j === i ? { ...s, authors: [e.target.value] } : s))} placeholder="Author (e.g. Ada Lovelace)" className="rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+            <input value={src.publisher ?? ""} onChange={(e) => setSources((prev) => prev.map((s, j) => j === i ? { ...s, publisher: e.target.value } : s))} placeholder="Publisher / website" className="rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+            <input value={src.year ?? ""} onChange={(e) => setSources((prev) => prev.map((s, j) => j === i ? { ...s, year: e.target.value } : s))} placeholder="Year" className="rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+            <input value={src.url ?? ""} onChange={(e) => setSources((prev) => prev.map((s, j) => j === i ? { ...s, url: e.target.value } : s))} placeholder="URL (only if the source has one)" className="rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+            <input value={src.accessed ?? ""} onChange={(e) => setSources((prev) => prev.map((s, j) => j === i ? { ...s, accessed: e.target.value } : s))} placeholder="Date accessed (e.g. 4 Dec. 2026)" className="rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+          </div>
+          <button type="button" onClick={() => setSources((prev) => prev.filter((_, j) => j !== i))} className="mt-2 text-xs font-bold text-red-600">Remove this source</button>
+        </div>
+      ))}
+      <div className="flex gap-2">
+        <button type="button" onClick={() => setSources((prev) => [...prev, { title: "", authors: [""], publisher: "", year: "", url: "", accessed: "" }])} className="btn-secondary btn-sm">+ Add another source</button>
+        <button
+          type="button"
+          className="btn-primary btn-sm"
+          disabled={!bibliography}
+          onClick={async () => {
+            try { await navigator.clipboard.writeText(bibliography); setCopied(true); window.setTimeout(() => setCopied(false), 2000); } catch { /* clipboard unavailable */ }
+          }}
+        >
+          {copied ? "Copied!" : "Copy bibliography"}
+        </button>
+      </div>
+      {bibliography && (
+        <div className="whitespace-pre-wrap rounded-xl bg-ink-50 p-3 text-sm leading-relaxed dark:bg-ink-800">{bibliography}</div>
+      )}
+    </ToolShell>
+  );
+}
+
+/* ---------------- A7 + A8: Step-by-Step Scratchpad (line-checking) ---------------- */
+type LineVerdict = { line: string; verdict: "ok" | "wrong" | "unchecked"; note: string };
+
+function ScratchpadTool() {
+  const [problem, setProblem] = useState("");
+  const [working, setWorking] = useState("");
+  const [lines, setLines] = useState<LineVerdict[] | null>(null);
+  const [correctAnswer, setCorrectAnswer] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function check() {
+    const ls = working.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (ls.length === 0) { setError("Write your working, one step per line."); return; }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/check-lines", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ problem: problem.trim() || undefined, lines: ls }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not check your working.");
+      setLines(data.lines as LineVerdict[]);
+      setCorrectAnswer(typeof data.correctAnswer === "string" ? data.correctAnswer : null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <ToolShell title="Step-by-Step Scratchpad" blurb="Type your working, one step per line. The checker flags the exact step where it goes wrong and says what broke there — lines after the first error aren't checked, because they rest on a broken step. It never just re-solves the problem for you.">
+      <input value={problem} onChange={(e) => setProblem(e.target.value)} placeholder="The problem (optional), e.g. Solve 2x + 6 = 14" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+      <textarea value={working} onChange={(e) => setWorking(e.target.value)} rows={6} placeholder={"Line 1: 2x = 14 − 6\nLine 2: 2x = 8\nLine 3: x = 4"} className="w-full rounded-xl border border-ink-200 px-3 py-2 font-mono text-sm" />
+      <GenerateButton loading={loading} onClick={check}>Check my working</GenerateButton>
+      <ErrorLine error={error} />
+      {lines && (
+        <ol className="space-y-2">
+          {lines.map((l, i) => (
+            <li key={i} className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-sm ${l.verdict === "wrong" ? "border-red-300 bg-red-50" : l.verdict === "ok" ? "border-emerald-200 bg-emerald-50/60" : "border-ink-200 opacity-70"}`}>
+              {l.verdict === "ok" ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" /> : l.verdict === "wrong" ? <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" /> : <span className="mt-0.5 h-4 w-4 shrink-0 text-center text-xs font-bold text-ink-400">…</span>}
+              <span className="flex-1">
+                <span className="font-mono">Line {i + 1}: {l.line}</span>
+                {l.note && <span className="mt-0.5 block text-ink-600">{l.note}</span>}
+                {l.verdict === "unchecked" && <span className="mt-0.5 block text-xs text-ink-400">Not checked — fix the step above first.</span>}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {correctAnswer && <p className="text-sm"><span className="font-bold">Correct final answer:</span> <span className="font-mono">{correctAnswer}</span></p>}
+    </ToolShell>
+  );
+}
+
+/* ---------------- A8: Roast My Essay ---------------- */
+function RoastEssayTool() {
+  const [essay, setEssay] = useState("");
+  const [result, setResult] = useState<{ scores: Array<{ criterion: string; score: number; comment: string }>; strengths: string[]; fixes: string[] } | null>(null);
+  const call = useExtraCall();
+  return (
+    <ToolShell title="Roast My Essay" blurb="A rubric grader that critiques your essay — thesis, evidence, structure, clarity — and tells you exactly what to fix. It never rewrites anything for you: the fixes are yours to make.">
+      <textarea value={essay} onChange={(e) => setEssay(e.target.value)} rows={8} placeholder="Paste your essay here…" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+      <GenerateButton loading={call.loading} disabled={essay.trim().length < 50} onClick={async () => {
+        const data = await call.run<typeof result>("roast-essay", { essay });
+        if (data) setResult(data);
+      }}>
+        Roast it
+      </GenerateButton>
+      <ErrorLine error={call.error} />
+      {result && (
+        <div className="space-y-3">
+          <ul className="space-y-2">
+            {result.scores.map((s, i) => (
+              <li key={i} className="rounded-xl border border-ink-200 px-3 py-2 text-sm">
+                <span className="flex justify-between gap-2"><span className="font-bold">{s.criterion}</span><span className="font-extrabold">{s.score}/10</span></span>
+                <span className="mt-0.5 block text-ink-600">{s.comment}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="rounded-xl bg-emerald-50/70 px-3 py-2 text-sm ring-1 ring-inset ring-emerald-100">
+            <p className="font-bold">What's working</p>
+            <ul className="mt-1 list-disc pl-5">{result.strengths.map((s, i) => <li key={i}>{s}</li>)}</ul>
+          </div>
+          <div className="rounded-xl bg-amber-50/70 px-3 py-2 text-sm ring-1 ring-inset ring-amber-100">
+            <p className="font-bold">Fix these yourself</p>
+            <ul className="mt-1 list-disc pl-5">{result.fixes.map((s, i) => <li key={i}>{s}</li>)}</ul>
+          </div>
+        </div>
+      )}
+    </ToolShell>
+  );
+}
+
+/* ---------------- B2: Thesis & Argument Outliner ---------------- */
+function ThesisTool() {
+  const [prompt, setPrompt] = useState("");
+  const [ideas, setIdeas] = useState(["", "", ""]);
+  const [result, setResult] = useState<{ claim: string; evidence: string[]; counterargument: string; rebuttal: string } | null>(null);
+  const call = useExtraCall();
+  return (
+    <ToolShell title="Thesis & Argument Outliner" blurb="Anti-cheat by design: give the prompt and your three rough ideas, get back a Claim → Evidence → Counterargument outline. It never writes the essay — that's your job.">
+      <input value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Essay prompt, e.g. Should school start later?" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+      {ideas.map((idea, i) => (
+        <input key={i} value={idea} onChange={(e) => setIdeas((prev) => prev.map((v, j) => j === i ? e.target.value : v))} placeholder={`Rough idea ${i + 1}`} className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+      ))}
+      <GenerateButton loading={call.loading} disabled={!prompt.trim() || ideas.some((v) => !v.trim())} onClick={async () => {
+        const data = await call.run<typeof result>("thesis", { prompt, ideas });
+        if (data) setResult(data);
+      }}>
+        Build my outline
+      </GenerateButton>
+      <ErrorLine error={call.error} />
+      {result && (
+        <div className="space-y-2 text-sm">
+          <p className="rounded-xl bg-brand-50/70 px-3 py-2 ring-1 ring-inset ring-brand-100"><span className="font-bold">Claim:</span> {result.claim}</p>
+          <div className="rounded-xl border border-ink-200 px-3 py-2">
+            <p className="font-bold">Evidence</p>
+            <ul className="mt-1 list-disc pl-5">{result.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul>
+          </div>
+          <p className="rounded-xl border border-ink-200 px-3 py-2"><span className="font-bold">Counterargument:</span> {result.counterargument}</p>
+          <p className="rounded-xl border border-ink-200 px-3 py-2"><span className="font-bold">Rebuttal direction:</span> {result.rebuttal}</p>
+        </div>
+      )}
+    </ToolShell>
+  );
+}
+
+/* ---------------- B2: Word Problem Translator ---------------- */
+function WordProblemTool() {
+  const [problem, setProblem] = useState("");
+  const [result, setResult] = useState<{ equation: string; mapping: Array<{ phrase: string; symbol: string }> } | null>(null);
+  const call = useExtraCall();
+  return (
+    <ToolShell title="Word Problem Translator" blurb="Turn English into a maths equation — and see exactly which phrase maps to which symbol. It translates, it doesn't solve.">
+      <textarea value={problem} onChange={(e) => setProblem(e.target.value)} rows={3} placeholder="e.g. Maya has 3 times as many stickers as Leo. Together they have 48 stickers. How many does each have?" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+      <GenerateButton loading={call.loading} disabled={!problem.trim()} onClick={async () => {
+        const data = await call.run<typeof result>("word-problem", { problem });
+        if (data) setResult(data);
+      }}>
+        Translate to maths
+      </GenerateButton>
+      <ErrorLine error={call.error} />
+      {result && (
+        <div className="space-y-2 text-sm">
+          <p className="rounded-xl bg-brand-50/70 px-3 py-2 font-mono text-base font-bold ring-1 ring-inset ring-brand-100">{result.equation}</p>
+          <ul className="space-y-1">
+            {result.mapping.map((m, i) => (
+              <li key={i} className="flex gap-2 rounded-lg bg-ink-50 px-3 py-1.5 dark:bg-ink-800"><span className="flex-1">“{m.phrase}”</span><span>→</span><span className="font-mono font-bold">{m.symbol}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </ToolShell>
+  );
+}
+
+/* ---------------- B2: Code Bug Hunter (hint-only) ---------------- */
+function BugHunterTool() {
+  const [language, setLanguage] = useState("Python");
+  const [code, setCode] = useState("");
+  const [result, setResult] = useState<{ line: number; hint: string; concept: string } | null>(null);
+  const call = useExtraCall();
+  const codeLines = code.split("\n");
+  return (
+    <ToolShell title="Code Bug Hunter — hint-only" blurb="Paste your code and get the exact buggy line plus a guiding hint. It never hands over fixed, copy-pasteable homework code — you fix it yourself.">
+      <div className="flex gap-2">
+        <select value={language} onChange={(e) => setLanguage(e.target.value)} className="rounded-xl border border-ink-200 px-2 py-2 text-sm" aria-label="Language">
+          {["Python", "Java", "HTML/CSS", "JavaScript"].map((l) => <option key={l} value={l}>{l}</option>)}
+        </select>
+        <textarea value={code} onChange={(e) => setCode(e.target.value)} rows={8} placeholder={"Paste your code here…"} className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 font-mono text-sm" />
+      </div>
+      <GenerateButton loading={call.loading} disabled={!code.trim()} onClick={async () => {
+        const data = await call.run<typeof result>("bug-hint", { language, code });
+        if (data) setResult(data);
+      }}>
+        <Bug className="h-4 w-4" /> Hunt the bug
+      </GenerateButton>
+      <ErrorLine error={call.error} />
+      {result && (
+        <div className="space-y-2 text-sm">
+          <div className="rounded-xl border border-red-200 bg-red-50/60 p-3 font-mono text-xs leading-relaxed dark:bg-red-950/30">
+            {codeLines.map((l, i) => (
+              <p key={i} className={i + 1 === result.line ? "rounded bg-red-200/70 px-1 font-bold text-red-900 dark:bg-red-900/50 dark:text-red-100" : ""}>
+                {i + 1}: {l || " "}
+              </p>
+            ))}
+          </div>
+          <p className="rounded-xl bg-amber-50/70 px-3 py-2 ring-1 ring-inset ring-amber-100"><span className="font-bold">Hint (line {result.line}):</span> {result.hint}</p>
+          <p className="text-ink-600"><span className="font-bold">Review:</span> {result.concept}</p>
+        </div>
+      )}
+    </ToolShell>
+  );
+}
+
+/* ---------------- B2: Roleplay Café & Accent Coach ---------------- */
+function RoleplayTool() {
+  const [language, setLanguage] = useState("Spanish");
+  const [scenario, setScenario] = useState("Order lunch in Madrid");
+  const [result, setResult] = useState<{ setup: string; lines: Array<{ speaker: string; text: string; note: string }>; tips: string[] } | null>(null);
+  const [speaking, setSpeaking] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState<string | null>(null);
+  const call = useExtraCall();
+
+  function speak(text: string, lang: string) {
+    if (!("speechSynthesis" in window)) { setHeard("Speech playback isn't available in this browser."); return; }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = lang;
+    setSpeaking(text);
+    utter.onend = () => setSpeaking(null);
+    utter.onerror = () => setSpeaking(null);
+    window.speechSynthesis.speak(utter);
+  }
+
+  function listen(expected: string, lang: string) {
+    const SR = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition
+      ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+    if (!SR) { setHeard("Speech recognition isn't available in this browser — try Chrome. The lines above still work for reading and listening practice."); return; }
+    const rec = new SR();
+    rec.lang = lang;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    setListening(true);
+    setHeard(null);
+    rec.onresult = (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => {
+      const transcript = event.results[0]?.[0]?.transcript ?? "";
+      setHeard(`You said: “${transcript}”. Expected: “${expected}”. ${transcript.trim().toLowerCase() === expected.trim().toLowerCase() ? "That matches — nice pronunciation!" : "Close — listen to the line again and try matching its sounds."}`);
+      setListening(false);
+    };
+    rec.onerror = () => { setHeard("Could not hear you — check the microphone permission and try again."); setListening(false); };
+    rec.onend = () => setListening(false);
+    rec.start();
+  }
+
+  const langCode = language === "Spanish" ? "es-ES" : language === "French" ? "fr-FR" : language === "Mandarin" ? "zh-CN" : "la";
+  return (
+    <ToolShell title="Roleplay Café & Accent Coach" blurb="Practise real conversations — order lunch in Madrid, ask for directions in Paris, and more. Grammar, vocabulary, and pronunciation tips on every line. Pronunciation uses your browser's speech tools (Web Speech API) — the AI can't hear you, your device does the listening, and results vary by browser.">
+      <div className="flex flex-wrap gap-2">
+        <select value={language} onChange={(e) => setLanguage(e.target.value)} className="rounded-xl border border-ink-200 px-2 py-2 text-sm" aria-label="Language">
+          {["Spanish", "French", "Mandarin", "Latin"].map((l) => <option key={l} value={l}>{l}</option>)}
+        </select>
+        <input value={scenario} onChange={(e) => setScenario(e.target.value)} placeholder="Scenario, e.g. Order lunch in Madrid" className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+        <GenerateButton loading={call.loading} disabled={!scenario.trim()} onClick={async () => {
+          const data = await call.run<typeof result>("roleplay", { language, scenario });
+          if (data) setResult(data);
+        }}>
+          Start the scene
+        </GenerateButton>
+      </div>
+      <ErrorLine error={call.error} />
+      {language === "Latin" && <p className="text-xs text-ink-500">Latin has no native speakers — pronunciation practice uses reconstructed classical pronunciation, and the speech tools may not have a Latin voice.</p>}
+      {result && (
+        <div className="space-y-2 text-sm">
+          <p className="rounded-xl bg-brand-50/70 px-3 py-2 ring-1 ring-inset ring-brand-100">{result.setup}</p>
+          {result.lines.map((l, i) => (
+            <div key={i} className="rounded-xl border border-ink-200 px-3 py-2">
+              <p><span className="font-bold">{l.speaker}:</span> {l.text}</p>
+              <p className="mt-1 text-xs text-ink-500">{l.note}</p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" onClick={() => speak(l.text, langCode)} className="btn-secondary btn-sm" disabled={speaking === l.text}>
+                  {speaking === l.text ? "Speaking…" : "▶ Hear it"}
+                </button>
+                <button type="button" onClick={() => listen(l.text, langCode)} className="btn-secondary btn-sm" disabled={listening}>
+                  <Mic className="h-4 w-4" /> {listening ? "Listening…" : "Try saying it"}
+                </button>
+              </div>
+            </div>
+          ))}
+          {heard && <p className="rounded-xl bg-ink-50 px-3 py-2 text-sm dark:bg-ink-800">{heard}</p>}
+          <div className="rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
+            <p className="font-bold">Sound more natural</p>
+            <ul className="mt-1 list-disc pl-5">{result.tips.map((t, i) => <li key={i}>{t}</li>)}</ul>
+          </div>
+        </div>
+      )}
+    </ToolShell>
+  );
+}
+
+type SpeechRecognitionLike = {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+};
+
+/* ---------------- B2: Lab Report & Science Fair Graph Builder ---------------- */
+function LabGraphTool() {
+  const [dataInput, setDataInput] = useState("0, 0\n1, 2.1\n2, 3.9\n3, 6.2\n4, 8.1");
+  const [conclusion, setConclusion] = useState("");
+  const [kind, setKind] = useState<"scatter" | "bar" | "line">("scatter");
+  const [check, setCheck] = useState<{ matches: boolean; verdict: string; graphSuggestion: string } | null>(null);
+  const call = useExtraCall();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const points = dataInput.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [x, y] = l.split(/[,\s]+/).map(Number);
+    return { x, y };
+  }).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+  const fit = points.length >= 2 ? lineOfBestFit(points) : null;
+
+  function draw() {
+    const canvas = canvasRef.current;
+    if (!canvas || points.length === 0) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, W, H);
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const xMin = Math.min(...xs);
+    const xMax = Math.max(...xs);
+    const yMin = Math.min(0, ...ys);
+    const yMax = Math.max(...ys);
+    const px = (x: number) => 40 + ((x - xMin) / Math.max(1e-9, xMax - xMin)) * (W - 60);
+    const py = (y: number) => H - 30 - ((y - yMin) / Math.max(1e-9, yMax - yMin)) * (H - 50);
+    ctx.strokeStyle = "#374151";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(40, 10); ctx.lineTo(40, H - 30); ctx.lineTo(W - 10, H - 30); ctx.stroke();
+    ctx.fillStyle = "#6b7280";
+    ctx.font = "11px sans-serif";
+    ctx.fillText(`x: ${formatNumber(xMin)} – ${formatNumber(xMax)}`, 44, H - 12);
+    ctx.fillText(`y: ${formatNumber(yMin)} – ${formatNumber(yMax)}`, 4, 16);
+    if (fit && kind !== "bar") {
+      ctx.strokeStyle = "#dc2626";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(px(xMin), py(fit.slope * xMin + fit.intercept));
+      ctx.lineTo(px(xMax), py(fit.slope * xMax + fit.intercept));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (kind === "bar") {
+      const bw = Math.min(40, (W - 60) / points.length / 2);
+      points.forEach((p) => {
+        ctx.fillStyle = "#2563eb";
+        ctx.fillRect(px(p.x) - bw / 2, py(p.y), bw, H - 30 - py(p.y));
+      });
+    } else {
+      if (kind === "line") {
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        points.forEach((p, i) => { if (i === 0) ctx.moveTo(px(p.x), py(p.y)); else ctx.lineTo(px(p.x), py(p.y)); });
+        ctx.stroke();
+      }
+      points.forEach((p) => {
+        ctx.fillStyle = "#2563eb";
+        ctx.beginPath();
+        ctx.arc(px(p.x), py(p.y), 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+  }
+
+  return (
+    <ToolShell title="Lab Report & Science Fair Graph Builder" blurb="Paste a raw data table (one x, y pair per line) and get a labelled graph with a line of best fit — plus an AI check of whether your conclusion actually matches the data.">
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="space-y-2">
+          <label className="block text-xs font-bold uppercase tracking-wide text-ink-500">Data — one x, y pair per line</label>
+          <textarea value={dataInput} onChange={(e) => setDataInput(e.target.value)} rows={6} className="w-full rounded-xl border border-ink-200 px-3 py-2 font-mono text-sm" />
+          <div className="flex flex-wrap gap-1.5">
+            {(["scatter", "bar", "line"] as const).map((k) => (
+              <button key={k} type="button" onClick={() => setKind(k)} className={kind === k ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>{k === "scatter" ? "Scatter" : k === "bar" ? "Bar" : "Line"}</button>
+            ))}
+            <button type="button" onClick={draw} className="btn-primary btn-sm">Draw graph</button>
+          </div>
+          {fit && <p className="text-sm font-mono font-bold">Line of best fit: {fit.equation} (R² = {fit.rSquared.toFixed(3)})</p>}
+          <label className="block text-xs font-bold uppercase tracking-wide text-ink-500">Your conclusion</label>
+          <textarea value={conclusion} onChange={(e) => setConclusion(e.target.value)} rows={2} placeholder="e.g. As x increases, y increases steadily." className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+          <GenerateButton loading={call.loading} disabled={!conclusion.trim() || points.length < 2} onClick={async () => {
+            const data = await call.run<typeof check>("lab-check", { data: dataInput, conclusion });
+            if (data) setCheck(data);
+          }}>
+            Check my conclusion against the data
+          </GenerateButton>
+          <ErrorLine error={call.error} />
+          {check && (
+            <div className={`rounded-xl px-3 py-2 text-sm ring-1 ring-inset ${check.matches ? "bg-emerald-50/70 ring-emerald-100" : "bg-amber-50/70 ring-amber-100"}`}>
+              <p className="font-bold">{check.matches ? "✓ Your conclusion matches the data." : "⚠ Your conclusion doesn't match the data."}</p>
+              <p className="mt-1">{check.verdict}</p>
+              <p className="mt-1 text-ink-600"><span className="font-bold">Best graph:</span> {check.graphSuggestion}</p>
+            </div>
+          )}
+        </div>
+        <div>
+          <canvas ref={canvasRef} width={560} height={360} className="h-auto w-full rounded-xl border border-ink-200" />
+          <p className="mt-1 text-xs text-ink-500">{points.length} points plotted · red dashed line is the line of best fit (least squares, computed from your data).</p>
+        </div>
+      </div>
+    </ToolShell>
+  );
+}
+
+/* ---------------- B2: Primary Source Decoder ---------------- */
+function SourceDecoderTool() {
+  const [text, setText] = useState("");
+  const [result, setResult] = useState<{ modern: string; context: string[] } | null>(null);
+  const call = useExtraCall();
+  return (
+    <ToolShell title="Primary Source & Historical Document Decoder" blurb="Paste a speech, treaty, or Shakespeare passage and get modern English side by side with historical context — who wrote it, why, and what it leaves out.">
+      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} placeholder="Paste the speech, treaty, or passage here…" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+      <GenerateButton loading={call.loading} disabled={!text.trim()} onClick={async () => {
+        const data = await call.run<typeof result>("source-decode", { text });
+        if (data) setResult(data);
+      }}>
+        Decode it
+      </GenerateButton>
+      <ErrorLine error={call.error} />
+      {result && (
+        <div className="space-y-2 text-sm">
+          <div className="rounded-xl bg-brand-50/70 px-3 py-2 ring-1 ring-inset ring-brand-100">
+            <p className="font-bold">In modern English</p>
+            <p className="mt-1">{result.modern}</p>
+          </div>
+          <div className="rounded-xl border border-ink-200 px-3 py-2">
+            <p className="font-bold">Historical context & perspective</p>
+            <ul className="mt-1 list-disc pl-5">{result.context.map((c, i) => <li key={i}>{c}</li>)}</ul>
+          </div>
+        </div>
+      )}
+    </ToolShell>
+  );
+}
+
+/* ---------------- B2: Unit Conversion Visualizer ---------------- */
+function UnitConversionTool() {
+  const [category, setCategory] = useState<UnitCategory>("length");
+  const [value, setValue] = useState("5");
+  const [from, setFrom] = useState("km");
+  const [to, setTo] = useState("m");
+  const units = category === "temperature" ? ["°C", "°F", "K"] : Object.keys(UNIT_TABLE[category]);
+  const num = Number(value);
+  const result = Number.isFinite(num) ? convertUnits(num, from, to, category) : null;
+  return (
+    <ToolShell title="Unit Conversion & Dimensional Analysis Visualizer" blurb="Convert between units and watch each unit cancel out, line by line — the way dimensional analysis is supposed to look.">
+      <div className="flex flex-wrap gap-2">
+        <select value={category} onChange={(e) => { const c = e.target.value as UnitCategory; setCategory(c); const u = c === "temperature" ? ["°C", "°F", "K"] : Object.keys(UNIT_TABLE[c]); setFrom(u[0]); setTo(u[1] ?? u[0]); }} className="rounded-xl border border-ink-200 px-2 py-2 text-sm" aria-label="Category">
+          {(["length", "mass", "volume", "time", "temperature"] as UnitCategory[]).map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <input value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" className="w-24 rounded-xl border border-ink-200 px-2 py-2 font-mono text-sm" aria-label="Value" />
+        <select value={from} onChange={(e) => setFrom(e.target.value)} className="rounded-xl border border-ink-200 px-2 py-2 text-sm" aria-label="From unit">
+          {units.map((u) => <option key={u} value={u}>{u}</option>)}
+        </select>
+        <span className="self-center">→</span>
+        <select value={to} onChange={(e) => setTo(e.target.value)} className="rounded-xl border border-ink-200 px-2 py-2 text-sm" aria-label="To unit">
+          {units.map((u) => <option key={u} value={u}>{u}</option>)}
+        </select>
+      </div>
+      {result && !("error" in result) && (
+        <div className="space-y-2 text-sm">
+          <p className="font-mono text-base font-bold">{formatNumber(num)} {from} = {formatNumber(result.result)} {to}</p>
+          {result.steps.map((s, i) => (
+            <p key={i} className="rounded-xl bg-ink-50 px-3 py-2 font-mono dark:bg-ink-800">
+              {s.text} — <s className="text-red-600">{s.cancels}</s> cancels → {formatNumber(s.value)} {s.unit}
+            </p>
+          ))}
+          <p className="text-xs text-ink-500">Each crossed-out unit appears once on top and once on the bottom, so it cancels — that's the whole trick of dimensional analysis.</p>
+        </div>
+      )}
+      {result && "error" in result && <p className="text-sm font-medium text-red-600">{result.error}</p>}
+    </ToolShell>
+  );
+}
+
+export type HomeworkToolId =
+  | "mnemonics" | "citation" | "scratchpad" | "roast-essay" | "thesis"
+  | "word-problem" | "bug-hunter" | "roleplay" | "lab-graph" | "source-decode" | "unit-conversion";
+
+export const HOMEWORK_TOOLS: Array<{ id: HomeworkToolId; label: string; icon: typeof Lightbulb }> = [
+  { id: "mnemonics", label: "Memory Tricks", icon: Lightbulb },
+  { id: "citation", label: "Citation Builder", icon: Quote },
+  { id: "scratchpad", label: "Step-by-Step Scratchpad", icon: PenLine },
+  { id: "roast-essay", label: "Roast My Essay", icon: ClipboardCheck },
+  { id: "thesis", label: "Thesis Outliner", icon: BookOpen },
+  { id: "word-problem", label: "Word Problem Translator", icon: Sigma },
+  { id: "bug-hunter", label: "Code Bug Hunter", icon: Bug },
+  { id: "roleplay", label: "Roleplay Café", icon: Languages },
+  { id: "lab-graph", label: "Lab Graph Builder", icon: FlaskConical },
+  { id: "source-decode", label: "Source Decoder", icon: ScrollText },
+  { id: "unit-conversion", label: "Unit Converter", icon: Sparkles },
+];
+
+/**
+ * Homework Help sub-tools (Batch 4, A5/A6/A8/B2) — one panel, eleven
+ * tools. Every tool works from what the student actually supplies;
+ * the hint-only tools never hand over a finished answer or fixed code.
+ */
+export default function HomeworkSubTools({
+  studyGuide,
+  initialTool = "mnemonics",
+}: {
+  studyGuide?: string;
+  initialTool?: HomeworkToolId;
+}) {
+  const [tool, setTool] = useState<HomeworkToolId>(initialTool);
+  return (
+    <div>
+      <div className="flex flex-wrap gap-1.5 rounded-2xl bg-ink-100/70 p-1.5">
+        {HOMEWORK_TOOLS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTool(id)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition-all ${
+              tool === id ? "bg-white text-brand-700 shadow-soft" : "text-ink-500 hover:text-ink-800"
+            }`}
+          >
+            <Icon className="h-4 w-4" /> {label}
+          </button>
+        ))}
+      </div>
+      {tool === "mnemonics" && <MnemonicsTool studyGuide={studyGuide} />}
+      {tool === "citation" && <CitationTool />}
+      {tool === "scratchpad" && <ScratchpadTool />}
+      {tool === "roast-essay" && <RoastEssayTool />}
+      {tool === "thesis" && <ThesisTool />}
+      {tool === "word-problem" && <WordProblemTool />}
+      {tool === "bug-hunter" && <BugHunterTool />}
+      {tool === "roleplay" && <RoleplayTool />}
+      {tool === "lab-graph" && <LabGraphTool />}
+      {tool === "source-decode" && <SourceDecoderTool />}
+      {tool === "unit-conversion" && <UnitConversionTool />}
+    </div>
+  );
+}
