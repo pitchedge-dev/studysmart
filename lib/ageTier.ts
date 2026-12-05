@@ -160,7 +160,7 @@ export function moderateText(text: string, tierId: AgeTierId): ModerationResult 
     // No unverified external links for the strict tiers.
     const links = text.match(/https?:\/\/[^\s)]+/gi) ?? [];
     if (links.length > 0) {
-      return { ok: false, reason: "unverified-link", matched: links[0] };
+      return { ok: false, reason: "unverified-link", matched: links[0] ?? "" };
     }
   }
   return { ok: true };
