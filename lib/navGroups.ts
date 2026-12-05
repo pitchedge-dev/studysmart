@@ -4,6 +4,7 @@ import {
   Calculator,
   Clapperboard,
   ClipboardCheck,
+  ClipboardList,
   FlaskConical,
   Globe,
   Languages,
@@ -49,7 +50,7 @@ import type { HomeworkToolId } from "@/components/HomeworkSubTools";
  *   Battle Arena → Battle Arena (direct button)
  *   Music Studio → Music Studio (direct button)
  *   Video Studio → Video Studio (direct button)
- *   More         → Your Study Guides, Browse, Review,
+ *   More         → Your Study Guides, Browse, Review, My Tasks,
  *                  Video & Research Hub, Friends, Progress,
  *                  Achievements, Pricing
  *
@@ -74,7 +75,8 @@ export type SectionId =
   | "progress"
   | "friends"
   | "achievements"
-  | "pricing";
+  | "pricing"
+  | "tasks";
 
 export type NavItem = {
   id: SectionId;
@@ -156,6 +158,13 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "my-guides", label: "Your Study Guides", icon: Library },
       { id: "browse", label: "Browse", icon: Globe },
       { id: "review", label: "Review", icon: RotateCcw },
+      // Dec 5 fix — "My Tasks" (the school "From Your Teachers"
+      // feed) used to live only at the top of the Study Hub's
+      // generate section, so a student on any other section — or
+      // looking in the menu / palette — found no Tasks view at all
+      // (live test 2026-12-05). It is a real section now: More →
+      // My Tasks, G then T, the command palette, and /tasks.
+      { id: "tasks", label: "My Tasks", icon: ClipboardList },
       { id: "video-hub", label: "Video & Research Hub", icon: Clapperboard },
       { id: "friends", label: "Friends", icon: Users },
       { id: "progress", label: "Progress", icon: TrendingUp },

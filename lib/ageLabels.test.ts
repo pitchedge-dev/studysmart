@@ -27,6 +27,7 @@ const NAV_KEYS = [
   "progress",
   "achievements",
   "pricing",
+  "tasks",
 ] as const;
 
 const GUIDE_KEYS = [

@@ -276,6 +276,7 @@ const SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: "G then A", description: "Go to Battle Arena" },
   { keys: "G then H", description: "Go to Homework Help" },
   { keys: "G then R", description: "Go to Review queue" },
+  { keys: "G then T", description: "Go to My Tasks" },
   { keys: "G then P", description: "Go to My Progress" },
   { keys: "G then F", description: "Go to Friends" },
   { keys: "G then C", description: "Go to Achievements" },
@@ -663,6 +664,7 @@ export default function Home() {
           a: "arena",
           h: "homework",
           r: "review",
+          t: "tasks",
           m: "music",
           v: "video-hub",
           s: "video-studio",
@@ -846,6 +848,7 @@ export default function Home() {
     { id: "go-arena", label: "Start Battle Arena", group: "Navigate", hint: "G A", run: () => goToSection("arena") },
     { id: "go-homework", label: "Get Homework Help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
     { id: "go-review", label: "Open Review queue", group: "Navigate", hint: "G R", run: () => goToSection("review") },
+    { id: "go-tasks", label: "Open My Tasks", group: "Navigate", hint: "G T", run: () => goToSection("tasks") },
     { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
     { id: "go-video-hub", label: "Open Video & Research Hub", group: "Navigate", hint: "G V", run: () => goToSection("video-hub") },
@@ -1134,6 +1137,34 @@ export default function Home() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  // Re-load the student's school tasks whenever the My Tasks
+  // section is opened (Dec 5 fix): tasks are first loaded at
+  // sign-in, but a teacher can assign work after that — opening
+  // the section re-reads school_tasks + progress so newly
+  // assigned work shows up without a full page reload. Mirrors
+  // loadStudentSchool above (tasks + progress + feedback only;
+  // squads rarely change and stay as loaded at sign-in).
+  const refreshSchoolTasks = useCallback(async () => {
+    if (!matchedSchool || !user) return;
+    const tasks = await listSchoolTasks(matchedSchool.id);
+    const progress: Record<string, TaskProgress | undefined> = {};
+    const feedback: Record<string, SchoolFeedback[]> = {};
+    for (const task of tasks) {
+      const rows = await listTaskProgress(task.id);
+      const mine = rows.find((r) => r.user_id === user.id);
+      if (mine) progress[task.id] = mine;
+      feedback[task.id] = await listTaskFeedback(task.id);
+    }
+    setSchoolTasks(tasks);
+    setSchoolProgressByTask(progress);
+    setSchoolFeedbackByTask(feedback);
+  }, [matchedSchool, user]);
+
+  useEffect(() => {
+    if (section !== "tasks") return;
+    void refreshSchoolTasks();
+  }, [section, refreshSchoolTasks]);
 
   // Keep the accepted-friends list loaded for Your Study Guides'
   // send-to-friend dropdown, even when the Friends section is not on screen.
@@ -2215,6 +2246,48 @@ export default function Home() {
     return keys.length > 0 ? (keys[keys.length - 1] ?? null) : null;
   }, [activity.state.days]);
 
+  // "From Your Teachers" — the one SchoolStudentPanel instance,
+  // rendered both at the top of the Study Hub AND as its own My
+  // Tasks section (Dec 5 fix: the panel used to exist only on the
+  // generate section, so students on any other section found no
+  // Tasks view). Same tasks, same handlers, same assignment flow
+  // in both places — never two copies that can drift.
+  const schoolStudentPanel = (
+    <SchoolStudentPanel
+      tasks={schoolTasks}
+      progressByTask={schoolProgressByTask}
+      feedbackByTask={schoolFeedbackByTask}
+      squads={schoolSquads}
+      onSetProgress={(taskId, status) => {
+        if (!user) return;
+        void setTaskProgress(taskId, user.id, status, false).then((ok) => {
+          if (ok) {
+            setSchoolProgressByTask((prev) => ({
+              ...prev,
+              [taskId]: { ...(prev[taskId] ?? { task_id: taskId, user_id: user.id }), status } as TaskProgress,
+            }));
+          }
+        });
+      }}
+      onFlagTask={(taskId) => {
+        if (!user) return;
+        const current = schoolProgressByTask[taskId]?.status ?? "not_started";
+        void setTaskProgress(taskId, user.id, current, true);
+      }}
+      onAskTeacher={(taskId, question) => {
+        if (!user || !matchedSchool) return;
+        void askTeacher({
+          school_id: matchedSchool.id,
+          task_id: taskId,
+          student_id: user.id,
+          teacher_id: null,
+          question,
+          answer: null,
+        });
+      }}
+    />
+  );
+
   return (
     <div className="min-h-screen pb-24">
       {/* Floating calculator pill (Batch 4, B7.2): draggable overlay,
@@ -2480,39 +2553,33 @@ export default function Home() {
               onSessionChange={setActiveStudyMode}
             />
           )}
-          <SchoolStudentPanel
-            tasks={schoolTasks}
-            progressByTask={schoolProgressByTask}
-            feedbackByTask={schoolFeedbackByTask}
-            squads={schoolSquads}
-            onSetProgress={(taskId, status) => {
-              if (!user) return;
-              void setTaskProgress(taskId, user.id, status, false).then((ok) => {
-                if (ok) {
-                  setSchoolProgressByTask((prev) => ({
-                    ...prev,
-                    [taskId]: { ...(prev[taskId] ?? { task_id: taskId, user_id: user.id }), status } as TaskProgress,
-                  }));
-                }
-              });
-            }}
-            onFlagTask={(taskId) => {
-              if (!user) return;
-              const current = schoolProgressByTask[taskId]?.status ?? "not_started";
-              void setTaskProgress(taskId, user.id, current, true);
-            }}
-            onAskTeacher={(taskId, question) => {
-              if (!user || !matchedSchool) return;
-              void askTeacher({
-                school_id: matchedSchool.id,
-                task_id: taskId,
-                student_id: user.id,
-                teacher_id: null,
-                question,
-                answer: null,
-              });
-            }}
-          />
+          {schoolStudentPanel}
+        </div>
+      )}
+
+      {/* My Tasks — the "From Your Teachers" feed as its own
+          section (Dec 5 fix, live test 2026-12-05): the same panel
+          as the Study Hub top, reachable from More → My Tasks,
+          G then T, the command palette, and /tasks. A student whose
+          email domain matches no registered school gets the honest
+          empty state, not a silent blank page. */}
+      {section === "tasks" && (
+        <div className="mt-6 space-y-4">
+          {matchedSchool ? (
+            <>
+              <SchoolBranding school={matchedSchool} />
+              {schoolStudentPanel}
+            </>
+          ) : (
+            <div className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-700 dark:bg-ink-800">
+              <h3 className="font-bold text-ink-900 dark:text-white">My Tasks</h3>
+              <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+                No school tasks here yet. Tasks from your teachers show up here once you sign in
+                with your school email address — your school needs to be registered with
+                StudySMART first. Your own study guides and practice are in the Study Hub.
+              </p>
+            </div>
+          )}
         </div>
       )}
 

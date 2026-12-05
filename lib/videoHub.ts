@@ -227,6 +227,41 @@ export function resolveSummaryTopic(input: {
   return null;
 }
 
+export type VideoSummaryTopicResolution =
+  | { kind: "topic"; topic: string }
+  | { kind: "derive-from-transcript" }
+  | { kind: "missing" };
+
+/**
+ * Decide what the summary's topic is, in this order: the student's
+ * own typed topic, then the video's REAL title (resolved via
+ * oEmbed), then — when a transcript was supplied — the topic the
+ * model derives from the transcript text itself.
+ *
+ * REGRESSION (live test 2026-12-05): transcript-only (no link, no
+ * typed topic) failed with "That video link couldn't be identified",
+ * even though the help text says the topic comes from the video
+ * title or the transcript. The route can genuinely derive a topic
+ * from a transcript — its prompt already tells the model to use
+ * the transcript's topic when it differs — so transcript-only now
+ * resolves to "derive-from-transcript" instead of failing. Only
+ * an unidentifiable link with no transcript and no typed topic is
+ * still "missing" (nothing real to derive a topic from).
+ */
+export function resolveVideoSummaryTopic(input: {
+  topicInput: string;
+  videoTitle: string | null;
+  hasTranscript: boolean;
+}): VideoSummaryTopicResolution {
+  const topic = resolveSummaryTopic({
+    topicInput: input.topicInput,
+    videoTitle: input.videoTitle,
+  });
+  if (topic) return { kind: "topic", topic };
+  if (input.hasTranscript) return { kind: "derive-from-transcript" };
+  return { kind: "missing" };
+}
+
 /**
  * Flashcard deck counter position ("N of M"). N is the number of
  * cards answered in this run + 1 (the card now showing), clamped

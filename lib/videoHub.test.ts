@@ -20,6 +20,7 @@ import {
   parseYouTubeVideoId,
   READ_MORE_DISCLAIMER,
   resolveSummaryTopic,
+  resolveVideoSummaryTopic,
   validateVideoSummary,
 } from "./videoHub";
 
@@ -215,6 +216,47 @@ assert.strictEqual(
   ),
   null,
   "a summary with no topic is still invalid"
+);
+
+// ---------------------------------------------------------------------------
+// REGRESSION (live test 2026-12-05): transcript-only (no link, no
+// typed topic) failed with "That video link couldn't be identified",
+// even though the help text says the topic comes from the video
+// title or the transcript. The route can genuinely derive a topic
+// from a transcript, so transcript-only resolves to
+// derive-from-transcript; only an unidentifiable link with no
+// transcript and no typed topic is still missing.
+// ---------------------------------------------------------------------------
+
+assert.deepStrictEqual(
+  resolveVideoSummaryTopic({ topicInput: "Photosynthesis", videoTitle: null, hasTranscript: true }),
+  { kind: "topic", topic: "Photosynthesis" },
+  "typed topic wins over everything"
+);
+assert.deepStrictEqual(
+  resolveVideoSummaryTopic({ topicInput: "", videoTitle: "CrashCourse Photosynthesis", hasTranscript: true }),
+  { kind: "topic", topic: "CrashCourse Photosynthesis" },
+  "resolved video title is the topic when nothing is typed"
+);
+assert.deepStrictEqual(
+  resolveVideoSummaryTopic({ topicInput: "", videoTitle: null, hasTranscript: true }),
+  { kind: "derive-from-transcript" },
+  "transcript-only derives its topic from the transcript, it does not fail"
+);
+assert.deepStrictEqual(
+  resolveVideoSummaryTopic({ topicInput: "  ", videoTitle: null, hasTranscript: true }),
+  { kind: "derive-from-transcript" },
+  "a blank typed topic is the same as no typed topic"
+);
+assert.deepStrictEqual(
+  resolveVideoSummaryTopic({ topicInput: "", videoTitle: null, hasTranscript: false }),
+  { kind: "missing" },
+  "unidentifiable link with no transcript and no topic is still missing"
+);
+assert.deepStrictEqual(
+  resolveVideoSummaryTopic({ topicInput: "", videoTitle: "  ", hasTranscript: false }),
+  { kind: "missing" },
+  "a blank video title is no title at all"
 );
 
 console.log("videoHub.test.ts: all assertions passed");

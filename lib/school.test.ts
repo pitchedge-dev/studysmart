@@ -9,6 +9,7 @@ import assert from "node:assert";
 import {
   canAccessSchoolAdmin,
   detectSchoolAccess,
+  displayNameWhileLoading,
   emailDomain,
   foundingSlotsRemaining,
   formatUsd,
@@ -21,8 +22,10 @@ import {
   parseVipCode,
   pilotDaysRemaining,
   pilotExpiryDate,
+  resolveStudentDisplayName,
   schoolCodePrefix,
   schoolInvoiceSplit,
+  truncateUserId,
   vipCodeForSchool,
   type RegisteredSchool,
   type SchoolDetectResult,
@@ -232,6 +235,45 @@ check("CSV schedule parses periods, reports bad rows", () => {
   assert.strictEqual(r.periods[0].room, "Room 204");
   assert.strictEqual(r.periods[1].teacher, "Mr. Patel");
   assert.strictEqual(r.errors.length, 1);
+});
+
+// REGRESSION (live test 2026-12-05): the site's own placeholder
+// example pastes the days list UNQUOTED ("Mon,Wed,Fri"), so the
+// row has more cells than the header. The overflow cells are the
+// rest of the days list — they used to be silently dropped, so an
+// imported period kept only "Mon".
+check("CSV schedule keeps an unquoted multi-day list", () => {
+  const csv = [
+    "period,class,start,end,room,teacher,days",
+    "1,Algebra II,9:05 AM,9:50 AM,Room 204,Ms. Chen,Mon,Wed,Fri",
+    "2,Biology,10:00 AM,10:45 AM,Lab 3,Mr. Patel,Tue,Thu",
+  ].join("\n");
+  const r = parseScheduleCsv(csv);
+  assert.strictEqual(r.periods.length, 2);
+  assert.strictEqual(r.periods[0].days, "Mon,Wed,Fri");
+  assert.strictEqual(r.periods[1].days, "Tue,Thu");
+  assert.strictEqual(r.errors.length, 0);
+});
+
+check("displayNameWhileLoading shows a placeholder until names load", () => {
+  const id = "7b460c10-aaaa-bbbb-cccc-0123456789ab";
+  const profiles = new Map([
+    ["u1", { displayName: "Ada Lovelace", username: "ada" }],
+    ["u2", { displayName: null, username: "grace" }],
+  ]);
+  // A resolved name shows even while other names are still loading.
+  assert.strictEqual(displayNameWhileLoading("u1", profiles, false), "Ada Lovelace");
+  assert.strictEqual(displayNameWhileLoading("u2", profiles, false), "grace");
+  // No profile yet + still loading -> placeholder, NEVER a raw id fragment.
+  assert.strictEqual(displayNameWhileLoading(id, profiles, false), "Loading…");
+  assert.strictEqual(displayNameWhileLoading(id, new Map(), false), "Loading…");
+  // Loading finished with no profile -> truncated id is the fallback.
+  assert.strictEqual(displayNameWhileLoading(id, profiles, true), truncateUserId(id));
+  assert.strictEqual(displayNameWhileLoading(id, new Map(), true), "7b460c10…");
+  // The old resolver still falls back to the truncated id (its
+  // callers only use it after the lookup finishes).
+  assert.strictEqual(resolveStudentDisplayName(id, profiles), "7b460c10…");
+  assert.strictEqual(resolveStudentDisplayName("u1", profiles), "Ada Lovelace");
 });
 
 check("ICS schedule parses VEVENTs", () => {

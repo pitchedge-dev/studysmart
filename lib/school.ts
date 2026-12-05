@@ -337,6 +337,31 @@ export function resolveStudentDisplayName(
 }
 
 /**
+ * The same name, but honest while the profiles lookup is still in
+ * flight: a truncated id is only ever a FALLBACK, so before the
+ * lookup finishes the row shows "Loading…" instead of a raw id
+ * fragment that then snaps to the real name.
+ *
+ * REGRESSION (live test 2026-12-05): the roster flashed
+ * "7b460c10… · approved" while names resolved, because the empty
+ * profiles map made resolveStudentDisplayName fall back to the
+ * truncated id on the first paint. Callers pass the names-loaded
+ * flag (useDisplayNames / the tracker's `loaded`); only after it
+ * is true with no profile found does the truncated id appear.
+ */
+export function displayNameWhileLoading(
+  userId: string,
+  profiles: Map<string, ProfileName> | Record<string, ProfileName> | null | undefined,
+  namesLoaded: boolean
+): string {
+  const p =
+    profiles instanceof Map ? profiles.get(userId) : profiles?.[userId];
+  const name = (p?.displayName ?? p?.username ?? "").trim();
+  if (name) return name;
+  return namesLoaded ? truncateUserId(userId) : "Loading…";
+}
+
+/**
  * Bulk VIP codes (Dec 5): N distinct redeemable codes for one school.
  * Every code must match the redeem format `^[A-Z0-9]{2,12}-VIP30$`
  * (see parseVipCode / /api/school/pilot-redeem), so each code is the

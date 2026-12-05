@@ -532,6 +532,10 @@ export default function VideoResearchHub({
               placeholder="Paste the lecture transcript here. If it has timestamps like [04:32], the chapters will link to those moments in the video."
               className="input mt-1.5 min-h-28 resize-y leading-relaxed"
             />
+            <p className="mt-1 text-xs leading-relaxed text-ink-400">
+              A transcript on its own is enough — the topic is taken from what the transcript
+              covers, so no link is needed.
+            </p>
           </div>
 
           <div>

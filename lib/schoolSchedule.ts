@@ -107,6 +107,16 @@ export function parseScheduleCsv(text: string): ScheduleParseResult {
     const cells = splitCsvLine(lines[li]);
     const row: Record<string, string> = {};
     colMap.forEach((field, i) => { row[field] = cells[i] ?? ""; });
+    // A days list is often pasted unquoted ("Mon,Wed,Fri") even
+    // though it contains commas — the site's own placeholder does
+    // exactly this. When the LAST header column is `days` and the
+    // row has more cells than headers, the overflow cells are the
+    // rest of the days list, not extra columns: join them back
+    // instead of silently dropping "Wed,Fri".
+    const lastMapped = Math.max(...colMap.keys());
+    if (colMap.get(lastMapped) === "days" && cells.length > headerCells.length) {
+      row.days = cells.slice(lastMapped).join(",");
+    }
     const className = (row.className ?? "").trim();
     const startTime = normaliseTime(row.startTime ?? "");
     const endTime = normaliseTime(row.endTime ?? "");

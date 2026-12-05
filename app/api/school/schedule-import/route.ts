@@ -33,7 +33,16 @@ export async function POST(req: NextRequest) {
     if (!text && !feedUrl) {
       return NextResponse.json({ ok: false, error: "Paste CSV/ICS text or give a schedule-feed URL." }, { status: 400 });
     }
-    const membership = await getMySchoolMembership(schoolId, userId);
+    // The membership lookup MUST run as the caller: this route is
+    // server-side with no session of its own, and the memberships
+    // select policy needs auth.uid(). Without the token the lookup
+    // silently returned nothing and every import was refused 403 —
+    // REGRESSION (live test 2026-12-05): the admin saw "1 period(s)
+    // found", "Importing…", then "No schedule imported yet" and
+    // nothing ever persisted, because the import could never pass
+    // this check. The token is the same one insertSchedulePeriods
+    // below already receives.
+    const membership = await getMySchoolMembership(schoolId, userId, token);
     if (!membership || membership.status !== "approved" || membership.role === "student") {
       return NextResponse.json({ ok: false, error: "Only your school's teachers or admin can import a schedule." }, { status: 403 });
     }

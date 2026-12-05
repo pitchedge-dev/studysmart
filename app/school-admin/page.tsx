@@ -8,6 +8,7 @@ import {
   SCHOOL_PRICE_YEARLY_USD,
   SCHOOL_STANDARD_NEXT_YEAR_MONTHLY_USD,
   bulkVipCodes,
+  displayNameWhileLoading,
   formatUsd,
   isPilotActive,
   pilotDaysRemaining,
@@ -558,31 +559,39 @@ function RegisterSchoolForm({
 
 // ---------------------------------------------------------------------------
 // Shared: display names for a list of user ids (profiles lookup).
-// Returns the profiles map; callers resolve each id with
-// resolveStudentDisplayName, which falls back to the truncated id
-// ONLY when no profile exists. Loads once per id list.
+// Returns the profiles map AND a loaded flag: while the lookup is
+// in flight the map is empty, and callers must render "Loading…"
+// (via displayNameWhileLoading) rather than the truncated-id
+// fallback — the empty map used to flash raw id fragments on the
+// first paint (live test 2026-12-05). Loads once per id list.
 // ---------------------------------------------------------------------------
 
 function useDisplayNames(userIds: string[]) {
   const [names, setNames] = useState<
     Map<string, { displayName: string | null; username: string | null }>
   >(new Map());
+  const [namesLoaded, setNamesLoaded] = useState(false);
   const key = userIds.join(",");
   useEffect(() => {
     if (userIds.length === 0) {
       setNames(new Map());
+      setNamesLoaded(true);
       return;
     }
     let live = true;
+    setNamesLoaded(false);
     getStudentDisplayNames(userIds).then((m) => {
-      if (live) setNames(m);
+      if (live) {
+        setNames(m);
+        setNamesLoaded(true);
+      }
     });
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  return names;
+  return { names, namesLoaded };
 }
 
 // ---------------------------------------------------------------------------
@@ -606,6 +615,11 @@ function ScheduleSection({
   const [importText, setImportText] = useState("");
   const [feedUrl, setFeedUrl] = useState("");
   const [importMsg, setImportMsg] = useState<string | null>(null);
+  // A failed import is shown as a real, unmissable error (role=alert,
+  // red) and the pasted text is kept so the admin can fix and retry
+  // — REGRESSION (live test 2026-12-05): the import silently
+  // reverted to "No schedule imported yet" with nothing saying why.
+  const [importError, setImportError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -620,6 +634,7 @@ function ScheduleSection({
   const doImport = async () => {
     setBusy(true);
     setImportMsg(null);
+    setImportError(null);
     try {
       const res = await fetch("/api/school/schedule-import", {
         method: "POST",
@@ -639,19 +654,29 @@ function ScheduleSection({
             (body.errors?.length ? ` Notes: ${body.errors.join(" ")}` : "")
         );
         setImportText("");
-        refresh();
+        setFeedUrl("");
+        await refresh();
       } else {
-        setImportMsg(body.error ?? body.errors?.join(" ") ?? "Import failed.");
+        // Never silently revert to "No schedule imported yet": the
+        // exact server reason stays on screen (and in the page
+        // notice) until the next attempt.
+        const reason =
+          body.error ?? body.errors?.join(" ") ?? "Import failed.";
+        setImportError(`Import failed — ${reason}`);
+        setNotice(`Schedule import failed — ${reason}`);
       }
     } catch {
-      setImportMsg("Could not reach the import service — try again.");
+      setImportError(
+        "Import failed — could not reach the import service. Check your connection and try again."
+      );
+      setNotice("Schedule import failed — could not reach the import service.");
     }
     setBusy(false);
   };
 
   const current = periods[selected];
   const rosterByRole = (role: SchoolRole) => members.filter((m) => m.role === role);
-  const names = useDisplayNames(members.map((m) => m.user_id));
+  const { names, namesLoaded } = useDisplayNames(members.map((m) => m.user_id));
 
   return (
     <div className="space-y-4">
@@ -754,6 +779,14 @@ function ScheduleSection({
           {busy ? "Importing…" : "Import schedule"}
         </button>
         {importMsg && <p className="mt-2 text-sm font-semibold">{importMsg}</p>}
+        {importError && (
+          <p
+            role="alert"
+            className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 dark:bg-red-950 dark:text-red-200"
+          >
+            {importError}
+          </p>
+        )}
         <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">
           Tip: a pasted file can also be previewed before saving — the parser reports bad rows
           first. (Preview uses the same parser as the server import.)
@@ -777,7 +810,7 @@ function ScheduleSection({
               <ul className="text-sm text-ink-600 dark:text-ink-300">
                 {rosterByRole(role).map((m) => (
                   <li key={m.id}>
-                    {resolveStudentDisplayName(m.user_id, names)} · {m.status}
+                    {displayNameWhileLoading(m.user_id, names, namesLoaded)} · {m.status}
                   </li>
                 ))}
               </ul>
@@ -848,7 +881,8 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
   const allStruggling = rows.flatMap((r) =>
     r.struggling_concepts.map((c) => ({ concept: c, user: r.user_id }))
   );
-  const displayName = (userId: string) => resolveStudentDisplayName(userId, names);
+  const displayName = (userId: string) =>
+    displayNameWhileLoading(userId, names, loaded);
   const musicOf = (userId: string): number | null =>
     metrics.get(userId)?.music_overall?.value ?? null;
   const syncedCount = rows.filter(
@@ -951,7 +985,9 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
         <h2 className="font-bold text-amber-900 dark:text-amber-100">
           Class-wide Struggling Concepts
         </h2>
-        {allStruggling.length === 0 ? (
+        {!loaded ? (
+          <p className="mt-1 text-sm text-amber-800 dark:text-amber-200">Loading…</p>
+        ) : allStruggling.length === 0 ? (
           <p className="mt-1 text-sm text-amber-800 dark:text-amber-200">
             No concept has 2+ recorded misses with no correct streak right now. Alerts appear
             here from real wrong answers — never from guesses.
@@ -1754,7 +1790,7 @@ function PlanSection({
   const [invites, setInvites] = useState<TeacherInviteRow[] | null>(null);
   const [inviteMsg, setInviteMsg] = useState<string | null>(null);
   const [inviteBusy, setInviteBusy] = useState(false);
-  const names = useDisplayNames(members.map((m) => m.user_id));
+  const { names, namesLoaded } = useDisplayNames(members.map((m) => m.user_id));
 
   const refresh = useCallback(async () => {
     setMembers(await listSchoolMembers(school.id));
@@ -1863,7 +1899,7 @@ function PlanSection({
               <ul className="mt-2 space-y-2">
                 {pendingTeachers.map((m) => (
                   <li key={m.id} className="flex items-center justify-between text-sm">
-                    <span>{resolveStudentDisplayName(m.user_id, names)} — teacher request</span>
+                    <span>{displayNameWhileLoading(m.user_id, names, namesLoaded)} — teacher request</span>
                     <span className="flex gap-2">
                       <button
                         type="button"
@@ -1898,7 +1934,7 @@ function PlanSection({
                 <h3 className="text-sm font-bold">Approved teachers</h3>
                 <ul className="text-sm text-ink-600 dark:text-ink-300">
                   {approvedTeachers.map((m) => (
-                    <li key={m.id}>{resolveStudentDisplayName(m.user_id, names)}</li>
+                    <li key={m.id}>{displayNameWhileLoading(m.user_id, names, namesLoaded)}</li>
                   ))}
                 </ul>
               </div>
@@ -1922,7 +1958,7 @@ function PlanSection({
                   .map((m) => (
                     <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                       <span>
-                        {resolveStudentDisplayName(m.user_id, names)} · {m.role.replace("_", " ")}
+                        {displayNameWhileLoading(m.user_id, names, namesLoaded)} · {m.role.replace("_", " ")}
                       </span>
                       <span className="flex gap-2">
                         {m.role === "student" && (
@@ -1930,7 +1966,7 @@ function PlanSection({
                             type="button"
                             onClick={async () => {
                               if (await setMembershipRole(m.id, "teacher", token)) {
-                                setNotice(`${resolveStudentDisplayName(m.user_id, names)} is now a teacher.`);
+                                setNotice(`${displayNameWhileLoading(m.user_id, names, namesLoaded)} is now a teacher.`);
                                 refresh();
                               } else {
                                 setNotice("Could not change that role — try again.");
@@ -1946,7 +1982,7 @@ function PlanSection({
                             type="button"
                             onClick={async () => {
                               if (await setMembershipRole(m.id, "school_admin", token)) {
-                                setNotice(`${resolveStudentDisplayName(m.user_id, names)} is now a School Admin.`);
+                                setNotice(`${displayNameWhileLoading(m.user_id, names, namesLoaded)} is now a School Admin.`);
                                 refresh();
                               } else {
                                 setNotice("Could not change that role — try again.");

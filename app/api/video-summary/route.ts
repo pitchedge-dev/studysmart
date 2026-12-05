@@ -22,7 +22,7 @@ import {
 } from "@/lib/chatFallback";
 import {
   isEducationLevel,
-  resolveSummaryTopic,
+  resolveVideoSummaryTopic,
   validateVideoSummary,
   VideoSummarySchema,
   youTubeTitleFor,
@@ -54,7 +54,9 @@ type VideoSummaryBody = {
 };
 
 function buildPrompt(input: {
-  topic: string;
+  /** Null when the topic must be derived from the transcript
+   *  (transcript-only input — see resolveVideoSummaryTopic). */
+  topic: string | null;
   educationLevel: string;
   transcript: string | null;
   videoTitle: string | null;
@@ -65,19 +67,27 @@ function buildPrompt(input: {
     transcript !== null
       ? `LECTURE TRANSCRIPT (the video's own words — base the summary on this, not on general knowledge):\n\n${transcript}\n\n`
       : "";
+  const topicLine =
+    topic !== null
+      ? `Summarize a video for a student. Topic: ${topic}.`
+      : `Summarize a video for a student. Topic: derive a short title (under 10 words) from the transcript below — the title must come from what the transcript actually covers, never a generic title.`;
+  const topicFieldLine =
+    topic !== null
+      ? `- topic: the topic, as a short title (use "${topic}" unless the transcript shows a clearly different topic).`
+      : `- topic: the short title you derived from the transcript.`;
   const chaptersRule =
     transcript !== null
       ? `Chapters: ONLY include chapters whose timestamps appear IN THE TRANSCRIPT ABOVE (timestamps look like [MM:SS] or [HH:MM:SS]). Copy each timestamp exactly, converted to seconds. If the transcript has NO timestamps, return chapters: []. Never invent a timestamp.`
       : `Chapters: return chapters: [] — NO transcript was provided, so no timestamps exist. Never invent timestamps.`;
   return [
-    `Summarize a video for a student. Topic: ${topic}.`,
+    topicLine,
     videoTitle ? `The video is titled "${videoTitle}".` : "",
     `Education level: ${educationLevel} — write at the right level for this student.`,
     sourceNote,
     "",
     transcriptBlock,
     `Return a JSON object with exactly these fields:`,
-    `- topic: the topic, as a short title (use "${topic}" unless the transcript shows a clearly different topic).`,
+    topicFieldLine,
     `- tldr: a summary in EXACTLY 3 sentences — no more, no fewer. Each sentence ends with a period. This is a hard requirement.`,
     `- ${chaptersRule}`,
     `- takeaways: 4 to 6 core takeaways, each one clear sentence.`,
@@ -158,21 +168,27 @@ export async function POST(req: NextRequest) {
     // or not: a pasted transcript does not make the title any less
     // real, and a valid URL + transcript + no typed topic used to
     // fail here even though the embed had already resolved the
-    // title (live test 2026-12-04). A non-YouTube link with no
-    // transcript and no topic cannot be identified — say so
-    // instead of guessing what the video is about.
+    // title (live test 2026-12-04). When neither exists but a
+    // transcript was supplied, the topic is DERIVED from the
+    // transcript by the model (the prompt says so, and
+    // validateVideoSummary still requires a real non-empty topic
+    // back) — transcript-only no longer fails (live test
+    // 2026-12-05). A non-YouTube link with no transcript and no
+    // topic cannot be identified — say so instead of guessing what
+    // the video is about.
     let videoTitle: string | null = null;
     if (videoUrl) {
       videoTitle = await youTubeTitleFor(videoUrl);
     }
-    const topic = resolveSummaryTopic({
+    const topicResolution = resolveVideoSummaryTopic({
       topicInput,
       videoTitle,
+      hasTranscript,
     });
     const summarySource: "transcript" | "topic" = hasTranscript
       ? "transcript"
       : "topic";
-    if (!topic) {
+    if (topicResolution.kind === "missing") {
       return NextResponse.json(
         {
           error:
@@ -181,6 +197,10 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    // Null here means "derive from the transcript": the prompt
+    // carries that instruction and the returned topic is validated
+    // like any other, never trusted blind.
+    const topic = topicResolution.kind === "topic" ? topicResolution.topic : null;
 
     const sourceNote = hasTranscript
       ? transcriptWasTruncated
@@ -199,7 +219,7 @@ export async function POST(req: NextRequest) {
     // instead of serving a malformed summary.
     const serviceTier = dispatch({
       serviceId: "video-summary",
-      inputLength: topic.length + (truncatedTranscript?.length ?? 0),
+      inputLength: (topic?.length ?? 0) + (truncatedTranscript?.length ?? 0),
     }).tier;
     const models = serviceModels("video-summary", { tier: serviceTier });
     if (models.length === 0) {
@@ -211,7 +231,10 @@ export async function POST(req: NextRequest) {
     // transcript flag) is recomputed from this request, so a cache
     // hit returns the same shape as a fresh summary.
     const cacheKeyInput = JSON.stringify({
-      topic,
+      // A null topic means "derived from the transcript" — the
+      // transcript itself is in the key, so different transcripts
+      // never share a cached summary.
+      topic: topic ?? "transcript-derived",
       educationLevel,
       transcript: truncatedTranscript,
       videoTitle,
