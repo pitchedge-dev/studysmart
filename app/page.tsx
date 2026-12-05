@@ -202,6 +202,10 @@ export type GenerateResult = {
   curveballQuestions?: CurveballQuestion[];
   /** Honest label when the guide came back below the 20-question floor. */
   questionNote?: string;
+  /** Exact test date (YYYY-MM-DD) for the day-by-day plan, when given. */
+  testDate?: string;
+  /** Cover image chosen by the publisher (data URL) — shown in Browse. */
+  coverImage?: string;
   /** Materials the teacher gave for this unit (files uploaded when generating). */
   givenResources?: GivenResource[];
 };
@@ -277,6 +281,21 @@ export default function Home() {
   // "How long will you study?" — nothing pre-selected; no choice means
   // standard depth. Scales how deep the generated guide is.
   const [studyHours, setStudyHours] = useState("");
+  // Test date (Dec 1–3 mega-spec, item 4): an exact calendar date for
+  // the day-by-day plan. Optional — the "When is your test?" buckets
+  // still work on their own, and the date wins when both are given.
+  const [testDate, setTestDate] = useState("");
+  // YouTube / Google Docs paste (item 20): the pasted link + status.
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkNote, setLinkNote] = useState<string | null>(null);
+  // Audio lecture upload + live lecture recorder (item 20).
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [audioNote, setAudioNote] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
   const [loading, setLoading] = useState(false);
   // "Generating" popup state — the popup explains the wait while a
   // guide is being built. `generatingStage` advances only on real
@@ -1129,8 +1148,121 @@ export default function Home() {
     void enrichGuideInBackground({ ...last, generation });
   }
 
-  async function generate() {
-    const notes = combinedNotes;
+  /** Demo pills (Dec 3 order, Study Hub): real topics that generate a
+   *  REAL guide on demand via the provider chain — never premade
+   *  content. The pill fills the topic and generates immediately. */
+  const DEMO_PILLS = ["AP Bio: Cell Division", "World War II Timeline", "Algebra Quadratics"];
+  async function runDemo(topic: string) {
+    setInputText(topic);
+    await generate(topic);
+  }
+
+  /** YouTube / Google Docs direct paste (Dec 1–3 mega-spec, item 20):
+   *  /api/fetch-doc reads a public Doc's text or verifies a YouTube
+   *  video's real title; the result is appended to the notes, and
+   *  the note says honestly what was (and wasn't) fetched. */
+  async function addLink() {
+    const url = linkUrl.trim();
+    if (!url || linkBusy) return;
+    setLinkBusy(true);
+    setLinkNote(null);
+    try {
+      const res = await fetch("/api/fetch-doc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const data = (await res.json()) as { source?: string; title?: string; text?: string; videoUrl?: string; note?: string; error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Couldn't read that link.");
+      if (data.source === "google-docs" && data.text) {
+        setInputText((prev) =>
+          [prev.trim(), `--- From Google Doc: ${data.title} ---\n${data.text}`].filter(Boolean).join("\n\n")
+        );
+        setLinkNote(data.note ?? "Added the document's text to your notes.");
+      } else if (data.source === "youtube") {
+        setInputText((prev) =>
+          [prev.trim(), `YouTube video: ${data.title} (${data.videoUrl})`].filter(Boolean).join("\n\n")
+        );
+        setLinkNote(data.note ?? "Added the video as a topic.");
+      }
+      setLinkUrl("");
+    } catch (err) {
+      setLinkNote(err instanceof Error ? err.message : "Couldn't read that link.");
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
+  /** Audio lecture upload / live lecture recorder (item 20): the
+   *  audio is transcribed by /api/transcribe and the transcript is
+   *  appended to the notes — with a warning to check it, because
+   *  transcription can mishear words. */
+  async function transcribeAudioBlob(blob: Blob, name: string) {
+    setAudioBusy(true);
+    setAudioNote(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = () => reject(new Error("Could not read the audio file."));
+        reader.readAsDataURL(blob);
+      });
+      const mimeType = blob.type || "audio/webm";
+      const res = await fetch("/api/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ audio: dataUrl, mimeType, fileName: name }),
+      });
+      const data = (await res.json()) as { transcript?: string; note?: string; error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Couldn't transcribe that recording.");
+      if (!data.transcript) {
+        setAudioNote(data.note ?? "The recording came back empty — it may be silent.");
+        return;
+      }
+      setInputText((prev) =>
+        [prev.trim(), `--- Lecture transcript (${name}) ---\n${data.transcript}`].filter(Boolean).join("\n\n")
+      );
+      setAudioNote("Transcript added to your notes — check it before generating (transcription can mishear words).");
+    } catch (err) {
+      setAudioNote(err instanceof Error ? err.message : "Couldn't transcribe that recording.");
+    } finally {
+      setAudioBusy(false);
+    }
+  }
+
+  async function handleAudioFile(file: File | undefined) {
+    if (!file) return;
+    await transcribeAudioBlob(file, file.name);
+  }
+
+  async function toggleRecording() {
+    if (recording) {
+      mediaRecorderRef.current?.stop();
+      setRecording(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      recordChunksRef.current = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) recordChunksRef.current.push(e.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recordChunksRef.current, { type: rec.mimeType || "audio/webm" });
+        void transcribeAudioBlob(blob, "lecture recording");
+      };
+      mediaRecorderRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch {
+      setAudioNote("Couldn't access the microphone — check the browser permission, or upload an audio file instead.");
+    }
+  }
+
+  async function generate(notesOverride?: string) {
+    const notes = notesOverride ?? combinedNotes;
     if ((!notes && images.length === 0) || loading) return;
     setError(null);
     setLoading(true);
@@ -1154,7 +1286,7 @@ export default function Home() {
       // see, where before it could only guess from the response
       // arriving. Errors throw with the same messages as the old
       // fetch, so the catch below — and the error UI — are unchanged.
-      const generated = (await streamGenerate({
+      const rawGenerated = (await streamGenerate({
         body: {
           text: notes,
           images,
@@ -1176,6 +1308,10 @@ export default function Home() {
           }
         },
       })) as GenerateResult;
+      // Attach the exact test date (when given) so the guide's
+      // day-by-day plan can use the real calendar date instead of a
+      // timing bucket. It is client-side metadata, like studyHours.
+      const generated: GenerateResult = testDate ? { ...rawGenerated, testDate } : rawGenerated;
       // "Generating" popup: the core guide arrived — the request is no
       // longer waiting on providers; the guide is now being checked
       // (and saved, when signed in) before it is shown.
@@ -2008,7 +2144,25 @@ export default function Home() {
             className="input mt-3 min-h-32 resize-y leading-relaxed"
           />
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {/* Demo pills (Dec 3 order): one tap generates a REAL guide
+              on demand for that topic — never premade content. */}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-ink-500">Try one:</span>
+            {DEMO_PILLS.map((pill) => (
+              <button
+                key={pill}
+                type="button"
+                onClick={() => void runDemo(pill)}
+                disabled={loading}
+                className="rounded-full border border-brand-200 bg-brand-50/60 px-3 py-1.5 text-xs font-bold text-brand-700 transition hover:border-brand-400 hover:bg-brand-100 disabled:opacity-60"
+              >
+                {pill}
+              </button>
+            ))}
+            <span className="text-xs text-ink-400">Each one builds a fresh guide from the topic.</span>
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label
                 htmlFor="education-level"
@@ -2090,6 +2244,24 @@ export default function Home() {
                 Shorter sessions get a tighter guide; longer ones go deeper.
               </p>
             </div>
+            <div>
+              <label
+                htmlFor="test-date"
+                className="text-sm font-bold tracking-tight text-ink-900"
+              >
+                Test date (optional)
+              </label>
+              <input
+                id="test-date"
+                type="date"
+                value={testDate}
+                onChange={(e) => setTestDate(e.target.value)}
+                className="input mt-1.5"
+              />
+              <p className="mt-1 text-xs leading-relaxed text-ink-400">
+                An exact date builds your day-by-day plan from the calendar.
+              </p>
+            </div>
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -2134,7 +2306,7 @@ export default function Home() {
             </label>
             <button
               type="button"
-              onClick={generate}
+              onClick={() => void generate()}
               disabled={loading || (!combinedNotes && images.length === 0)}
               className="btn-primary ml-auto px-6 py-2.5"
             >
@@ -2148,6 +2320,64 @@ export default function Home() {
                 </>
               )}
             </button>
+          </div>
+
+          {/* YouTube / Google Docs paste + audio lectures (Dec 1–3
+              mega-spec, item 20). A Doc's text is read in; a YouTube
+              link is verified and added as its real topic (no
+              transcript is available without a key — the note says
+              so). Audio is transcribed and appended as notes. */}
+          <div className="mt-4 space-y-2 rounded-xl border border-ink-100 bg-white p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void addLink();
+                  }
+                }}
+                placeholder="Paste a YouTube or Google Docs link…"
+                className="input min-w-0 flex-1"
+                aria-label="YouTube or Google Docs link"
+              />
+              <button type="button" onClick={() => void addLink()} disabled={linkBusy || !linkUrl.trim()} className="btn-secondary px-3 py-2 text-sm">
+                {linkBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <BookOpen className="h-4 w-4" />}
+                {linkBusy ? "Reading…" : "Add link"}
+              </button>
+            </div>
+            {linkNote && <p className="text-xs font-medium text-ink-600">{linkNote}</p>}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm"
+                className="hidden"
+                onChange={(e) => {
+                  void handleAudioFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+              <button type="button" onClick={() => audioInputRef.current?.click()} disabled={audioBusy} className="btn-secondary px-3 py-2 text-sm">
+                {audioBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                Upload audio lecture
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleRecording()}
+                disabled={audioBusy}
+                className={`rounded-xl border px-3 py-2 text-sm font-semibold shadow-sm transition ${
+                  recording ? "border-rose-300 bg-rose-50 text-rose-700" : "border-ink-200 bg-white text-ink-700 hover:border-brand-300"
+                }`}
+              >
+                {recording ? "● Stop recording" : "○ Record lecture"}
+              </button>
+              <span className="text-xs font-medium text-ink-400">
+                {recording ? "Recording… tap Stop when done — it will be transcribed into your notes." : "Audio is transcribed into notes; check the transcript before generating."}
+              </span>
+            </div>
+            {audioNote && <p className="text-xs font-medium text-ink-600">{audioNote}</p>}
           </div>
 
           {images.length > 0 && (

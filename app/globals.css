@@ -585,3 +585,52 @@ body {
   padding: 0 0.2em;
 }
 
+
+/* ---------- Reading themes (Dec 1–3 mega-spec, item 19) ----------
+ * Scoped to the guide container (#guide-root) via a
+ * data-reading-theme attribute set by components/GuideSlots.tsx.
+ * Sepia warms the surfaces; Dark inverts the guide's cards and the
+ * common text utilities inside it; OpenDyslexic widens spacing and
+ * uses a dyslexia-friendly system font stack (the licensed
+ * OpenDyslexic font is not bundled). Default removes the attribute
+ * and the guide reads exactly as before. */
+#guide-root[data-reading-theme="sepia"] {
+  background-color: #f7f0dd;
+  border-radius: 1rem;
+}
+#guide-root[data-reading-theme="sepia"] .card {
+  background-color: #fdf8ec;
+  border-color: #e7d9b5;
+}
+#guide-root[data-reading-theme="dark"] {
+  background-color: #0f172a;
+  border-radius: 1rem;
+}
+#guide-root[data-reading-theme="dark"] .card {
+  background-color: #1e293b;
+  border-color: #334155;
+}
+#guide-root[data-reading-theme="dark"] .text-ink-900 {
+  color: #f1f5f9;
+}
+#guide-root[data-reading-theme="dark"] .text-ink-700,
+#guide-root[data-reading-theme="dark"] .text-ink-600 {
+  color: #cbd5e1;
+}
+#guide-root[data-reading-theme="dark"] .text-ink-500,
+#guide-root[data-reading-theme="dark"] .text-ink-400 {
+  color: #94a3b8;
+}
+#guide-root[data-reading-theme="dark"] .bg-white {
+  background-color: #1e293b;
+}
+#guide-root[data-reading-theme="dark"] .border-ink-200,
+#guide-root[data-reading-theme="dark"] .border-ink-100 {
+  border-color: #334155;
+}
+#guide-root[data-reading-theme="dyslexic"] {
+  font-family: "OpenDyslexic", "Comic Sans MS", Verdana, sans-serif;
+  letter-spacing: 0.02em;
+  word-spacing: 0.08em;
+  line-height: 1.9;
+}

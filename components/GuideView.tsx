@@ -65,6 +65,10 @@ import MeetYourBots from "./MeetYourBots";
 import { studyHoursLabel, thinGuideNote } from "@/lib/studyTime";
 import WorksheetSection from "./WorksheetSection";
 import CurveballSection from "./CurveballSection";
+import GuideSlots from "./GuideSlots";
+import ConceptMapView from "./ConceptMapView";
+import SnapToSolve from "./SnapToSolve";
+import ExamWarmup from "./ExamWarmup";
 import { citationCoverage } from "@/lib/sourceGrounding";
 import {
   buildArenaExportSourceFromResult,
@@ -829,8 +833,10 @@ export default function GuideView({
   );
 
   return (
-    <div className={`mx-auto max-w-6xl px-4 pb-24 sm:px-6${focusMode ? " focus-mode" : ""}`}>
-      {celebration && (
+    <div
+      id="guide-root"
+      className={`mx-auto max-w-6xl px-4 pb-24 sm:px-6${focusMode ? " focus-mode" : ""}`}
+    >      {celebration && (
         <>
           <Confetti onDone={() => setCelebration(null)} />
           <div className="fixed bottom-5 left-1/2 z-[75] -translate-x-1/2 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-lift">
@@ -1095,6 +1101,7 @@ export default function GuideView({
         <MasterySummary records={guideErrors.records} totalConcepts={modules.reduce((n, m) => n + m.concepts.length, 0)} />
         <StudyPlan
           testTiming={meta?.testTiming}
+          testDate={result.testDate}
           modules={modules}
           studyHours={result.studyHours}
         />
@@ -1154,6 +1161,11 @@ export default function GuideView({
               )}
             </div>
           )}
+
+          {/* In-guide slots (Dec 1–3 mega-spec, item 19): reading
+              themes, pin-to-top, Commute Cram, confidence pulse check,
+              60-second brain dump. */}
+          <GuideSlots result={result} guideKey={guideKey} />
 
           {/* Objectives */}
           {result.objectives && result.objectives.length > 0 && (
@@ -1668,6 +1680,11 @@ export default function GuideView({
               unsaved in-session guide says so instead of linking
               nowhere. */}
           <WorksheetSection result={result} />
+          {/* Concept map / timeline toggle + Snap-to-Solve + Exam-Day
+              warmup (Dec 1–3 mega-spec, items 19 + 20). */}
+          <ConceptMapView result={result} />
+          <SnapToSolve topic={result.guideTitle} />
+          <ExamWarmup result={result} />
           {guideId ? (
             <div className="card p-5 sm:p-6">
               <h2 className="text-base font-bold tracking-tight text-ink-900">Graded Final Exam Simulator</h2>

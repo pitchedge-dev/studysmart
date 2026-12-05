@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BookOpen,
@@ -11,6 +11,7 @@ import {
   Folder,
   Globe,
   Heart,
+  ImagePlus,
   Loader2,
   Pencil,
   Plus,
@@ -48,12 +49,14 @@ import {
   sendGuideToFriend,
   setGuideCourse,
   setGuidePublic,
+  updateGuideContent,
   type AppUser,
   type FavoriteRow,
   type Profile,
   type SharedGuideRow,
   type StudyGuideRow,
 } from "@/lib/supabase";
+import { coverImageOf, downscaleToCover } from "@/lib/coverImage";
 import { initialsFor } from "@/lib/friends";
 import {
   buildGroupGuideSnapshot,
@@ -158,6 +161,45 @@ export default function YourGuides({
   const [notice, setNotice] = useState<string | null>(null);
   /** Row id of a guide/game whose Publish/Unpublish is in flight. */
   const [publishingId, setPublishingId] = useState<string | null>(null);
+  /** Cover image picker (Dec 1–3 mega-spec, item 11): one hidden
+   *  file input shared by all guide rows; the row being edited is
+   *  remembered while the picker is open. */
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const [coverRow, setCoverRow] = useState<StudyGuideRow | null>(null);
+  const [coverBusyId, setCoverBusyId] = useState<string | null>(null);
+
+  /** Save a cover image on a guide (or remove it with null). The
+   *  image is stored on the guide JSON so Browse can show it. */
+  async function setCover(row: StudyGuideRow, cover: string | null) {
+    if (!user) return;
+    setCoverBusyId(row.id);
+    const guide = { ...((row.guide as Record<string, unknown>) ?? {}) };
+    if (cover) guide.coverImage = cover;
+    else delete guide.coverImage;
+    const ok = await updateGuideContent({ id: row.id, userId: user.id, guide });
+    setCoverBusyId(null);
+    if (!ok) {
+      setNotice("Couldn't save the cover — please try again.");
+      return;
+    }
+    setNotice(cover ? "Cover set — it shows in Browse." : "Cover removed.");
+    refresh();
+  }
+
+  async function onCoverPicked(file: File | undefined) {
+    const row = coverRow;
+    if (!file || !row) return;
+    if (!file.type.startsWith("image/")) {
+      setNotice("That isn't an image — pick a photo or picture file.");
+      return;
+    }
+    try {
+      const cover = await downscaleToCover(file);
+      await setCover(row, cover);
+    } catch {
+      setNotice("Couldn't read that image — try a different file.");
+    }
+  }
   const [sendFor, setSendFor] = useState<StudyGuideRow | null>(null);
   const [sendTo, setSendTo] = useState("");
   const [sending, setSending] = useState(false);
@@ -588,6 +630,17 @@ export default function YourGuides({
 
   return (
     <div className="space-y-5">
+      {/* Hidden picker for the "Set cover" button on guide rows. */}
+      <input
+        ref={coverInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          void onCoverPicked(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
       <div className="card p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
           <BookOpen className="h-5 w-5 text-brand-600" /> Your Study Guides
@@ -896,6 +949,35 @@ export default function YourGuides({
                     title="Build a Battle Arena game from this guide's actual content — no retyping"
                   >
                     <Swords className="h-4 w-4" /> Turn into Battle Arena
+                  </button>
+                )}
+                {row.kind !== "game" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverRow(row);
+                      coverInputRef.current?.click();
+                    }}
+                    disabled={coverBusyId === row.id}
+                    className="btn-secondary px-3 py-2 text-sm"
+                    title="Choose a cover image shown for this guide in Browse"
+                  >
+                    {coverBusyId === row.id ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ImagePlus className="h-4 w-4" />
+                    )}
+                    {coverImageOf(row.guide) ? "Change cover" : "Set cover"}
+                  </button>
+                )}
+                {row.kind !== "game" && coverImageOf(row.guide) && (
+                  <button
+                    type="button"
+                    onClick={() => void setCover(row, null)}
+                    disabled={coverBusyId === row.id}
+                    className="btn-secondary px-3 py-2 text-sm"
+                  >
+                    Remove cover
                   </button>
                 )}
                 {row.is_public ? (

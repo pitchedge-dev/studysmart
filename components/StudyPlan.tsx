@@ -2,14 +2,21 @@
 
 import { CalendarDays } from "lucide-react";
 import { studyHoursLabel, studyHoursMinutes } from "@/lib/studyTime";
+import { buildDayPlan } from "@/lib/dayPlan";
 
 /**
  * Study plan from the test date the user already gave (Coursera pattern).
  * Spreads the guide's modules across the days until the test. Computed
  * from the real test timing — if there is no test date, renders nothing.
  * Never invents a date.
+ *
+ * Two inputs, in priority order (Dec 1–3 mega-spec, item 4):
+ *  1. testDate — an exact calendar date (YYYY-MM-DD) from the Generate
+ *     form. The plan runs from today through the day before the test
+ *     (lib/dayPlan.ts); the last day is always review.
+ *  2. testTiming — the old "In a week" / "In 2+ weeks" buckets, kept
+ *     as the fallback when no exact date was given.
  */
-
 export function testDaysFromTiming(testTiming: string | undefined): number | null {
   if (!testTiming) return null;
   switch (testTiming) {
@@ -38,20 +45,78 @@ function formatDay(date: Date): string {
 
 export default function StudyPlan({
   testTiming,
+  testDate,
   modules,
   studyHours,
 }: {
   testTiming: string | undefined;
+  /** Exact test date (YYYY-MM-DD) — wins over testTiming when present. */
+  testDate?: string;
   modules: Array<{ moduleNumber: number; title: string }>;
   /** "How long will you study?" — sizes each day's session. */
   studyHours?: string;
 }) {
+  const totalMinutes = studyHoursMinutes(studyHours);
+  const hoursLabel = studyHoursLabel(studyHours);
+
+  // Exact date first: a real calendar plan (see lib/dayPlan.ts).
+  if (testDate) {
+    const plan = buildDayPlan(
+      testDate,
+      modules.map((m) => ({ title: `Module ${m.moduleNumber}: ${m.title}` })),
+      totalMinutes
+    );
+    if (plan) {
+      return (
+        <div className="card p-4 sm:p-5">
+          <p className="flex items-center gap-2 text-sm font-bold tracking-tight text-ink-900">
+            <CalendarDays className="h-4 w-4 text-brand-600" /> Your study plan — day by day
+          </p>
+          <p className="mt-1 text-xs font-medium text-ink-400">
+            {plan.totalDays} day{plan.totalDays === 1 ? "" : "s"} until your test on{" "}
+            {new Date(`${testDate}T12:00:00`).toLocaleDateString(undefined, {
+              weekday: "long",
+              month: "long",
+              day: "numeric",
+            })}
+            . The last day is review, not new material.
+            {hoursLabel ? ` Built for a ${hoursLabel}.` : ""}
+          </p>
+          <ol className="mt-3 space-y-2">
+            {plan.days.map((day) => (
+              <li key={day.date} className="flex gap-3 text-sm leading-relaxed">
+                <span className="w-36 shrink-0 font-bold text-ink-900">
+                  {day.isReviewDay ? "Review day" : day.label}
+                  <span className="block text-xs font-medium text-ink-400">
+                    {new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, {
+                      weekday: "short",
+                      month: "short",
+                      day: "numeric",
+                    })}
+                    {day.minutes !== null ? ` · ~${day.minutes} min` : ""}
+                  </span>
+                </span>
+                <span className="text-ink-600">
+                  {day.isReviewDay
+                    ? day.modules.length > 0
+                      ? `Revisit: ${day.modules.join(" · ")} — then the final review quiz.`
+                      : "Revisit everything — cheat sheet, then the final review quiz."
+                    : day.modules.join(" · ")}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      );
+    }
+    // Invalid / past date: fall through to the timing buckets (or
+    // nothing) instead of showing a made-up plan.
+  }
+
   const days = testDaysFromTiming(testTiming);
   if (days === null || modules.length === 0) return null;
 
   // Total study time, spread across the days until the test.
-  const totalMinutes = studyHoursMinutes(studyHours);
-  const hoursLabel = studyHoursLabel(studyHours);
   const minutesPerDay =
     totalMinutes !== null && days > 0
       ? Math.max(5, Math.round(totalMinutes / days))

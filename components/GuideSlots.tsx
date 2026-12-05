@@ -1,0 +1,337 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Brain, Mic, Pin, Volume2, VolumeX } from "lucide-react";
+import type { GenerateResult } from "@/app/page";
+
+/**
+ * In-guide slots, part 1 (Dec 1–3 mega-spec, item 19) — the top bar
+ * and the notes-section tools, rendered at the top of GuideView.
+ *
+ * Reading Themes: Dark / Sepia / OpenDyslexic — applied to the guide
+ * container (#guide-root) via a data-reading-theme attribute (CSS in
+ * app/globals.css). OpenDyslexic uses a dyslexia-friendly system font
+ * stack — the licensed OpenDyslexic font is not bundled, and the label
+ * says so.
+ *
+ * Pin-to-Top bar: pin any concept to a bar that stays at the top of
+ * the guide (saved per guide in localStorage).
+ *
+ * Audio "Commute Cram" player: reads the guide summary + key terms
+ * aloud with the browser's built-in speech (Web Speech API) — not an
+ * AI voice, and labelled as such. Needs no key and no network.
+ *
+ * 30-Second Confidence Pulse Check: a 1–5 confidence rating for the
+ * guide, stored per guide in localStorage.
+ *
+ * 60-Second Brain Dump: a 60-second timer + free-write box — dump
+ * everything you remember, then check it against the guide.
+ */
+
+export type ReadingTheme = "default" | "dark" | "sepia" | "dyslexic";
+
+const THEME_LABELS: Array<{ id: ReadingTheme; label: string }> = [
+  { id: "default", label: "Default" },
+  { id: "dark", label: "Dark" },
+  { id: "sepia", label: "Sepia" },
+  { id: "dyslexic", label: "OpenDyslexic" },
+];
+
+export default function GuideSlots({ result, guideKey }: { result: GenerateResult; guideKey: string | null }) {
+  const [theme, setTheme] = useState<ReadingTheme>("default");
+  const [pinned, setPinned] = useState<string[]>([]);
+  const [pinPick, setPinPick] = useState("");
+  const [speaking, setSpeaking] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(true);
+  const [confidence, setConfidence] = useState<number | null>(null);
+  const [dumpText, setDumpText] = useState("");
+  const [dumpSecondsLeft, setDumpSecondsLeft] = useState<number | null>(null);
+  const [dumpDone, setDumpDone] = useState(false);
+  const dumpTimer = useRef<number | null>(null);
+
+  const concepts = (result.modules ?? []).flatMap((m) =>
+    (m.concepts ?? []).map((c) => ({ title: c.title, module: m.title }))
+  );
+
+  // Load per-guide state (pinned concepts, confidence) once.
+  useEffect(() => {
+    if (!guideKey) return;
+    try {
+      const rawPins = localStorage.getItem(`studysmart-pins:${guideKey}`);
+      if (rawPins) setPinned(JSON.parse(rawPins) as string[]);
+      const rawConf = localStorage.getItem(`studysmart-confidence:${guideKey}`);
+      if (rawConf) setConfidence(Number(rawConf));
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [guideKey]);
+
+  // Reading theme → the guide container (#guide-root in GuideView).
+  useEffect(() => {
+    const root = document.getElementById("guide-root");
+    if (!root) return;
+    if (theme === "default") root.removeAttribute("data-reading-theme");
+    else root.setAttribute("data-reading-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    setSpeechSupported("speechSynthesis" in window);
+    return () => {
+      try {
+        window.speechSynthesis?.cancel();
+      } catch {
+        // Ignore.
+      }
+      if (dumpTimer.current) window.clearInterval(dumpTimer.current);
+    };
+  }, []);
+
+  function togglePin(title: string) {
+    const next = pinned.includes(title) ? pinned.filter((t) => t !== title) : [...pinned, title];
+    setPinned(next);
+    if (guideKey) {
+      try {
+        localStorage.setItem(`studysmart-pins:${guideKey}`, JSON.stringify(next));
+      } catch {
+        // Ignore.
+      }
+    }
+  }
+
+  function saveConfidence(value: number) {
+    setConfidence(value);
+    if (guideKey) {
+      try {
+        localStorage.setItem(`studysmart-confidence:${guideKey}`, String(value));
+      } catch {
+        // Ignore.
+      }
+    }
+  }
+
+  function cramText(): string {
+    const parts: string[] = [];
+    if (result.summary) parts.push(result.summary);
+    for (const t of result.keyTerms ?? []) parts.push(`${t.term}: ${t.definition}`);
+    for (const m of result.modules ?? []) {
+      for (const c of m.concepts ?? []) {
+        parts.push(`${c.title}. ${c.formulaOrDefinition ?? ""}`);
+      }
+    }
+    return parts.filter(Boolean).join(" ");
+  }
+
+  function toggleCram() {
+    if (!("speechSynthesis" in window)) {
+      setSpeechSupported(false);
+      return;
+    }
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    const text = cramText();
+    if (!text.trim()) return;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.onend = () => setSpeaking(false);
+    utter.onerror = () => setSpeaking(false);
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utter);
+    setSpeaking(true);
+  }
+
+  function startDump() {
+    setDumpText("");
+    setDumpDone(false);
+    setDumpSecondsLeft(60);
+    if (dumpTimer.current) window.clearInterval(dumpTimer.current);
+    dumpTimer.current = window.setInterval(() => {
+      setDumpSecondsLeft((s) => {
+        if (s === null || s <= 1) {
+          if (dumpTimer.current) window.clearInterval(dumpTimer.current);
+          setDumpDone(true);
+          return 0;
+        }
+        return s - 1;
+      });
+    }, 1000);
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Top bar: reading themes + pin-to-top */}
+      <div className="card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-bold tracking-tight text-ink-900">Reading theme</span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Reading theme">
+            {THEME_LABELS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTheme(t.id)}
+                aria-pressed={theme === t.id}
+                className={`rounded-full border px-3 py-1.5 text-sm font-semibold transition ${
+                  theme === t.id ? "border-brand-500 bg-brand-50 text-brand-700" : "border-ink-200 bg-white text-ink-700"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-xs text-ink-400">
+            OpenDyslexic uses a dyslexia-friendly system font stack — the licensed font isn&apos;t bundled.
+          </span>
+        </div>
+
+        {concepts.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ink-100 pt-3">
+            <Pin className="h-4 w-4 text-brand-600" />
+            <span className="text-sm font-bold tracking-tight text-ink-900">Pin to top</span>
+            <select
+              value={pinPick}
+              onChange={(e) => {
+                setPinPick(e.target.value);
+                if (e.target.value) togglePin(e.target.value);
+              }}
+              className="input max-w-xs"
+              aria-label="Pin a concept to the top"
+            >
+              <option value="">Pin a concept…</option>
+              {concepts.map((c) => (
+                <option key={`${c.module}:${c.title}`} value={c.title}>
+                  {c.title} ({c.module})
+                </option>
+              ))}
+            </select>
+            {pinned.length > 0 && (
+              <button type="button" onClick={() => {
+                setPinned([]);
+                if (guideKey) {
+                  try {
+                    localStorage.removeItem(`studysmart-pins:${guideKey}`);
+                  } catch {
+                    // Ignore.
+                  }
+                }
+              }} className="text-xs font-semibold text-ink-500 hover:underline">
+                Clear pins
+              </button>
+            )}
+          </div>
+        )}
+        {pinned.length > 0 && (
+          <div className="mt-3 space-y-2 rounded-xl bg-brand-50/60 p-3">
+            <p className="text-xs font-bold uppercase tracking-wider text-brand-700">Pinned to the top</p>
+            {pinned.map((title) => {
+              const concept = concepts.find((c) => c.title === title);
+              return (
+                <div key={title} className="flex items-start justify-between gap-2 text-sm">
+                  <span>
+                    <strong>{title}</strong>
+                    {concept ? ` — ${concept.module}` : ""}
+                  </span>
+                  <button type="button" onClick={() => togglePin(title)} className="shrink-0 text-xs font-semibold text-ink-500 hover:underline">
+                    Unpin
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Commute Cram + Confidence Pulse Check */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="card p-4 sm:p-5">
+          <h3 className="flex items-center gap-2 text-sm font-bold tracking-tight text-ink-900">
+            <Volume2 className="h-4 w-4 text-brand-600" /> Commute Cram — listen to this guide
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-ink-400">
+            Reads the summary and key terms aloud using your browser&apos;s built-in speech — not an AI voice, and it
+            works offline once the page is loaded.
+          </p>
+          {speechSupported ? (
+            <button type="button" onClick={toggleCram} className="btn-secondary mt-3 px-3 py-1.5 text-sm">
+              {speaking ? (
+                <>
+                  <VolumeX className="h-4 w-4" /> Stop listening
+                </>
+              ) : (
+                <>
+                  <Mic className="h-4 w-4" /> Play the guide
+                </>
+              )}
+            </button>
+          ) : (
+            <p className="mt-2 text-sm font-medium text-rose-700">
+              Your browser doesn&apos;t support built-in speech — try Chrome or Safari.
+            </p>
+          )}
+        </div>
+
+        <div className="card p-4 sm:p-5">
+          <h3 className="text-sm font-bold tracking-tight text-ink-900">30-second confidence check</h3>
+          <p className="mt-1 text-xs leading-relaxed text-ink-400">
+            How confident do you feel about this guide right now? 1 = lost, 5 = could teach it.
+          </p>
+          <div className="mt-3 flex gap-1.5" role="group" aria-label="Confidence from 1 to 5">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => saveConfidence(n)}
+                aria-pressed={confidence === n}
+                className={`flex h-10 w-10 items-center justify-center rounded-xl border text-sm font-bold transition ${
+                  confidence === n ? "border-brand-500 bg-brand-50 text-brand-700" : "border-ink-200 bg-white text-ink-700"
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          {confidence !== null && (
+            <p className="mt-2 text-sm font-medium text-ink-600">
+              {confidence <= 2
+                ? "Start with the cheat sheet and the first module — small steps."
+                : confidence === 3
+                  ? "Halfway there — work the practice questions next."
+                  : "Strong — try the curveball questions and the final test."}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* 60-Second Brain Dump */}
+      <div className="card p-4 sm:p-5">
+        <h3 className="flex items-center gap-2 text-sm font-bold tracking-tight text-ink-900">
+          <Brain className="h-4 w-4 text-brand-600" /> 60-second brain dump
+        </h3>
+        <p className="mt-1 text-xs leading-relaxed text-ink-400">
+          Before you look at the guide again: write down everything you remember about this topic in 60 seconds. Then
+          compare what you wrote with the guide — the gaps are what to study next.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={startDump} className="btn-primary px-3 py-1.5 text-sm" disabled={dumpSecondsLeft !== null && !dumpDone}>
+            {dumpSecondsLeft === null ? "Start the 60-second dump" : dumpDone ? "Dump again" : `${dumpSecondsLeft}s left — keep writing`}
+          </button>
+          {dumpDone && (
+            <span className="text-sm font-semibold text-ink-700">
+              Time! You wrote {dumpText.trim().split(/\s+/).filter(Boolean).length} words — now check them against the guide above.
+            </span>
+          )}
+        </div>
+        {dumpSecondsLeft !== null && (
+          <textarea
+            value={dumpText}
+            onChange={(e) => setDumpText(e.target.value)}
+            rows={4}
+            className="input mt-3 w-full"
+            placeholder="Everything you remember, no peeking…"
+            aria-label="Brain dump — everything you remember about this topic"
+          />
+        )}
+      </div>
+    </div>
+  );
+}

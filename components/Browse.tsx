@@ -22,6 +22,7 @@ import {
   type StudyGuideRow,
 } from "@/lib/supabase";
 import { recordOpenedAuthor } from "@/lib/friends";
+import { coverImageOf } from "@/lib/coverImage";
 import type { GameData } from "./BattleArena";
 import type { GenerateResult } from "@/app/page";
 import EmptyState from "./EmptyState";
@@ -178,8 +179,17 @@ export default function Browse({
         {items.map((row) => (
           <article
             key={row.id}
-            className="rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
+            className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm"
           >
+            {row.kind !== "game" && coverImageOf(row.guide) && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={coverImageOf(row.guide) as string}
+                alt={`Cover for ${titleOf(row)}`}
+                className="h-40 w-full object-cover"
+              />
+            )}
+            <div className="p-4">
             <p className="flex items-center gap-2 font-bold text-ink-900">
               {row.kind === "game" ? (
                 <Swords className="h-4 w-4 shrink-0 text-brand-600" />
@@ -256,6 +266,7 @@ export default function Browse({
                   Sign in to favorite
                 </span>
               )}
+            </div>
             </div>
           </article>
         ))}

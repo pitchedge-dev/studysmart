@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Sparkles, XCircle } from "lucide-react";
+import { CheckCircle2, Loader2, Plus, Sparkles, XCircle } from "lucide-react";
 import type { ErrorAnswerInput } from "@/lib/errorTracking";
 import WhyWrongList, { type WhyWrongEntryLike } from "./WhyWrongList";
 
@@ -101,6 +101,52 @@ export default function TargetedPractice({
     Record<string, { picked: string; correct: boolean }>
   >({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // Infinite practice (Dec 1–3 mega-spec, item 6): extra problems
+  // generated on demand per concept, keyed by group. They render
+  // with the same UI as the guide's own problems and count in the
+  // same totals — they are new problems, never repeats.
+  const [extraProblems, setExtraProblems] = useState<Record<string, PracticeProblem[]>>({});
+  const [moreBusy, setMoreBusy] = useState<Record<string, boolean>>({});
+  const [moreError, setMoreError] = useState<Record<string, string | null>>({});
+
+  async function generateMore(groupKey: string, group: PracticeGroup, moduleTitle?: string) {
+    if (moreBusy[groupKey]) return;
+    const extras = extraProblems[groupKey] ?? [];
+    const allQuestions = [...group.problems, ...extras].map((p) => p.question);
+    const seed = group.problems[group.problems.length - 1] ?? extras[extras.length - 1];
+    if (!seed) return;
+    setMoreBusy((prev) => ({ ...prev, [groupKey]: true }));
+    setMoreError((prev) => ({ ...prev, [groupKey]: null }));
+    try {
+      const res = await fetch("/api/more-practice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          concept: group.conceptTitle,
+          topic: moduleTitle,
+          question: seed.question,
+          existingQuestions: allQuestions,
+        }),
+      });
+      const data = (await res.json()) as {
+        problems?: Array<{ question: string; correctAnswer: string; options?: string[]; explanation: string }>;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error ?? "Couldn't generate a new problem.");
+      const fresh: PracticeProblem[] = (data.problems ?? [])
+        .filter((p) => p.question && p.correctAnswer && !allQuestions.includes(p.question))
+        .map((p) => ({ type: "practice", question: p.question, correctAnswer: p.correctAnswer, options: p.options, explanation: p.explanation }));
+      if (fresh.length === 0) {
+        setMoreError((prev) => ({ ...prev, [groupKey]: "The generator returned a repeat — try again." }));
+        return;
+      }
+      setExtraProblems((prev) => ({ ...prev, [groupKey]: [...(prev[groupKey] ?? []), ...fresh] }));
+    } catch (err) {
+      setMoreError((prev) => ({ ...prev, [groupKey]: err instanceof Error ? err.message : "Couldn't generate a new problem." }));
+    } finally {
+      setMoreBusy((prev) => ({ ...prev, [groupKey]: false }));
+    }
+  }
 
   const groups = modules.flatMap((m, mi) =>
     m.practice.map((g, gi) => ({ group: g, moduleIdx: mi, groupIdx: gi }))
@@ -113,7 +159,8 @@ export default function TargetedPractice({
     let answered = 0;
     let correct = 0;
     for (const { group, moduleIdx, groupIdx } of groups) {
-      group.problems.forEach((_, pi) => {
+      const all = [...group.problems, ...(extraProblems[`${moduleIdx}-${groupIdx}`] ?? [])];
+      all.forEach((_, pi) => {
         const a = next[`${moduleIdx}-${groupIdx}-${pi}`];
         if (a) {
           answered += 1;
@@ -182,11 +229,13 @@ export default function TargetedPractice({
       </div>
 
       {groups.map(({ group, moduleIdx, groupIdx }) => {
-        const correctCount = group.problems.filter((p, pi) => {
+        const groupKey = `${moduleIdx}-${groupIdx}`;
+        const allProblems = [...group.problems, ...(extraProblems[groupKey] ?? [])];
+        const correctCount = allProblems.filter((p, pi) => {
           const a = answers[`${moduleIdx}-${groupIdx}-${pi}`];
           return a?.correct;
         }).length;
-        const answeredCount = group.problems.filter(
+        const answeredCount = allProblems.filter(
           (_, pi) => answers[`${moduleIdx}-${groupIdx}-${pi}`]
         ).length;
         return (
@@ -197,15 +246,15 @@ export default function TargetedPractice({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">{group.conceptTitle}</h3>
               <span className="chip">
-                {correctCount} of {group.problems.length} correct
-                {answeredCount > 0 && answeredCount < group.problems.length
+                {correctCount} of {allProblems.length} correct
+                {answeredCount > 0 && answeredCount < allProblems.length
                   ? ` · ${answeredCount} answered`
                   : ""}
               </span>
             </div>
 
             <div className="mt-4 space-y-5">
-              {group.problems.map((problem, pi) => {
+              {allProblems.map((problem, pi) => {
                 const key = `${moduleIdx}-${groupIdx}-${pi}`;
                 const answer = answers[key];
                 // Multiple-choice problems show their options as
@@ -336,6 +385,33 @@ export default function TargetedPractice({
                   </div>
                 );
               })}
+            </div>
+
+            {/* Infinite practice (Dec 1–3 mega-spec, item 6): one tap
+                generates a new similar problem for this concept — the
+                same skill, different numbers/scenario, never a repeat. */}
+            <div className="mt-4 border-t border-ink-100 pt-4">
+              <button
+                type="button"
+                onClick={() => void generateMore(groupKey, group, modules[moduleIdx]?.title)}
+                disabled={!!moreBusy[groupKey]}
+                className="btn-secondary px-3 py-1.5 text-sm"
+              >
+                {moreBusy[groupKey] ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Plus className="h-4 w-4" />
+                )}
+                {moreBusy[groupKey] ? "Making a new problem…" : "New similar problem"}
+              </button>
+              {moreError[groupKey] && (
+                <p className="mt-2 text-sm font-medium text-rose-700">{moreError[groupKey]}</p>
+              )}
+              {(extraProblems[groupKey] ?? []).length > 0 && (
+                <p className="mt-2 text-xs font-medium text-ink-400">
+                  {(extraProblems[groupKey] ?? []).length} extra problem{(extraProblems[groupKey] ?? []).length === 1 ? "" : "s"} generated for this concept — keep going as long as you like.
+                </p>
+              )}
             </div>
           </div>
         );
