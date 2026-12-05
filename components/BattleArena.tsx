@@ -26,12 +26,14 @@ import {
   Volume2,
   VolumeX,
   XCircle,
+  Zap,
 } from "lucide-react";
 import TutorPanel from "./TutorPanel";
 import BlitzMode from "./BlitzMode";
 import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
+import { resolveBlitzPlayMode } from "@/lib/blitz";
 import { dedupeQuestions, sameAnswer } from "@/lib/arenaQuestions";
 import {
   readPendingArenaExport,
@@ -215,6 +217,14 @@ export default function BattleArena({
   const [templatesSource, setTemplatesSource] = useState("");
   const [chosenTemplate, setChosenTemplate] = useState<GameTemplate | null>(null);
   const [playMode, setPlayMode] = useState<PlayMode>("trivia");
+  /** 60-Second Blitz launch from the setup screen (Dec 5 fix — the
+   *  setup screen only offered Quick / Standard / Marathon, and
+   *  Blitz only existed as a play-mode toggle after a game was
+   *  built). Set when the student taps "60-Second Blitz" and read
+   *  once when the generated game lands, so the game opens
+   *  straight in the Blitz round. A ref, not state — it has to
+   *  survive the template-pick step without re-rendering. */
+  const blitzAfterGenerateRef = useRef(false);
   const [current, setCurrent] = useState(0);
   const [scores, setScores] = useState<number[]>([0]);
   const [turn, setTurn] = useState(0);
@@ -714,7 +724,13 @@ export default function BattleArena({
       if (!res.ok) throw new Error(data.error || "Failed to generate the game.");
       const g = cleanGame(data as GameData);
       setGame(g);
-      setPlayMode(g.questions.length > 0 ? "trivia" : "flashcards");
+      // A "60-Second Blitz" setup launch opens the finished game
+      // straight in the Blitz round (see resolveBlitzPlayMode — a
+      // question-less game falls back to flashcards); a normal
+      // launch opens trivia. The flag is consumed here, so a later
+      // plain generation is never hijacked by a stale launch.
+      setPlayMode(resolveBlitzPlayMode(blitzAfterGenerateRef.current, g.questions.length));
+      blitzAfterGenerateRef.current = false;
       resetPlayState(playerCount);
       setTimeLeft(g.timedSecondsPerQuestion ?? null);
       // Signed in? Save the game to the account automatically.
@@ -1486,11 +1502,31 @@ export default function BattleArena({
             )}
             <button
               type="button"
-              onClick={() => generateTemplates(topic)}
+              onClick={() => {
+                blitzAfterGenerateRef.current = false;
+                void generateTemplates(topic);
+              }}
               disabled={!topic.trim()}
               className="btn-primary ml-auto"
             >
               <Play className="h-4 w-4" /> Generate Game
+            </button>
+            {/* 60-Second Blitz (Dec 5 fix) — the setup screen only
+                offered Quick / Standard / Marathon, so Blitz was
+                undiscoverable before a game existed. This starts the
+                same generation flow, then opens the finished game
+                straight in the Blitz round. */}
+            <button
+              type="button"
+              onClick={() => {
+                blitzAfterGenerateRef.current = true;
+                void generateTemplates(topic);
+              }}
+              disabled={!topic.trim()}
+              className="btn-secondary"
+              title="Generate a game from this topic, then jump straight into a 60-second rapid-fire Blitz round."
+            >
+              <Zap className="h-4 w-4" /> 60-Second Blitz
             </button>
           </div>
           <div>

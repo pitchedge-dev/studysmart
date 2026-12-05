@@ -633,7 +633,7 @@ export default function HomeworkHelp({
         <div className="card mt-4 p-4 sm:p-5">
           <h3 className="text-base font-bold">Homework Sub-tools</h3>
           <p className="mt-1 text-sm text-ink-500">
-            Eleven tools that work from what you supply — memory tricks, citations, line-by-line working checks, essay critique, thesis outlines, code hints, roleplay, lab graphs, source decoding, and unit conversion.
+            Twelve tools that work from what you supply — memory tricks, citations, line-by-line working checks, essay critique, thesis outlines, code hints, roleplay, lab graphs, source decoding, unit conversion, and the graphing calculator.
           </p>
           <div className="mt-4">
             <HomeworkSubTools studyGuide={studyGuide} initialTool={activeTool} ageTier={ageTier} />

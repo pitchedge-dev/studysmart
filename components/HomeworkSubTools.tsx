@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Bug,
+  Calculator as CalculatorIcon,
   Check,
   ClipboardCheck,
   Languages,
@@ -19,6 +20,7 @@ import {
   Wand2,
   XCircle,
 } from "lucide-react";
+import Calculator from "./Calculator";
 import { formatCitation, CITATION_STYLES, type CitationSource, type CitationStyle } from "@/lib/citationBuilder";
 import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
 import { formatNumber, lineOfBestFit } from "@/lib/calculator";
@@ -637,9 +639,25 @@ function UnitConversionTool() {
   );
 }
 
+/** Graphing & Scientific Calculator sub-tool (Dec 5 fix) — the same
+ *  full calculator (graphing, scientific, solvers, cheat sheet)
+ *  as the Homework Help page button and the floating pill, as a
+ *  selectable sub-tool tab so the nav dropdown can open it. */
+function CalculatorTool() {
+  return (
+    <ToolShell
+      title="Graphing & Scientific Calculator"
+      blurb="Graph up to 4 equations, solve quadratics and systems, run stats, or look up a formula — every answer is really computed."
+    >
+      <Calculator />
+    </ToolShell>
+  );
+}
+
 export type HomeworkToolId =
   | "mnemonics" | "citation" | "scratchpad" | "roast-essay" | "thesis"
-  | "word-problem" | "bug-hunter" | "roleplay" | "lab-graph" | "source-decode" | "unit-conversion";
+  | "word-problem" | "bug-hunter" | "roleplay" | "lab-graph" | "source-decode" | "unit-conversion"
+  | "calculator";
 
 export const HOMEWORK_TOOLS: Array<{ id: HomeworkToolId; label: string; icon: typeof Lightbulb }> = [
   { id: "mnemonics", label: "Memory Tricks", icon: Lightbulb },
@@ -653,10 +671,14 @@ export const HOMEWORK_TOOLS: Array<{ id: HomeworkToolId; label: string; icon: ty
   { id: "lab-graph", label: "Lab Graph Builder", icon: FlaskConical },
   { id: "source-decode", label: "Source Decoder", icon: ScrollText },
   { id: "unit-conversion", label: "Unit Converter", icon: Sparkles },
+  // Dec 5 fix — the calculator is a real sub-tool now, so the
+  // Homework Help dropdown entry ("Graphing & Scientific Calculator")
+  // opens it with the tool selected.
+  { id: "calculator", label: "Graphing & Scientific Calculator", icon: CalculatorIcon },
 ];
 
 /**
- * Homework Help sub-tools (Batch 4, A5/A6/A8/B2) — one panel, eleven
+ * Homework Help sub-tools (Batch 4, A5/A6/A8/B2) — one panel, twelve
  * tools. Every tool works from what the student actually supplies;
  * the hint-only tools never hand over a finished answer or fixed code.
  */
@@ -673,6 +695,15 @@ export default function HomeworkSubTools({
   ageTier?: AgeTierId;
 }) {
   const [tool, setTool] = useState<HomeworkToolId>(initialTool);
+  /** Dec 5 fix — a nav-dropdown request for a different tool while
+   *  the panel is already open used to be ignored (useState only
+   *  reads initialTool on mount), so picking "Graphing &
+   *  Scientific Calculator" from the dropdown did nothing when the
+   *  sub-tools were already showing another tool. The panel now
+   *  follows the requested tool. */
+  useEffect(() => {
+    setTool(initialTool);
+  }, [initialTool]);
   return (
     <div>
       <div className="flex flex-wrap gap-1.5 rounded-2xl bg-ink-100/70 p-1.5">
@@ -700,6 +731,7 @@ export default function HomeworkSubTools({
       {tool === "lab-graph" && <LabGraphTool ageTier={ageTier} />}
       {tool === "source-decode" && <SourceDecoderTool ageTier={ageTier} />}
       {tool === "unit-conversion" && <UnitConversionTool />}
+      {tool === "calculator" && <CalculatorTool />}
     </div>
   );
 }

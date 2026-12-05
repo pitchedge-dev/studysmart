@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Bug,
+  Calculator,
   Clapperboard,
   ClipboardCheck,
   FlaskConical,
@@ -41,7 +42,7 @@ import type { HomeworkToolId } from "@/components/HomeworkSubTools";
  *
  *   Study Hub    → Generate (direct button)
  *   Flashcards   → Flashcards (direct button)
- *   Homework Help → Ask a question + the 11 Homework Help sub-tools
+ *   Homework Help → Ask a question + the 12 Homework Help sub-tools
  *                  (each opens Homework Help with that tool selected)
  *   Battle Arena → Battle Arena (direct button)
  *   More         → Your Study Guides, Browse, Review, Music Studio,
@@ -105,6 +106,10 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: NotebookPen,
     items: [
       { id: "homework", label: "Ask a question", icon: NotebookPen },
+      // Dec 5 fix — the calculator only existed as a button on the
+      // Homework Help page itself, never in this dropdown, so the
+      // live test found no calculator entry in the top nav.
+      { id: "homework", label: "Graphing & Scientific Calculator", icon: Calculator, homeworkTool: "calculator" },
       { id: "homework", label: "Memory Tricks", icon: Lightbulb, homeworkTool: "mnemonics" },
       { id: "homework", label: "Citation Builder", icon: Quote, homeworkTool: "citation" },
       { id: "homework", label: "Step-by-Step Scratchpad", icon: PenLine, homeworkTool: "scratchpad" },

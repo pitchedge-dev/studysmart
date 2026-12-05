@@ -20,6 +20,8 @@ import {
   GENERATE_WALL_CLOCK_MS,
   MIN_REMAINING_MS,
   remainingMs,
+  TOP_UP_ATTEMPT_MS,
+  TOP_UP_MIN_REMAINING_MS,
 } from "@/lib/generationBudget";
 
 // Vercel Hobby functions are killed after a short default timeout; allow the
@@ -54,6 +56,17 @@ import {
 import { sourceGroundingPrompt } from "@/lib/sourceGrounding";
 import { parseGivenResources } from "@/lib/givenResources";
 import { qualityIssues, sanitizeGuide } from "@/lib/guideQuality";
+// Dec 5 fix — the 20-question floor is ENFORCED by a top-up pass
+// (see lib/questionTopUp.ts): the repair pass never runs on the
+// common Pollinations-served path, so a short guide used to ship
+// with ~5 questions and only an honest note. The top-up asks a
+// model for exactly the missing questions and appends them.
+import {
+  appendTopUpQuestions,
+  selectTopUpModels,
+  topUpPrompt,
+  TopUpQuestionsSchema,
+} from "@/lib/questionTopUp";
 import { isPollinationsModel } from "@/lib/strictSchema";
 import { selectRepairModel } from "@/lib/repairModel";
 import { generateObjectSafe } from "@/lib/safeGenerate";
@@ -661,7 +674,7 @@ export async function POST(req: NextRequest) {
       // guide is not "repaired" into a long one.
       const minModules = repairMinModules(hours);
       const problems = [...missing, ...quality].join("; ");
-      const repairPrompt = `${systemPromptFor(repairModel)} IMPORTANT — REPAIR: a previous attempt at this guide came back with these problems: ${problems}. Regenerate the COMPLETE guide from the supplied material, making sure it includes at least ${minModules} module${minModules === 1 ? "" : "s"} with at least 2 concepts each, targeted practice for every concept,${extractConcepts ? " a non-empty keyConcepts list," : ""}${includeQuiz ? " the quiz," : ""} and the full studyGuide Markdown. Every concept needs a workedExample with a REAL NUMERIC CALCULATION: the problem states real numbers from the topic, at least one step shows the arithmetic written out (for example 2,000 × 60 = 120,000), and the answer is the computed result with its unit. Use quantities from the topic itself, with their units — never bare small-number arithmetic like 3+5=8. A time range, a vague count, or the word 'Calculate' with no numbers does NOT count. Every multiple-choice question needs one whyWrong entry for EACH wrong option. Keep the same depth and quality standard as a normal generation.`;
+      const repairPrompt = `${systemPromptFor(repairModel)} IMPORTANT — REPAIR: a previous attempt at this guide came back with these problems: ${problems}. Regenerate the COMPLETE guide from the supplied material, making sure it includes at least ${minModules} module${minModules === 1 ? "" : "s"} with at least 2 concepts each, targeted practice for every concept, at least 20 questions in total across practice problems, quiz questions, and curveball questions (two practice problems per concept is the minimum — never a guide with fewer than 20 questions),${extractConcepts ? " a non-empty keyConcepts list," : ""}${includeQuiz ? " the quiz," : ""} and the full studyGuide Markdown. Every concept needs a workedExample with a REAL NUMERIC CALCULATION: the problem states real numbers from the topic, at least one step shows the arithmetic written out (for example 2,000 × 60 = 120,000), and the answer is the computed result with its unit. Use quantities from the topic itself, with their units — never bare small-number arithmetic like 3+5=8. A time range, a vague count, or the word 'Calculate' with no numbers does NOT count. Every multiple-choice question needs one whyWrong entry for EACH wrong option. Keep the same depth and quality standard as a normal generation.`;
       try {
         progress.emit({
           type: "repair-start",
@@ -703,6 +716,85 @@ export async function POST(req: NextRequest) {
           repairErr
         );
       }
+    }
+
+    // Question top-up pass (Dec 5 fix — live failure: a real
+    // Photosynthesis guide shipped with 4 practice questions / 13
+    // distinct total because the repair above never runs on the
+    // Pollinations-served path and its prompt never restated the
+    // floor). The floor is ENFORCED here, not just checked: when the
+    // guide is still below 20 questions after the repair attempt —
+    // or when no repair ran at all — a model is asked for exactly
+    // the missing number of fresh multiple-choice questions on the
+    // guide's own concepts, and they are appended (quiz first, then
+    // targeted practice, then a section checkpoint — see
+    // lib/questionTopUp.ts). The pass only starts with at least 12s
+    // of wall clock left and each attempt is capped at 10s, so it
+    // can never push the request past Vercel's 60s kill; it tries at
+    // most two providers (never Pollinations — 1 reply/45s per IP —
+    // never Cohere — it has never completed a full-shape guide).
+    // When the pass cannot add enough, the guide still ships with
+    // its honest questionNote below — never a fake count.
+    if (
+      missingQuestionCount(core) > 0 &&
+      remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) >= TOP_UP_MIN_REMAINING_MS
+    ) {
+      // Non-null local for the loop: assigning back to `core` inside
+      // the for loop would widen its narrowed type (loop back-edge)
+      // and break the response code below, so the loop works on this
+      // copy and hands it back once.
+      let topUpGuide = core;
+      const topUpCandidates = selectTopUpModels(models, modelUsed);
+      for (const topUpModel of topUpCandidates.slice(0, 2)) {
+        if (missingQuestionCount(topUpGuide) === 0) break;
+        if (
+          remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
+        )
+          break;
+        const needed = missingQuestionCount(topUpGuide);
+        try {
+          progress.emit({
+            type: "topup-start",
+            model: modelLabel(topUpModel),
+          });
+          const { system, user } = topUpPrompt(topUpGuide, needed);
+          const { object } = await generateObjectSafe({
+            model: topUpModel,
+            zodSchema: TopUpQuestionsSchema,
+            system,
+            messages: [{ role: "user", content: user }],
+            maxTokens: 3072,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(
+              attemptTimeoutMs(
+                startedAt,
+                GENERATE_WALL_CLOCK_MS,
+                TOP_UP_ATTEMPT_MS
+              )
+            ),
+          });
+          const placed = appendTopUpQuestions(topUpGuide, object.questions ?? [], {
+            includeQuiz: !!includeQuiz,
+          });
+          if (placed.added > 0) {
+            topUpGuide = placed.guide;
+            console.log("[/api/generate] question top-up added:", {
+              added: placed.added,
+              placed: placed.placed,
+              total: countGuideQuestions(topUpGuide).total,
+            });
+          }
+          progress.emit({ type: "topup-done", added: placed.added });
+          if (placed.added > 0 && missingQuestionCount(topUpGuide) === 0) break;
+        } catch (topUpErr) {
+          progress.emit({ type: "topup-done", added: 0 });
+          logError(
+            `[/api/generate] question top-up failed (${modelLabel(topUpModel)}), keeping short guide:`,
+            topUpErr
+          );
+        }
+      }
+      core = topUpGuide;
     }
 
     // "Given resources" — the materials the teacher gave for the unit:

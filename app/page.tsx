@@ -20,6 +20,7 @@ import {
   MessageSquareHeart,
   Moon,
   Pencil,
+  Printer,
   RotateCcw,
   Sparkles,
   Sun,
@@ -64,6 +65,14 @@ import {
   type EnrichmentFields,
 } from "@/lib/enrichGuide";
 import { getTheme, toggleTheme } from "@/lib/theme";
+/** Dec 5 fix — the header count below must be the TRUE question
+ *  total (practice + checkpoints + quiz + final review +
+ *  curveballs), not just practice + checkpoints: the live test
+ *  showed "4 practice questions" on a guide that also had a quiz
+ *  and a final review. The "X / Y correct" progress line next to
+ *  it keeps the practice + checkpoint denominator on purpose —
+ *  that is what the progress counters actually track. */
+import { countGuideQuestions } from "@/lib/questionCount";
 import {
   applyStyle,
   getStyle,
@@ -81,6 +90,8 @@ import type { HomeworkToolId } from "@/components/HomeworkSubTools";
 import StudyBuddyPact from "@/components/StudyBuddyPact";
 import GuideExtras from "@/components/GuideExtras";
 import FloatingCalculator from "@/components/FloatingCalculator";
+import WorksheetSection from "@/components/WorksheetSection";
+import FinalTestCard from "@/components/FinalTestCard";
 import Flashcards from "@/components/Flashcards";
 import PricingTiers from "@/components/PricingTiers";
 import SchoolBranding from "@/components/SchoolBranding";
@@ -152,6 +163,7 @@ import type { CurveballQuestion } from "@/lib/curveball";
 import AuthModal from "@/components/AuthModal";
 import { ensureProfile } from "@/lib/profileRepair";
 import { tierForGradeRange, type AgeTierId } from "@/lib/ageTier";
+import type { PanicFact } from "@/lib/panic";
 import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
@@ -1762,6 +1774,11 @@ export default function Home() {
         ...(result.finalReview && result.finalReview.questions.length > 0
           ? [{ id: "final-review", label: "Final review" }]
           : []),
+        // Printable worksheet (Dec 5 fix — the live test found no
+        // worksheet in the inline guide view; it only existed in
+        // GuideView). The section renders whenever the guide has
+        // questions to put on it.
+        { id: "worksheet", label: "Printable worksheet", shortLabel: "Worksheet" },
         ...(result.keyConcepts.length > 0
           ? [{ id: "key-concepts", label: "Key concepts" }]
           : []),
@@ -1867,6 +1884,51 @@ export default function Home() {
     });
     return facts;
   }, [result]);
+
+  /** Panic Mode on the Study Hub LANDING page (Dec 5 fix — the
+   *  button only existed inside a generated guide, so a text
+   *  search for "Panic" on the hub found nothing). The landing
+   *  has no guide of its own, so the button ranks the concepts of
+   *  the student's most recently opened saved guide — fetched
+   *  once when the landing shows. Signed out, or with no saved
+   *  guide yet, the button still renders; tapping it says honestly
+   *  to generate a guide first (see PanicMode). */
+  const [hubPanicFacts, setHubPanicFacts] = useState<PanicFact[]>([]);
+  const hubPanicGuideIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const lastGuideId = activity.state.lastGuide?.guideId ?? null;
+    if (!user || !lastGuideId || section !== "generate" || result) {
+      if (!lastGuideId) {
+        hubPanicGuideIdRef.current = null;
+        setHubPanicFacts([]);
+      }
+      return;
+    }
+    if (hubPanicGuideIdRef.current === lastGuideId) return;
+    hubPanicGuideIdRef.current = lastGuideId;
+    let cancelled = false;
+    void getGuideById(lastGuideId)
+      .then((found) => {
+        if (cancelled || !found) return;
+        const guide = found.guide as unknown as GenerateResult;
+        const mods = guide.modules ?? [];
+        const facts: PanicFact[] = [];
+        mods.forEach((m, mi) => {
+          const weight = mods.length - mi;
+          for (const c of m.concepts ?? []) {
+            facts.push({ title: c.title, detail: c.formulaOrDefinition, weight });
+          }
+        });
+        setHubPanicFacts(facts);
+      })
+      .catch(() => {
+        // No facts — the button stays and explains itself.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, activity.state.lastGuide?.guideId, section, result]);
 
   /** Autopsy attempts (Batch 3, item 4) from the inline practice quiz. */
   const quizAttempts: AutopsyAttempt[] = useMemo(() => {
@@ -2377,6 +2439,12 @@ export default function Home() {
               );
             }}
           />
+          {/* Panic Mode on the hub itself (Dec 5 fix) — the bright red
+              "Test Starts in 15 Mins!" button, ranking the top 20% of
+              your most recent guide's concepts, plus the 3-minute
+              rapid-fire check. With no saved guide yet it still shows
+              and says to generate one first. */}
+          <PanicMode facts={hubPanicFacts} />
           {/* Study Buddy Daily Check-In Pact (Batch 4, B1) */}
           <StudyBuddyPact />
           {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
@@ -2789,6 +2857,25 @@ export default function Home() {
                 )}
               </button>
             )}
+            {/* Print Worksheet — the Dec 2 top-bar slot for the
+                printable worksheet (length options, answer space,
+                Notability/PDF export live in the section below).
+                Switches to the guide view first when the quiz tab
+                is showing, then jumps to the worksheet. */}
+            <button
+              type="button"
+              onClick={() => {
+                setResultView("guide");
+                window.setTimeout(() => {
+                  document
+                    .getElementById("worksheet")
+                    ?.scrollIntoView({ behavior: "smooth" });
+                }, 100);
+              }}
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold text-ink-500 transition-all hover:text-ink-800 sm:flex-none"
+            >
+              <Printer className="h-4 w-4" /> Print Worksheet
+            </button>
           </div>)}
 
           {!result && (
@@ -3031,7 +3118,7 @@ export default function Home() {
                         <p className="text-sm text-ink-400">
                           {modules.length} module
                           {modules.length === 1 ? "" : "s"} ·{" "}
-                          {totalPracticeProblems + totalCheckpointQuestions}{" "}
+                          {countGuideQuestions(result).total}{" "}
                           practice questions
                         </p>
                       </div>
@@ -3426,6 +3513,19 @@ export default function Home() {
                 </div>
               )}
 
+              {/* Printable worksheet (Dec 1–3 mega-spec, item 1; Dec 5
+                  fix — it only existed in GuideView, so the inline
+                  guide the live test used had no worksheet at all).
+                  Length options, lined answer space, answer-key
+                  toggle, Print / Save-as-PDF for Notability. */}
+              <WorksheetSection result={result} />
+
+              {/* Graded Final Test (Dec 1–3 mega-spec, item 7; Dec 5
+                  fix — the inline guide had no link to the final
+                  test at all). Saved guides link to /final-test/[id];
+                  unsaved in-session guides run from this tab. */}
+              <FinalTestCard guideId={savedGuideId} result={result} />
+
               {result.keyConcepts.length > 0 && (
                 <div
                   id="key-concepts"
@@ -3649,6 +3749,10 @@ export default function Home() {
                   </div>
                 );
               })}
+              {/* Graded Final Test — right after the practice quiz (the
+                  Dec 2 slot), so a student finishing the quiz sees the
+                  exam next. */}
+              {result && <FinalTestCard guideId={savedGuideId} result={result} />}
             </div>
           )}
 

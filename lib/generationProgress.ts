@@ -105,6 +105,15 @@ export type GenerationProgressEvent =
       improved: boolean;
     }
   | {
+      type: "topup-start";
+      model: string;
+    }
+  | {
+      type: "topup-done";
+      /** How many fresh questions the top-up pass actually added. */
+      added: number;
+    }
+  | {
       type: "done";
       /** The finished guide — the same object /api/generate used to
        *  return as plain JSON. */
@@ -141,6 +150,10 @@ export const CHECKING_PERCENT = 85;
 export const REPAIR_START_PERCENT = 90;
 /** Bar position when a repair attempt finishes (either way). */
 export const REPAIR_DONE_PERCENT = 95;
+/** Bar position when the question top-up pass starts. */
+export const TOPUP_START_PERCENT = 96;
+/** Bar position when the question top-up pass finishes. */
+export const TOPUP_DONE_PERCENT = 98;
 /** Bar position when the guide is ready. */
 export const DONE_PERCENT = 100;
 
@@ -303,6 +316,32 @@ export function applyProgressEvent(
         detail: event.improved
           ? "The rebuilt guide covers more of your topic."
           : "The first guide stands — nothing was made worse.",
+        done: false,
+      };
+    }
+    case "topup-start": {
+      const name = providerDisplayName(event.model);
+      return {
+        ...prev,
+        percent: atLeast(TOPUP_START_PERCENT),
+        label: `Adding more practice questions with ${name}…`,
+        detail:
+          "Your guide came back with fewer than 20 questions, so we are writing the missing ones from the same material.",
+        done: false,
+      };
+    }
+    case "topup-done": {
+      return {
+        ...prev,
+        percent: atLeast(TOPUP_DONE_PERCENT),
+        label:
+          event.added > 0
+            ? `Added ${event.added} more practice question${event.added === 1 ? "" : "s"} — finishing up…`
+            : "No extra questions landed — finishing up…",
+        detail:
+          event.added > 0
+            ? "The new questions cover the same concepts as the rest of the guide."
+            : "The guide stands as generated — use “Generate more practice” on any concept to add questions.",
         done: false,
       };
     }

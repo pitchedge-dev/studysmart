@@ -5,11 +5,12 @@ import { Calculator as CalculatorIcon, X } from "lucide-react";
 import Calculator from "./Calculator";
 
 /**
- * Floating calculator pill (Batch 4, B7.2) — sits bottom-right next
- * to the Pomodoro timer, opens a draggable, resizable calculator
- * overlay over any guide, flashcards, or scratchpad. It never
- * unmounts the page behind it, so the student's scroll position is
- * untouched; closing it just hides the overlay.
+ * Floating calculator pill (Batch 4, B7.2) — a labelled pill docked
+ * bottom-right next to the AI Study Assistant button, opening a
+ * draggable, resizable calculator overlay over any guide,
+ * flashcards, or scratchpad. It never unmounts the page behind it,
+ * so the student's scroll position is untouched; closing it just
+ * hides the overlay.
  */
 export default function FloatingCalculator({
   permission = "full",
@@ -55,15 +56,25 @@ export default function FloatingCalculator({
 
   return (
     <>
+      {/* Dec 5 fix — this used to be a bare 48px circle at bottom-4
+          right-4, the exact corner the AI Study Assistant button
+          also occupies (bottom-5 right-5, rendered later, same
+          z-index), so the calculator trigger sat hidden behind it.
+          It is now a labelled pill docked bottom-right immediately
+          left of the assistant button (right-92px clears the 56px
+          assistant button + 16px gap), so it reads as a bottom-right
+          pill next to the assistant, not a mid-edge circle. The
+          draggable, resizable overlay behaviour is unchanged. */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? "Close calculator" : "Open calculator"}
         aria-expanded={open}
-        className="fixed bottom-4 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-ink-900 text-white shadow-lift transition hover:bg-ink-700"
+        className="fixed bottom-5 right-[92px] z-40 flex h-14 items-center gap-2 rounded-full bg-ink-900 px-4 text-sm font-bold text-white shadow-lift transition hover:bg-ink-700"
         title="Calculator"
       >
         <CalculatorIcon className="h-5 w-5" />
+        Calculator
       </button>
       {open && (
         <div

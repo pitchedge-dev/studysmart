@@ -51,6 +51,8 @@ function isCohereModel(model: LanguageModel): boolean {
   return modelLabel(model).startsWith("cohere/");
 }
 
+export { isCohereModel };
+
 export function selectRepairModel(
   models: readonly LanguageModel[],
   modelUsed: LanguageModel | null

@@ -6,7 +6,13 @@ import { useParams } from "next/navigation";
 import { ArrowLeft, Calculator as CalculatorIcon, CheckCircle2, Clock, GraduationCap, Loader2, XCircle } from "lucide-react";
 import { getGuideById, isSupabaseConfigured, type StudyGuideRow } from "@/lib/supabase";
 import Calculator, { type CalculatorPermission } from "@/components/Calculator";
-import { gradeFinalTest, pickFinalTestQuestions, type FinalTestQuestion } from "@/lib/finalTest";
+import {
+  FINAL_TEST_LOCAL_PREFIX,
+  gradeFinalTest,
+  pickFinalTestQuestions,
+  readLocalGuideForFinalTest,
+  type FinalTestQuestion,
+} from "@/lib/finalTest";
 import type { GenerateResult } from "@/app/page";
 
 /**
@@ -28,6 +34,10 @@ export default function FinalTestPage() {
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const [row, setRow] = useState<StudyGuideRow | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "not-found">("loading");
+  /** When a local (unsaved-guide) id has no stashed guide — a new
+   *  tab, cleared storage — the page says so instead of the generic
+   *  "wasn't found". */
+  const [localMissing, setLocalMissing] = useState(false);
   const [started, setStarted] = useState(false);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [work, setWork] = useState<Record<number, string>>({});
@@ -48,7 +58,40 @@ export default function FinalTestPage() {
   }, []);
 
   useEffect(() => {
-    if (!id || !isSupabaseConfigured()) {
+    if (!id) {
+      setStatus("not-found");
+      return;
+    }
+    // Unsaved in-session guide (Dec 5 fix): the guide was stashed
+    // in this tab's sessionStorage by the "Take the graded final
+    // test" button — read it back instead of Supabase. A missing
+    // stash (new tab, cleared storage) is a plain not-found with an
+    // honest hint, never a broken test.
+    if (id.startsWith(FINAL_TEST_LOCAL_PREFIX)) {
+      const local = readLocalGuideForFinalTest(id);
+      if (local) {
+        setRow({
+          id,
+          user_id: "",
+          topic:
+            (local.guideTitle as string | undefined) ||
+            (local.topic as string | undefined) ||
+            "Study guide",
+          guide: local,
+          kind: "guide",
+          // Local-only row: never public, no author on file, stamped now.
+          is_public: false,
+          author_name: "",
+          created_at: new Date().toISOString(),
+        });
+        setStatus("ready");
+      } else {
+        setLocalMissing(true);
+        setStatus("not-found");
+      }
+      return;
+    }
+    if (!isSupabaseConfigured()) {
       setStatus("not-found");
       return;
     }
@@ -126,7 +169,11 @@ export default function FinalTestPage() {
       <main className="mx-auto max-w-2xl px-4 py-16 text-center">
         <GraduationCap className="mx-auto h-8 w-8 text-brand-600" />
         <p className="mt-3 text-lg font-bold">That guide wasn&apos;t found</p>
-        <p className="mt-1 text-sm text-ink-600">The final test needs a saved guide to draw its questions from.</p>
+        <p className="mt-1 text-sm text-ink-600">
+          {localMissing
+            ? "This test was started from an unsaved guide in another tab — go back to the guide and tap “Take the graded final test” again."
+            : "The final test needs a saved guide to draw its questions from."}
+        </p>
         <Link href="/" className="btn-primary mt-4 inline-flex">
           <ArrowLeft className="h-4 w-4" /> Back to Study Hub
         </Link>

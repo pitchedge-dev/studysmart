@@ -87,3 +87,19 @@ export function rankLeaderboard(entries: LeaderboardEntry[]): LeaderboardEntry[]
 export function isPersonalBest(score: number, previousBest: number | null): boolean {
   return score > 0 && (previousBest === null || score > previousBest);
 }
+
+/**
+ * Which play mode a freshly generated Arena game opens in (Dec 5
+ * fix — the new "60-Second Blitz" setup option). A Blitz launch
+ * opens the Blitz round when the game actually has questions to
+ * blitz on; a question-less game (flashcards-only) falls back to
+ * the flashcards mode, and a normal launch opens trivia. Pure
+ * function so the setup option's behaviour is logic-testable.
+ */
+export function resolveBlitzPlayMode(
+  wantsBlitz: boolean,
+  questionCount: number
+): "blitz" | "trivia" | "flashcards" {
+  if (questionCount <= 0) return "flashcards";
+  return wantsBlitz ? "blitz" : "trivia";
+}

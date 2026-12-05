@@ -82,6 +82,16 @@ export const GENERATE_REPAIR_ATTEMPT_MS = 20000;
  *  — below this, even the fastest provider cannot answer. Shared by
  *  /api/generate and /api/enrich. */
 export const MIN_REMAINING_MS = 2000;
+/** The question top-up pass (Dec 5 fix) only starts when the core
+ *  guide landed with at least this much wall clock left — the call
+ *  is small (a handful of multiple-choice questions), so 12s is
+ *  enough for a healthy provider to answer, and starting later
+ *  would risk the 60s Vercel kill. */
+export const TOP_UP_MIN_REMAINING_MS = 12000;
+/** One top-up attempt may take at most this long — the output is
+ *  small by design (see lib/questionTopUp.ts), so 10s is
+ *  proportionate. The wall clock still bounds it. */
+export const TOP_UP_ATTEMPT_MS = 10000;
 
 /** /api/enrich (finishing sections) must answer inside this. */
 export const ENRICH_WALL_CLOCK_MS = 45000;

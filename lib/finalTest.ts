@@ -146,3 +146,63 @@ export function pickFinalTestQuestions(
   for (const q of guide.curveballQuestions ?? []) push(q, "Curveball");
   return pool.slice(0, count);
 }
+
+/**
+ * Unsaved-guide handoff (Dec 5 fix): the final-test page needs a
+ * saved guide id, but a guide generated while signed out is never
+ * saved to Supabase — so its "Graded Final Test" button had nowhere
+ * to link. For an unsaved in-session guide the button instead
+ * stashes the guide JSON in this tab's sessionStorage under a
+ * content-hash id (`local-<hash>`, same djb2 hash as
+ * localGuideKey in lib/errorTracking.ts) and the test page reads it
+ * back from there. Same-tab only: a refresh keeps it (sessionStorage
+ * survives reloads in the tab), a new tab does not — the page then
+ * says so honestly instead of showing a broken test. Browser-only
+ * helpers (sessionStorage); the pure scoring functions above stay
+ * untouched and node-testable.
+ */
+export const FINAL_TEST_LOCAL_PREFIX = "local-";
+
+export function finalTestLocalId(title: string, studyGuide: string): string {
+  const input = `${title}\n${studyGuide.slice(0, 2000)}`;
+  let hash = 5381;
+  for (let i = 0; i < input.length; i++) {
+    hash = ((hash << 5) + hash + input.charCodeAt(i)) >>> 0;
+  }
+  return `${FINAL_TEST_LOCAL_PREFIX}${hash.toString(36)}`;
+}
+
+function finalTestLocalKey(id: string): string {
+  return `studysmart-final-test:${id}`;
+}
+
+/** Stash an unsaved guide for the final-test page. Returns the
+ *  local id to navigate to, or null when storage is unavailable. */
+export function saveLocalGuideForFinalTest(guide: {
+  guideTitle?: string;
+  studyGuide: string;
+}): string | null {
+  try {
+    const id = finalTestLocalId(guide.guideTitle ?? "Study guide", guide.studyGuide);
+    window.sessionStorage.setItem(finalTestLocalKey(id), JSON.stringify(guide));
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+/** Read back a stashed unsaved guide, or null when there is none
+ *  (new tab, cleared storage, or a bad id). */
+export function readLocalGuideForFinalTest(id: string): Record<string, unknown> | null {
+  try {
+    const raw = window.sessionStorage.getItem(finalTestLocalKey(id));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || typeof parsed.studyGuide !== "string") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}

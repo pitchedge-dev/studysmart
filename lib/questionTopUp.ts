@@ -1,0 +1,387 @@
+import type { LanguageModel } from "ai";
+import { z } from "zod";
+import {
+  MIN_GUIDE_QUESTIONS,
+  countGuideQuestions,
+  missingQuestionCount,
+  type CountableGuide,
+} from "./questionCount";
+import { isCohereModel } from "./repairModel";
+import { isPollinationsModel } from "./strictSchema";
+
+/**
+ * Question top-up pass (Dec 5 fix — live failure: a real
+ * Photosynthesis guide shipped with 4 practice questions, max
+ * distinct 13, not 20).
+ *
+ * WHY THE FLOOR NEVER HELD LIVE: the compact Pollinations prompt
+ * hard-caps a guide at ~5 questions (2 modules x 2 concepts x 1
+ * short-answer problem + at most 1 quiz question), `missingParts`
+ * flags the shortfall, but the repair pass never runs on that path
+ * — selectRepairModel returns null when the serving model is
+ * Pollinations and the next provider is Cohere (the SPEED RULE) —
+ * and even when a repair does run, its prompt never restates the
+ * 20-question floor and "improved" (fewer problems) keeps a
+ * still-short guide. Nothing ever APPENDED questions.
+ *
+ * This module is the enforcement: after the core pass (and any
+ * repair), /api/generate asks a model for exactly the missing
+ * number of fresh multiple-choice questions and appends them to the
+ * guide — quiz first (visible in the Practice Quiz tab), then
+ * targeted-practice groups, then a section checkpoint — until the
+ * guide has >= 20 distinct questions, or the pass honestly fails
+ * and the guide keeps its questionNote. Pure logic (no I/O) except
+ * the schema, so the append/dedupe is unit-testable without a
+ * Next.js runtime.
+ */
+
+/** Cap on new questions in one top-up pass (a guide missing more
+ *  than this after repair is pathological — the honest questionNote
+ *  still applies then). */
+export const TOP_UP_MAX_NEW = 20;
+/** The standalone practice quiz holds at most 6 (see
+ *  GenerateResultSchema). */
+export const TOP_UP_QUIZ_MAX = 6;
+/** One practice group holds at most 3 problems (see
+ *  PracticeGroupSchema). */
+export const TOP_UP_PRACTICE_MAX = 3;
+/** A section checkpoint holds at least 5 questions (see
+ *  CheckpointSchema) — a top-up checkpoint is exactly this size. */
+export const TOP_UP_CHECKPOINT_SIZE = 5;
+
+/** One fresh multiple-choice question for the top-up pass. MCQ only:
+ *  the questions must work in the quiz tab, in targeted practice,
+ *  in a checkpoint, AND in the Graded Final Test sampler (which
+ *  only takes multiple-choice questions with a matching answer). */
+export const TopUpQuestionSchema = z.object({
+  question: z.string().describe("The new practice question — it must test something different from every existing question listed in the prompt."),
+  options: z
+    .array(z.string())
+    .min(3)
+    .max(4)
+    .describe("Three or four answer options, one of them the correct answer."),
+  correctAnswer: z
+    .string()
+    .describe("The exact text of the correct option, matching one of the options."),
+  explanation: z
+    .string()
+    .describe("One or two sentences saying why the correct answer is right."),
+  whyWrong: z
+    .array(
+      z.object({
+        option: z.string().describe("The exact text of one WRONG option."),
+        reason: z.string().describe("One sentence saying why that option is wrong."),
+      })
+    )
+    .optional()
+    .describe("One entry per wrong option, when the model supplies them."),
+});
+
+export const TopUpQuestionsSchema = z.object({
+  questions: z
+    .array(TopUpQuestionSchema)
+    .min(1)
+    .max(TOP_UP_MAX_NEW)
+    .describe("Exactly the number of new questions the prompt asked for."),
+});
+
+export type TopUpQuestion = z.infer<typeof TopUpQuestionSchema>;
+
+/** Normalise question text for duplicate detection: case, spacing
+ *  and punctuation must not let the same question through twice. */
+export function normalizeQuestionText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+/** Every question text already in the guide, normalised — across
+ *  all five sources the UI displays. */
+export function collectExistingQuestionTexts(
+  guide: CountableGuide | null | undefined
+): Set<string> {
+  const seen = new Set<string>();
+  if (!guide) return seen;
+  const add = (list: Array<{ question?: string }> | undefined) => {
+    for (const q of list ?? []) {
+      if (typeof q?.question === "string" && q.question.trim()) {
+        seen.add(normalizeQuestionText(q.question));
+      }
+    }
+  };
+  for (const mod of guide.modules ?? []) {
+    for (const group of mod.practice ?? []) add(group.problems);
+    add(mod.quiz?.questions);
+  }
+  add(guide.quiz);
+  add(guide.finalReview?.questions);
+  add(guide.curveballQuestions);
+  return seen;
+}
+
+type PlaceableQuestion = {
+  question: string;
+  options: string[];
+  correctAnswer: string;
+  explanation: string;
+  whyWrong?: Array<{ option: string; reason: string }>;
+};
+
+/** Keep only real, usable top-up questions: non-empty text, 3–4
+ *  non-empty options, an answer that matches one of them, an
+ *  explanation — and nothing that duplicates a question already in
+ *  the guide or an earlier question in this batch. */
+export function filterTopUpQuestions(
+  guide: CountableGuide | null | undefined,
+  questions: unknown
+): PlaceableQuestion[] {
+  const seen = collectExistingQuestionTexts(guide);
+  const out: PlaceableQuestion[] = [];
+  if (!Array.isArray(questions)) return out;
+  for (const raw of questions) {
+    const q = raw as Partial<PlaceableQuestion> | null;
+    if (!q || typeof q.question !== "string" || !q.question.trim()) continue;
+    const norm = normalizeQuestionText(q.question);
+    if (!norm || seen.has(norm)) continue;
+    if (!Array.isArray(q.options) || q.options.length < 3 || q.options.length > 4) continue;
+    const options = q.options.filter(
+      (o): o is string => typeof o === "string" && o.trim().length > 0
+    );
+    if (options.length < 3) continue;
+    if (typeof q.correctAnswer !== "string" || !options.includes(q.correctAnswer)) continue;
+    if (typeof q.explanation !== "string" || !q.explanation.trim()) continue;
+    seen.add(norm);
+    out.push({
+      question: q.question.trim(),
+      options,
+      correctAnswer: q.correctAnswer,
+      explanation: q.explanation.trim(),
+      ...(Array.isArray(q.whyWrong)
+        ? {
+            whyWrong: q.whyWrong.filter(
+              (w): w is { option: string; reason: string } =>
+                !!w &&
+                typeof w.option === "string" &&
+                w.option.trim().length > 0 &&
+                typeof w.reason === "string" &&
+                w.reason.trim().length > 0 &&
+                w.option !== q.correctAnswer
+            ),
+          }
+        : {}),
+    });
+  }
+  return out;
+}
+
+export type TopUpPlacement = {
+  quiz: number;
+  practice: number;
+  checkpoint: number;
+  extraGroups: number;
+};
+
+export type TopUpResult<T> = {
+  /** The guide with the new questions appended (a fresh object —
+   *  the input is never mutated). */
+  guide: T;
+  /** How many new questions were actually placed. */
+  added: number;
+  placed: TopUpPlacement;
+};
+
+/**
+ * Append fresh questions to a guide until it reaches the floor
+ * (or the questions run out). Placement order, each step visible
+ * in the UI and counted by countGuideQuestions:
+ *  1. the standalone practice quiz, up to 6 (the Practice Quiz tab);
+ *  2. existing targeted-practice groups, up to 3 problems each,
+ *     round-robin so no single concept gets all the extra;
+ *  3. a 5-question section checkpoint on a module that has none
+ *     (only when at least 5 questions are still unplaced — a
+ *     checkpoint needs at least 5);
+ *  4. last resort: extra practice groups on the concept with the
+ *     fewest problems so far.
+ * When the caller did not request a quiz (includeQuiz false) the
+ * response drops the quiz array, so step 1 is skipped there —
+ * questions placed in a dropped array would vanish.
+ */
+export function appendTopUpQuestions<T extends CountableGuide>(
+  guide: T,
+  questions: unknown,
+  opts?: { includeQuiz?: boolean }
+): TopUpResult<T> {
+  const next = JSON.parse(JSON.stringify(guide)) as T & CountableGuide;
+  const placed: TopUpPlacement = { quiz: 0, practice: 0, checkpoint: 0, extraGroups: 0 };
+  const fresh = filterTopUpQuestions(next, questions).slice(0, TOP_UP_MAX_NEW);
+  let i = 0;
+  const take = (): PlaceableQuestion | null => (i < fresh.length ? fresh[i++]! : null);
+
+  // 1. Standalone practice quiz (skipped when the response drops it).
+  if (opts?.includeQuiz !== false) {
+    const quiz = (next.quiz ?? []) as Array<Record<string, unknown>>;
+    next.quiz = quiz;
+    while (quiz.length < TOP_UP_QUIZ_MAX) {
+      const q = take();
+      if (!q) break;
+      quiz.push({ ...q, type: "multiple-choice" });
+      placed.quiz += 1;
+    }
+  }
+
+  // 2. Existing practice groups, round-robin, up to 3 each.
+  const groups: Array<{ problems: Array<Record<string, unknown>> }> = [];
+  for (const mod of next.modules ?? []) {
+    for (const g of mod.practice ?? []) {
+      groups.push(g as { problems: Array<Record<string, unknown>> });
+    }
+  }
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const g of groups) {
+      if (i >= fresh.length) break;
+      const problems = (g.problems ?? []) as Array<Record<string, unknown>>;
+      g.problems = problems;
+      if (problems.length >= TOP_UP_PRACTICE_MAX) continue;
+      const q = take();
+      if (!q) break;
+      problems.push({ ...q, type: "multiple-choice" });
+      placed.practice += 1;
+      progressed = true;
+    }
+  }
+
+  // 3. A 5-question checkpoint on a module that has none.
+  for (const mod of next.modules ?? []) {
+    if (i >= fresh.length) break;
+    if (mod.quiz?.questions?.length) continue;
+    if (fresh.length - i < TOP_UP_CHECKPOINT_SIZE) break;
+    const checkpointQuestions = [];
+    for (let n = 0; n < TOP_UP_CHECKPOINT_SIZE; n++) {
+      const q = take();
+      if (!q) break;
+      checkpointQuestions.push({ ...q });
+    }
+    if (checkpointQuestions.length === TOP_UP_CHECKPOINT_SIZE) {
+      (mod as { quiz?: unknown }).quiz = { questions: checkpointQuestions };
+      placed.checkpoint += checkpointQuestions.length;
+    }
+  }
+
+  // 4. Last resort: extra practice groups on the concept with the
+  // fewest problems so far (round-robin over concepts).
+  const conceptTitles: string[] = [];
+  for (const mod of next.modules ?? []) {
+    for (const c of (mod as { concepts?: Array<{ title?: string }> }).concepts ?? []) {
+      if (typeof c?.title === "string" && c.title.trim()) conceptTitles.push(c.title);
+    }
+  }
+  if (conceptTitles.length > 0 && i < fresh.length) {
+    const firstModule = next.modules![0]!;
+    const practice = ((firstModule as { practice?: unknown }).practice ?? []) as Array<{
+      conceptTitle: string;
+      problems: Array<Record<string, unknown>>;
+    }>;
+    (firstModule as { practice?: unknown }).practice = practice;
+    let conceptIdx = 0;
+    while (i < fresh.length) {
+      const title = conceptTitles[conceptIdx % conceptTitles.length]!;
+      conceptIdx += 1;
+      const problems: Array<Record<string, unknown>> = [];
+      for (let n = 0; n < TOP_UP_PRACTICE_MAX && i < fresh.length; n++) {
+        const q = take();
+        if (!q) break;
+        problems.push({ ...q, type: "multiple-choice" });
+      }
+      if (problems.length === 0) break;
+      practice.push({ conceptTitle: title, problems });
+      placed.extraGroups += problems.length;
+    }
+  }
+
+  return {
+    guide: next as T,
+    added: placed.quiz + placed.practice + placed.checkpoint + placed.extraGroups,
+    placed,
+  };
+}
+
+/**
+ * Which models may run the top-up pass, in try order: the serving
+ * model first when it is eligible (it just answered, so it is
+ * alive), then the rest of the chain in order. Pollinations is
+ * excluded — its free tier allows 1 reply per 45s per IP, so a
+ * second call seconds after the core pass almost always fails —
+ * and Cohere is excluded — it has never completed a full-shape
+ * guide in the live logs (see lib/repairModel.ts). An empty list
+ * means the pass is skipped honestly and the questionNote stands.
+ */
+export function selectTopUpModels(
+  models: readonly LanguageModel[],
+  modelUsed: LanguageModel | null
+): LanguageModel[] {
+  const eligible = models.filter(
+    (m) => !isPollinationsModel(m) && !isCohereModel(m)
+  );
+  if (modelUsed && eligible.includes(modelUsed)) {
+    return [modelUsed, ...eligible.filter((m) => m !== modelUsed)];
+  }
+  return eligible;
+}
+
+/** Prompt for the top-up call: the guide's real concepts plus the
+ *  questions it already has, so the model writes fresh questions
+ *  on the same material without repeating one. Kept tight — the
+ *  call is small on purpose, so it fits the time left in the wall
+ *  clock. */
+export function topUpPrompt(
+  guide: CountableGuide & {
+    guideTitle?: string;
+    summary?: string;
+    modules?: Array<{
+      title?: string;
+      concepts?: Array<{ title?: string; formulaOrDefinition?: string }>;
+    }>;
+  },
+  count: number
+): { system: string; user: string } {
+  const conceptLines: string[] = [];
+  for (const mod of guide.modules ?? []) {
+    for (const c of mod.concepts ?? []) {
+      if (!c.title) continue;
+      const def = (c.formulaOrDefinition ?? "").slice(0, 160);
+      conceptLines.push(`- ${c.title}${def ? `: ${def}` : ""}`);
+    }
+  }
+  const existingReadable: string[] = [];
+  const pushReadable = (list: Array<{ question?: string }> | undefined) => {
+    for (const q of list ?? []) {
+      if (typeof q?.question === "string" && q.question.trim()) {
+        existingReadable.push(q.question.trim().slice(0, 120));
+      }
+    }
+  };
+  for (const mod of guide.modules ?? []) {
+    for (const g of mod.practice ?? []) pushReadable(g.problems);
+    pushReadable(mod.quiz?.questions);
+  }
+  pushReadable(guide.quiz);
+  pushReadable(guide.finalReview?.questions);
+  pushReadable(guide.curveballQuestions);
+  const system =
+    `You are StudySMART, an expert study assistant. Write exactly ${count} NEW multiple-choice practice question${count === 1 ? "" : "s"} ` +
+    `on the concepts below — each one must test something different from every existing question listed, and different from each other. ` +
+    `Never repeat or rephrase a listed question, never invent facts beyond the concepts below, and never write a question whose answer is not in the concepts. ` +
+    `Each question has exactly 4 short options, a correctAnswer matching one of them, and a one- or two-sentence explanation of why the correct answer is right.`;
+  const user =
+    `Concepts:\n${conceptLines.join("\n") || "(no concepts listed — use the guide summary)"}\n\n` +
+    `Guide summary: ${(guide.summary ?? "").slice(0, 400)}\n\n` +
+    `Existing questions — do NOT repeat or rephrase any of these:\n${existingReadable.slice(0, 30).map((q, i) => `${i + 1}. ${q}`).join("\n") || "(none)"}\n\n` +
+    `Write exactly ${count} new multiple-choice questions.`;
+  return { system, user };
+}
+
+export { countGuideQuestions, missingQuestionCount, MIN_GUIDE_QUESTIONS };

@@ -102,13 +102,21 @@ export default function PanicMode({
 
   if (!open) {
     return (
-      <button
-        type="button"
-        onClick={start}
-        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-5 py-4 text-base font-extrabold text-white shadow-lg transition hover:bg-red-700"
-      >
-        <AlarmClock className="h-5 w-5" /> Test Starts in 15 Mins!
-      </button>
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={start}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-5 py-4 text-base font-extrabold text-white shadow-lg transition hover:bg-red-700"
+        >
+          <AlarmClock className="h-5 w-5" /> Test Starts in 15 Mins!
+        </button>
+        {/* Dec 5 fix — the "needs a guide" error used to be set but
+            never rendered (it only shows inside the open panel), so
+            clicking the button with no guide did nothing visible. */}
+        {error && (
+          <p className="text-sm font-medium text-red-600">{error}</p>
+        )}
+      </div>
     );
   }
 

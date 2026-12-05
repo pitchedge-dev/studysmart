@@ -191,12 +191,22 @@ export default function Flashcards({ userId }: { userId: string | null }) {
 
   if (!userId) {
     return (
-      <div className="card p-6 text-center">
-        <Layers className="mx-auto h-8 w-8 text-brand-600" />
-        <p className="mt-3 text-lg font-bold tracking-tight">Flashcards</p>
-        <p className="mt-1 text-sm leading-relaxed text-ink-600">
-          Sign in to see flashcards from your saved study guides — every card comes from a guide you generated.
-        </p>
+      <div className="space-y-4">
+        <div className="card p-6 text-center">
+          <Layers className="mx-auto h-8 w-8 text-brand-600" />
+          <p className="mt-3 text-lg font-bold tracking-tight">Flashcards</p>
+          <p className="mt-1 text-sm leading-relaxed text-ink-600">
+            Sign in to see flashcards from your saved study guides — every card comes from a guide you generated.
+          </p>
+          {/* 60-Second Blitz (Dec 5 fix) — the entry point lives here
+              too, so the mode is findable before any deck exists. With
+              no cards yet BlitzMode says so honestly instead of
+              opening an empty round. */}
+          <button type="button" onClick={() => setShowBlitz((v) => !v)} className="btn-secondary mt-4">
+            <Zap className="h-4 w-4" /> {showBlitz ? "Hide Blitz" : "60-Second Blitz"}
+          </button>
+        </div>
+        {showBlitz && <BlitzMode items={[]} scope="flashcards" />}
       </div>
     );
   }
@@ -211,13 +221,21 @@ export default function Flashcards({ userId }: { userId: string | null }) {
 
   if (decks.length === 0) {
     return (
-      <div className="card p-6 text-center">
-        <Layers className="mx-auto h-8 w-8 text-brand-600" />
-        <p className="mt-3 text-lg font-bold tracking-tight">No flashcards yet</p>
-        <p className="mt-1 text-sm leading-relaxed text-ink-600">
-          Flashcards come from your study guides — generate a guide first, and its key terms and concepts become cards here.
-        </p>
-        {loadError && <p className="mt-2 text-sm text-rose-600">{loadError}</p>}
+      <div className="space-y-4">
+        <div className="card p-6 text-center">
+          <Layers className="mx-auto h-8 w-8 text-brand-600" />
+          <p className="mt-3 text-lg font-bold tracking-tight">No flashcards yet</p>
+          <p className="mt-1 text-sm leading-relaxed text-ink-600">
+            Flashcards come from your study guides — generate a guide first, and its key terms and concepts become cards here.
+          </p>
+          {loadError && <p className="mt-2 text-sm text-rose-600">{loadError}</p>}
+          {/* 60-Second Blitz (Dec 5 fix) — same entry point as the
+              deck view, so the mode is findable with no decks yet. */}
+          <button type="button" onClick={() => setShowBlitz((v) => !v)} className="btn-secondary mt-4">
+            <Zap className="h-4 w-4" /> {showBlitz ? "Hide Blitz" : "60-Second Blitz"}
+          </button>
+        </div>
+        {showBlitz && <BlitzMode items={[]} scope="flashcards" />}
       </div>
     );
   }
