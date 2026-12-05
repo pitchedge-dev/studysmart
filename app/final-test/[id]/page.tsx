@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Clock, GraduationCap, Loader2, XCircle } from "lucide-react";
+import { ArrowLeft, Calculator as CalculatorIcon, CheckCircle2, Clock, GraduationCap, Loader2, XCircle } from "lucide-react";
 import { getGuideById, isSupabaseConfigured, type StudyGuideRow } from "@/lib/supabase";
+import Calculator, { type CalculatorPermission } from "@/components/Calculator";
 import { gradeFinalTest, pickFinalTestQuestions, type FinalTestQuestion } from "@/lib/finalTest";
 import type { GenerateResult } from "@/app/page";
 
@@ -33,6 +34,18 @@ export default function FinalTestPage() {
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const submittedRef = useRef(false);
+  /** Calculator toggle (Batch 4, B7.3) in the test header. The
+   *  permission comes from the teacher's assignment setting when the
+   *  test was launched from an assignment (?calculator=scientific or
+   *  ?calculator=none); a self-started test allows the full calculator. */
+  const [showCalculator, setShowCalculator] = useState(false);
+  const [calculatorPermission, setCalculatorPermission] = useState<CalculatorPermission>("full");
+  useEffect(() => {
+    // Read ?calculator= from the URL on the client (avoids a
+    // Suspense boundary for useSearchParams on this page).
+    const param = new URLSearchParams(window.location.search).get("calculator");
+    if (param === "scientific" || param === "none") setCalculatorPermission(param);
+  }, []);
 
   useEffect(() => {
     if (!id || !isSupabaseConfigured()) {
@@ -227,7 +240,28 @@ export default function FinalTestPage() {
           <Clock className="h-4 w-4" /> {mm}:{ss} left
         </span>
       </div>
-      <p className="mt-1 text-sm text-ink-500">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setShowCalculator((v) => !v)}
+          className="btn-secondary btn-sm"
+          aria-expanded={showCalculator}
+        >
+          <CalculatorIcon className="h-4 w-4" /> {showCalculator ? "Hide calculator" : "Calculator"}
+        </button>
+        {calculatorPermission === "scientific" && (
+          <span className="text-xs font-medium text-ink-500">Your teacher set this test to Scientific Only — no graphing.</span>
+        )}
+        {calculatorPermission === "none" && (
+          <span className="text-xs font-medium text-ink-500">Your teacher set this test to No Calculator.</span>
+        )}
+      </div>
+      {showCalculator && (
+        <div className="card mt-3 p-4">
+          <Calculator permission={calculatorPermission} />
+        </div>
+      )}
+      <p className="mt-3 text-sm text-ink-500">
         {questions.length} questions · {Math.round(timeLimitSeconds / 60)} minutes · auto-submits when time runs out.
       </p>
       <div className="mt-6 space-y-5">

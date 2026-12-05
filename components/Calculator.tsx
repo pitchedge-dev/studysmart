@@ -1,0 +1,679 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Calculator as CalculatorIcon,
+  Download,
+  FunctionSquare,
+  Grid3X3,
+  Sigma,
+  Table2,
+  Trash2,
+} from "lucide-react";
+import {
+  decimalToFraction,
+  describeData,
+  detectParameters,
+  evaluateExpression,
+  formatNumber,
+  fractionToString,
+  lineOfBestFit,
+  sampleFunction,
+  solveLinearSystem,
+  solveQuadratic,
+  solveTriangle,
+  type AngleMode,
+} from "@/lib/calculator";
+import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
+
+export type CalculatorPermission = "full" | "scientific" | "none";
+
+const GRAPH_COLORS = ["#2563eb", "#dc2626", "#059669", "#d97706"];
+const GRAPH_X_MIN = -10;
+const GRAPH_X_MAX = 10;
+
+type GraphEquation = {
+  id: number;
+  expr: string;
+  color: string;
+  params: Record<string, number>;
+};
+
+type HistoryEntry = { expr: string; result: string; value: number };
+
+/** Find x-intercepts, y-intercept and local extrema of sampled points. */
+function keyPoints(pts: Array<{ x: number; y: number | null }>, expr: string): string[] {
+  const out: string[] = [];
+  const clean = pts.filter((p) => p.y !== null) as Array<{ x: number; y: number }>;
+  if (clean.length === 0) return out;
+  for (let i = 1; i < clean.length; i++) {
+    const a = clean[i - 1];
+    const b = clean[i];
+    if (a.y === 0) out.push(`x-intercept at (${formatNumber(a.x)}, 0)`);
+    else if (a.y * b.y < 0) {
+      const t = Math.abs(a.y) / (Math.abs(a.y) + Math.abs(b.y));
+      out.push(`x-intercept near x = ${formatNumber(a.x + (b.x - a.x) * t)}`);
+    }
+  }
+  const nearZero = clean.reduce((best, p) =>
+    Math.abs(p.x) < Math.abs(best.x) ? p : best, clean[0]);
+  out.push(`y-intercept ≈ (0, ${formatNumber(nearZero.y)})`);
+  for (let i = 1; i < clean.length - 1; i++) {
+    const prev = clean[i - 1].y;
+    const cur = clean[i].y;
+    const next = clean[i + 1].y;
+    if (cur > prev && cur > next) out.push(`Local maximum near (${formatNumber(clean[i].x)}, ${formatNumber(cur)})`);
+    if (cur < prev && cur < next) out.push(`Local minimum near (${formatNumber(clean[i].x)}, ${formatNumber(cur)})`);
+  }
+  return out.slice(0, 8);
+}
+
+function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [equations, setEquations] = useState<GraphEquation[]>([
+    { id: 1, expr: "x^2", color: GRAPH_COLORS[0], params: {} },
+  ]);
+  const [newExpr, setNewExpr] = useState("");
+  const [exprError, setExprError] = useState<string | null>(null);
+  const [mode, setMode] = useState<AngleMode>("rad");
+  const [xRange, setXRange] = useState<[number, number]>([GRAPH_X_MIN, GRAPH_X_MAX]);
+  const [yRange, setYRange] = useState<[number, number]>([-10, 10]);
+  const [grid, setGrid] = useState(true);
+  const [showTable, setShowTable] = useState(false);
+  const [fitInput, setFitInput] = useState("");
+  const [fitResult, setFitResult] = useState<string | null>(null);
+  const [fitError, setFitError] = useState<string | null>(null);
+
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+    const [x0, x1] = xRange;
+    const [y0, y1] = yRange;
+    const px = (x: number) => ((x - x0) / (x1 - x0)) * W;
+    const py = (y: number) => H - ((y - y0) / (y1 - y0)) * H;
+    if (grid) {
+      ctx.strokeStyle = "#e5e7eb";
+      ctx.lineWidth = 1;
+      const xStep = (x1 - x0) / 20;
+      const yStep = (y1 - y0) / 20;
+      for (let x = Math.ceil(x0 / xStep) * xStep; x <= x1; x += xStep) {
+        ctx.beginPath(); ctx.moveTo(px(x), 0); ctx.lineTo(px(x), H); ctx.stroke();
+      }
+      for (let y = Math.ceil(y0 / yStep) * yStep; y <= y1; y += yStep) {
+        ctx.beginPath(); ctx.moveTo(0, py(y)); ctx.lineTo(W, py(y)); ctx.stroke();
+      }
+    }
+    // Axes
+    ctx.strokeStyle = "#374151";
+    ctx.lineWidth = 1.5;
+    if (x0 < 0 && x1 > 0) { ctx.beginPath(); ctx.moveTo(px(0), 0); ctx.lineTo(px(0), H); ctx.stroke(); }
+    if (y0 < 0 && y1 > 0) { ctx.beginPath(); ctx.moveTo(0, py(0)); ctx.lineTo(W, py(0)); ctx.stroke(); }
+    // Equations
+    for (const eq of equations) {
+      const substituted = Object.entries(eq.params).reduce(
+        (acc, [k, v]) => acc.replace(new RegExp(`\\b${k}\\b`, "g"), `(${v})`),
+        eq.expr
+      );
+      const pts = sampleFunction(substituted, x0, x1, 400, mode);
+      ctx.strokeStyle = eq.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      let penDown = false;
+      for (const p of pts) {
+        if (p.y === null || p.y < y0 - (y1 - y0) || p.y > y1 + (y1 - y0)) { penDown = false; continue; }
+        const X = px(p.x);
+        const Y = py(p.y);
+        if (!penDown) { ctx.moveTo(X, Y); penDown = true; }
+        else ctx.lineTo(X, Y);
+      }
+      ctx.stroke();
+    }
+    // Labels
+    ctx.fillStyle = "#6b7280";
+    ctx.font = "11px sans-serif";
+    ctx.fillText(`x: ${formatNumber(x0)} to ${formatNumber(x1)}`, 8, H - 8);
+    ctx.fillText(`y: ${formatNumber(y0)} to ${formatNumber(y1)}`, 8, 14);
+  }, [equations, xRange, yRange, grid, mode]);
+
+  useEffect(() => { draw(); }, [draw]);
+
+  function addEquation() {
+    const expr = newExpr.trim();
+    if (!expr) return;
+    const check = evaluateExpression(expr.replace(/[a-z]/gi, (m) => (m === "x" ? "1" : m)), {}, mode);
+    if (!check.ok && !/[a-z]/i.test(expr)) { setExprError(check.error); return; }
+    if (equations.length >= 4) { setExprError("Up to 4 equations at once."); return; }
+    const params: Record<string, number> = {};
+    for (const p of detectParameters(expr)) params[p] = 1;
+    setEquations((prev) => [...prev, { id: Date.now(), expr, color: GRAPH_COLORS[prev.length % GRAPH_COLORS.length], params }]);
+    setNewExpr("");
+    setExprError(null);
+  }
+
+  function zoom(factor: number) {
+    const [x0, x1] = xRange;
+    const [y0, y1] = yRange;
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    setXRange([cx - ((cx - x0) * factor), cx + ((x1 - cx) * factor)]);
+    setYRange([cy - ((cy - y0) * factor), cy + ((y1 - cy) * factor)]);
+  }
+
+  function pan(dx: number, dy: number) {
+    const [x0, x1] = xRange;
+    const [y0, y1] = yRange;
+    const w = x1 - x0;
+    const h = y1 - y0;
+    setXRange([x0 + dx * w, x1 + dx * w]);
+    setYRange([y0 + dy * h, y1 + dy * h]);
+  }
+
+  function runRegression() {
+    setFitError(null);
+    setFitResult(null);
+    const pairs = fitInput.split(/[;\n]+/).map((s) => s.trim()).filter(Boolean);
+    const pts: Array<{ x: number; y: number }> = [];
+    for (const pair of pairs) {
+      const parts = pair.split(",").map((s) => Number(s.trim()));
+      if (parts.length !== 2 || parts.some((n) => !Number.isFinite(n))) {
+        setFitError(`Could not read "${pair}" — use x,y pairs like 0,1; 1,3; 2,5`);
+        return;
+      }
+      pts.push({ x: parts[0], y: parts[1] });
+    }
+    const fit = lineOfBestFit(pts);
+    if (!fit) { setFitError("Need at least 2 points with different x values."); return; }
+    setFitResult(`${fit.equation}  (R² = ${fit.rSquared.toFixed(3)})`);
+  }
+
+  const firstEq = equations[0];
+  const firstPts = firstEq
+    ? sampleFunction(
+        Object.entries(firstEq.params).reduce(
+          (acc, [k, v]) => acc.replace(new RegExp(`\\b${k}\\b`, "g"), `(${v})`),
+          firstEq.expr
+        ),
+        xRange[0], xRange[1], 400, mode
+      )
+    : [];
+  const points = firstEq ? keyPoints(firstPts, firstEq.expr) : [];
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={newExpr}
+          onChange={(e) => setNewExpr(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") addEquation(); }}
+          placeholder="y = x^2  (type the right-hand side, e.g. 2x+1, sin(x))"
+          aria-label="New equation"
+          className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 text-sm"
+        />
+        <button type="button" onClick={addEquation} className="btn-primary btn-sm">Plot</button>
+        <button type="button" onClick={() => setMode(mode === "rad" ? "deg" : "rad")} className="btn-secondary btn-sm">
+          {mode === "rad" ? "Radians" : "Degrees"}
+        </button>
+        <label className="flex items-center gap-1.5 text-xs font-medium text-ink-500">
+          <input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} /> Grid
+        </label>
+      </div>
+      {exprError && <p className="text-sm font-medium text-red-600">{exprError}</p>}
+      <div className="flex flex-wrap gap-2">
+        {equations.map((eq) => (
+          <span key={eq.id} className="inline-flex items-center gap-2 rounded-full border border-ink-200 px-3 py-1 text-sm">
+            <span className="h-3 w-3 rounded-full" style={{ background: eq.color }} />
+            y = {eq.expr}
+            <button type="button" aria-label={`Remove y = ${eq.expr}`} onClick={() => setEquations((prev) => prev.filter((e) => e.id !== eq.id))} className="text-ink-400 hover:text-red-600">
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </span>
+        ))}
+      </div>
+      {equations.flatMap((eq) => Object.keys(eq.params)).length > 0 && (
+        <div className="space-y-2 rounded-xl bg-ink-50 p-3 dark:bg-ink-800">
+          <p className="text-xs font-bold uppercase tracking-wide text-ink-500">Live sliders</p>
+          {equations.map((eq) => Object.keys(eq.params).map((p) => (
+            <label key={`${eq.id}-${p}`} className="flex items-center gap-3 text-sm">
+              <span className="w-24 font-mono">{p} in y = {eq.expr}</span>
+              <input
+                type="range" min={-10} max={10} step={0.1} value={eq.params[p]}
+                onChange={(e) => setEquations((prev) => prev.map((x) => x.id === eq.id ? { ...x, params: { ...x.params, [p]: Number(e.target.value) } } : x))}
+                className="flex-1"
+              />
+              <span className="w-12 text-right font-mono">{formatNumber(eq.params[p])}</span>
+            </label>
+          )))}
+        </div>
+      )}
+      <div className="overflow-hidden rounded-xl border border-ink-200">
+        <canvas ref={canvasRef} width={720} height={420} className="h-auto w-full" />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => zoom(0.5)} className="btn-secondary btn-sm">Zoom in</button>
+        <button type="button" onClick={() => zoom(2)} className="btn-secondary btn-sm">Zoom out</button>
+        <button type="button" onClick={() => pan(-0.2, 0)} className="btn-secondary btn-sm">← Pan</button>
+        <button type="button" onClick={() => pan(0.2, 0)} className="btn-secondary btn-sm">Pan →</button>
+        <button type="button" onClick={() => pan(0, 0.2)} className="btn-secondary btn-sm">↑ Pan</button>
+        <button type="button" onClick={() => pan(0, -0.2)} className="btn-secondary btn-sm">↓ Pan</button>
+        <button type="button" onClick={() => { setXRange([GRAPH_X_MIN, GRAPH_X_MAX]); setYRange([-10, 10]); }} className="btn-secondary btn-sm">Reset view</button>
+        <button type="button" onClick={() => setShowTable((v) => !v)} className="btn-secondary btn-sm">
+          <Table2 className="h-4 w-4" /> {showTable ? "Hide" : "Show"} data table
+        </button>
+        {onInsertGraph && (
+          <button type="button" onClick={() => { const c = canvasRef.current; if (c) onInsertGraph(c.toDataURL("image/png")); }} className="btn-secondary btn-sm">
+            Insert graph into scratchpad / lab report
+          </button>
+        )}
+        <button type="button" onClick={() => { const c = canvasRef.current; if (!c) return; const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = "graph.png"; a.click(); }} className="btn-secondary btn-sm">
+          <Download className="h-4 w-4" /> Download PNG
+        </button>
+      </div>
+      {points.length > 0 && (
+        <div className="rounded-xl bg-brand-50/70 p-3 text-sm leading-relaxed ring-1 ring-inset ring-brand-100 dark:bg-brand-950/40">
+          <p className="font-bold">Key points — y = {firstEq?.expr}</p>
+          <ul className="mt-1 list-disc pl-5">
+            {points.map((p, i) => <li key={i}>{p}</li>)}
+          </ul>
+          <p className="mt-1 text-xs text-ink-500">Intercepts and extrema are read off the plotted points, so they are approximate — zoom in for a tighter read.</p>
+        </div>
+      )}
+      {showTable && firstEq && (
+        <div className="max-h-64 overflow-auto rounded-xl border border-ink-200">
+          <table className="w-full text-sm">
+            <thead><tr className="bg-ink-50 text-left dark:bg-ink-800"><th className="px-3 py-2">x</th><th className="px-3 py-2">y = {firstEq.expr}</th></tr></thead>
+            <tbody>
+              {Array.from({ length: 21 }, (_, i) => {
+                const x = xRange[0] + ((xRange[1] - xRange[0]) * i) / 20;
+                const r = evaluateExpression(
+                  Object.entries(firstEq.params).reduce((acc, [k, v]) => acc.replace(new RegExp(`\\b${k}\\b`, "g"), `(${v})`), firstEq.expr),
+                  { x }, mode
+                );
+                return <tr key={i} className="border-t border-ink-100"><td className="px-3 py-1 font-mono">{formatNumber(x)}</td><td className="px-3 py-1 font-mono">{r.ok ? formatNumber(r.value) : "—"}</td></tr>;
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="rounded-xl border border-ink-200 p-3">
+        <p className="text-sm font-bold">Line of best fit (regression)</p>
+        <p className="mt-1 text-xs leading-relaxed text-ink-500">Paste x,y points separated by semicolons — e.g. <span className="font-mono">0,1; 1,3; 2,5</span> — and get the least-squares line.</p>
+        <div className="mt-2 flex gap-2">
+          <input value={fitInput} onChange={(e) => setFitInput(e.target.value)} placeholder="0,1; 1,3; 2,5" className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+          <button type="button" onClick={runRegression} className="btn-primary btn-sm">Fit line</button>
+        </div>
+        {fitError && <p className="mt-2 text-sm font-medium text-red-600">{fitError}</p>}
+        {fitResult && <p className="mt-2 font-mono text-sm font-bold">{fitResult}</p>}
+      </div>
+    </div>
+  );
+}
+
+const SCI_BUTTONS = [
+  "7", "8", "9", "/", "sqrt(",
+  "4", "5", "6", "*", "x^",
+  "1", "2", "3", "-", "sin(",
+  "0", ".", "%", "+", "cos(",
+  "(", ")", "pi", "e", "tan(",
+  "log(", "ln(", "!", "abs(", "exp(",
+];
+
+function ScientificTab() {
+  const [expr, setExpr] = useState("");
+  const [mode, setMode] = useState<AngleMode>("rad");
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [showFraction, setShowFraction] = useState(false);
+
+  function evaluate() {
+    const r = evaluateExpression(expr, {}, mode);
+    if (!r.ok) { setError(r.error); return; }
+    setError(null);
+    setHistory((prev) => [{ expr, result: formatNumber(r.value), value: r.value }, ...prev].slice(0, 30));
+    setExpr(formatNumber(r.value));
+  }
+
+  function press(key: string) {
+    if (key === "x^") { setExpr((e) => `${e}^`); return; }
+    setExpr((e) => e + key);
+  }
+
+  const last = history[0];
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-2">
+        <input
+          value={expr}
+          onChange={(e) => setExpr(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") evaluate(); }}
+          placeholder="Type an expression, e.g. 2^3 + sqrt(16)"
+          aria-label="Expression"
+          className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 font-mono text-sm"
+        />
+        <button type="button" onClick={() => setMode(mode === "rad" ? "deg" : "rad")} className="btn-secondary btn-sm">{mode === "rad" ? "Radians" : "Degrees"}</button>
+        <button type="button" onClick={evaluate} className="btn-primary">=</button>
+      </div>
+      {error && <p className="text-sm font-medium text-red-600">{error}</p>}
+      {last && (
+        <div className="rounded-xl bg-brand-50/70 p-3 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/40">
+          <p className="font-mono text-lg font-bold">{last.result}</p>
+          {showFraction && <p className="font-mono text-sm text-ink-500">= {fractionToString(decimalToFraction(last.value))}</p>}
+          <button type="button" onClick={() => setShowFraction((v) => !v)} className="mt-1 text-xs font-bold text-brand-700 underline">
+            {showFraction ? "Hide fraction" : "Show as fraction"}
+          </button>
+        </div>
+      )}
+      <div className="grid grid-cols-5 gap-2">
+        {SCI_BUTTONS.map((b) => (
+          <button key={b} type="button" onClick={() => press(b)} className="rounded-xl border border-ink-200 px-2 py-2.5 font-mono text-sm font-semibold hover:bg-ink-50 dark:hover:bg-ink-800">
+            {b}
+          </button>
+        ))}
+        <button type="button" onClick={() => setExpr("")} className="rounded-xl border border-red-200 px-2 py-2.5 text-sm font-bold text-red-600">C</button>
+        <button type="button" onClick={() => setExpr((e) => e.slice(0, -1))} className="rounded-xl border border-ink-200 px-2 py-2.5 text-sm font-semibold">⌫</button>
+        <button type="button" onClick={evaluate} className="col-span-2 rounded-xl bg-brand-600 px-2 py-2.5 text-sm font-bold text-white">=</button>
+        <button type="button" onClick={() => setHistory([])} className="rounded-xl border border-ink-200 px-2 py-2.5 text-sm font-semibold">Clear tape</button>
+      </div>
+      {history.length > 0 && (
+        <div className="max-h-56 overflow-auto rounded-xl border border-ink-200">
+          <p className="border-b border-ink-100 bg-ink-50 px-3 py-2 text-xs font-bold uppercase tracking-wide text-ink-500 dark:bg-ink-800">History tape</p>
+          {history.map((h, i) => (
+            <p key={i} className="flex justify-between gap-2 border-b border-ink-50 px-3 py-1.5 font-mono text-sm last:border-0">
+              <span className="text-ink-500">{h.expr} =</span><span className="font-bold">{h.result}</span>
+            </p>
+          ))}
+        </div>
+      )}
+      <div className="rounded-xl border border-ink-200 p-3">
+        <p className="text-sm font-bold">Unit converter</p>
+        <UnitConverter />
+      </div>
+    </div>
+  );
+}
+
+function UnitConverter() {
+  const [category, setCategory] = useState<UnitCategory>("length");
+  const [value, setValue] = useState("1");
+  const [from, setFrom] = useState("km");
+  const [to, setTo] = useState("m");
+  const units = category === "temperature" ? ["°C", "°F", "K"] : Object.keys(UNIT_TABLE[category]);
+  const num = Number(value);
+  const result = Number.isFinite(num) ? convertUnits(num, from, to, category) : null;
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <select value={category} onChange={(e) => { const c = e.target.value as UnitCategory; setCategory(c); const u = c === "temperature" ? ["°C", "°F", "K"] : Object.keys(UNIT_TABLE[c]); setFrom(u[0]); setTo(u[1] ?? u[0]); }} className="rounded-xl border border-ink-200 px-2 py-2 text-sm">
+          {(["length", "mass", "volume", "time", "temperature"] as UnitCategory[]).map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+        <input value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" className="w-24 rounded-xl border border-ink-200 px-2 py-2 font-mono text-sm" aria-label="Value to convert" />
+        <select value={from} onChange={(e) => setFrom(e.target.value)} className="rounded-xl border border-ink-200 px-2 py-2 text-sm">
+          {units.map((u) => <option key={u} value={u}>{u}</option>)}
+        </select>
+        <span className="self-center text-sm">→</span>
+        <select value={to} onChange={(e) => setTo(e.target.value)} className="rounded-xl border border-ink-200 px-2 py-2 text-sm">
+          {units.map((u) => <option key={u} value={u}>{u}</option>)}
+        </select>
+      </div>
+      {result && !("error" in result) && (
+        <div>
+          <p className="font-mono text-sm font-bold">{formatNumber(num)} {from} = {formatNumber(result.result)} {to}</p>
+          {result.steps.length > 0 && (
+            <ol className="mt-1 list-decimal space-y-1 pl-5 text-xs leading-relaxed text-ink-500">
+              {result.steps.map((s, i) => (
+                <li key={i}><span className="font-mono">{s.text}</span> — <s>{s.cancels}</s> cancels, leaving {formatNumber(s.value)} {s.unit}</li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+      {result && "error" in result && <p className="text-sm font-medium text-red-600">{result.error}</p>}
+    </div>
+  );
+}
+
+function SolversTab() {
+  const [qa, setQa] = useState("1");
+  const [qb, setQb] = useState("-5");
+  const [qc, setQc] = useState("6");
+  const [quadResult, setQuadResult] = useState<ReturnType<typeof solveQuadratic> | null>(null);
+  const [sysSize, setSysSize] = useState<2 | 3>(2);
+  const [sys, setSys] = useState<string[][]>([["2", "1", "5"], ["1", "-1", "1"], ["1", "0", "0", "0"]]);
+  const [sysResult, setSysResult] = useState<number[] | "singular" | null>(null);
+  const [statsInput, setStatsInput] = useState("1, 2, 2, 3, 4");
+  const [statsResult, setStatsResult] = useState<ReturnType<typeof describeData>>(null);
+  const [tri, setTri] = useState({ a: "3", b: "4", c: "5", A: "", B: "", C: "" });
+  const [triResult, setTriResult] = useState<ReturnType<typeof solveTriangle> | null>(null);
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-ink-200 p-3">
+        <p className="text-sm font-bold">Quadratic solver — ax² + bx + c = 0</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          <label>a <input value={qa} onChange={(e) => setQa(e.target.value)} inputMode="decimal" className="w-20 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" /></label>
+          <label>b <input value={qb} onChange={(e) => setQb(e.target.value)} inputMode="decimal" className="w-20 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" /></label>
+          <label>c <input value={qc} onChange={(e) => setQc(e.target.value)} inputMode="decimal" className="w-20 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" /></label>
+          <button type="button" onClick={() => setQuadResult(solveQuadratic(Number(qa), Number(qb), Number(qc)))} className="btn-primary btn-sm">Solve</button>
+        </div>
+        {quadResult && (
+          <div className="mt-2 text-sm leading-relaxed">
+            <p className="font-bold">Roots: {quadResult.roots.length > 0 ? quadResult.roots.map(formatNumber).join(", ") : "none (real)"}</p>
+            <ol className="mt-1 list-decimal space-y-1 pl-5 text-ink-600">
+              {quadResult.steps.map((s, i) => <li key={i} className="font-mono text-xs">{s}</li>)}
+            </ol>
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-ink-200 p-3">
+        <p className="text-sm font-bold">Systems of equations</p>
+        <div className="mt-2 flex gap-2 text-sm">
+          <button type="button" onClick={() => setSysSize(2)} className={sysSize === 2 ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>2 equations</button>
+          <button type="button" onClick={() => setSysSize(3)} className={sysSize === 3 ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>3 equations</button>
+        </div>
+        <div className="mt-2 space-y-2">
+          {Array.from({ length: sysSize }, (_, r) => (
+            <div key={r} className="flex flex-wrap items-center gap-1.5 text-sm">
+              {Array.from({ length: sysSize }, (_, c) => (
+                <span key={c} className="flex items-center gap-1">
+                  <input value={sys[r][c]} onChange={(e) => setSys((prev) => prev.map((row, ri) => ri === r ? row.map((v, ci) => ci === c ? e.target.value : v) : row))} inputMode="decimal" className="w-16 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" aria-label={`Coefficient row ${r + 1} column ${c + 1}`} />
+                  <span className="font-mono">{["x", "y", "z"][c]}</span>
+                  {c < sysSize - 1 && <span>+</span>}
+                </span>
+              ))}
+              <span>=</span>
+              <input value={sys[r][sysSize]} onChange={(e) => setSys((prev) => prev.map((row, ri) => ri === r ? row.map((v, ci) => ci === sysSize ? e.target.value : v) : row))} inputMode="decimal" className="w-16 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" aria-label={`Right-hand side row ${r + 1}`} />
+            </div>
+          ))}
+        </div>
+        <button type="button" onClick={() => {
+          const m = sys.slice(0, sysSize).map((row) => row.slice(0, sysSize).map(Number));
+          const rhs = sys.slice(0, sysSize).map((row) => Number(row[sysSize]));
+          if (m.flat().some((n) => !Number.isFinite(n)) || rhs.some((n) => !Number.isFinite(n))) { setSysResult("singular"); return; }
+          setSysResult(solveLinearSystem(m, rhs) ?? "singular");
+        }} className="btn-primary btn-sm mt-2">Solve system</button>
+        {sysResult === "singular" && <p className="mt-2 text-sm font-medium text-red-600">Could not solve — check the numbers, or the system has no unique solution.</p>}
+        {Array.isArray(sysResult) && (
+          <p className="mt-2 font-mono text-sm font-bold">{["x", "y", "z"].slice(0, sysSize).map((v, i) => `${v} = ${formatNumber(sysResult[i])}`).join(", ")}</p>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-ink-200 p-3">
+        <p className="text-sm font-bold">Statistics — paste numbers, comma-separated</p>
+        <div className="mt-2 flex gap-2">
+          <input value={statsInput} onChange={(e) => setStatsInput(e.target.value)} placeholder="1, 2, 2, 3, 4" className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 font-mono text-sm" />
+          <button type="button" onClick={() => {
+            const vals = statsInput.split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n));
+            setStatsResult(describeData(vals));
+          }} className="btn-primary btn-sm">Describe</button>
+        </div>
+        {statsResult && (
+          <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
+            <div><dt className="text-ink-500">Count</dt><dd className="font-bold">{statsResult.count}</dd></div>
+            <div><dt className="text-ink-500">Mean</dt><dd className="font-bold">{formatNumber(statsResult.mean)}</dd></div>
+            <div><dt className="text-ink-500">Median</dt><dd className="font-bold">{formatNumber(statsResult.median)}</dd></div>
+            <div><dt className="text-ink-500">Mode</dt><dd className="font-bold">{statsResult.mode.length > 0 ? statsResult.mode.map(formatNumber).join(", ") : "none"}</dd></div>
+            <div><dt className="text-ink-500">Range</dt><dd className="font-bold">{formatNumber(statsResult.range)}</dd></div>
+            <div><dt className="text-ink-500">Std. dev.</dt><dd className="font-bold">{formatNumber(statsResult.sd)}</dd></div>
+            <div><dt className="text-ink-500">Variance</dt><dd className="font-bold">{formatNumber(statsResult.variance)}</dd></div>
+            <div><dt className="text-ink-500">Q1</dt><dd className="font-bold">{formatNumber(statsResult.q1)}</dd></div>
+            <div><dt className="text-ink-500">Q3</dt><dd className="font-bold">{formatNumber(statsResult.q3)}</dd></div>
+          </dl>
+        )}
+      </div>
+
+      <div className="rounded-xl border border-ink-200 p-3">
+        <p className="text-sm font-bold">Triangle solver — give any 3 values (at least one side)</p>
+        <div className="mt-2 flex flex-wrap gap-2 text-sm">
+          {(["a", "b", "c", "A", "B", "C"] as const).map((k) => (
+            <label key={k} className="flex items-center gap-1">
+              {k} <input value={tri[k]} onChange={(e) => setTri((prev) => ({ ...prev, [k]: e.target.value }))} inputMode="decimal" className="w-16 rounded-xl border border-ink-200 px-2 py-1.5 font-mono" placeholder={k >= "A" ? "°" : ""} />
+            </label>
+          ))}
+          <button type="button" onClick={() => {
+            const parsed: Record<string, number> = {};
+            for (const [k, v] of Object.entries(tri)) {
+              const n = Number(v);
+              if (v.trim() !== "" && Number.isFinite(n)) parsed[k] = n;
+            }
+            setTriResult(solveTriangle(parsed as Parameters<typeof solveTriangle>[0]));
+          }} className="btn-primary btn-sm">Solve triangle</button>
+        </div>
+        {triResult && ("error" in triResult
+          ? <p className="mt-2 text-sm font-medium text-red-600">{triResult.error}</p>
+          : (
+            <p className="mt-2 font-mono text-sm font-bold">
+              a = {formatNumber(triResult.a)}, b = {formatNumber(triResult.b)}, c = {formatNumber(triResult.c)};{" "}
+              A = {formatNumber(triResult.A)}°, B = {formatNumber(triResult.B)}°, C = {formatNumber(triResult.C)}°
+            </p>
+          ))}
+        <p className="mt-1 text-xs text-ink-500">SSA cases (two sides + a non-included angle) can have two answers — the solver shows the acute one.</p>
+      </div>
+    </div>
+  );
+}
+
+const FORMULAS: Array<{ group: string; name: string; formula: string; note?: string }> = [
+  { group: "Algebra", name: "Quadratic formula", formula: "x = (−b ± √(b² − 4ac)) / 2a" },
+  { group: "Algebra", name: "Slope", formula: "m = (y₂ − y₁) / (x₂ − x₁)" },
+  { group: "Algebra", name: "Point–slope form", formula: "y − y₁ = m(x − x₁)" },
+  { group: "Algebra", name: "Sum of arithmetic series", formula: "Sₙ = n/2 · (a₁ + aₙ)" },
+  { group: "Geometry", name: "Circle area", formula: "A = πr²" },
+  { group: "Geometry", name: "Circle circumference", formula: "C = 2πr" },
+  { group: "Geometry", name: "Pythagoras", formula: "a² + b² = c²" },
+  { group: "Geometry", name: "Sphere volume", formula: "V = 4/3 πr³" },
+  { group: "Geometry", name: "Triangle area", formula: "A = ½bh" },
+  { group: "Trigonometry", name: "sin²θ + cos²θ", formula: "sin²θ + cos²θ = 1" },
+  { group: "Trigonometry", name: "Sine rule", formula: "a / sin A = b / sin B = c / sin C" },
+  { group: "Trigonometry", name: "Cosine rule", formula: "c² = a² + b² − 2ab cos C" },
+  { group: "Physics", name: "Speed", formula: "v = d / t" },
+  { group: "Physics", name: "Force", formula: "F = ma" },
+  { group: "Physics", name: "Kinetic energy", formula: "KE = ½mv²" },
+  { group: "Physics", name: "Gravitational acceleration (Earth)", formula: "g = 9.8 m/s²" },
+  { group: "Physics", name: "Ohm's law", formula: "V = IR" },
+  { group: "Chemistry", name: "Avogadro's number", formula: "Nₐ = 6.022 × 10²³ mol⁻¹" },
+  { group: "Chemistry", name: "Ideal gas constant", formula: "R = 8.314 J/(mol·K)" },
+  { group: "Chemistry", name: "Moles", formula: "n = m / M" },
+  { group: "Chemistry", name: "Density", formula: "ρ = m / V" },
+];
+
+function FormulaTab() {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const filtered = FORMULAS.filter((f) =>
+    !q || f.name.toLowerCase().includes(q) || f.group.toLowerCase().includes(q) || f.formula.toLowerCase().includes(q));
+  return (
+    <div className="space-y-3">
+      <input
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search formulas & constants — e.g. circle, energy, Avogadro"
+        aria-label="Search formulas"
+        className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm"
+      />
+      {filtered.length === 0 && <p className="text-sm text-ink-500">No formula matches “{query}”.</p>}
+      <ul className="space-y-2">
+        {filtered.map((f) => (
+          <li key={f.name} className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-ink-100 px-3 py-2 text-sm">
+            <span><span className="mr-2 rounded-full bg-ink-100 px-2 py-0.5 text-xs font-bold text-ink-500">{f.group}</span><span className="font-semibold">{f.name}</span></span>
+            <span className="font-mono font-bold">{f.formula}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export type CalculatorTab = "graphing" | "scientific" | "solvers" | "formulas";
+
+/**
+ * Desmos-style calculator suite (Batch 4, B7). Four internal tabs:
+ * Graphing (hand-rolled canvas plotter), Scientific & Fraction,
+ * Solvers, and a Formula & Constants cheat sheet. All maths is really
+ * computed by lib/calculator.ts — nothing is faked.
+ *
+ * `permission` comes from the teacher's assignment setting: "full"
+ * shows everything, "scientific" hides the grapher, "none" shows an
+ * honest "calculator is off for this assignment" message instead.
+ */
+export default function Calculator({
+  permission = "full",
+  onInsertGraph,
+  defaultTab = "graphing",
+}: {
+  permission?: CalculatorPermission;
+  onInsertGraph?: (dataUrl: string) => void;
+  defaultTab?: CalculatorTab;
+}) {
+  const [tab, setTab] = useState<CalculatorTab>(
+    permission === "scientific" && defaultTab === "graphing" ? "scientific" : defaultTab
+  );
+
+  if (permission === "none") {
+    return (
+      <div className="rounded-2xl border border-ink-200 p-5 text-sm leading-relaxed text-ink-500">
+        <CalculatorIcon className="mb-2 h-6 w-6 text-ink-400" />
+        <p className="font-bold text-ink-800">The calculator is turned off for this assignment.</p>
+        <p className="mt-1">Your teacher set this assignment to “No Calculator”. Work it out by hand — you can still use the sketchpad.</p>
+      </div>
+    );
+  }
+
+  const tabs: Array<{ id: CalculatorTab; label: string; icon: typeof FunctionSquare }> = [
+    ...(permission === "full" ? [{ id: "graphing" as CalculatorTab, label: "Graphing", icon: Grid3X3 }] : []),
+    { id: "scientific", label: "Scientific & Fraction", icon: CalculatorIcon },
+    { id: "solvers", label: "Solvers", icon: Sigma },
+    { id: "formulas", label: "Formulas & Constants", icon: FunctionSquare },
+  ];
+
+  return (
+    <div className="animate-fade-up">
+      <div className="flex flex-wrap gap-1.5 rounded-2xl bg-ink-100/70 p-1.5">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition-all ${
+              tab === id ? "bg-white text-brand-700 shadow-soft" : "text-ink-500 hover:text-ink-800"
+            }`}
+          >
+            <Icon className="h-4 w-4" /> {label}
+          </button>
+        ))}
+      </div>
+      <div className="mt-4">
+        {tab === "graphing" && permission === "full" && <GraphTab onInsertGraph={onInsertGraph} />}
+        {tab === "scientific" && <ScientificTab />}
+        {tab === "solvers" && <SolversTab />}
+        {tab === "formulas" && <FormulaTab />}
+      </div>
+    </div>
+  );
+}

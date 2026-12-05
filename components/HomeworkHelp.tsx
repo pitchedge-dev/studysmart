@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Bot,
+  Calculator as CalculatorIcon,
   Camera,
   Eraser,
   FileUp,
@@ -15,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import Sketchpad from "./Sketchpad";
+import Calculator from "./Calculator";
 import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY } from "@/lib/homeworkTutor";
 import { clientRetryDelayMs } from "@/lib/chatFallback";
 import {
@@ -102,6 +104,9 @@ export default function HomeworkHelp({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   /** Bumping this remounts the sketchpad blank for a new problem. */
   const [sketchResetKey, setSketchResetKey] = useState(0);
+  /** Graphing & Scientific Calculator sub-tool (Batch 4, B7.1) —
+   *  a full-screen split-view workspace under the helper. */
+  const [showCalculator, setShowCalculator] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -308,13 +313,23 @@ export default function HomeworkHelp({
             time.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={newProblem}
-          className="btn-secondary"
-        >
-          <RotateCcw className="h-4 w-4" /> New problem
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCalculator((v) => !v)}
+            className="btn-secondary"
+            aria-expanded={showCalculator}
+          >
+            <CalculatorIcon className="h-4 w-4" /> {showCalculator ? "Hide calculator" : "Graphing & Scientific Calculator"}
+          </button>
+          <button
+            type="button"
+            onClick={newProblem}
+            className="btn-secondary"
+          >
+            <RotateCcw className="h-4 w-4" /> New problem
+          </button>
+        </div>
       </div>
 
       <div className="mt-4 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
@@ -558,6 +573,18 @@ export default function HomeworkHelp({
           </p>
         </div>
       </div>
+
+      {showCalculator && (
+        <div className="card mt-4 p-4 sm:p-5">
+          <h3 className="text-base font-bold">Graphing &amp; Scientific Calculator</h3>
+          <p className="mt-1 text-sm text-ink-500">
+            Graph up to 4 equations, solve quadratics and systems, run stats, or look up a formula — every answer is really computed.
+          </p>
+          <div className="mt-4">
+            <Calculator />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

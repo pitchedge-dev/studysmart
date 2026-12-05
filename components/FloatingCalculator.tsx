@@ -1,0 +1,101 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Calculator as CalculatorIcon, X } from "lucide-react";
+import Calculator from "./Calculator";
+
+/**
+ * Floating calculator pill (Batch 4, B7.2) — sits bottom-right next
+ * to the Pomodoro timer, opens a draggable, resizable calculator
+ * overlay over any guide, flashcards, or scratchpad. It never
+ * unmounts the page behind it, so the student's scroll position is
+ * untouched; closing it just hides the overlay.
+ */
+export default function FloatingCalculator() {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ x: 16, y: 16 });
+  const [size, setSize] = useState({ w: 560, h: 560 });
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const resizeRef = useRef<{ startX: number; startY: number; origW: number; origH: number } | null>(null);
+
+  function onDragStart(e: React.PointerEvent) {
+    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  }
+  function onDragMove(e: React.PointerEvent) {
+    if (!dragRef.current) return;
+    const dx = dragRef.current.startX - e.clientX;
+    const dy = dragRef.current.startY - e.clientY;
+    setPos({
+      x: Math.max(8, dragRef.current.origX + dx),
+      y: Math.max(8, dragRef.current.origY + dy),
+    });
+  }
+  function onResizeStart(e: React.PointerEvent) {
+    resizeRef.current = { startX: e.clientX, startY: e.clientY, origW: size.w, origH: size.h };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    e.stopPropagation();
+  }
+  function onResizeMove(e: React.PointerEvent) {
+    if (!resizeRef.current) return;
+    setSize({
+      w: Math.max(340, Math.min(window.innerWidth - 16, resizeRef.current.origW + (e.clientX - resizeRef.current.startX))),
+      h: Math.max(300, Math.min(window.innerHeight - 16, resizeRef.current.origH + (e.clientY - resizeRef.current.startY))),
+    });
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label={open ? "Close calculator" : "Open calculator"}
+        aria-expanded={open}
+        className="fixed bottom-4 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-ink-900 text-white shadow-lift transition hover:bg-ink-700"
+        title="Calculator"
+      >
+        <CalculatorIcon className="h-5 w-5" />
+      </button>
+      {open && (
+        <div
+          className="fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-lift dark:border-ink-700 dark:bg-ink-800"
+          style={{ right: pos.x, bottom: pos.y, width: size.w, maxWidth: "calc(100vw - 16px)", height: size.h, maxHeight: "calc(100vh - 16px)" }}
+          role="dialog"
+          aria-label="Calculator"
+        >
+          <div
+            className="flex cursor-grab items-center justify-between border-b border-ink-100 px-4 py-2.5 active:cursor-grabbing dark:border-ink-700"
+            onPointerDown={onDragStart}
+            onPointerMove={onDragMove}
+            onPointerUp={() => { dragRef.current = null; }}
+          >
+            <span className="flex items-center gap-2 text-sm font-bold">
+              <CalculatorIcon className="h-4 w-4 text-brand-600" /> Calculator
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close calculator"
+              className="rounded-full p-1 text-ink-400 hover:bg-ink-100 hover:text-ink-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <Calculator />
+          </div>
+          <div
+            className="absolute bottom-0 right-0 h-5 w-5 cursor-nwse-resize"
+            onPointerDown={onResizeStart}
+            onPointerMove={onResizeMove}
+            onPointerUp={() => { resizeRef.current = null; }}
+            aria-hidden="true"
+            title="Drag to resize"
+          >
+            <span className="absolute bottom-1 right-1 block h-3 w-3 rounded-br-md border-b-2 border-r-2 border-ink-300" />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

@@ -73,6 +73,7 @@ import CommandPalette, { type PaletteAction } from "@/components/CommandPalette"
 import SectionNav from "@/components/SectionNav";
 import ReviewQueue from "@/components/ReviewQueue";
 import FocusTimer from "@/components/FocusTimer";
+import FloatingCalculator from "@/components/FloatingCalculator";
 import Flashcards from "@/components/Flashcards";
 import PricingTiers from "@/components/PricingTiers";
 import SchoolBranding from "@/components/SchoolBranding";
@@ -1706,6 +1707,9 @@ export default function Home() {
 
   return (
     <div className="min-h-screen pb-24">
+      {/* Floating calculator pill (Batch 4, B7.2): draggable overlay,
+          bottom-right next to the Pomodoro timer. */}
+      <FloatingCalculator />
       {celebration && (
         <>
           <Confetti
