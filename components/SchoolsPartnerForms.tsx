@@ -11,9 +11,11 @@ import {
 
 /**
  * The three ways to start on /schools-partner (Dec 5, full Stripe spec):
- *   1. VIP Pilot Code — reuses /api/school/pilot-redeem (code + domain).
- *      The redeemer must ALREADY be the school's admin — the route
- *      enforces that, and the copy says so plainly.
+ *   1. VIP Pilot Code — reuses /api/school/pilot-redeem (school name +
+ *      code + domain). The redeemer must ALREADY be the school's admin
+ *      — the route enforces that, and the copy says so plainly. The
+ *      route also logs the activation to /api/outreach/pilot-activated
+ *      (best-effort, server-side) so outreach follow-ups stop.
  *   2. Buy the School License via Stripe Checkout — school name +
  *      domain(s) collected BEFORE checkout, passed as session metadata;
  *      the webhook auto-registers the school on payment.
@@ -58,14 +60,16 @@ function Field(props: {
   );
 }
 
-function Section(props: { title: string; children: React.ReactNode }) {
+function Section(props: { title: string; id?: string; children: React.ReactNode }) {
   return (
     <section
+      id={props.id}
       style={{
         border: "1px solid #ddd",
         borderRadius: 12,
         padding: 20,
         marginBottom: 24,
+        scrollMarginTop: 16,
       }}
     >
       <h3 style={{ fontSize: 19, margin: "0 0 8px" }}>{props.title}</h3>
@@ -155,6 +159,7 @@ export default function SchoolsPartnerForms(props: {
   }, []);
 
   // --- 1. VIP pilot -------------------------------------------------------
+  const [pilotSchoolName, setPilotSchoolName] = useState("");
   const [pilotCode, setPilotCode] = useState("");
   const [pilotDomain, setPilotDomain] = useState("");
   const [pilotBusy, setPilotBusy] = useState(false);
@@ -180,6 +185,7 @@ export default function SchoolsPartnerForms(props: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          schoolName: pilotSchoolName.trim(),
           code: pilotCode.trim(),
           domain: pilotDomain.trim().toLowerCase(),
           userId,
@@ -321,20 +327,30 @@ export default function SchoolsPartnerForms(props: {
 
       <h2 style={{ fontSize: 22 }}>Three ways to start</h2>
 
-      <Section title="1. Start with a VIP Pilot Code — 30 days free">
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+          gap: 16,
+          alignItems: "start",
+        }}
+      >
+      <Section title="1. Start with a VIP Pilot Code — 30 days free" id="vip-pilot">
         <p style={{ marginTop: 0 }}>
           If your school was given a VIP pilot code, enter it here with your
-          school&apos;s email domain. The pilot is 30 days free for up to 5
-          teachers and their classes, no card required. Only your school&apos;s
-          admin can redeem the code — sign in as the admin account first.
+          school&apos;s name and email domain. The pilot is 30 days free for
+          up to 5 teachers and their classes, no card required. Only your
+          school&apos;s admin can redeem the code — sign in as the admin
+          account first.
         </p>
+        <Field label="School name" value={pilotSchoolName} onChange={setPilotSchoolName} placeholder="The Rivers School" disabled={pilotBusy} />
         <Field label="VIP pilot code (e.g. MENLO-VIP30)" value={pilotCode} onChange={setPilotCode} placeholder="SCHOOL-VIP30" disabled={pilotBusy} />
-        <Field label="School email domain (e.g. rivers.org)" value={pilotDomain} onChange={setPilotDomain} placeholder="rivers.org" disabled={pilotBusy} />
+        <Field label="Official school email domain (e.g. rivers.org)" value={pilotDomain} onChange={setPilotDomain} placeholder="rivers.org" disabled={pilotBusy} />
         <button
           type="button"
           onClick={submitPilot}
-          disabled={pilotBusy || !pilotCode.trim() || !pilotDomain.trim()}
-          style={{ padding: "10px 18px", borderRadius: 8, border: "none", background: "#111", color: "#fff", fontSize: 15, cursor: "pointer", opacity: pilotBusy || !pilotCode.trim() || !pilotDomain.trim() ? 0.5 : 1 }}
+          disabled={pilotBusy || !pilotSchoolName.trim() || !pilotCode.trim() || !pilotDomain.trim()}
+          style={{ padding: "10px 18px", borderRadius: 8, border: "none", background: "#111", color: "#fff", fontSize: 15, cursor: "pointer", opacity: pilotBusy || !pilotSchoolName.trim() || !pilotCode.trim() || !pilotDomain.trim() ? 0.5 : 1 }}
         >
           {pilotBusy ? "Activating…" : "Activate my pilot"}
         </button>
@@ -343,12 +359,12 @@ export default function SchoolsPartnerForms(props: {
         ) : null}
       </Section>
 
-      <Section title={`2. Buy the Full School License — ${licensePrice}`}>
+      <Section title={`2. Buy the Full School License — ${licensePrice}`} id="school-checkout">
         <p style={{ marginTop: 0 }}>
           {props.foundingRemaining === null
-            ? `Founding 10 rate lock — the first ${FOUNDING_SCHOOLS_LIMIT} schools pay $${SCHOOL_PRICE_MONTHLY_USD}/month or $${SCHOOL_PRICE_YEARLY_USD.toLocaleString()}/year, locked in (standard rate $499/month after the first ${FOUNDING_SCHOOLS_LIMIT}).`
+            ? `Founding 10 Schools Offer — the first ${FOUNDING_SCHOOLS_LIMIT} schools lock in $${SCHOOL_PRICE_MONTHLY_USD}/mo or $${SCHOOL_PRICE_YEARLY_USD.toLocaleString()}/yr permanently before standard $499/mo pricing.`
             : props.foundingRemaining > 0
-              ? `Founding 10 rate lock — ${props.foundingRemaining} of ${FOUNDING_SCHOOLS_LIMIT} founding slots remain at $${SCHOOL_PRICE_MONTHLY_USD}/month or $${SCHOOL_PRICE_YEARLY_USD.toLocaleString()}/year, locked in (standard rate $499/month after the first ${FOUNDING_SCHOOLS_LIMIT}).`
+              ? `Founding 10 Schools Offer — Lock in $${SCHOOL_PRICE_MONTHLY_USD}/mo or $${SCHOOL_PRICE_YEARLY_USD.toLocaleString()}/yr permanently before standard $499/mo pricing.`
               : "The Founding 10 rate lock is fully claimed — the standard rate is $499/month."}
           {" "}Your school is registered automatically when payment
           completes, and every teacher and student at your school gets
@@ -386,7 +402,7 @@ export default function SchoolsPartnerForms(props: {
         ) : null}
       </Section>
 
-      <Section title="3. Pay by purchase order — $2,999/year by school check">
+      <Section title="3. Pay by purchase order — $2,999/year by school check" id="purchase-order">
         <p style={{ marginTop: 0 }}>
           Prefer to pay by school check or purchase order? Send us the
           details and the founder will follow up with an invoice for the
@@ -408,6 +424,7 @@ export default function SchoolsPartnerForms(props: {
           <p style={{ color: poNotice.ok ? "#15803d" : "#b91c1c" }}>{poNotice.message}</p>
         ) : null}
       </Section>
+      </div>
 
       <p style={{ fontSize: 13, opacity: 0.7 }}>
         Questions? This page is unlisted — share it with your school&apos;s

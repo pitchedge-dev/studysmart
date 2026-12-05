@@ -89,6 +89,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * body — that is the founder supplying the wording in the call
  * itself — but a scheduled run, and any send without saved or
  * supplied templates, sends nothing and says so plainly.
+ *
+ * NO-DEMO-VIDEO BLOCK (Dec 5) — the step-1 email names a
+ * walkthrough video that does not exist yet
+ * (OUTREACH_DEMO_VIDEO_URL is unset). Until that env var is set,
+ * step-1 drafts are EXCLUDED from the send engine and from the
+ * dry-run list, reported as blocked:"no-demo-video" — never sent
+ * with a blank video line, and never with an invented URL. Steps
+ * 2–3 do not reference the video and are unaffected. The block sits
+ * after the no-template guard: with no saved wording nothing sends
+ * at all, video or not.
  */
 
 export const dynamic = "force-dynamic";
@@ -235,6 +245,22 @@ async function dueDrafts(
   return { drafts };
 }
 
+const NO_DEMO_VIDEO_NOTE =
+  "Demo video not ready yet — step-1 emails are held until OUTREACH_DEMO_VIDEO_URL is set.";
+
+/**
+ * NO-DEMO-VIDEO BLOCK — split step-1 drafts out of a due list
+ * while the walkthrough video URL is unset. The held drafts are
+ * never sent, never counted as queued, and stay due (same slot,
+ * same drip_step) so they go out once the video exists. Steps 2–3
+ * pass through untouched — they do not reference the video.
+ */
+function excludeHeldStep1(drafts: Draft[]): { drafts: Draft[]; heldStep1: number } {
+  if (demoVideoUrl().length > 0) return { drafts, heldStep1: 0 };
+  const held = drafts.filter((d) => d.step === 1);
+  return { drafts: drafts.filter((d) => d.step !== 1), heldStep1: held.length };
+}
+
 /**
  * The send engine, shared by POST (manual / cron-secret callers)
  * and GET ?scheduled=1 (Vercel Cron, which can only issue GET).
@@ -276,12 +302,17 @@ async function executeSend(
       note: "No demo email template saved yet — paste your demo email in the dashboard template box and save it. Nothing was sent.",
     });
   }
-  const { drafts, error, status } = await dueDrafts(sb, templates, now, {
+  const { drafts: allDrafts, error, status } = await dueDrafts(sb, templates, now, {
     assignMissingSlots: true,
   });
   if (error) {
     return NextResponse.json({ ok: false, sent: false, error }, { status: status ?? 503 });
   }
+  const { drafts, heldStep1 } = excludeHeldStep1(allDrafts);
+  const videoBlock =
+    heldStep1 > 0
+      ? { blocked: "no-demo-video", heldStep1, note: NO_DEMO_VIDEO_NOTE }
+      : null;
   const missing = missingMailConfig();
   if (missing.length > 0) {
     // No provider: everything stays queued, nothing is recorded as
@@ -292,6 +323,7 @@ async function executeSend(
       sent: 0,
       queued: drafts.length,
       drafts: drafts.map(({ row: _row, ...rest }) => rest),
+      ...(videoBlock ?? {}),
       error:
         `No mail provider configured — set ${missing.join(" and ")} in Vercel to enable live sending. ${drafts.length} email${drafts.length === 1 ? " is" : "s are"} queued, none sent.`,
     });
@@ -382,6 +414,7 @@ async function executeSend(
     queuedList: queued,
     dailyCap: cap,
     sentToday: sentToday + sent.length,
+    ...(videoBlock ?? {}),
   });
 }
 
@@ -409,21 +442,25 @@ export async function GET(req: NextRequest) {
     return executeSend(sb, templates, saved, new Date(), false, false);
   }
   const { templates, saved } = await loadTemplates(sb);
-  const { drafts, error, status } = await dueDrafts(sb, templates, new Date(), {
+  const { drafts: allDrafts, error, status } = await dueDrafts(sb, templates, new Date(), {
     assignMissingSlots: false,
   });
   if (error) {
     return NextResponse.json({ ok: false, error }, { status: status ?? 503 });
   }
+  const { drafts, heldStep1 } = excludeHeldStep1(allDrafts);
   return NextResponse.json({
     ok: true,
     dryRun: true,
     sent: false,
     templatesSaved: saved,
     drafts: drafts.map(({ row: _row, ...rest }) => rest),
-    note: saved
-      ? "Dry-run list only — nothing was sent."
-      : "Dry-run list only — nothing was sent. These drafts use the default wording; save your own demo email template before anything can send.",
+    ...(heldStep1 > 0 ? { blocked: "no-demo-video", heldStep1 } : {}),
+    note:
+      (saved
+        ? "Dry-run list only — nothing was sent."
+        : "Dry-run list only — nothing was sent. These drafts use the default wording; save your own demo email template before anything can send.") +
+      (heldStep1 > 0 ? ` ${NO_DEMO_VIDEO_NOTE}` : ""),
   });
 }
 

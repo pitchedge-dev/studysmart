@@ -308,27 +308,60 @@ export function partnerLink(): string {
 export const DRIP_TEMPLATES: DripTemplate[] = [
   {
     step: 1,
-    subject: "StudySMART for {{SchoolName}} — free 30-day pilot for your students",
+    // The founder's exact Email 1 (Dec 5, 2026) — saved word-for-word.
+    // Do not reword: the dashboard template editor and migration 0033
+    // carry this same text, and the test renders it for a sample contact.
+    subject: "Built by an 8th grader: The only study subscription {{SchoolName}} will ever need",
     body: [
-      "Hi {{ContactName}},",
+      "Dear {{FirstName}},",
       "",
-      "I'm Aarav, the student founder of StudySMART — a study tool that turns class notes into study guides, flashcards, and practice questions.",
+      "I am Aarav Khanna, a current 8th grader at The Rivers School and the founder of StudySMART. It's difficult to study, I know that; but what's even more difficult is motivating students to study properly.",
       "",
-      "We're opening a free 30-day pilot for a small number of schools, and I wanted to reach out to {{SchoolName}} first. Three things teachers tell us matter most:",
+      "In an AI-dominated world where innovation will be rewarded in the future, schools are left stuck: they could buy a Gemini subscription to help students grasp new concepts, which in moments of stress becomes a cheating resource; they could buy a Quizlet subscription to help students practice, which raises student data concerns; or they could buy a Duolingo subscription to practice a language, which doesn't follow the school's given curriculum. Students' brains are still developing, and when a great school like {{SchoolName}} provides resources that weren't built for real classroom integrity, it holds back their potential.",
       "",
-      "• Activate Study Mode — one tap locks a class into a distraction-free, cheat-proof session (tab-lock, calculator blocker, customizable hint blocks, and a Hint-Only Socratic AI tutor).",
-      "• Music Studio — note-by-note camera and pitch coaching with a /100 scorecard, for band and choir students.",
-      "• Teacher Assignment Builder — build assignments with a symbol keyboard, split classes into 3 levels, and push study kits to a whole class in one click.",
+      "That's why I built StudySMART. At first it was just a resource to generate reliable study guides for me and my friends, until I realized this is a nationwide issue:",
+      "• Battle Arena: Generates unique review games based on student or teacher notes, similar to Gimkit or Kahoot.",
+      "• Homework Help: Completely eliminates the need for mainstream AI chatbots that are often used for cheating.",
+      "• Mathematical & Graphing Calculator: Provides proper online calculation and graphing, eliminating external subscriptions like Desmos.",
+      "• Music Studio: Motivates students to practice with warmups, note-by-note and camera positioning breakdowns, and an AI evaluation that grades them out of 100 across all of the most important categories.",
       "",
-      "{{DemoVideoLine}}",
-      "You can see everything on our private page for schools: {{PartnerLink}}",
+      "In addition to that, we have many more features on the student version of the site, such as:",
+      "• Explainer videos",
+      "• Flashcards",
+      "• Printable Notability worksheets",
+      "• 60-Second Brain Dumps",
+      "• Graded final tests",
+      "• Foreign language roleplay practice",
+      "• Day-by-day countdown study schedules",
+      "• Built-in Pomodoro focus timers",
+      "• Focus-enhancing design themes",
       "",
-      "Your pilot code is {{VIPCode}} — it unlocks 30 days of free access for up to 5 teachers and their classes, no credit card needed. Just enter it on the page above with your school email domain.",
+      "That's when I realized an issue: the site had reached a level of depth where students were spending serious time on it, and it would be a major inconvenience if teachers and the school couldn't monitor and guide their work.",
       "",
-      "Would you be open to a 15-minute call next week to see if it's a fit for {{SchoolName}}?",
+      "So I built a separate version of the site for teachers, routed automatically based on the account type created at sign-up. Teachers get full tracking of student understanding so they can dedicate class time to weak spots, reach out directly, or assign study guides with due dates under the student Task section. I also built a big red \"Activate Study Mode\" button that prevents students from leaving the tab or using AI hints and calculators during tests or quizzes, an online schedule calendar synced with future class blocks, and a drag-and-drop Assignment Builder so teachers can easily design custom worksheets—plus:",
+      "• A specialized math, science, and language symbol keyboard for creating equations and accents effortlessly",
+      "• A 3-Level Class Splitter that turns one study guide into Foundational, Grade-Level, and Honors versions in one click",
+      "• Automatic AI follow-up practice generated specifically around the concepts a student is struggling with most",
+      "• Direct inline feedback, emoji reactions, and 1-on-1 question threads with students",
+      "• A \"Silent Help\" button so shy students can quietly alert their teacher during class without raising their hand",
+      "• 5-minute QR code Bell-Ringer warmups and 3-minute Exit Tickets",
+      "• Teacher-to-teacher Staff Lounge chat to share study kits and coordinate exam dates across departments",
+      "• 1-click gradebook CSV exports for Canvas, PowerSchool, and Google Classroom",
       "",
-      "Thanks,",
-      "Aarav",
+      "I am emailing to pitch StudySMART as the only subscription {{SchoolName}} will ever need. We are currently offering a free 30-day test run for up to 5 teachers—I hope you will use the school code below and have a few of your teachers test it out before making a decision:",
+      "",
+      "Your School's 30-Day VIP Pilot Code: {{VIPCode}}",
+      "Private School Partner & Activation Page: {{SchoolsPartnerURL}}",
+      "Full Walkthrough Demo Video: {{DemoVideoURL}}",
+      "",
+      "After your 30-day pilot, if you choose to continue, our Founding Schools rate is $299 a month (or $2,999 a year) for unlimited school-wide access.",
+      "",
+      "The only subscription your school will ever need.",
+      "StudySMART",
+      "",
+      "Sincerely,",
+      "Aarav Khanna",
+      "Founder of StudySMART",
     ].join("\n"),
   },
   {
@@ -377,11 +410,13 @@ export type DripRenderContext = {
  * {{SchoolName}} {{ContactName}} {{FirstName}} (the stored
  * first_name, or the first word of the contact name when none is
  * stored) {{Role}} {{VIPCode}} {{DemoVideo}} (the video URL, or ""
- * until the video exists) {{DemoVideoLine}} (the whole "Watch our
- * walkthrough…" line, or "" until the video exists) {{PartnerLink}}
- * (the unlisted /schools-partner URL), plus the legacy {{school}} /
- * {{name}} tags the old templates used. Unknown tags are left
- * untouched so a typo is visible, never silently swallowed.
+ * until the video exists) {{DemoVideoURL}} (alias of {{DemoVideo}})
+ * {{DemoVideoLine}} (the whole "Watch our walkthrough…" line, or ""
+ * until the video exists) {{PartnerLink}} (the unlisted
+ * /schools-partner URL) {{SchoolsPartnerURL}} (alias of
+ * {{PartnerLink}}), plus the legacy {{school}} / {{name}} tags the
+ * old templates used. Unknown tags are left untouched so a typo is
+ * visible, never silently swallowed.
  */
 export function renderDripTemplate(
   template: DripTemplate,
@@ -415,7 +450,11 @@ export function renderDripTemplate(
       .join(demoLine)
       .split("{{DemoVideo}}")
       .join(video)
+      .split("{{DemoVideoURL}}")
+      .join(video)
       .split("{{PartnerLink}}")
+      .join(partner)
+      .split("{{SchoolsPartnerURL}}")
       .join(partner)
       .split("{{school}}")
       .join(school.name)

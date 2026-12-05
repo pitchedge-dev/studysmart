@@ -238,7 +238,9 @@ const campaignRendered = renderDripTemplate(
   { demoVideoUrl: "", partnerLink: "https://studysmart-tau.vercel.app/schools-partner" }
 );
 assert.ok(campaignRendered.subject.includes("Menlo School"));
-assert.ok(campaignRendered.body.includes("Jane Smith"));
+// Step 1 is the founder's Email 1: it greets by first name only
+// ("Dear Jane,") — {{ContactName}} does not appear in it.
+assert.ok(campaignRendered.body.startsWith("Dear Jane,"));
 assert.ok(campaignRendered.body.includes("MENLO-VIP30"));
 const roleRendered = renderDripTemplate(
   { step: 1, subject: "For our {{Role}}", body: "Hi {{ContactName}}, our {{Role}} contact." },
@@ -268,6 +270,50 @@ const withVideo = renderDripTemplate(
 );
 assert.ok(withVideo.body.includes("https://example.org/walkthrough.mp4"));
 assert.ok(!withVideo.body.includes("{{DemoVideoLine}}"));
+
+// ---------------------------------------------------------------------------
+// Step 1 is the founder's exact Email 1 (Dec 5): it renders clean
+// for a sample Menlo contact, and the new aliases match the old tags.
+// ---------------------------------------------------------------------------
+const menloStep1 = renderDripTemplate(
+  DRIP_TEMPLATES[0],
+  {
+    name: "Menlo School",
+    contact_email: "dkiang@menloschool.org",
+    contact_name: "Douglas Kiang",
+    first_name: "Douglas",
+    vip_code: "MENLO-VIP30",
+  },
+  { demoVideoUrl: "https://example.com/demo-video", partnerLink: "https://example.com/schools-partner" }
+);
+assert.equal(
+  menloStep1.subject,
+  "Built by an 8th grader: The only study subscription Menlo School will ever need"
+);
+assert.ok(!/\{\{[^}]+\}\}/.test(menloStep1.subject), "step-1 subject must have no unreplaced tags");
+assert.ok(!/\{\{[^}]+\}\}/.test(menloStep1.body), "step-1 body must have no unreplaced tags");
+assert.ok(menloStep1.body.startsWith("Dear Douglas,"));
+assert.ok(menloStep1.body.includes("Your School's 30-Day VIP Pilot Code: MENLO-VIP30"));
+assert.ok(
+  menloStep1.body.includes("Private School Partner & Activation Page: https://example.com/schools-partner")
+);
+assert.ok(menloStep1.body.includes("Full Walkthrough Demo Video: https://example.com/demo-video"));
+assert.ok(menloStep1.body.includes("Founder of StudySMART"));
+
+// The new aliases render identically to {{PartnerLink}} / {{DemoVideo}}.
+const aliasRendered = renderDripTemplate(
+  { step: 1, subject: "See {{SchoolsPartnerURL}}", body: "Watch {{DemoVideoURL}}" },
+  { name: "Menlo School", contact_email: "dkiang@menloschool.org" },
+  { demoVideoUrl: "https://example.com/demo-video", partnerLink: "https://example.com/schools-partner" }
+);
+const legacyAliasRendered = renderDripTemplate(
+  { step: 1, subject: "See {{PartnerLink}}", body: "Watch {{DemoVideo}}" },
+  { name: "Menlo School", contact_email: "dkiang@menloschool.org" },
+  { demoVideoUrl: "https://example.com/demo-video", partnerLink: "https://example.com/schools-partner" }
+);
+assert.equal(aliasRendered.subject, legacyAliasRendered.subject);
+assert.equal(aliasRendered.body, legacyAliasRendered.body);
+assert.ok(aliasRendered.body.includes("https://example.com/demo-video"));
 
 // Legacy tags still render (old templates / old rows).
 const legacyRendered = renderDripTemplate(

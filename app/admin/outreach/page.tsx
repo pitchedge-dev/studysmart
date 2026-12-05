@@ -50,9 +50,9 @@ import { generateVipCodeBatch } from "@/lib/schoolCodes";
  * the contact's remaining follow-ups are cancelled at once.
  *
  * The demo video link is unset until the ~4.5-minute walkthrough
- * video exists (it is recorded after the site publishes) — emails
- * go out without the video line until OUTREACH_DEMO_VIDEO_URL is
- * set, and this page says so.
+ * video exists (it is recorded after the site publishes) — step-1
+ * emails are HELD until OUTREACH_DEMO_VIDEO_URL is set (steps 2–3
+ * are unaffected), and this page says so.
  */
 
 type AuthState =
@@ -148,6 +148,8 @@ const TEMPLATE_TAGS = [
   "{{SchoolName}}",
   "{{Role}}",
   "{{VIPCode}}",
+  "{{SchoolsPartnerURL}}",
+  "{{DemoVideoURL}}",
 ] as const;
 
 const inputCls =
@@ -841,7 +843,7 @@ export default function OutreachDashboardPage() {
               ? "Mail sender is configured — emails go out live through Resend."
               : `Mail sender is NOT configured — set ${mail.missing.join(" and ")} in Vercel to enable live sending. Until then every email is queued, never sent.`}
             {!mail.demoVideoSet &&
-              " The demo video link isn't set yet (OUTREACH_DEMO_VIDEO_URL) — emails go out without a video link until the walkthrough video exists."}
+              " The demo video link isn't set yet (OUTREACH_DEMO_VIDEO_URL) — step-1 emails are held until the video link is set; steps 2–3 are unaffected."}
           </p>
         )}
       </section>
@@ -1290,8 +1292,8 @@ export default function OutreachDashboardPage() {
           drop its tag into the email at your cursor; each tag fills in from the saved contact
           when the campaign runs ({"{{FirstName}}"} is the casual greeting, {"{{ContactName}}"}{" "}
           the full name). Tags: {"{{FirstName}} {{ContactName}} {{SchoolName}} {{Role}} {{VIPCode}} {{PartnerLink}} "}
-          and {"{{DemoVideoLine}}"} (the walkthrough line, shown only once the video link is
-          set). Step 1 goes on day 1, step 2 is a bump in the same thread 4 days later, step 3
+          (also {"{{SchoolsPartnerURL}}"}) and {"{{DemoVideoLine}}"} (the walkthrough line, shown only once the video link is
+          set; {"{{DemoVideoURL}}"} is the bare video link). Step-1 emails are held until the demo video link is set. Step 1 goes on day 1, step 2 is a bump in the same thread 4 days later, step 3
           is the final note in the same thread 5 days after that. Every send is at 7:30 AM in
           the recipient&apos;s time zone, weekdays only. Nothing can send until you save a
           template below — the sender stays silent and Start Campaign is blocked until then.

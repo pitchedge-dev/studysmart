@@ -4,7 +4,7 @@ import { normalizeVipCode, PILOT_MAX_TEACHERS } from "@/lib/school";
 import { findVipCode, getMySchoolMembership, listSchoolMembers } from "@/lib/schoolSupabase";
 
 /**
- * POST /api/school/pilot-redeem { code, userId, accessToken }
+ * POST /api/school/pilot-redeem { schoolName?, code, userId, accessToken }
  *
  * VIP pilot redemption — server-side only, never decided by the UI.
  *  1. The code must exist in school_vip_codes and be unredeemed.
@@ -14,13 +14,24 @@ import { findVipCode, getMySchoolMembership, listSchoolMembers } from "@/lib/sch
  *     TODAY, not on generation day), schools.pilot_redeemed_at = now,
  *     subscription_status = 'pilot'. The activation is visible in the
  *     Admin dashboard because the school row itself carries the date.
+ *  4. Best-effort outreach log: the activation is also reported to
+ *     /api/outreach/pilot-activated (same origin, cron-secret auth) so
+ *     outreach follow-ups for that school stop. It never blocks or
+ *     changes the redemption response — if the secret isn't configured
+ *     or the call fails, redemption still succeeds.
  * The 5-teacher cap is enforced when teachers are approved, not here:
  * redeeming only starts the clock.
+ * The optional schoolName (typed on the /schools-partner pilot form)
+ * is accepted and forwarded with the outreach log call; the school
+ * itself is identified by the VIP code, so a typed name never blocks
+ * redemption and never overwrites the registered school name.
  */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const code = normalizeVipCode(typeof body?.code === "string" ? body.code : "");
+    const schoolName =
+      typeof body?.schoolName === "string" ? body.schoolName.trim() : "";
     const userId = typeof body?.userId === "string" ? body.userId : "";
     const token =
       typeof body?.accessToken === "string" && body.accessToken.trim()
@@ -69,6 +80,32 @@ export async function POST(req: NextRequest) {
       .eq("id", school.id);
     if (schoolErr) {
       return NextResponse.json({ ok: false, message: "Code redeemed, but the school record could not be updated — tell your admin." }, { status: 500 });
+    }
+    // Best-effort outreach log (awaited, but capped at 5s and never
+    // allowed to change the outcome): tell the outreach tracker this
+    // pilot activated so its follow-ups stop. Needs the cron secret
+    // configured; without it, skip silently. Awaiting matters — a
+    // fire-and-forget fetch can be dropped once the response is sent.
+    try {
+      const secret =
+        process.env.OUTREACH_CRON_SECRET?.trim() ||
+        process.env.CRON_SECRET?.trim();
+      if (secret) {
+        await fetch(`${req.nextUrl.origin}/api/outreach/pilot-activated`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${secret}`,
+          },
+          body: JSON.stringify({
+            vip_code: code,
+            ...(schoolName ? { schoolName } : {}),
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+      }
+    } catch {
+      // Outreach logging is best-effort only; redemption already succeeded.
     }
     return NextResponse.json({
       ok: true,
