@@ -104,11 +104,12 @@ import SchoolBranding from "@/components/SchoolBranding";
 import SchoolStudentPanel from "@/components/SchoolStudentPanel";
 import ExitTicketStudent from "@/components/ExitTicketStudent";
 import StudyModeStudent, { type ActiveStudyMode } from "@/components/StudyModeStudent";
-import { detectSchoolAccess, type RegisteredSchool } from "@/lib/school";
+import { detectSchoolAccess, needsStudentAutoJoin, type RegisteredSchool, type SchoolDetectResult } from "@/lib/school";
 import {
   askTeacher,
   findSchoolByEmail,
   getMySchoolMembership,
+  joinSchool,
   listSchoolTasks,
   listStudySquads,
   listTaskFeedback,
@@ -392,6 +393,11 @@ export default function Home() {
   // null for standard Free/Scholar users. Tasks / progress /
   // feedback / squads load only for a matched student.
   const [matchedSchool, setMatchedSchool] = useState<RegisteredSchool | null>(null);
+  /** Teachers/admins are routed to /school-admin ONCE per sign-in
+   *  (see the detection effect below) — the ref stops the effect
+   *  re-firing on every auth refresh from bouncing the user away
+   *  after they deliberately came back to the Hub. */
+  const schoolAdminRoutedForRef = useRef<string | null>(null);
   const [schoolTasks, setSchoolTasks] = useState<SchoolTask[]>([]);
   const [schoolProgressByTask, setSchoolProgressByTask] = useState<Record<string, TaskProgress | undefined>>({});
   const [schoolFeedbackByTask, setSchoolFeedbackByTask] = useState<Record<string, SchoolFeedback[]>>({});
@@ -1017,39 +1023,32 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // School Plan detection (Batch 2 integration point): when the
-  // signed-in user's email domain matches a registered school, the
-  // Study Hub shows the school branding + the student's task panel.
-  // Students land in the school version; teachers/admins use
-  // /school-admin instead, so only the student role loads tasks here.
-  // Everything here is a real lookup — an unregistered domain simply
-  // leaves matchedSchool null and the Hub stays standard.
+  // School Plan detection (Batch 2 integration point, Dec 5 wiring):
+  // POST /api/school/detect is the source of truth — the server does
+  // the multi-domain lookup with the caller's token and returns the
+  // role + membership + route. The client-side lookup below it is
+  // ONLY a fallback for when the API call itself fails (network /
+  // 500); it behaves exactly as the old effect did. This effect runs
+  // on every sign-in AND sign-up (onAuthStateChange → refreshAuth →
+  // setUser), so both paths are covered in this one place.
+  // Teachers/admins are routed to /school-admin once per sign-in,
+  // right after sign-in — never on every render, so coming back to
+  // the Hub by hand does not bounce you away (see
+  // schoolAdminRoutedForRef). Students with a registered school
+  // domain join automatically, approved at once.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      if (!user?.email) {
-        if (!cancelled) {
-          setMatchedSchool(null);
-          setSchoolTasks([]);
-          setSchoolProgressByTask({});
-          setSchoolFeedbackByTask({});
-          setSchoolSquads([]);
-        }
-        return;
-      }
-      const school = await findSchoolByEmail(user.email);
+    const clearSchool = () => {
       if (cancelled) return;
-      if (!school) {
-        setMatchedSchool(null);
-        return;
-      }
-      const membership = await getMySchoolMembership(school.id, user.id);
-      if (cancelled) return;
-      const access = detectSchoolAccess(user.email, [school], membership?.role ?? null);
-      if (!access.matched || access.role !== "student") {
-        setMatchedSchool(null);
-        return;
-      }
+      setMatchedSchool(null);
+      setSchoolTasks([]);
+      setSchoolProgressByTask({});
+      setSchoolFeedbackByTask({});
+      setSchoolSquads([]);
+    };
+    // Load the student version's tasks / progress / feedback / squads
+    // for a matched school. Shared by the API path and the fallback.
+    const loadStudentSchool = async (school: RegisteredSchool, userId: string) => {
       setMatchedSchool(school);
       const tasks = await listSchoolTasks(school.id);
       if (cancelled) return;
@@ -1058,7 +1057,7 @@ export default function Home() {
       const feedback: Record<string, SchoolFeedback[]> = {};
       for (const task of tasks) {
         const rows = await listTaskProgress(task.id);
-        const mine = rows.find((r) => r.user_id === user.id);
+        const mine = rows.find((r) => r.user_id === userId);
         if (mine) progress[task.id] = mine;
         feedback[task.id] = await listTaskFeedback(task.id);
       }
@@ -1066,10 +1065,74 @@ export default function Home() {
       setSchoolProgressByTask(progress);
       setSchoolFeedbackByTask(feedback);
       setSchoolSquads(await listStudySquads(school.id));
+    };
+    (async () => {
+      if (!user?.email) {
+        clearSchool();
+        return;
+      }
+      const sb = getSupabase();
+      const session = sb ? (await sb.auth.getSession()).data.session : null;
+      const token = session?.access_token ?? null;
+      // Primary path: server-side detection (multi-domain aware).
+      try {
+        const res = await fetch("/api/school/detect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: user.email, userId: user.id, accessToken: token }),
+        });
+        if (!res.ok) throw new Error(`school detect ${res.status}`);
+        const api = (await res.json()) as SchoolDetectResult;
+        if (cancelled) return;
+        if (!api.matched || !api.school) {
+          clearSchool();
+          return;
+        }
+        if (api.route === "/school-admin") {
+          clearSchool();
+          if (schoolAdminRoutedForRef.current !== user.id) {
+            schoolAdminRoutedForRef.current = user.id;
+            router.push("/school-admin");
+          }
+          return;
+        }
+        if (api.route === "standard") {
+          clearSchool();
+          return;
+        }
+        // Student route: a first-time sign-in with a registered school
+        // domain joins automatically, approved at once.
+        if (needsStudentAutoJoin(api)) {
+          await joinSchool(api.school.id, user.id, "student", token);
+          if (cancelled) return;
+        }
+        await loadStudentSchool(api.school, user.id);
+        return;
+      } catch {
+        // API unreachable — fall through to the client-side fallback.
+      }
+      // FALLBACK (client-side detection, pre-Dec-5 behavior): only
+      // used when the API call itself failed. Teachers/admins stay on
+      // the standard Hub here — the API path is what routes them.
+      const school = await findSchoolByEmail(user.email, token);
+      if (cancelled) return;
+      if (!school) {
+        clearSchool();
+        return;
+      }
+      const membership = await getMySchoolMembership(school.id, user.id, token);
+      if (cancelled) return;
+      const access = detectSchoolAccess(user.email, [school], membership?.role ?? null);
+      if (!access.matched || access.role !== "student") {
+        clearSchool();
+        return;
+      }
+      await loadStudentSchool(school, user.id);
     })();
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
   // Keep the accepted-friends list loaded for Your Study Guides'

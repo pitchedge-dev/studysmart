@@ -15,6 +15,8 @@ import {
   hasSchoolPermission,
   isFoundingSlotAvailable,
   isPilotActive,
+  matchSchoolForDomain,
+  needsStudentAutoJoin,
   normalizeVipCode,
   parseVipCode,
   pilotDaysRemaining,
@@ -23,6 +25,7 @@ import {
   schoolInvoiceSplit,
   vipCodeForSchool,
   type RegisteredSchool,
+  type SchoolDetectResult,
 } from "./school";
 import {
   detectScheduleFormat,
@@ -71,6 +74,75 @@ check("unregistered domain falls back to standard", () => {
   const r = detectSchoolAccess("kid@gmail.com", SCHOOLS);
   assert.strictEqual(r.matched, false);
   assert.strictEqual(r.route, "standard");
+});
+
+// Multi-domain matching (Dec 5, migration 0022): primary domain,
+// extra domains, unknown domain, and the collision tiebreak.
+const RIVERS: RegisteredSchool = { id: "s3", name: "Rivers School", domain: "rivers.org" };
+const OWNERS = [
+  { school: MENLO, domains: ["menloschool.org", "menlo-students.org"] },
+  { school: DALTON, domains: ["dalton.org"] },
+  { school: RIVERS, domains: ["rivers.org", "riversstudents.org"] },
+];
+
+check("matchSchoolForDomain: primary domain matches", () => {
+  assert.strictEqual(matchSchoolForDomain("menloschool.org", OWNERS)?.id, "s1");
+  assert.strictEqual(matchSchoolForDomain("DALTON.ORG", OWNERS)?.id, "s2");
+});
+
+check("matchSchoolForDomain: extra domain matches its school", () => {
+  assert.strictEqual(matchSchoolForDomain("menlo-students.org", OWNERS)?.id, "s1");
+  assert.strictEqual(matchSchoolForDomain("riversstudents.org", OWNERS)?.id, "s3");
+});
+
+check("matchSchoolForDomain: unknown domain returns null", () => {
+  assert.strictEqual(matchSchoolForDomain("gmail.com", OWNERS), null);
+  assert.strictEqual(matchSchoolForDomain(null, OWNERS), null);
+  assert.strictEqual(matchSchoolForDomain("", OWNERS), null);
+});
+
+check("matchSchoolForDomain: two schools never collide on one domain", () => {
+  // A domain listed as extra for one school while primary for
+  // another resolves to its PRIMARY owner, deterministically.
+  const colliding = [
+    { school: MENLO, domains: ["menloschool.org", "shared.org"] },
+    { school: DALTON, domains: ["dalton.org", "shared.org"] },
+    { school: RIVERS, domains: ["rivers.org"] },
+  ];
+  // Primary owner wins when the domain is primary for one school
+  // and only extra for another.
+  const primaryWins = [
+    { school: RIVERS, domains: ["rivers.org", "shared.org"] },
+    { school: MENLO, domains: ["menloschool.org", "shared.org"] },
+  ];
+  assert.strictEqual(matchSchoolForDomain("shared.org", colliding)?.id, "s1");
+  assert.strictEqual(matchSchoolForDomain("shared.org", primaryWins)?.id, "s3");
+});
+
+const detectResult = (over: Partial<SchoolDetectResult>): SchoolDetectResult => ({
+  matched: true,
+  school: MENLO,
+  role: "student",
+  membershipStatus: null,
+  hasMembership: false,
+  route: "school-student",
+  ...over,
+});
+
+check("needsStudentAutoJoin: matched student with no membership joins", () => {
+  assert.strictEqual(needsStudentAutoJoin(detectResult({})), true);
+});
+
+check("needsStudentAutoJoin: existing membership, teacher, unmatched never auto-join", () => {
+  assert.strictEqual(needsStudentAutoJoin(detectResult({ hasMembership: true })), false);
+  assert.strictEqual(
+    needsStudentAutoJoin(detectResult({ role: "teacher", route: "/school-admin" })),
+    false
+  );
+  assert.strictEqual(
+    needsStudentAutoJoin(detectResult({ matched: false, school: null, role: null, route: "standard" })),
+    false
+  );
 });
 
 check("role permissions: admin can approve teachers, teacher cannot", () => {

@@ -8,7 +8,13 @@
  * value comes from a real row the user or a School Admin created.
  */
 import { getSupabase, getSupabaseWithToken } from "./supabase";
-import { emailDomain, type RegisteredSchool, type SchoolRole } from "./school";
+import {
+  emailDomain,
+  matchSchoolForDomain,
+  type RegisteredSchool,
+  type SchoolDomainOwner,
+  type SchoolRole,
+} from "./school";
 
 /** One row of public.schools as Supabase returns it (snake_case). */
 export type SchoolRow = {
@@ -140,7 +146,7 @@ function isMissingTable(err: { code?: string; message?: string } | null): boolea
   return err.code === "42P01" || /relation .* does not exist/i.test(err.message ?? "");
 }
 
-function schoolRowToRegistered(row: SchoolRow): RegisteredSchool {
+export function schoolRowToRegistered(row: SchoolRow): RegisteredSchool {
   return {
     id: row.id,
     name: row.name,
@@ -155,20 +161,55 @@ function schoolRowToRegistered(row: SchoolRow): RegisteredSchool {
   };
 }
 
-/** Find the registered school for an email's domain, or null. */
+/**
+ * Find the registered school for an email's domain, or null.
+ *
+ * Multi-domain aware (Dec 5): the primary domain (schools.domain)
+ * is checked first, then the extras in schools_domains (migration
+ * 0022 — one school can own several domains). Precedence lives in
+ * matchSchoolForDomain (lib/school.ts): a primary owner always wins
+ * over an extra listing of the same domain.
+ *
+ * The schools_domains select policy needs a signed-in user, so the
+ * caller's access token is used where one exists (getSupabaseWithToken);
+ * signed out, the extra-domain read is denied and this honestly
+ * returns null instead of an error. The token parameter is optional
+ * so existing callers (e.g. BattleArena) keep working unchanged.
+ */
 export async function findSchoolByEmail(
-  email: string | null | undefined
+  email: string | null | undefined,
+  accessToken?: string | null
 ): Promise<RegisteredSchool | null> {
   const domain = emailDomain(email);
-  const sb = getSupabase();
+  const sb = getSupabaseWithToken(accessToken);
   if (!domain || !sb) return null;
   const { data, error } = await sb
     .from("schools")
     .select("*")
     .eq("domain", domain)
     .maybeSingle();
-  if (error || !data) return null;
-  return schoolRowToRegistered(data as SchoolRow);
+  const primary =
+    !error && data ? schoolRowToRegistered(data as SchoolRow) : null;
+  // Extra domains (migration 0022). A missing table (migration not
+  // applied yet) or an RLS denial (signed out) errors here — that
+  // only means "no extra-domain match", never a crash.
+  const { data: extra, error: extraError } = await sb
+    .from("schools_domains")
+    .select("school_id, schools(*)")
+    .eq("domain", domain)
+    .maybeSingle();
+  const extraRow = !extraError && extra
+    ? (extra as unknown as { schools: SchoolRow | null }).schools
+    : null;
+  const owners: SchoolDomainOwner[] = [];
+  if (primary) owners.push({ school: primary, domains: [primary.domain] });
+  if (extraRow) {
+    owners.push({
+      school: schoolRowToRegistered(extraRow),
+      domains: [extraRow.domain, domain],
+    });
+  }
+  return matchSchoolForDomain(domain, owners);
 }
 
 /** All registered schools (for the For Schools page count + admin lists). */
@@ -180,12 +221,17 @@ export async function listSchools(): Promise<RegisteredSchool[]> {
   return (data as SchoolRow[]).map(schoolRowToRegistered);
 }
 
-/** The caller's membership in one school, or null. */
+/** The caller's membership in one school, or null.
+ *  The membership select policy needs the caller's identity, so the
+ *  access token is used where one exists (server-side callers such as
+ *  /api/school/detect have no session of their own — without the
+ *  token the read would silently return nothing). */
 export async function getMySchoolMembership(
   schoolId: string,
-  userId: string
+  userId: string,
+  accessToken?: string | null
 ): Promise<SchoolMembership | null> {
-  const sb = getSupabase();
+  const sb = getSupabaseWithToken(accessToken);
   if (!sb) return null;
   const { data, error } = await sb
     .from("school_memberships")

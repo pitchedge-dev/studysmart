@@ -103,6 +103,73 @@ export function detectSchoolAccess(
 }
 
 // ---------------------------------------------------------------------------
+// Multi-domain matching (Dec 5): a school owns one primary domain
+// (schools.domain) plus extras (schools_domains, migration 0022).
+// ---------------------------------------------------------------------------
+
+/** A school + every domain it owns (primary first, extras after). */
+export type SchoolDomainOwner = {
+  school: RegisteredSchool;
+  domains: string[];
+};
+
+/**
+ * Pure domain → school match across primary + extra domains.
+ *
+ * Primary domains win over extras: a domain listed as extra for one
+ * school while primary for another always resolves to its primary
+ * owner. The DB unique constraints stop one domain being primary for
+ * two schools, or extra for two schools — this is the deterministic
+ * tiebreak for the cross-table case no constraint covers yet.
+ * Unknown domains return null, never a guessed school.
+ */
+export function matchSchoolForDomain(
+  domain: string | null | undefined,
+  owners: SchoolDomainOwner[]
+): RegisteredSchool | null {
+  if (!domain) return null;
+  const want = normalizeDomain(domain);
+  for (const owner of owners) {
+    if (normalizeDomain(owner.school.domain) === want) return owner.school;
+  }
+  for (const owner of owners) {
+    if (owner.domains.some((d) => normalizeDomain(d) === want)) {
+      return owner.school;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Server detection result (POST /api/school/detect) — the sign-in
+// flow's source of truth. `matched` means the email domain matched a
+// registered school; `route` is where the user lands. A rejected
+// teacher/admin request keeps matched: true but route "standard" —
+// the domain matched, this user just isn't routed into the school
+// version (see /school-admin for the declined message).
+// ---------------------------------------------------------------------------
+
+export type SchoolDetectResult = {
+  matched: boolean;
+  school: RegisteredSchool | null;
+  /** Membership role, or "student" when matched with no membership yet. */
+  role: SchoolRole | null;
+  membershipStatus: "pending" | "approved" | "rejected" | null;
+  hasMembership: boolean;
+  route: "/school-admin" | "school-student" | "standard";
+};
+
+/**
+ * True when a matched student with no membership row yet should be
+ * auto-joined on sign-in (approved at once, lib/schoolSupabase
+ * joinSchool). Teachers are never auto-joined: they request access
+ * or redeem a teacher invite code.
+ */
+export function needsStudentAutoJoin(result: SchoolDetectResult): boolean {
+  return result.matched && result.role === "student" && !result.hasMembership;
+}
+
+// ---------------------------------------------------------------------------
 // Role permissions — School Admin vs Teacher (student has neither).
 // ---------------------------------------------------------------------------
 

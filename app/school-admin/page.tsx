@@ -42,6 +42,7 @@ import {
   listVipCodes,
   postStaffMessage,
   registerSchool,
+  setMembershipRole,
   setMembershipStatus,
   type SchedulePeriodRow,
   type SchoolMembership,
@@ -53,6 +54,14 @@ import {
   type StudentTrackerRow,
   type VipCodeRow,
 } from "@/lib/schoolSupabase";
+import {
+  createTeacherInvite,
+  listTeacherInvites,
+  redeemTeacherInvite,
+  revokeTeacherInvite,
+  type TeacherInviteRow,
+} from "@/lib/teacherInvites";
+import { generateTeacherInviteCode } from "@/lib/teacherInviteCodes";
 import { parseSchedule } from "@/lib/schoolSchedule";
 import { buildGradebookCsv, trackerRowsToGradebookRows } from "@/lib/gradebook";
 import { getSupabase, listMyGuides, type StudyGuideRow } from "@/lib/supabase";
@@ -153,7 +162,9 @@ export default function SchoolAdminPage() {
     setUserId(session.user.id);
     setEmail(session.user.email ?? null);
     setToken(session.access_token);
-    const found = await findSchoolByEmail(session.user.email);
+    // Multi-domain aware (Dec 5): the token lets the extra-domains
+    // read pass RLS.
+    const found = await findSchoolByEmail(session.user.email, session.access_token);
     setSchool(found);
     if (found) {
       setMembership(await getMySchoolMembership(found.id, session.user.id));
@@ -234,17 +245,46 @@ export default function SchoolAdminPage() {
           </button>
         </div>
         {notice && <p className="text-sm font-semibold text-emerald-700">{notice}</p>}
+        {/* Teacher invite code: a code from the School Admin approves
+            the teacher at once — no pending wait (migration 0028). */}
+        <TeacherInviteRedeem
+          schoolId={school.id}
+          userId={userId}
+          token={token}
+          onDone={() => load()}
+        />
       </main>
     );
   }
 
   if (membership.status === "pending") {
     return (
-      <main className="mx-auto max-w-5xl p-4">
+      <main className="mx-auto max-w-5xl space-y-4 p-4">
         <h1 className="text-2xl font-bold text-ink-900 dark:text-white">{school.name}</h1>
         <p className="mt-2 text-ink-600 dark:text-ink-300">
           Your teacher request is waiting for a School Admin to approve it. You will see the
           admin portal once it is approved.
+        </p>
+        {/* Already have a code? It skips the wait — the code is the
+            admin's pre-approval. */}
+        <TeacherInviteRedeem
+          schoolId={school.id}
+          userId={userId}
+          token={token}
+          onDone={() => load()}
+        />
+      </main>
+    );
+  }
+
+  if (membership.status === "rejected") {
+    return (
+      <main className="mx-auto max-w-5xl p-4">
+        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">{school.name}</h1>
+        <p className="mt-2 text-ink-600 dark:text-ink-300">
+          Your teacher request was declined by a School Admin. You can keep using the standard
+          StudySMART app, or ask your school&apos;s admin about it — a fresh teacher invite
+          code from them would also get you in.
         </p>
       </main>
     );
@@ -359,6 +399,63 @@ export default function SchoolAdminPage() {
         <AssignmentBuilder school={school} userId={userId} token={token} email={email} />
       )}
     </main>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Teacher invite code redeem (Dec 5, migration 0028).
+// A teacher with a code from their School Admin redeems it here and
+// becomes an approved teacher at once — the code IS the admin's
+// pre-approval, so there is no pending wait. Used in the join gate
+// and on the pending screen.
+// ---------------------------------------------------------------------------
+
+function TeacherInviteRedeem({
+  schoolId,
+  userId,
+  token,
+  onDone,
+}: {
+  schoolId: string;
+  userId: string;
+  token: string | null;
+  onDone: () => void;
+}) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+      <h2 className="font-bold text-ink-900 dark:text-white">Have a teacher invite code?</h2>
+      <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+        A code from your School Admin approves you as a teacher straight away — no waiting for
+        approval. Codes look like SCHOOL-TCHR-XXXX.
+      </p>
+      <div className="mt-3 flex gap-2">
+        <input
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          placeholder="e.g. MENLO-TCHR-A3F9"
+          className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 font-mono text-sm uppercase dark:border-ink-600 dark:bg-ink-900"
+        />
+        <button
+          type="button"
+          disabled={busy || !code.trim()}
+          onClick={async () => {
+            setBusy(true);
+            setMsg(null);
+            const res = await redeemTeacherInvite(code.trim(), userId, token, schoolId);
+            setBusy(false);
+            setMsg(res.message);
+            if (res.ok) onDone();
+          }}
+          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+        >
+          {busy ? "Redeeming…" : "Redeem code"}
+        </button>
+      </div>
+      {msg && <p className="mt-2 text-sm font-semibold">{msg}</p>}
+    </div>
   );
 }
 
@@ -1652,12 +1749,18 @@ function PlanSection({
   const [domains, setDomains] = useState<string[] | null>(null);
   const [newDomain, setNewDomain] = useState("");
   const [domainMsg, setDomainMsg] = useState<string | null>(null);
+  // Teacher invite codes (Dec 5, migration 0028): null = table not
+  // applied yet. Active = not expired and uses left.
+  const [invites, setInvites] = useState<TeacherInviteRow[] | null>(null);
+  const [inviteMsg, setInviteMsg] = useState<string | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
   const names = useDisplayNames(members.map((m) => m.user_id));
 
   const refresh = useCallback(async () => {
     setMembers(await listSchoolMembers(school.id));
     setCodes(await listVipCodes(school.id));
     setDomains(await listSchoolDomains(school.id));
+    setInvites(await listTeacherInvites(school.id));
     const all = await listSchools();
     setFoundingCount(all.filter((s) => s.foundingLocked).length);
   }, [school.id]);
@@ -1802,6 +1905,65 @@ function PlanSection({
             )}
           </section>
 
+          {/* Manage member roles (Dec 5): promote an existing member —
+              student → teacher, teacher → school_admin — with the
+              existing setMembershipRole helper. Pending teachers are
+              approved above first; school_admins are not demoted here. */}
+          <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+            <h2 className="font-bold text-ink-900 dark:text-white">Manage member roles</h2>
+            {members.filter((m) => m.status === "approved").length === 0 ? (
+              <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+                No approved members yet.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-2">
+                {members
+                  .filter((m) => m.status === "approved")
+                  .map((m) => (
+                    <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span>
+                        {resolveStudentDisplayName(m.user_id, names)} · {m.role.replace("_", " ")}
+                      </span>
+                      <span className="flex gap-2">
+                        {m.role === "student" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (await setMembershipRole(m.id, "teacher", token)) {
+                                setNotice(`${resolveStudentDisplayName(m.user_id, names)} is now a teacher.`);
+                                refresh();
+                              } else {
+                                setNotice("Could not change that role — try again.");
+                              }
+                            }}
+                            className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-bold text-white"
+                          >
+                            Make teacher
+                          </button>
+                        )}
+                        {m.role === "teacher" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (await setMembershipRole(m.id, "school_admin", token)) {
+                                setNotice(`${resolveStudentDisplayName(m.user_id, names)} is now a School Admin.`);
+                                refresh();
+                              } else {
+                                setNotice("Could not change that role — try again.");
+                              }
+                            }}
+                            className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-bold text-white"
+                          >
+                            Make School Admin
+                          </button>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </section>
+
           <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
             <h2 className="font-bold text-ink-900 dark:text-white">VIP Pilot Code Manager</h2>
             <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
@@ -1897,6 +2059,92 @@ function PlanSection({
                 foundingCount={foundingCount}
               />
             </div>
+          </section>
+
+          {/* Teacher invite codes (Dec 5, migration 0028): a code is the
+              admin's pre-approval — a teacher who redeems one becomes
+              an approved teacher at once, no pending wait. Codes are
+              single-use by default and never sequential. */}
+          <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+            <h2 className="font-bold text-ink-900 dark:text-white">Teacher invite codes</h2>
+            <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+              Share a code with a teacher — redeeming it makes them an approved teacher
+              immediately. A used or revoked code cannot be redeemed again.
+            </p>
+            {invites === null ? (
+              <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">
+                Teacher invite codes need the pending migration (0028, school_teacher_invites)
+                applied first — until then teachers join by requesting access above.
+              </p>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={inviteBusy}
+                  onClick={async () => {
+                    setInviteBusy(true);
+                    setInviteMsg(null);
+                    const row = await createTeacherInvite(
+                      school.id,
+                      userId,
+                      { prefix: schoolCodePrefix(school.name, school.domain) },
+                      token
+                    );
+                    setInviteBusy(false);
+                    if (row) {
+                      setInviteMsg(`Invite code ${row.code} generated — share it with the teacher.`);
+                      refresh();
+                    } else {
+                      setInviteMsg("Could not generate the code — try again.");
+                    }
+                  }}
+                  className="mt-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                >
+                  {inviteBusy ? "Generating…" : "Generate teacher invite code"}
+                </button>
+                {inviteMsg && <p className="mt-2 text-sm font-semibold">{inviteMsg}</p>}
+                {invites.length > 0 && (
+                  <ul className="mt-3 space-y-1 text-sm">
+                    {invites.map((inv) => {
+                      const expired =
+                        inv.expires_at !== null && new Date(inv.expires_at).getTime() <= Date.now();
+                      const usedUp = inv.uses >= inv.max_uses;
+                      const active = !expired && !usedUp;
+                      return (
+                        <li key={inv.id} className="flex flex-wrap items-center justify-between gap-2">
+                          <code className="font-mono">{inv.code}</code>
+                          <span className="flex items-center gap-2 text-ink-500 dark:text-ink-400">
+                            <span>
+                              {active
+                                ? `Active · ${inv.uses}/${inv.max_uses} used`
+                                : expired
+                                  ? "Expired / revoked"
+                                  : `Used (${inv.uses}/${inv.max_uses})`}
+                            </span>
+                            {active && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (await revokeTeacherInvite(inv.id, token)) {
+                                    setInviteMsg(`Invite code ${inv.code} revoked.`);
+                                    refresh();
+                                  } else {
+                                    setInviteMsg("Could not revoke that code — try again.");
+                                  }
+                                }}
+                                className="rounded-lg border border-ink-300 px-3 py-1 text-xs font-bold dark:border-ink-600"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </>
+            )}
           </section>
 
           <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
