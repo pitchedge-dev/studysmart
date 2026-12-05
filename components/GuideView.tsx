@@ -136,6 +136,11 @@ export default function GuideView({
    *  absent, the export is stored as a pending export and the Arena
    *  picks it up the next time it mounts (see turnIntoArena). */
   onTurnIntoArena,
+  /** Study Mode locks (Batch 4, B6) — when a teacher's session is
+   *  active, hints / re-levelling / similar problems / pinned notes
+   *  are blocked in the guide. Absent on the /guide/[id] page, which
+   *  has no school context: no lock there. */
+  studyModeLocks,
 }: {
   result: GenerateResult;
   meta?: {
@@ -160,6 +165,7 @@ export default function GuideView({
   onGuideUpdated?: (guide: GenerateResult) => void;
   builderBotOpen?: boolean;
   onTurnIntoArena?: (source: ArenaExportSource) => void;
+  studyModeLocks?: import("@/lib/studyMode").StudyModeLocks;
 }) {
   const modules: StudyModule[] = result.modules ?? [];
   const quiz: QuizQuestion[] = result.quiz ?? [];
@@ -1124,6 +1130,7 @@ export default function GuideView({
           checkpointsPassed={checkpointProgress.correct}
           checkpointsTotal={totalCheckpointQuestions}
           strugglingConcepts={weakConcepts(guideErrors.records).map((r) => r.conceptTitle)}
+          studyModeLocks={studyModeLocks}
         />
       </div>
 
@@ -1185,7 +1192,7 @@ export default function GuideView({
           {/* In-guide slots (Dec 1–3 mega-spec, item 19): reading
               themes, pin-to-top, Commute Cram, confidence pulse check,
               60-second brain dump. */}
-          <GuideSlots result={result} guideKey={guideKey} />
+          <GuideSlots result={result} guideKey={guideKey} studyModeLocks={studyModeLocks} />
 
           {/* Objectives */}
           {result.objectives && result.objectives.length > 0 && (
@@ -1547,6 +1554,7 @@ export default function GuideView({
                 onAskTutor={openPracticeTutor}
                 onAnswer={recordAnswer}
                 onProgress={(answered, correct) => setPracticeProgress({ answered, correct })}
+                studyModeLocks={studyModeLocks}
               />
             </section>
           )}

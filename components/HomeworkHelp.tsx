@@ -90,6 +90,7 @@ export default function HomeworkHelp({
   studyGuide,
   requestedTool,
   requestedToolNonce,
+  hintsBlocked = false,
 }: {
   /** The student's current guide text, when one exists — the helper
    *  uses it as context. Homework works without it too. */
@@ -99,6 +100,10 @@ export default function HomeworkHelp({
    *  request so the same tool can be re-requested twice in a row. */
   requestedTool?: HomeworkToolId | null;
   requestedToolNonce?: number;
+  /** Study Mode (Batch 4, B6): the teacher blocked all hints — the
+   *  chat input is disabled and the notice below explains why. The
+   *  sketchpad still works (working it out yourself is the point). */
+  hintsBlocked?: boolean;
 }) {
   const [messages, setMessages] = useState<Message[]>(() => loadMessages());
   const [input, setInput] = useState("");
@@ -536,19 +541,25 @@ export default function HomeworkHelp({
                   }
                 }}
                 rows={3}
-                placeholder="Paste your homework question here… (Enter to send, Shift+Enter for a new line)"
+                disabled={hintsBlocked}
+                placeholder={hintsBlocked ? "Hints are blocked during Study Mode — work it out on the sketchpad." : "Paste your homework question here… (Enter to send, Shift+Enter for a new line)"}
                 className="input min-w-0 flex-1 resize-none"
               />
               <button
                 type="button"
                 onClick={send}
-                disabled={loading || (!input.trim() && pending.length === 0)}
+                disabled={hintsBlocked || loading || (!input.trim() && pending.length === 0)}
                 aria-label="Send to the homework helper"
                 className="btn-primary self-end px-4 py-3"
               >
                 <Send className="h-4 w-4" />
               </button>
             </div>
+            {hintsBlocked && (
+              <p className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+                Hints are blocked during Study Mode (your teacher turned them off). Work it out on the sketchpad — the helper unlocks when Study Mode ends.
+              </p>
+            )}
             {/* Hidden pickers: images, camera (opens the camera on a
                 phone, behaves like the image picker on a computer),
                 and text/PDF files. */}

@@ -58,6 +58,10 @@ export type SchoolTask = {
   due_date: string | null;
   hint_only: boolean;
   guide_id: string | null;
+  /** Calculator permission for assigned quizzes / Final Tests
+   *  (Batch 4, B7.4): "full" | "scientific" | "none". Defaults to
+   *  full; absent on pre-migration rows. */
+  calculator_permission?: "full" | "scientific" | "none";
   created_at?: string;
 };
 
@@ -361,8 +365,17 @@ export async function createSchoolTask(
   const sb = getSupabaseWithToken(accessToken);
   if (!sb) return null;
   const { data, error } = await sb.from("school_tasks").insert(task).select().single();
-  if (error || !data) return null;
-  return data as SchoolTask;
+  if (!error && data) return data as SchoolTask;
+  // Graceful degradation (same pattern as arenaScores.school_id):
+  // calculator_permission is migration 0019. Until it is applied live
+  // the column does not exist — retry without it instead of failing
+  // the whole task creation.
+  if (error && /calculator_permission/i.test(error.message ?? "")) {
+    const { calculator_permission: _dropped, ...withoutPermission } = task;
+    const retry = await sb.from("school_tasks").insert(withoutPermission).select().single();
+    if (!retry.error && retry.data) return retry.data as SchoolTask;
+  }
+  return null;
 }
 
 export async function setTaskProgress(
@@ -766,4 +779,95 @@ export async function listExitTicketResponses(ticketId: string): Promise<ExitTic
     .order("answered_at");
   if (error || !data) return [];
   return data as ExitTicketResponse[];
+}
+
+// ---------------------------------------------------------------------------
+// Activate Study Mode (Batch 4, B6).
+// Sessions live in study_mode_sessions (migration 0018, NOT applied
+// live yet — every function degrades to null / [] until it is).
+// Students read active sessions for their school and insert their own
+// tab-exit / return / fullscreen-exit events (see 0018 RLS).
+// ---------------------------------------------------------------------------
+
+export type StudyModeSession = {
+  id: string;
+  school_id: string;
+  teacher_id: string | null;
+  assignment_id: string | null;
+  status: "active" | "ended";
+  settings: Record<string, boolean>;
+  started_at?: string;
+  ends_at?: string | null;
+  ended_at?: string | null;
+};
+
+export type StudyModeEvent = {
+  id: string;
+  session_id: string;
+  student_id: string | null;
+  student_name: string;
+  kind: "tab-exit" | "tab-return" | "fullscreen-exit" | "unlock";
+  created_at?: string;
+};
+
+export async function createStudyModeSession(
+  session: Omit<StudyModeSession, "id" | "started_at" | "ended_at" | "status">,
+  accessToken?: string | null
+): Promise<StudyModeSession | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("study_mode_sessions")
+    .insert({ ...session, status: "active" })
+    .select()
+    .single();
+  if (error || !data) return null;
+  return data as StudyModeSession;
+}
+
+export async function listActiveStudyModeSessions(schoolId: string): Promise<StudyModeSession[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("study_mode_sessions")
+    .select("*")
+    .eq("school_id", schoolId)
+    .eq("status", "active")
+    .order("started_at", { ascending: false });
+  if (error || !data) return [];
+  return data as StudyModeSession[];
+}
+
+export async function endStudyModeSession(
+  sessionId: string,
+  accessToken?: string | null
+): Promise<boolean> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return false;
+  const { error } = await sb
+    .from("study_mode_sessions")
+    .update({ status: "ended", ended_at: new Date().toISOString() })
+    .eq("id", sessionId);
+  return !error;
+}
+
+export async function logStudyModeEvent(
+  event: Omit<StudyModeEvent, "id" | "created_at">
+): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb) return false;
+  const { error } = await sb.from("study_mode_events").insert(event);
+  return !error;
+}
+
+export async function listStudyModeEvents(sessionId: string): Promise<StudyModeEvent[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("study_mode_events")
+    .select("*")
+    .eq("session_id", sessionId)
+    .order("created_at");
+  if (error || !data) return [];
+  return data as StudyModeEvent[];
 }

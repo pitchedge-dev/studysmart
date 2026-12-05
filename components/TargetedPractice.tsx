@@ -82,6 +82,7 @@ export default function TargetedPractice({
   onAskTutor,
   onProgress,
   onAnswer,
+  studyModeLocks,
 }: {
   modules: StudyModule[];
   onAskTutor: (args: {
@@ -95,6 +96,10 @@ export default function TargetedPractice({
   /** Fired for every answered problem, so the guide can track errors per
    *  user per guide and build personalized practice from them. */
   onAnswer?: (answer: ErrorAnswerInput) => void;
+  /** Study Mode (Batch 4, B6): the teacher blocked Generate Similar
+   *  Problem / retries — the button is disabled with a note. Answering
+   *  the problems themselves stays available: that is the test. */
+  studyModeLocks?: { blockSimilar?: boolean };
 }) {
   // key: `${moduleIdx}-${groupIdx}-${problemIdx}` -> { picked, correct }
   const [answers, setAnswers] = useState<
@@ -394,7 +399,8 @@ export default function TargetedPractice({
               <button
                 type="button"
                 onClick={() => void generateMore(groupKey, group, modules[moduleIdx]?.title)}
-                disabled={!!moreBusy[groupKey]}
+                disabled={!!moreBusy[groupKey] || studyModeLocks?.blockSimilar}
+                title={studyModeLocks?.blockSimilar ? "Similar problems are blocked during Study Mode" : undefined}
                 className="btn-secondary px-3 py-1.5 text-sm"
               >
                 {moreBusy[groupKey] ? (
@@ -402,7 +408,7 @@ export default function TargetedPractice({
                 ) : (
                   <Plus className="h-4 w-4" />
                 )}
-                {moreBusy[groupKey] ? "Making a new problem…" : "New similar problem"}
+                {moreBusy[groupKey] ? "Making a new problem…" : studyModeLocks?.blockSimilar ? "Similar problems blocked during Study Mode" : "New similar problem"}
               </button>
               {moreError[groupKey] && (
                 <p className="mt-2 text-sm font-medium text-rose-700">{moreError[groupKey]}</p>

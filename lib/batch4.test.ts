@@ -29,6 +29,7 @@ import { weekendCupWindow, sumCupTotals } from "./weekendCup";
 import { noteNameToMidi, midiToNoteName, detectKey, measuresFromNotes, measureDifficulty, hardestIntervals, warmupNotes, accompanimentChords } from "./musicExtras";
 import { classifyMastery, buildStudyGroups } from "./studyGroups";
 import { findMissingWork, findLowScores, nudgeMessage } from "./teacherAlerts";
+import { locksFromSettings, calculatorPermissionFor, isSessionActive, settingsWithDefaults, studentLockStatus, isCalculatorPermission, DEFAULT_STUDY_MODE_SETTINGS } from "./studyMode";
 
 /* ---- calculator: expressions ---- */
 assert.deepEqual(evaluateExpression("2 + 3 * 4"), { ok: true, value: 14 });
@@ -291,5 +292,30 @@ assert.equal(low.length, 1);
 assert.equal(low[0].studentId, "u1");
 assert.equal(low[0].accuracy, 0.5);
 assert.ok(nudgeMessage("Fractions", "2026-12-06").includes("Fractions"));
+
+/* ---- study mode ---- */
+const baseSession = { id: "s1", school_id: "sch", teacher_id: "t1", assignment_id: null, status: "active" as const, settings: {} };
+assert.equal(isSessionActive(baseSession, new Date("2026-12-05T12:00:00")), true);
+assert.equal(isSessionActive({ ...baseSession, ends_at: "2026-12-05T11:00:00" }, new Date("2026-12-05T12:00:00")), false);
+assert.equal(isSessionActive({ ...baseSession, ends_at: "2026-12-05T13:00:00" }, new Date("2026-12-05T12:00:00")), true);
+assert.equal(isSessionActive({ ...baseSession, status: "ended" }), false);
+assert.equal(calculatorPermissionFor(DEFAULT_STUDY_MODE_SETTINGS), "none");
+assert.equal(calculatorPermissionFor({ ...DEFAULT_STUDY_MODE_SETTINGS, allowScientificCalculatorOnly: true }), "scientific");
+const locks = locksFromSettings(DEFAULT_STUDY_MODE_SETTINGS);
+assert.equal(locks.blockHints, true);
+assert.equal(locks.blockRelevel, true);
+assert.equal(settingsWithDefaults({}).blockHints, true);
+assert.equal(settingsWithDefaults({ blockHints: false }).blockHints, false);
+const modeEvents = [
+  { id: "e1", session_id: "s1", student_id: "u1", student_name: "A", kind: "tab-exit" as const, created_at: "2026-12-05T10:00:00" },
+  { id: "e2", session_id: "s1", student_id: "u1", student_name: "A", kind: "tab-return" as const, created_at: "2026-12-05T10:01:00" },
+  { id: "e3", session_id: "s1", student_id: "u1", student_name: "A", kind: "tab-exit" as const, created_at: "2026-12-05T10:05:00" },
+  { id: "e4", session_id: "s1", student_id: "u2", student_name: "B", kind: "fullscreen-exit" as const, created_at: "2026-12-05T10:02:00" },
+];
+assert.deepEqual(studentLockStatus(modeEvents, "u1"), { status: "left-tab", switches: 2 });
+assert.deepEqual(studentLockStatus(modeEvents, "u2"), { status: "left-tab", switches: 0 });
+assert.deepEqual(studentLockStatus(modeEvents, "u3"), { status: "locked-in", switches: 0 });
+assert.equal(isCalculatorPermission("scientific"), true);
+assert.equal(isCalculatorPermission("all"), false);
 
 console.log("Batch 4 logic tests: all passed.");

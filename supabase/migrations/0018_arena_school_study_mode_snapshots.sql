@@ -45,7 +45,7 @@ create policy "staff manage school study-mode sessions" on public.study_mode_ses
       where m.school_id = study_mode_sessions.school_id
         and m.user_id = auth.uid()
         and m.role in ('teacher', 'school_admin')
-        and m.status = 'active'
+        and m.status = 'approved'
     )
   ) with check (
     exists (
@@ -53,7 +53,7 @@ create policy "staff manage school study-mode sessions" on public.study_mode_ses
       where m.school_id = study_mode_sessions.school_id
         and m.user_id = auth.uid()
         and m.role in ('teacher', 'school_admin')
-        and m.status = 'active'
+        and m.status = 'approved'
     )
   );
 
@@ -63,7 +63,7 @@ create policy "students read school study-mode sessions" on public.study_mode_se
       select 1 from public.school_memberships m
       where m.school_id = study_mode_sessions.school_id
         and m.user_id = auth.uid()
-        and m.status = 'active'
+        and m.status = 'approved'
     )
   );
 
@@ -92,7 +92,7 @@ create policy "staff read school study-mode events" on public.study_mode_events
       where s.id = study_mode_events.session_id
         and m.user_id = auth.uid()
         and m.role in ('teacher', 'school_admin')
-        and m.status = 'active'
+        and m.status = 'approved'
     )
   );
 

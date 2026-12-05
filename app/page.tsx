@@ -84,6 +84,7 @@ import PricingTiers from "@/components/PricingTiers";
 import SchoolBranding from "@/components/SchoolBranding";
 import SchoolStudentPanel from "@/components/SchoolStudentPanel";
 import ExitTicketStudent from "@/components/ExitTicketStudent";
+import StudyModeStudent, { type ActiveStudyMode } from "@/components/StudyModeStudent";
 import { detectSchoolAccess, type RegisteredSchool } from "@/lib/school";
 import {
   askTeacher,
@@ -843,6 +844,12 @@ export default function Home() {
     }));
     goToSection("homework");
   }
+
+  /** Activate Study Mode (Batch 4, B6): the teacher's live session
+   *  for this student's school, or null. The StudyModeStudent banner
+   *  (rendered with the school panel below) reports it; the locks
+   *  below enforce it while it lasts. */
+  const [activeStudyMode, setActiveStudyMode] = useState<ActiveStudyMode | null>(null);
 
   /** Video & Research Hub → study guide: prefill the generator with
    *  the video's topic and its summary. The generator has one input
@@ -1832,8 +1839,12 @@ export default function Home() {
   return (
     <div className="min-h-screen pb-24">
       {/* Floating calculator pill (Batch 4, B7.2): draggable overlay,
-          bottom-right next to the Pomodoro timer. */}
-      <FloatingCalculator />
+          bottom-right next to the Pomodoro timer. Blocked (or
+          scientific-only) while a teacher's Study Mode session is
+          active — see the StudyModeStudent banner below. */}
+      <FloatingCalculator
+        permission={activeStudyMode?.calculatorPermission ?? "full"}
+      />
       {celebration && (
         <>
           <Confetti
@@ -2037,7 +2048,28 @@ export default function Home() {
         )}
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 sm:px-6">
+      <main
+        className="mx-auto max-w-5xl px-4 sm:px-6"
+        // Study Mode (Batch 4, B6): when the teacher blocked copy /
+        // paste & right-click, the main content blocks them (browser
+        // events only — a student can still screenshot or retype, and
+        // the UI says so in the Study Mode banner).
+        onCopy={
+          activeStudyMode?.locks.blockCopyPaste
+            ? (e) => e.preventDefault()
+            : undefined
+        }
+        onPaste={
+          activeStudyMode?.locks.blockCopyPaste
+            ? (e) => e.preventDefault()
+            : undefined
+        }
+        onContextMenu={
+          activeStudyMode?.locks.blockCopyPaste
+            ? (e) => e.preventDefault()
+            : undefined
+        }
+      >
 
       {/* School Plan (Batch 2 integration point): school branding +
           "From Your Teachers" panel at the top of the Study Hub, only
@@ -2055,6 +2087,17 @@ export default function Home() {
               schoolId={matchedSchool.id}
               userId={user.id}
               studentName={certificateName}
+            />
+          )}
+          {/* Activate Study Mode (Batch 4, B6): the lock badge, tab-exit
+              warning banner, and full-screen button while a teacher's
+              session is live for this school. */}
+          {user && (
+            <StudyModeStudent
+              schoolId={matchedSchool.id}
+              userId={user.id}
+              studentName={certificateName}
+              onSessionChange={setActiveStudyMode}
             />
           )}
           <SchoolStudentPanel
@@ -3229,6 +3272,7 @@ export default function Home() {
                   onProgress={(answered, correct) =>
                     setPracticeProgress({ answered, correct })
                   }
+                  studyModeLocks={activeStudyMode?.locks}
                 />
               )}
 
@@ -3400,6 +3444,7 @@ export default function Home() {
                 totalQuestions={totalPracticeProblems + totalCheckpointQuestions + quiz.length}
                 checkpointsPassed={checkpointProgress.correct}
                 checkpointsTotal={totalCheckpointQuestions}
+                studyModeLocks={activeStudyMode?.locks}
               />
 
               {/* Floating AI Edit button */}
@@ -3636,6 +3681,7 @@ export default function Home() {
             studyGuide={result ? guideContentForGame : undefined}
             requestedTool={homeworkToolRequest?.tool ?? null}
             requestedToolNonce={homeworkToolRequest?.nonce ?? 0}
+            hintsBlocked={activeStudyMode?.locks.blockHints ?? false}
           />
         </section>
       )}

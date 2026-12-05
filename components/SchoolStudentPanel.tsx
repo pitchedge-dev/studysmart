@@ -100,6 +100,23 @@ export default function SchoolStudentPanel({
                     >
                       {done ? "Mark not done" : "Mark done"}
                     </button>
+                    {/* Calculator permission (Batch 4, B7.4): when this
+                        task has a guide, its Final Test opens with the
+                        teacher's calculator setting (?calculator=).
+                        "Full" is the default when no permission was set. */}
+                    {t.guide_id && (
+                      <a
+                        href={`/final-test/${t.guide_id}?calculator=${t.calculator_permission ?? "full"}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-ink-300 px-3 py-1 text-xs font-bold text-ink-700 dark:border-ink-600 dark:text-ink-200"
+                      >
+                        Take final test
+                        {(t.calculator_permission ?? "full") === "none"
+                          ? " (no calculator)"
+                          : (t.calculator_permission ?? "full") === "scientific"
+                            ? " (scientific only)"
+                            : ""}
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => onFlagTask(t.id)}

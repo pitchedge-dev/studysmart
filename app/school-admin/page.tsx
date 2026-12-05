@@ -58,6 +58,8 @@ import {
   StandardsTagger,
   StudyGroupsBuilder,
 } from "@/components/TeacherPortalExtras";
+import StudyModeBar from "@/components/StudyModeBar";
+import { CALCULATOR_PERMISSION_LABELS, type CalculatorPermission } from "@/lib/studyMode";
 import GrowthBadges from "@/components/GrowthBadges";
 import AccommodationsPanel from "@/components/AccommodationsPanel";
 import ConfessionsPoll from "@/components/ConfessionsPoll";
@@ -112,6 +114,10 @@ export default function SchoolAdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [section, setSection] = useState<SectionId>("schedule");
   const [notice, setNotice] = useState<string | null>(null);
+  /** A task the teacher picked "Start Study Mode" on in Guides &
+   *  Tasks — the Study Mode bar below preselects it as the session's
+   *  assignment. */
+  const [studyModeTaskId, setStudyModeTaskId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const sb = getSupabase();
@@ -248,6 +254,16 @@ export default function SchoolAdminPage() {
         </p>
       </header>
 
+      {/* Activate Study Mode — the live classroom control bar (Batch 4,
+          B6). Always visible at the top of the portal so the teacher
+          can start or end a lock without hunting for it. */}
+      <StudyModeBar
+        school={school}
+        userId={userId}
+        token={token}
+        preselectedAssignmentId={studyModeTaskId}
+      />
+
       <nav className="flex flex-wrap gap-2" aria-label="School admin sections">
         {SECTIONS.map((s) => (
           <button
@@ -280,7 +296,16 @@ export default function SchoolAdminPage() {
         <AiMaterialSection school={school} userId={userId} token={token} setNotice={setNotice} />
       )}
       {section === "tasks" && (
-        <TasksSection school={school} userId={userId} token={token} setNotice={setNotice} />
+        <TasksSection
+          school={school}
+          userId={userId}
+          token={token}
+          setNotice={setNotice}
+          onStartStudyMode={(task) => {
+            setStudyModeTaskId(task.id);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
       )}
       {section === "lounge" && (
         <LoungeSection school={school} userId={userId} token={token} setNotice={setNotice} />
@@ -725,6 +750,8 @@ function AiMaterialSection({
   const [className, setClassName] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [hintOnly, setHintOnly] = useState(false);
+  /** Calculator permission (Batch 4, B7.4) for the generated task. */
+  const [calculator, setCalculator] = useState<CalculatorPermission>("full");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -748,6 +775,7 @@ function AiMaterialSection({
           className,
           dueDate: dueDate || null,
           hintOnly,
+          calculatorPermission: calculator,
         }),
       });
       const body = await res.json();
@@ -798,6 +826,18 @@ function AiMaterialSection({
         <input type="checkbox" checked={hintOnly} onChange={(e) => setHintOnly(e.target.checked)} />
         Hint-Only — the tutor gives hints, never the answer, on this task
       </label>
+      <label className="mt-2 flex items-center gap-2 text-sm">
+        Calculator on quizzes &amp; Final Tests
+        <select
+          value={calculator}
+          onChange={(e) => setCalculator(e.target.value as CalculatorPermission)}
+          className="rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+        >
+          {(Object.keys(CALCULATOR_PERMISSION_LABELS) as CalculatorPermission[]).map((perm) => (
+            <option key={perm} value={perm}>{CALCULATOR_PERMISSION_LABELS[perm]}</option>
+          ))}
+        </select>
+      </label>
       <button
         type="button"
         disabled={busy}
@@ -820,11 +860,15 @@ function TasksSection({
   userId,
   token,
   setNotice,
+  onStartStudyMode,
 }: {
   school: RegisteredSchool;
   userId: string;
   token: string | null;
   setNotice: (s: string) => void;
+  /** Start a Study Mode session for this task (Batch 4, B6) — the
+   *  parent scrolls to the control bar and preselects the task. */
+  onStartStudyMode?: (task: SchoolTask) => void;
 }) {
   const [tasks, setTasks] = useState<SchoolTask[]>([]);
   const [title, setTitle] = useState("");
@@ -832,6 +876,10 @@ function TasksSection({
   const [className, setClassName] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [hintOnly, setHintOnly] = useState(false);
+  /** Calculator permission (Batch 4, B7.4): controls whether the
+   *  calculator appears on this task's assigned quizzes / Final
+   *  Tests. */
+  const [calculator, setCalculator] = useState<CalculatorPermission>("full");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Record<string, { done: number; total: number; flagged: number }>>({});
   const [questions, setQuestions] = useState<SchoolQuestion[]>([]);
@@ -870,6 +918,7 @@ function TasksSection({
         due_date: dueDate || null,
         hint_only: hintOnly,
         guide_id: null,
+        calculator_permission: calculator,
       },
       token
     );
@@ -881,6 +930,7 @@ function TasksSection({
       setClassName("");
       setDueDate("");
       setHintOnly(false);
+      setCalculator("full");
       refresh();
     } else {
       setNotice("Could not create the task — the school tables may not be set up yet (migration 0016).");
@@ -924,6 +974,20 @@ function TasksSection({
           <input type="checkbox" checked={hintOnly} onChange={(e) => setHintOnly(e.target.checked)} />
           Hint-Only — the tutor gives hints, never the answer, on this task
         </label>
+        {/* Calculator permission (Batch 4, B7.4): whether the calculator
+            appears on this task's assigned quizzes / Final Tests. */}
+        <label className="mt-2 flex items-center gap-2 text-sm">
+          Calculator on quizzes &amp; Final Tests
+          <select
+            value={calculator}
+            onChange={(e) => setCalculator(e.target.value as CalculatorPermission)}
+            className="rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+          >
+            {(Object.keys(CALCULATOR_PERMISSION_LABELS) as CalculatorPermission[]).map((perm) => (
+              <option key={perm} value={perm}>{CALCULATOR_PERMISSION_LABELS[perm]}</option>
+            ))}
+          </select>
+        </label>
         <button
           type="button"
           disabled={busy || !title.trim()}
@@ -956,7 +1020,17 @@ function TasksSection({
                     {t.class_name}
                     {t.due_date ? ` · Due ${t.due_date}` : ""}
                     {p ? ` · ${p.done}/${p.total} done${p.flagged ? ` · ${p.flagged} flagged` : ""}` : ""}
+                    {` · Calculator: ${CALCULATOR_PERMISSION_LABELS[(t.calculator_permission ?? "full") as CalculatorPermission]}`}
                   </p>
+                  {onStartStudyMode && (
+                    <button
+                      type="button"
+                      onClick={() => onStartStudyMode(t)}
+                      className="mt-2 inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      Start Study Mode for this task
+                    </button>
+                  )}
                 </li>
               );
             })}

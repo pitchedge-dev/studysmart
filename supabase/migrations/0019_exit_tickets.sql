@@ -74,3 +74,13 @@ create policy "Server can submit exit ticket responses"
 
 grant select, insert, update on public.exit_tickets to authenticated, anon;
 grant select, insert on public.exit_ticket_responses to authenticated, anon;
+
+-- ---------------------------------------------------------------------------
+-- Calculator permission on assigned tasks (Batch 4, B7.4).
+-- Full Graphing + Scientific / Scientific Only / No Calculator — set in
+-- the assignment/test creator, enforced on assigned quizzes and
+-- Final Tests (via ?calculator= on the test link). Defaults to full.
+-- ---------------------------------------------------------------------------
+alter table public.school_tasks
+  add column if not exists calculator_permission text not null default 'full'
+  check (calculator_permission in ('full', 'scientific', 'none'));

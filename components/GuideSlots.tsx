@@ -37,7 +37,18 @@ const THEME_LABELS: Array<{ id: ReadingTheme; label: string }> = [
   { id: "dyslexic", label: "OpenDyslexic" },
 ];
 
-export default function GuideSlots({ result, guideKey }: { result: GenerateResult; guideKey: string | null }) {
+export default function GuideSlots({
+  result,
+  guideKey,
+  studyModeLocks,
+}: {
+  result: GenerateResult;
+  guideKey: string | null;
+  /** Study Mode (Batch 4, B6): the teacher blocked pinned formulas /
+   *  notes — the pin picker and pinned bar are hidden, with a note
+   *  saying why. Reading themes stay available. */
+  studyModeLocks?: { blockPinned?: boolean };
+}) {
   const [theme, setTheme] = useState<ReadingTheme>("default");
   const [pinned, setPinned] = useState<string[]>([]);
   const [pinPick, setPinPick] = useState("");
@@ -184,6 +195,12 @@ export default function GuideSlots({ result, guideKey }: { result: GenerateResul
           </span>
         </div>
 
+        {studyModeLocks?.blockPinned ? (
+          <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800">
+            Pinned formulas and notes are blocked during Study Mode.
+          </p>
+        ) : (
+        <>
         {concepts.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ink-100 pt-3">
             <Pin className="h-4 w-4 text-brand-600" />
@@ -238,6 +255,8 @@ export default function GuideSlots({ result, guideKey }: { result: GenerateResul
               );
             })}
           </div>
+        )}
+        </>
         )}
       </div>
 

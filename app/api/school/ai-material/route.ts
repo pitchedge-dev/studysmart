@@ -41,6 +41,10 @@ export async function POST(req: NextRequest) {
     const className = typeof body?.className === "string" ? body.className : "";
     const dueDate = typeof body?.dueDate === "string" ? body.dueDate : null;
     const hintOnly = body?.hintOnly === true;
+    const calculatorPermission =
+      body?.calculatorPermission === "scientific" || body?.calculatorPermission === "none"
+        ? body.calculatorPermission
+        : "full";
     if (!schoolId || !userId || weakConcepts.length === 0) {
       return NextResponse.json({ ok: false, error: "schoolId, userId and at least one weak concept are required." }, { status: 400 });
     }
@@ -91,6 +95,7 @@ export async function POST(req: NextRequest) {
         due_date: dueDate,
         hint_only: hintOnly,
         guide_id: null,
+        calculator_permission: calculatorPermission,
       },
       token
     );

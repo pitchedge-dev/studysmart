@@ -11,12 +11,21 @@ import Calculator from "./Calculator";
  * unmounts the page behind it, so the student's scroll position is
  * untouched; closing it just hides the overlay.
  */
-export default function FloatingCalculator() {
+export default function FloatingCalculator({
+  permission = "full",
+}: {
+  /** Study Mode (Batch 4, B6) can block the calculator entirely
+   *  ("none") or limit it to scientific-only. "none" hides the pill
+   *  completely — there is nothing to open. */
+  permission?: "full" | "scientific" | "none";
+}) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ x: 16, y: 16 });
   const [size, setSize] = useState({ w: 560, h: 560 });
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const resizeRef = useRef<{ startX: number; startY: number; origW: number; origH: number } | null>(null);
+
+  if (permission === "none") return null;
 
   function onDragStart(e: React.PointerEvent) {
     dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
@@ -82,7 +91,7 @@ export default function FloatingCalculator() {
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
-            <Calculator />
+            <Calculator permission={permission} />
           </div>
           <div
             className="absolute bottom-0 right-0 h-5 w-5 cursor-nwse-resize"

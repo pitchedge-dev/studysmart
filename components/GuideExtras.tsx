@@ -123,6 +123,7 @@ export default function GuideExtras({
   checkpointsPassed,
   checkpointsTotal,
   strugglingConcepts = [],
+  studyModeLocks,
 }: {
   result: GenerateResult;
   guideKey?: string | null;
@@ -133,6 +134,10 @@ export default function GuideExtras({
   checkpointsPassed: number;
   checkpointsTotal: number;
   strugglingConcepts?: string[];
+  /** Study Mode (Batch 4, B6): the teacher blocked hints and/or
+   *  reading simplifiers — those sections are hidden, with a short
+   *  note saying why, instead of silently disappearing. */
+  studyModeLocks?: { blockHints?: boolean; blockRelevel?: boolean };
 }) {
   const tier: AgeTierId = ageTier ?? "middle";
   const modules = result.modules ?? [];
@@ -332,7 +337,12 @@ export default function GuideExtras({
         </div>
       )}
 
-      {/* ELI5 ↔ Honors/AP slider */}
+      {/* ELI5 ↔ Honors/AP slider — hidden while Study Mode blocks reading simplifiers. */}
+      {studyModeLocks?.blockRelevel ? (
+        <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800">
+          Reading-level simplifiers are blocked during Study Mode.
+        </p>
+      ) : (
       <Section title="Reading level — ELI5 ↔ Honors/AP" icon={<Sparkles className="h-4 w-4" />} defaultOpen={false}>
         <p className="text-ink-600">
           Re-level the guide&apos;s wording without changing the facts. ELI5 uses very simple words; Honors/AP uses precise academic language.
@@ -373,6 +383,7 @@ export default function GuideExtras({
           </div>
         )}
       </Section>
+      )}
 
       {/* Highlighting + sticky notes + key-term blur */}
       <Section title="Highlight, sticky notes & key-term recall" icon={<Highlighter className="h-4 w-4" />} defaultOpen={false}>
@@ -728,8 +739,13 @@ export default function GuideExtras({
         )}
       </Section>
 
-      {/* 3-Level Hint Ladder */}
-      {quiz.length > 0 && (
+      {/* 3-Level Hint Ladder — hidden while Study Mode blocks hints. */}
+      {studyModeLocks?.blockHints ? (
+        <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800">
+          Hints are blocked during Study Mode — the Hint Ladder unlocks when it ends.
+        </p>
+      ) : (
+      quiz.length > 0 && (
         <Section title="Stuck on a question? 3-Level Hint Ladder" icon={<Lightbulb className="h-4 w-4" />} defaultOpen={false}>
           <p className="text-ink-600">Pick a practice question. Hints reveal one rung at a time — nudge, then the rule, then the first step. The full answer is never given.</p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -778,6 +794,7 @@ export default function GuideExtras({
             </div>
           )}
         </Section>
+      )
       )}
 
       {/* Break Brain-Saver */}
