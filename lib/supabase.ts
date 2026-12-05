@@ -78,6 +78,7 @@ export function getSupabaseServiceRole(): SupabaseClient | null {
 export type AppUser = User;
 
 import type { AgeTierId } from "./ageTier";
+import { isValidAvatarChoice } from "./avatar";
 
 export type Profile = {
   user_id: string;
@@ -86,6 +87,9 @@ export type Profile = {
   /** Age & grade tier (Batch 4, B8). Absent on pre-migration rows —
    *  the app treats a missing tier as Middle. */
   age_tier?: AgeTierId | null;
+  /** Built-in avatar choice (migration 0034). Null = no choice yet,
+   *  the app shows display-name initials instead. */
+  avatar_choice?: string | null;
   created_at?: string;
 };
 
@@ -146,20 +150,53 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
   if (!sb) return null;
   const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, age_tier, created_at")
+    .select("user_id, username, display_name, age_tier, avatar_choice, created_at")
     .eq("user_id", userId)
     .maybeSingle();
   if (!error) return (data as Profile | null) ?? null;
-  // age_tier is migration 0020: until it is applied live, the column
-  // does not exist and the select fails — retry without it instead of
-  // reporting the profile as missing.
-  if (/age_tier/i.test(error.message ?? "")) {
-    const retry = await sb
-      .from("profiles")
-      .select("user_id, username, display_name, created_at")
-      .eq("user_id", userId)
-      .maybeSingle();
-    return (retry.data as Profile | null) ?? null;
+  // age_tier (migration 0020) and avatar_choice (migration 0034) may
+  // not be applied live yet — retry without the missing column(s)
+  // instead of reporting the profile as missing.
+  if (/age_tier|avatar_choice/i.test(error.message ?? "")) {
+    return selectProfileWithoutNewColumns(async (columns) => {
+      const res = await sb
+        .from("profiles")
+        .select(columns)
+        .eq("user_id", userId)
+        .maybeSingle();
+      return res;
+    });
+  }
+  return null;
+}
+
+/** Profile column sets, newest first. A select that names a column
+ *  from a migration not yet applied live fails with 42703, so the
+ *  helpers below retry with the older sets instead of failing. */
+const PROFILE_SELECTS = [
+  "user_id, username, display_name, age_tier, avatar_choice, created_at",
+  "user_id, username, display_name, age_tier, created_at",
+  "user_id, username, display_name, created_at",
+] as const;
+
+type ProfileQueryResult = {
+  data: unknown;
+  error: { code?: string; message?: string } | null;
+};
+
+/** Run a profile select, retrying with older column sets when the
+ *  failure is only a column from an unapplied migration. Any other
+ *  error returns null — the caller reports the profile as missing. */
+async function selectProfileWithoutNewColumns(
+  run: (columns: string) => Promise<ProfileQueryResult>
+): Promise<Profile | null> {
+  for (const columns of PROFILE_SELECTS.slice(1)) {
+    const { data, error } = await run(columns);
+    if (!error) return (data as Profile | null) ?? null;
+    const missingColumn =
+      error.code === "42703" ||
+      /age_tier|avatar_choice/i.test(error.message ?? "");
+    if (!missingColumn) return null;
   }
   return null;
 }
@@ -181,6 +218,38 @@ export async function updateProfileAgeTier(
   return !error;
 }
 
+export type AvatarWriteResult = {
+  ok: boolean;
+  /** True when the write failed only because migration 0034 is not
+   *  applied live yet. The profile itself is untouched. */
+  needsMigration?: boolean;
+};
+
+/** Save the signed-in user's built-in avatar choice (migration 0034).
+ *  Only a shipped allowlist id — or null, to clear back to initials —
+ *  is ever stored; anything else is rejected here, before any write.
+ *  RLS allows a user to update their own profile row. Returns false
+ *  when the column does not exist yet (migration 0034 not applied) or
+ *  the update was refused — the caller reports that honestly. */
+export async function updateProfileAvatarChoice(
+  userId: string,
+  choice: string | null
+): Promise<AvatarWriteResult> {
+  if (choice !== null && !isValidAvatarChoice(choice)) return { ok: false };
+  const sb = getSupabase();
+  if (!sb) return { ok: false };
+  const { error } = await sb
+    .from("profiles")
+    .update({ avatar_choice: choice })
+    .eq("user_id", userId);
+  if (!error) return { ok: true };
+  if (error.code === "42703" || /avatar_choice/i.test(error.message ?? "")) {
+    return { ok: false, needsMigration: true };
+  }
+  console.error("[supabase] save avatar failed:", error.message);
+  return { ok: false };
+}
+
 export async function getProfileByUsername(
   username: string
 ): Promise<Profile | null> {
@@ -188,17 +257,19 @@ export async function getProfileByUsername(
   if (!sb) return null;
   const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, age_tier, created_at")
+    .select("user_id, username, display_name, age_tier, avatar_choice, created_at")
     .eq("username", username.trim().toLowerCase())
     .maybeSingle();
   if (!error) return (data as Profile | null) ?? null;
-  if (/age_tier/i.test(error.message ?? "")) {
-    const retry = await sb
-      .from("profiles")
-      .select("user_id, username, display_name, created_at")
-      .eq("username", username.trim().toLowerCase())
-      .maybeSingle();
-    return (retry.data as Profile | null) ?? null;
+  if (/age_tier|avatar_choice/i.test(error.message ?? "")) {
+    return selectProfileWithoutNewColumns(async (columns) => {
+      const res = await sb
+        .from("profiles")
+        .select(columns)
+        .eq("username", username.trim().toLowerCase())
+        .maybeSingle();
+      return res;
+    });
   }
   return null;
 }
@@ -511,11 +582,22 @@ export async function listFriendships(userId: string): Promise<FriendshipRow[]> 
 export async function getProfilesByIds(ids: string[]): Promise<Profile[]> {
   const sb = getSupabase();
   if (!sb || ids.length === 0) return [];
-  const { data } = await sb
+  const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, created_at")
+    .select("user_id, username, display_name, avatar_choice, created_at")
     .in("user_id", ids);
-  return (data as Profile[]) ?? [];
+  if (!error) return (data as Profile[]) ?? [];
+  // avatar_choice is migration 0034: until it is applied live the
+  // column does not exist — retry without it so friends still load,
+  // with initials as the fallback.
+  if (error.code === "42703" || /avatar_choice/i.test(error.message ?? "")) {
+    const retry = await sb
+      .from("profiles")
+      .select("user_id, username, display_name, created_at")
+      .in("user_id", ids);
+    return (retry.data as Profile[]) ?? [];
+  }
+  return [];
 }
 
 export async function sendFriendRequest(

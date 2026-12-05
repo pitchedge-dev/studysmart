@@ -4,14 +4,17 @@ import { useEffect, useState } from "react";
 import { Loader2, LogOut, Mail, ShieldCheck, User, X } from "lucide-react";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
+import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
   getProfileByUsername,
   getSupabase,
   isSupabaseConfigured,
   updateProfileAgeTier,
+  updateProfileAvatarChoice,
   type AppUser,
   type Profile,
 } from "@/lib/supabase";
+import Avatar from "@/components/Avatar";
 import ThemePicker from "@/components/ThemePicker";
 import AiHealthStatus from "@/components/AiHealthStatus";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
@@ -77,6 +80,11 @@ export default function AuthModal({
   const [ageTier, setAgeTier] = useState<AgeTierId>("middle");
   const [tierSaving, setTierSaving] = useState(false);
   const [tierMessage, setTierMessage] = useState<string | null>(null);
+  // Custom avatar (Dec 5): built-in choices only, no photo upload.
+  // Picking one saves immediately; null = no choice, initials shown.
+  const [avatarChoice, setAvatarChoice] = useState<string | null>(null);
+  const [avatarSaving, setAvatarSaving] = useState(false);
+  const [avatarMessage, setAvatarMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -87,9 +95,11 @@ export default function AuthModal({
       setMode(initialMode);
       setMessage(null);
       setTierMessage(null);
+      setAvatarMessage(null);
       setAgeTier(ageTierById(profile?.age_tier).id);
+      setAvatarChoice(profile?.avatar_choice ?? null);
     }
-  }, [open, initialMode, profile?.age_tier]);
+  }, [open, initialMode, profile?.age_tier, profile?.avatar_choice]);
 
   if (!open) return null;
 
@@ -121,6 +131,30 @@ export default function AuthModal({
       setTierMessage(
         "Couldn't save your grade level yet — try again in a moment."
       );
+    }
+  }
+
+  // Custom avatar — tap a choice and it saves right away. The saved
+  // message only appears after the update succeeds; a failure says so
+  // honestly and leaves the previous choice in place. The parent
+  // re-reads the profile via onAuthChanged, so friends see the new
+  // avatar next time their screens load it.
+  async function handlePickAvatar(id: string) {
+    if (!user || avatarSaving || avatarChoice === id) return;
+    setAvatarSaving(true);
+    setAvatarMessage(null);
+    const res = await updateProfileAvatarChoice(user.id, id);
+    setAvatarSaving(false);
+    if (res.ok) {
+      setAvatarChoice(id);
+      setAvatarMessage("Avatar saved — your friends will see it now.");
+      onAuthChanged();
+    } else if (res.needsMigration) {
+      setAvatarMessage(
+        "Avatars need a quick database update before they can save — try again later."
+      );
+    } else {
+      setAvatarMessage("Couldn't save your avatar yet — try again in a moment.");
     }
   }
 
@@ -274,15 +308,58 @@ export default function AuthModal({
 
         {configured && user && (
           <div className="mt-4 space-y-3">
-            <p className="text-sm leading-relaxed text-ink-600">
-              Signed in as{" "}
-              <strong>{profile?.display_name ?? user.email}</strong>
-              {profile?.username ? ` (@${profile.username})` : ""}
-            </p>
+            <div className="flex items-center gap-3">
+              <Avatar
+                displayName={profile?.display_name ?? user.email}
+                avatarChoice={profile?.avatar_choice ?? null}
+                size={40}
+              />
+              <p className="text-sm leading-relaxed text-ink-600">
+                Signed in as{" "}
+                <strong>{profile?.display_name ?? user.email}</strong>
+                {profile?.username ? ` (@${profile.username})` : ""}
+              </p>
+            </div>
             <p className="text-xs leading-relaxed text-ink-400">
               Your email is never shown to anyone. Other people only see your
               username and display name.
             </p>
+            {/* Custom avatar (Dec 5): pick a built-in character — it
+                shows next to your name for friends, in group chats,
+                and in Battle Arena. No photo upload. Tapping a choice
+                saves it right away. */}
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
+                Your avatar
+              </p>
+              <div className="mt-1.5 grid grid-cols-7 gap-2">
+                {AVATAR_CHOICES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => void handlePickAvatar(c.id)}
+                    disabled={avatarSaving}
+                    aria-pressed={avatarChoice === c.id}
+                    aria-label={`Pick the ${c.label} avatar`}
+                    title={c.label}
+                    className={`rounded-full p-0.5 transition ${
+                      avatarChoice === c.id
+                        ? "ring-2 ring-brand-500 ring-offset-2"
+                        : "hover:ring-2 hover:ring-ink-200 hover:ring-offset-2"
+                    } disabled:opacity-60`}
+                  >
+                    <Avatar
+                      displayName={c.label}
+                      avatarChoice={c.id}
+                      size={36}
+                    />
+                  </button>
+                ))}
+              </div>
+              {avatarMessage && (
+                <p className="feedback-neutral mt-2">{avatarMessage}</p>
+              )}
+            </div>
             {/* Teacher / Classroom switcher (Dec 3 nav restructure):
                 the same account can switch between the Teacher Portal
                 (live classroom controls, assignments, Study Mode) and

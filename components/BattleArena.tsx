@@ -96,11 +96,13 @@ import {
 } from "@/lib/multiplayer";
 import {
   getMyProfile,
+  getProfilesByIds,
   getSupabase,
   saveGuideToAccount,
   setGuidePublic,
   type AppUser,
 } from "@/lib/supabase";
+import Avatar from "./Avatar";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
 export type GameQuestion = {
@@ -404,6 +406,33 @@ export default function BattleArena({
   const [boardOpen, setBoardOpen] = useState(false);
   const [boardTab, setBoardTab] = useState<"overall" | "arena">("overall");
   const [boardEntries, setBoardEntries] = useState<LeaderboardEntry[]>([]);
+  /** Avatar choice per user id, for the leaderboard and lobby player
+   *  lists — loaded from profiles (getProfilesByIds selects
+   *  avatar_choice). Missing ids simply fall back to initials. */
+  const [avatarByUserId, setAvatarByUserId] = useState<
+    Record<string, string>
+  >({});
+
+  /** Best-effort: fill avatarByUserId for the given user ids. Never
+   *  throws and never blocks the board or lobby — a failed lookup
+   *  just leaves initials in place. */
+  async function loadAvatarsFor(userIds: string[]): Promise<void> {
+    const ids = [...new Set(userIds.filter(Boolean))];
+    if (ids.length === 0) return;
+    try {
+      const found = await getProfilesByIds(ids);
+      if (found.length === 0) return;
+      const next: Record<string, string> = {};
+      for (const p of found) {
+        if (p.avatar_choice) next[p.user_id] = p.avatar_choice;
+      }
+      if (Object.keys(next).length > 0) {
+        setAvatarByUserId((prev) => ({ ...prev, ...next }));
+      }
+    } catch {
+      // Avatars are decoration — the board and lobby work without them.
+    }
+  }
   const [boardLoading, setBoardLoading] = useState(false);
   const [boardNote, setBoardNote] = useState<string | null>(null);
   const [boardTableMissing, setBoardTableMissing] = useState(false);
@@ -1113,6 +1142,7 @@ export default function BattleArena({
       if (tab === "overall") {
         const res = await fetchOverallBoard(10, user?.id ?? null);
         setBoardEntries(res.entries);
+        void loadAvatarsFor(res.entries.map((e) => e.userId));
         if (res.tableMissing) setBoardTableMissing(true);
         if (user) {
           const mine = await fetchMyBest(user.id, null);
@@ -1137,6 +1167,7 @@ export default function BattleArena({
         setBoardGameTitle(t);
         const res = await fetchArenaBoard(t, 10, user?.id ?? null);
         setBoardEntries(res.entries);
+        void loadAvatarsFor(res.entries.map((e) => e.userId));
         if (res.tableMissing) setBoardTableMissing(true);
         if (user) {
           const mine = await fetchMyBest(user.id, t);
@@ -1195,6 +1226,9 @@ export default function BattleArena({
         displayName: r.display_name || "Anonymous",
         score: r.score ?? 0,
       }))
+    );
+    void loadAvatarsFor(
+      ((data ?? []) as Array<{ user_id: string }>).map((r) => r.user_id)
     );
     return true;
   }
@@ -1298,6 +1332,7 @@ export default function BattleArena({
     setLobbyCode(code);
     setLobbyTransport("polling");
     setLobbyPlayers([{ userId: user.id, displayName, score: 0 }]);
+    void loadAvatarsFor([user.id]);
     void showQrFor(code);
     subscribeLobbyPresence(code, id);
   }
@@ -2449,9 +2484,19 @@ export default function BattleArena({
                   )}
                   <ul className="space-y-1">
                     {lobbyPlayers.map((p) => (
-                      <li key={p.userId} className="font-medium text-ink-900">
-                        {p.displayName}
-                        {user && p.userId === user.id ? " (you)" : ""}
+                      <li
+                        key={p.userId}
+                        className="flex items-center gap-2 font-medium text-ink-900"
+                      >
+                        <Avatar
+                          displayName={p.displayName}
+                          avatarChoice={avatarByUserId[p.userId] ?? null}
+                          size={28}
+                        />
+                        <span>
+                          {p.displayName}
+                          {user && p.userId === user.id ? " (you)" : ""}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -3652,6 +3697,11 @@ export default function BattleArena({
                   <span className="w-8 shrink-0 text-center font-extrabold">
                     #{row.rank}
                   </span>
+                  <Avatar
+                    displayName={row.displayName}
+                    avatarChoice={avatarByUserId[row.userId] ?? null}
+                    size={32}
+                  />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-bold">
                       {row.displayName}

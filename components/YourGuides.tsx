@@ -57,7 +57,7 @@ import {
   type StudyGuideRow,
 } from "@/lib/supabase";
 import { coverImageOf, downscaleToCover } from "@/lib/coverImage";
-import { initialsFor } from "@/lib/friends";
+import Avatar from "@/components/Avatar";
 import {
   buildGroupGuideSnapshot,
   listMyGroups,
@@ -1181,12 +1181,11 @@ export default function YourGuides({
                             }
                             className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-white py-1.5 pl-1.5 pr-3 text-sm font-semibold text-ink-800 shadow-sm transition hover:border-brand-400 hover:bg-brand-50 disabled:opacity-60"
                           >
-                            <span
-                              aria-hidden
-                              className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-xs font-extrabold text-brand-700"
-                            >
-                              {initialsFor(f.profile?.display_name)}
-                            </span>
+                            <Avatar
+                              displayName={f.profile?.display_name}
+                              avatarChoice={f.profile?.avatar_choice ?? null}
+                              size={28}
+                            />
                             {f.profile?.display_name ?? "Friend"}
                           </button>
                         ))}

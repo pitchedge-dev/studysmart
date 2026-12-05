@@ -8,7 +8,8 @@
 
 import { getSupabase, type Profile } from "@/lib/supabase";
 
-const SAFE_PROFILE_COLUMNS = "user_id, username, display_name, created_at";
+const SAFE_PROFILE_COLUMNS =
+  "user_id, username, display_name, avatar_choice, created_at";
 
 /** Escape LIKE wildcards so a search term is matched literally. */
 function escapeLike(value: string): string {
@@ -37,6 +38,28 @@ export async function searchProfilesByUsername(
     .order("username", { ascending: true })
     .limit(limit + excludeIds.length);
   if (error) {
+    // avatar_choice is migration 0034: until it is applied live the
+    // column does not exist — retry without it so search still works,
+    // with initials as the fallback.
+    if (
+      error.code === "42703" ||
+      /avatar_choice/i.test(error.message ?? "")
+    ) {
+      const retry = await sb
+        .from("profiles")
+        .select("user_id, username, display_name, created_at")
+        .ilike("username", `%${escapeLike(q)}%`)
+        .order("username", { ascending: true })
+        .limit(limit + excludeIds.length);
+      if (retry.error) {
+        console.error("[friends] username search failed:", retry.error.message);
+        return [];
+      }
+      const excluded = new Set(excludeIds);
+      return ((retry.data as Profile[]) ?? [])
+        .filter((p) => !excluded.has(p.user_id))
+        .slice(0, limit);
+    }
     console.error("[friends] username search failed:", error.message);
     return [];
   }

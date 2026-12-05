@@ -48,7 +48,7 @@ import {
   shouldAutoTopUpOnOpen,
   topUpGuideToFloor,
 } from "@/lib/questionTopUpClient";
-import { initialsFor } from "@/lib/friends";
+import Avatar from "@/components/Avatar";
 import TargetedPractice, { type StudyModule } from "./TargetedPractice";
 import PersonalizedPractice from "./PersonalizedPractice";
 import { applyAnswer, MASTERY_STREAK, useGuideErrors, type ErrorAnswerInput } from "@/lib/errorTracking";
@@ -1227,12 +1227,11 @@ export default function GuideView({
                 disabled={sendingTo !== null}
                 className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-white py-1.5 pl-1.5 pr-3 text-sm font-semibold text-ink-800 shadow-sm transition hover:border-brand-400 hover:bg-brand-50 disabled:opacity-60"
               >
-                <span
-                  aria-hidden
-                  className="flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-xs font-extrabold text-brand-700"
-                >
-                  {initialsFor(f.display_name)}
-                </span>
+                <Avatar
+                  displayName={f.display_name}
+                  avatarChoice={f.avatar_choice ?? null}
+                  size={28}
+                />
                 {sendingTo === f.user_id ? "Sending…" : f.display_name}
               </button>
             ))}

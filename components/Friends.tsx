@@ -23,10 +23,10 @@ import {
   type Profile,
 } from "@/lib/supabase";
 import {
-  initialsFor,
   loadOpenedAuthorIds,
   searchProfilesByUsername,
 } from "@/lib/friends";
+import Avatar from "@/components/Avatar";
 import GroupChats from "./GroupChats";
 
 export type FriendEntry = {
@@ -275,12 +275,11 @@ export default function Friends({
                 key={profile.user_id}
                 className="flex flex-wrap items-center gap-3 rounded-2xl border border-ink-100 bg-white p-3 shadow-sm"
               >
-                <span
-                  aria-hidden
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-extrabold text-brand-700"
-                >
-                  {initialsFor(profile.display_name)}
-                </span>
+                <Avatar
+                  displayName={profile.display_name}
+                  avatarChoice={profile.avatar_choice ?? null}
+                  size={36}
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-bold text-ink-900">
                     {profile.display_name}
@@ -331,12 +330,11 @@ export default function Friends({
                 key={profile.user_id}
                 className="flex flex-wrap items-center gap-3 rounded-2xl border border-ink-100 bg-white p-3 shadow-sm"
               >
-                <span
-                  aria-hidden
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-extrabold text-brand-700"
-                >
-                  {initialsFor(profile.display_name)}
-                </span>
+                <Avatar
+                  displayName={profile.display_name}
+                  avatarChoice={profile.avatar_choice ?? null}
+                  size={36}
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-bold text-ink-900">
                     {profile.display_name}{" "}
@@ -378,11 +376,16 @@ export default function Friends({
                   key={row.id}
                   className="flex flex-wrap items-center gap-3 rounded-2xl border border-ink-100 bg-white p-3 shadow-sm"
                 >
-                  <p className="min-w-0 flex-1 text-sm font-semibold text-ink-900">
-                    {p?.display_name ?? "Someone"}
-                    {p?.username ? ` (@${p.username})` : ""} wants to be
-                    friends.
-                  </p>
+                  <Avatar
+                  displayName={p?.display_name}
+                  avatarChoice={p?.avatar_choice ?? null}
+                  size={32}
+                />
+                <p className="min-w-0 flex-1 text-sm font-semibold text-ink-900">
+                  {p?.display_name ?? "Someone"}
+                  {p?.username ? ` (@${p.username})` : ""} wants to be
+                  friends.
+                </p>
                   <button
                     type="button"
                     onClick={async () => {
@@ -458,6 +461,11 @@ export default function Friends({
                 key={row.id}
                 className="flex flex-wrap items-center gap-3 rounded-2xl border border-ink-100 bg-white p-3 shadow-sm"
               >
+                <Avatar
+                  displayName={p?.display_name}
+                  avatarChoice={p?.avatar_choice ?? null}
+                  size={32}
+                />
                 <p className="min-w-0 flex-1 text-sm font-semibold text-ink-900">
                   {p?.display_name ?? "Friend"}
                   {p?.username ? (

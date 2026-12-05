@@ -50,7 +50,7 @@ import {
   type GroupChatMessageRow,
   type GroupChatSummary,
 } from "@/lib/groupChats";
-import { initialsFor } from "@/lib/friends";
+import Avatar from "@/components/Avatar";
 import type { FriendEntry } from "./Friends";
 
 const POLL_MS = 5000;
@@ -469,12 +469,11 @@ export default function GroupChats({
                 key={m.user_id}
                 className="inline-flex items-center gap-1.5 rounded-full border border-ink-100 bg-white py-1 pl-1 pr-2 text-xs font-semibold text-ink-800"
               >
-                <span
-                  aria-hidden
-                  className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-100 text-[10px] font-extrabold text-brand-700"
-                >
-                  {initialsFor(m.display_name)}
-                </span>
+                <Avatar
+                  displayName={m.display_name}
+                  avatarChoice={m.avatar_choice ?? null}
+                  size={24}
+                />
                 {isMe ? "You" : m.display_name}
                 {isCreator && <span className="text-ink-400">(creator)</span>}
                 {amCreator && !isMe && (
