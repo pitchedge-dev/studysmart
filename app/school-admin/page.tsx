@@ -59,6 +59,7 @@ import {
   StudyGroupsBuilder,
 } from "@/components/TeacherPortalExtras";
 import StudyModeBar from "@/components/StudyModeBar";
+import AssignmentBuilder from "@/components/AssignmentBuilder";
 import { CALCULATOR_PERMISSION_LABELS, type CalculatorPermission } from "@/lib/studyMode";
 import GrowthBadges from "@/components/GrowthBadges";
 import AccommodationsPanel from "@/components/AccommodationsPanel";
@@ -80,7 +81,10 @@ import ConfessionsPoll from "@/components/ConfessionsPoll";
  * accommodations, confessions poll (Batch 3), (h) Alerts — silent-help
  * pings + tab-switch alerts (Batch 3), (i) Class Tools — reading-level
  * splitter, missing-work/low-score nudges, study groups, exit ticket,
- * standards tagger, retake tickets (Batch 4, B5).
+ * standards tagger, retake tickets (Batch 4, B5), (j) Assignment
+ * Builder — 3-step setup, drag-and-drop question canvas,
+ * subject-adaptive symbol palette, publish (assign / printable PDF /
+ * Battle Arena game) (Dec 5).
  *
  * HONEST GAPS in the tracker (b): Music Studio /100, Teach-Back /10,
  * Brain Dump accuracy, Pomodoro minutes and Tab-Lock streaks are NOT
@@ -90,7 +94,7 @@ import ConfessionsPoll from "@/components/ConfessionsPoll";
  * inventing data. The section says so plainly instead.
  */
 
-type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts" | "class-tools";
+type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts" | "class-tools" | "assignment-builder";
 
 const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "schedule", label: "Schedule & Rosters" },
@@ -102,6 +106,7 @@ const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "teaching", label: "Teaching Tools" },
   { id: "alerts", label: "Alerts" },
   { id: "class-tools", label: "Class Tools" },
+  { id: "assignment-builder", label: "Assignment Builder" },
 ];
 
 export default function SchoolAdminPage() {
@@ -345,6 +350,9 @@ export default function SchoolAdminPage() {
           <StandardsTagger />
           <RetakeTicketGenerator school={school} userId={userId} token={token} />
         </div>
+      )}
+      {section === "assignment-builder" && (
+        <AssignmentBuilder school={school} userId={userId} token={token} email={email} />
       )}
     </main>
   );

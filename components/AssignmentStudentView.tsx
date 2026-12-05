@@ -1,0 +1,225 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { decodeAssignmentDescription } from "@/lib/assignmentBuilder";
+import type { AssignmentDoc } from "@/lib/assignmentBuilder";
+import type { SchoolTask, TaskProgress } from "@/lib/schoolSupabase";
+import SymbolPalette from "@/components/SymbolPalette";
+
+/**
+ * Student side of an Assignment Builder task (Dec 5). Rendered inside
+ * the "From Your Teachers" task list when a task's description carries
+ * an assignment payload: the questions read-only, answer boxes with
+ * the SAME subject-adaptive symbol palette the teacher used, and a
+ * Submit that marks the task done.
+ *
+ * HONEST SCOPE: answers are saved on this device only (localStorage)
+ * — there is no teacher-facing answer store for builder assignments
+ * yet, so the teacher sees the task as done, not the answers. The
+ * UI says so instead of pretending the teacher can read them.
+ * Multiple-choice answers are checked against the teacher's key
+ * (that grading is real, computed here); written answers are not
+ * auto-graded.
+ */
+export default function AssignmentStudentView({
+  task,
+  onSetProgress,
+}: {
+  task: SchoolTask;
+  onSetProgress: (taskId: string, status: TaskProgress["status"]) => void;
+}) {
+  const doc: AssignmentDoc | null = decodeAssignmentDescription(task.description);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [submitted, setSubmitted] = useState(false);
+  const [score, setScore] = useState<{ correct: number; total: number } | null>(null);
+  const activeFieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+
+  const storageKey = `studysmart-assignment-answers:${task.id}`;
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) setAnswers(JSON.parse(raw) as Record<string, string>);
+    } catch {
+      // No saved answers — start blank.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id]);
+
+  if (!doc) return null;
+
+  const setAnswer = (key: string, value: string) => {
+    setAnswers((prev) => ({ ...prev, [key]: value }));
+    setSubmitted(false);
+    setScore(null);
+  };
+
+  const submit = () => {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(answers));
+    } catch {
+      // Storage unavailable — the task is still marked done below.
+    }
+    let correct = 0;
+    let total = 0;
+    for (const q of doc.questions) {
+      if (q.type !== "multiple-choice" || q.correctOption === null) continue;
+      total += 1;
+      if (answers[q.id] === String(q.correctOption)) correct += 1;
+    }
+    setScore({ correct, total });
+    setSubmitted(true);
+    onSetProgress(task.id, "done");
+  };
+
+  return (
+    <div className="mt-3 space-y-4 rounded-xl border border-ink-100 bg-ink-50 p-3 dark:border-ink-700 dark:bg-ink-900/40">
+      <p className="text-xs font-bold uppercase tracking-wide text-ink-500 dark:text-ink-400">
+        Assignment · {doc.subject || "General"}
+        {task.hint_only ? " · Hint-Only — your tutor gives hints, not answers" : ""}
+      </p>
+      {doc.questions.map((q, i) => (
+        <div key={q.id} className="rounded-xl border border-ink-100 bg-white p-3 dark:border-ink-700 dark:bg-ink-800">
+          <p className="text-sm font-semibold text-ink-900 dark:text-white">
+            {i + 1}. {q.prompt || "(No question text yet — ask your teacher.)"}
+          </p>
+
+          {q.type === "multiple-choice" && (
+            <div className="mt-2 grid gap-1.5">
+              {q.options.map((opt, oi) => (
+                <button
+                  key={oi}
+                  type="button"
+                  onClick={() => setAnswer(q.id, String(oi))}
+                  aria-pressed={answers[q.id] === String(oi)}
+                  className={`rounded-lg border px-3 py-1.5 text-left text-sm ${
+                    answers[q.id] === String(oi)
+                      ? "border-indigo-500 bg-indigo-50 font-bold dark:bg-indigo-950"
+                      : "border-ink-200 dark:border-ink-600"
+                  }`}
+                >
+                  {"ABCD"[oi]}. {opt}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {q.type === "multi-part" && (
+            <div className="mt-2 space-y-1.5">
+              {q.parts.map((part, pi) => (
+                <label key={pi} className="block">
+                  <span className="text-xs font-bold text-ink-500">
+                    {"abc"[pi]}) {part}
+                  </span>
+                  <textarea
+                    value={answers[`${q.id}:part:${pi}`] ?? ""}
+                    onChange={(e) => setAnswer(`${q.id}:part:${pi}`, e.target.value)}
+                    onFocus={(e) => {
+                      activeFieldRef.current = e.target;
+                    }}
+                    rows={2}
+                    placeholder="Your answer…"
+                    aria-label={`Answer to part ${"abc"[pi]} of question ${i + 1}`}
+                    className="mt-1 w-full rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+
+          {q.type === "matching" && (
+            <div className="mt-2 space-y-1.5">
+              {q.pairs.map((pair, pi) => (
+                <label key={pi} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 text-sm text-ink-800 dark:text-ink-100">
+                    {pair.left}
+                  </span>
+                  <span className="text-ink-400">→</span>
+                  <input
+                    value={answers[`${q.id}:pair:${pi}`] ?? ""}
+                    onChange={(e) => setAnswer(`${q.id}:pair:${pi}`, e.target.value)}
+                    onFocus={(e) => {
+                      activeFieldRef.current = e.target;
+                    }}
+                    placeholder="Type the match…"
+                    aria-label={`Match for ${pair.left}`}
+                    className="min-w-0 flex-1 rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+                  />
+                </label>
+              ))}
+            </div>
+          )}
+
+          {q.type === "diagram" && q.imageDataUrl && (
+            <div className="mt-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={q.imageDataUrl}
+                alt={q.imageName ?? `Diagram for question ${i + 1}`}
+                className="max-h-64 max-w-full rounded-lg border border-ink-200 dark:border-ink-700"
+              />
+            </div>
+          )}
+
+          {(q.type === "free-response" || q.type === "fill-blank" || q.type === "diagram") && (
+            <div className="mt-2">
+              {q.type === "fill-blank" ? (
+                <input
+                  value={answers[q.id] ?? ""}
+                  onChange={(e) => setAnswer(q.id, e.target.value)}
+                  onFocus={(e) => {
+                    activeFieldRef.current = e.target;
+                  }}
+                  placeholder="Type the missing word or phrase…"
+                  aria-label={`Answer to question ${i + 1}`}
+                  className="w-full rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+                />
+              ) : (
+                <textarea
+                  value={answers[q.id] ?? ""}
+                  onChange={(e) => setAnswer(q.id, e.target.value)}
+                  onFocus={(e) => {
+                    activeFieldRef.current = e.target;
+                  }}
+                  rows={3}
+                  placeholder="Show your work and your answer…"
+                  aria-label={`Answer to question ${i + 1}`}
+                  className="w-full rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+                />
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+
+      {/* Same palette the teacher used, under the answer boxes. */}
+      <SymbolPalette
+        subject={doc.subject}
+        targetRef={activeFieldRef}
+        label={`Symbols — ${doc.subject || "Assignment"}`}
+      />
+
+      {submitted && (
+        <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+          Submitted — your answers are saved on this device, and the task is marked done for
+          your teacher.
+          {score && score.total > 0
+            ? ` Multiple-choice: ${score.correct} of ${score.total} right.`
+            : ""}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={submit}
+          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+        >
+          Submit assignment
+        </button>
+        <p className="text-xs text-ink-500 dark:text-ink-400">
+          Written answers stay on this device — your teacher sees the task as done.
+        </p>
+      </div>
+    </div>
+  );
+}

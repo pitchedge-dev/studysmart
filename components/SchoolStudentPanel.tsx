@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { Flag, HelpCircle, Lightbulb, MessageSquareText, Users } from "lucide-react";
 import type { SchoolFeedback, SchoolTask, StudySquad, TaskProgress } from "@/lib/schoolSupabase";
+import { decodeAssignmentDescription } from "@/lib/assignmentBuilder";
+import AssignmentStudentView from "@/components/AssignmentStudentView";
 
 /**
  * "From Your Teachers" — the Custom School Student Version's assigned
@@ -36,6 +38,7 @@ export default function SchoolStudentPanel({
 }) {
   const [askingFor, setAskingFor] = useState<string | null>(null);
   const [questionText, setQuestionText] = useState("");
+  const [openAssignmentFor, setOpenAssignmentFor] = useState<string | null>(null);
 
   const overdue = (t: SchoolTask) =>
     t.due_date ? new Date(t.due_date) < new Date(new Date().toISOString().slice(0, 10)) : false;
@@ -54,6 +57,10 @@ export default function SchoolStudentPanel({
               const p = progressByTask[t.id];
               const done = p?.status === "done";
               const feedback = feedbackByTask[t.id] ?? [];
+              // Assignment Builder tasks carry their questions in the
+              // description as a versioned JSON payload — decoded
+              // here, never shown as raw text.
+              const assignment = decodeAssignmentDescription(t.description);
               return (
                 <li
                   key={t.id}
@@ -78,7 +85,7 @@ export default function SchoolStudentPanel({
                       </span>
                     )}
                   </div>
-                  {t.description && (
+                  {!assignment && t.description && (
                     <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">{t.description}</p>
                   )}
                   {feedback.length > 0 && (
@@ -135,7 +142,23 @@ export default function SchoolStudentPanel({
                     >
                       <HelpCircle className="h-3 w-3" aria-hidden /> Ask my teacher
                     </button>
+                    {assignment && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenAssignmentFor(openAssignmentFor === t.id ? null : t.id)
+                        }
+                        className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-3 py-1 text-xs font-bold text-white"
+                      >
+                        {openAssignmentFor === t.id
+                          ? "Close assignment"
+                          : `Open assignment (${assignment.questions.length} question${assignment.questions.length === 1 ? "" : "s"})`}
+                      </button>
+                    )}
                   </div>
+                  {assignment && openAssignmentFor === t.id && (
+                    <AssignmentStudentView task={t} onSetProgress={onSetProgress} />
+                  )}
                   {askingFor === t.id && (
                     <div className="mt-2 flex gap-2">
                       <input
