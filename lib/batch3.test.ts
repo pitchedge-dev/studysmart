@@ -38,6 +38,8 @@ import {
 import { logCostRoute, routeCost } from "./costRouter";
 import { daysUntil, extractSyllabusDates, mentionsAssessmentWithoutDate } from "./syllabus";
 import { buildWrapped, mergeGuides, panicCheckSize, pickPanicFacts, weakestGuides } from "./panic";
+import { buildGradebookCsv } from "./gradebook";
+import { sceneCaptions, sceneDurationSeconds, totalVideoSeconds } from "./videoExplainer";
 
 // --- mascot ---------------------------------------------------------------
 assert.strictEqual(mascotTierForXp(0).tier, "Egg");
@@ -210,5 +212,32 @@ const emptyWrapped = buildWrapped({ days: [], subjectMinutes: {}, musicHighScore
 assert.strictEqual(emptyWrapped.arenaWinRate, null);
 assert.strictEqual(emptyWrapped.topSubject, null);
 assert.strictEqual(emptyWrapped.hoursFocused, 0);
+
+// --- gradebook ------------------------------------------------------------
+const csv = buildGradebookCsv([
+  { studentName: "Ada Lovelace", finalTestScore: 92, musicStudioScore: 87, arenaGamesPlayed: 5, arenaWinRate: 0.8 },
+  { studentName: "Alan Turing", finalTestScore: null, musicStudioScore: null, arenaGamesPlayed: null, arenaWinRate: null },
+  { studentName: 'Grace "Amazing" Hopper', finalTestScore: 100, musicStudioScore: 95, arenaGamesPlayed: 3, arenaWinRate: 1 },
+]);
+const csvLines = csv.split("\n");
+assert.strictEqual(csvLines.length, 4);
+assert.strictEqual(csvLines[0], "Student,Final Test Score (%),Music Studio Score (/100),Battle Arena Games Played,Battle Arena Win Rate (%)");
+assert.strictEqual(csvLines[1], "Ada Lovelace,92,87,5,80");
+assert.strictEqual(csvLines[2], "Alan Turing,,,,");
+assert.ok(csvLines[3].startsWith('"Grace ""Amazing"" Hopper",100,95,3,100'));
+
+// --- video explainer ------------------------------------------------------
+assert.strictEqual(sceneDurationSeconds(""), 3);
+assert.strictEqual(sceneDurationSeconds("one two three"), 3);
+const longNarration = Array(150).fill("word").join(" ");
+assert.strictEqual(sceneDurationSeconds(longNarration), 45); // capped at 45s
+const scenes = [
+  { title: "A", narration: "one two three four five", onScreenText: "A", visual: "circle" },
+  { title: "B", narration: longNarration, onScreenText: "B", visual: "square" },
+];
+assert.strictEqual(totalVideoSeconds(scenes), 3 + 45);
+const cues = sceneCaptions(scenes);
+assert.deepStrictEqual(cues[0], { start: 0, end: 3, text: "A" });
+assert.deepStrictEqual(cues[1], { start: 3, end: 48, text: "B" });
 
 console.log("Batch 3 logic tests: all passed");

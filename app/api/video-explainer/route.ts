@@ -1,0 +1,110 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  getModelsFor,
+  isOverloadedError,
+  isRetryableProviderError,
+  MISSING_KEY_MESSAGE,
+} from "@/lib/gemini";
+import { generateObjectSafe } from "@/lib/safeGenerate";
+import { logCostRoute, type CostTaskKind } from "@/lib/costRouter";
+import type { ExplainerStyle } from "@/lib/videoExplainer";
+
+export const maxDuration = 60;
+
+/**
+ * POST /api/video-explainer — AI Video Explainer script (Batch 3, item 10).
+ *
+ * Live provider chain only; no custom video model is built here (the
+ * dual-track rule: live APIs now, custom model in background only).
+ * The route writes the SCRIPT — scenes with narration, on-screen
+ * text and a visual direction — from the student's own notes / topic
+ * / PDF text. The client renders the scenes as an animated,
+ * narrated explainer (Canvas-style slides + browser speech
+ * synthesis) and captures it with MediaRecorder where the browser
+ * allows it. Nothing here invents facts beyond the supplied notes:
+ * when no notes are supplied, the script is built from the topic
+ * alone and the response says so.
+ */
+
+const SceneSchema = z.object({
+  title: z.string(),
+  narration: z.string(),
+  onScreenText: z.string(),
+  visual: z.string(),
+});
+
+const ExplainerSchema = z.object({
+  title: z.string(),
+  scenes: z.array(SceneSchema).min(2).max(8),
+});
+
+const STYLE_GUIDANCE: Record<ExplainerStyle, string> = {
+  quick: "A quick 60-second recap: 3 scenes, the essentials only, no worked examples.",
+  "deep-dive": "A deep-dive whiteboard explainer: 5–6 scenes, step by step, with one worked example.",
+  story: "Story-analogy mode: 4–5 scenes that teach the idea through one everyday story analogy, then name the real concept at the end of each scene.",
+};
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { topic, notes, educationLevel, style } = body as {
+      topic?: string;
+      notes?: string;
+      educationLevel?: string;
+      style?: ExplainerStyle;
+    };
+    const cleanTopic = typeof topic === "string" ? topic.trim() : "";
+    const cleanNotes = typeof notes === "string" ? notes.trim() : "";
+    if (!cleanTopic && !cleanNotes) {
+      return NextResponse.json({ error: "Give a topic or some notes to explain." }, { status: 400 });
+    }
+    const chosenStyle: ExplainerStyle =
+      style === "quick" || style === "deep-dive" || style === "story" ? style : "quick";
+    const models = getModelsFor("guides");
+    if (models.length === 0) {
+      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+    }
+    const task: CostTaskKind = "video-script";
+    console.log("[/api/video-explainer] cost route:", logCostRoute(task));
+    const level = typeof educationLevel === "string" && educationLevel.trim() ? educationLevel.trim() : "general";
+    const system =
+      `You write scripts for short animated explainer videos for a ${level} student. ` +
+      `${STYLE_GUIDANCE[chosenStyle]} ` +
+      `Every scene has: a short title, narration (spoken aloud, plain conversational language, 25–60 words), on-screen text (at most 8 words — the key phrase only), and a visual direction (what the animation shows: simple shapes, arrows, a whiteboard sketch, a character acting it out). ` +
+      `Teach ONLY what is in the topic and notes below — never invent a fact, study, number or example beyond them. If the notes are thin, keep the video short and say so in the first scene's narration. ` +
+      `Topic: ${cleanTopic || "(none — use the notes)"}\nNotes:\n${cleanNotes || "(no notes supplied — explain the topic at a general level and keep it short)"}`;
+    let lastErr: unknown = null;
+    for (const model of models.slice(0, 3)) {
+      try {
+        const { object } = await generateObjectSafe({
+          model,
+          zodSchema: ExplainerSchema,
+          system,
+          messages: [{ role: "user", content: "Write the explainer video script." }],
+          maxTokens: 4096,
+          maxRetries: 0,
+          abortSignal: AbortSignal.timeout(25000),
+        });
+        return NextResponse.json({
+          title: object.title,
+          style: chosenStyle,
+          scenes: object.scenes,
+          notesOnly: !cleanNotes,
+        });
+      } catch (err) {
+        lastErr = err;
+        if (isRetryableProviderError(err)) continue;
+        break;
+      }
+    }
+    if (isOverloadedError(lastErr)) {
+      return NextResponse.json({ error: "The AI providers are busy right now — try again in a moment." }, { status: 503 });
+    }
+    console.error("[/api/video-explainer] all attempts failed:", lastErr);
+    return NextResponse.json({ error: "Couldn't write that explainer right now — the AI providers didn't answer." }, { status: 502 });
+  } catch (err) {
+    console.error("[/api/video-explainer] error:", err);
+    return NextResponse.json({ error: "Couldn't write that explainer right now." }, { status: 500 });
+  }
+}
