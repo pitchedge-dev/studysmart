@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { recordActivityNow, XP_PER_SECTION } from "@/lib/activity";
+import MusicStudioExtras from "@/components/MusicStudioExtras";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   processHomeworkFile,
@@ -1811,6 +1812,11 @@ export default function MusicStudio({
           </div>
         </div>
       )}
+      {/* ------------------------------------- B4 extras: tuner, sight-reading, warmup, tricky loop, accompaniment */}
+      <div className="mt-6">
+        <h3 className="mb-3 text-base font-bold">Practice tools</h3>
+        <MusicStudioExtras notes={notes} tempoBpm={tempoBpm} instrument={instrument} part={part} />
+      </div>
     </div>
   );
 }

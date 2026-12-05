@@ -26,6 +26,7 @@ import { ageTierById, moderateText, tierForGradeRange } from "./ageTier";
 import { advanceWinner, buildBracket, pendingMatches, seedPairings } from "./tournament";
 import { centsOff, convertUnits as convertUnits2, generateSightReading, hzToMidi, scoreSightReading } from "./sightReading";
 import { weekendCupWindow, sumCupTotals } from "./weekendCup";
+import { noteNameToMidi, midiToNoteName, detectKey, measuresFromNotes, measureDifficulty, hardestIntervals, warmupNotes, accompanimentChords } from "./musicExtras";
 
 /* ---- calculator: expressions ---- */
 assert.deepEqual(evaluateExpression("2 + 3 * 4"), { ok: true, value: 14 });
@@ -201,5 +202,43 @@ const cup = sumCupTotals([
 ]);
 assert.deepEqual(cup.totals, { s1: 150, s2: 200 });
 assert.deepEqual(cup.wins, { s1: 1, s2: 1 });
+
+/* ---- music extras ---- */
+assert.equal(noteNameToMidi("A4"), 69);
+assert.equal(noteNameToMidi("C4"), 60);
+assert.equal(noteNameToMidi("Bb3"), 58);
+assert.equal(noteNameToMidi("nonsense"), null);
+assert.equal(midiToNoteName(69), "A4");
+assert.equal(midiToNoteName(61), "C#4");
+const cMajor = detectKey([
+  { note: "C4", durationBeats: 1 }, { note: "E4", durationBeats: 1 },
+  { note: "G4", durationBeats: 1 }, { note: "C5", durationBeats: 1 },
+  { note: "A4", durationBeats: 1 }, { note: "F4", durationBeats: 1 },
+]);
+assert.ok(cMajor && cMajor.key === "C" && cMajor.confidence === 1);
+assert.equal(detectKey([{ note: "C4", durationBeats: 1 }]), null);
+const measures = measuresFromNotes([
+  { note: "C4", durationBeats: 1 }, { note: "D4", durationBeats: 1 },
+  { note: "E4", durationBeats: 1 }, { note: "F4", durationBeats: 1 },
+  { note: "G4", durationBeats: 1 },
+]);
+assert.equal(measures.length, 2);
+assert.equal(measures[0].notes.length, 4);
+assert.equal(measures[1].notes.length, 1);
+assert.ok(measureDifficulty({ notes: [{ note: "C4", durationBeats: 1 }, { note: "C6", durationBeats: 1 }] }) > measureDifficulty({ notes: [{ note: "C4", durationBeats: 1 }, { note: "D4", durationBeats: 1 }] }));
+const leaps = hardestIntervals([
+  { note: "C4", durationBeats: 1 }, { note: "G4", durationBeats: 1 },
+  { note: "A4", durationBeats: 1 }, { note: "C5", durationBeats: 1 },
+]);
+assert.equal(leaps[0].semitones, 7);
+assert.equal(leaps[0].from, "C4");
+const warm = warmupNotes("C");
+assert.equal(warm.scale[0], "C4");
+assert.equal(warm.scale[7], "C5");
+assert.equal(warm.arpeggio[0], "C4");
+const chords = accompanimentChords("C", 4);
+assert.equal(chords.length, 4);
+assert.equal(chords[0].label.startsWith("I"), true);
+assert.equal(chords[1].label.startsWith("V"), true);
 
 console.log("Batch 4 logic tests: all passed.");
