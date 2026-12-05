@@ -25,6 +25,7 @@ create table if not exists public.schools (
   pilot_redeemed_at timestamptz,
   pilot_redeemed_by uuid references auth.users (id) on delete set null,
   master_schedule_feed_url text,
+  created_by uuid references auth.users (id) on delete set null,
   created_at timestamptz not null default now()
 );
 
@@ -238,8 +239,11 @@ create policy "Signed-in users can register a school"
   on public.schools for insert with check (auth.uid() is not null);
 
 -- memberships: members see their school's roster; the school_admin
--- approves/rejects; a user can insert their own row (join request /
--- domain sign-in) with role student or pending teacher.
+-- approves/rejects; a user can insert their own row ONLY as a student
+-- (approved at once) or a teacher (pending approval). NOBODY can grant
+-- themselves school_admin by inserting a row: that role comes only
+-- from creating the school (created_by) or from an existing admin
+-- promoting a member via the update policy below.
 drop policy if exists "Members can view their school roster" on public.school_memberships;
 create policy "Members can view their school roster"
   on public.school_memberships for select
@@ -247,7 +251,17 @@ create policy "Members can view their school roster"
 drop policy if exists "Users can request school membership" on public.school_memberships;
 create policy "Users can request school membership"
   on public.school_memberships for insert
-  with check (auth.uid() = user_id);
+  with check (
+    auth.uid() = user_id
+    and (
+      (role = 'student' and status = 'approved')
+      or (role = 'teacher' and status = 'pending')
+      or (role = 'school_admin' and exists (
+        select 1 from public.schools s
+        where s.id = school_memberships.school_id and s.created_by = auth.uid()
+      ))
+    )
+  );
 drop policy if exists "School admins manage memberships" on public.school_memberships;
 create policy "School admins manage memberships"
   on public.school_memberships for update

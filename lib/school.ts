@@ -38,6 +38,8 @@ export type RegisteredSchool = {
   /** True when this school holds one of the Founding 10 rate locks. */
   foundingLocked?: boolean;
   subscriptionStatus?: "pilot" | "active" | "past_due" | "cancelled";
+  /** Master schedule feed URL, when the admin set one. */
+  masterScheduleFeedUrl?: string | null;
 };
 
 /** Extract the domain from an email address; null when malformed. */
@@ -163,6 +165,16 @@ export function parseVipCode(code: string | null | undefined): string | null {
   if (!code) return null;
   const match = code.trim().toUpperCase().match(VIP_CODE_RE);
   return match ? match[1] : null;
+}
+
+/**
+ * Normalise a VIP code to its full form ("MENLO-VIP30") or null.
+ * (parseVipCode returns only the school prefix — use this when the
+ * full code value is what the database stores.)
+ */
+export function normalizeVipCode(code: string | null | undefined): string | null {
+  const prefix = parseVipCode(code);
+  return prefix ? `${prefix}-VIP${PILOT_DAYS}` : null;
 }
 
 /** Whole days left on a pilot redeemed at `redeemedAt` (ISO), as of `now`. */

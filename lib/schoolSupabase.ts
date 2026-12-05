@@ -20,6 +20,7 @@ export type SchoolRow = {
   pilot_redeemed_at: string | null;
   pilot_redeemed_by?: string | null;
   master_schedule_feed_url?: string | null;
+  created_by?: string | null;
   created_at?: string;
 };
 
@@ -141,6 +142,7 @@ function schoolRowToRegistered(row: SchoolRow): RegisteredSchool {
     pilotRedeemedAt: row.pilot_redeemed_at ?? null,
     foundingLocked: row.founding_locked,
     subscriptionStatus: row.subscription_status,
+    masterScheduleFeedUrl: row.master_schedule_feed_url ?? null,
   };
 }
 
@@ -186,28 +188,42 @@ export async function getMySchoolMembership(
   return data as SchoolMembership;
 }
 
-/** Register a new school (School Admin sign-up). Returns null on failure. */
+/** Register a new school (School Admin sign-up). The creator becomes
+ *  its school_admin (see the membership insert policy in 0016).
+ *  Returns null on failure. */
 export async function registerSchool(
   name: string,
   domain: string,
+  createdBy: string,
   accessToken?: string | null
 ): Promise<RegisteredSchool | null> {
   const sb = getSupabaseWithToken(accessToken);
   if (!sb) return null;
   const { data, error } = await sb
     .from("schools")
-    .insert({ name: name.trim(), domain: domain.trim().toLowerCase() })
+    .insert({ name: name.trim(), domain: domain.trim().toLowerCase(), created_by: createdBy })
     .select()
     .single();
   if (error || !data) return null;
+  // The creator's admin membership (RLS allows it: schools.created_by = caller).
+  await sb.from("school_memberships").insert({
+    school_id: (data as SchoolRow).id,
+    user_id: createdBy,
+    role: "school_admin",
+    status: "approved",
+  });
   return schoolRowToRegistered(data as SchoolRow);
 }
 
-/** Join a school (student: approved at once; teacher: pending approval). */
+/**
+ * Join a school (student: approved at once; teacher: pending approval).
+ * school_admin can never be self-granted here — it comes from creating
+ * the school or from an existing admin promoting a member.
+ */
 export async function joinSchool(
   schoolId: string,
   userId: string,
-  role: SchoolRole,
+  role: Exclude<SchoolRole, "school_admin">,
   accessToken?: string | null
 ): Promise<SchoolMembership | null> {
   const sb = getSupabaseWithToken(accessToken);
@@ -253,6 +269,21 @@ export async function setMembershipStatus(
   const { error } = await sb
     .from("school_memberships")
     .update({ status })
+    .eq("id", membershipId);
+  return !error;
+}
+
+/** Promote a member to teacher / school_admin (existing admin only). */
+export async function setMembershipRole(
+  membershipId: string,
+  role: SchoolRole,
+  accessToken?: string | null
+): Promise<boolean> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return false;
+  const { error } = await sb
+    .from("school_memberships")
+    .update({ role })
     .eq("id", membershipId);
   return !error;
 }

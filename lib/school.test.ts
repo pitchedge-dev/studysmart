@@ -15,6 +15,7 @@ import {
   hasSchoolPermission,
   isFoundingSlotAvailable,
   isPilotActive,
+  normalizeVipCode,
   parseVipCode,
   pilotDaysRemaining,
   pilotExpiryDate,
@@ -98,6 +99,9 @@ check("parseVipCode validates format", () => {
   assert.strictEqual(parseVipCode("menlo-vip30"), "MENLO");
   assert.strictEqual(parseVipCode("MENLO-VIP60"), null);
   assert.strictEqual(parseVipCode("not-a-code"), null);
+  assert.strictEqual(normalizeVipCode("menlo-vip30"), "MENLO-VIP30");
+  assert.strictEqual(normalizeVipCode("  MENLO-VIP30 "), "MENLO-VIP30");
+  assert.strictEqual(normalizeVipCode("bogus"), null);
 });
 
 check("pilot countdown starts on redemption day", () => {

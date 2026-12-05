@@ -1,0 +1,1365 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  PILOT_DAYS,
+  PILOT_MAX_TEACHERS,
+  SCHOOL_PRICE_MONTHLY_USD,
+  SCHOOL_PRICE_YEARLY_USD,
+  SCHOOL_STANDARD_NEXT_YEAR_MONTHLY_USD,
+  formatUsd,
+  isPilotActive,
+  pilotDaysRemaining,
+  vipCodeForSchool,
+  type RegisteredSchool,
+  type SchoolRole,
+} from "@/lib/school";
+import {
+  answerQuestion,
+  createSchoolTask,
+  createStaffThread,
+  createVipCode,
+  findSchoolByEmail,
+  getMySchoolMembership,
+  getStudentTracker,
+  joinSchool,
+  listSchoolMembers,
+  listSchoolQuestions,
+  listSchoolTasks,
+  listSchedulePeriods,
+  listSchools,
+  listStaffMessages,
+  listStaffThreads,
+  listTaskProgress,
+  listVipCodes,
+  postStaffMessage,
+  registerSchool,
+  setMembershipStatus,
+  type SchedulePeriodRow,
+  type SchoolMembership,
+  type SchoolQuestion,
+  type SchoolTask,
+  type StaffMessage,
+  type StaffThread,
+  type StudentTrackerRow,
+  type VipCodeRow,
+} from "@/lib/schoolSupabase";
+import { parseSchedule } from "@/lib/schoolSchedule";
+import { getSupabase } from "@/lib/supabase";
+import SchoolPilotRedeem from "@/components/SchoolPilotRedeem";
+import FoundingSchoolsBanner from "@/components/FoundingSchoolsBanner";
+import SchoolInvoiceSplit from "@/components/SchoolInvoiceSplit";
+
+/**
+ * /school-admin — the School Plan portal (Batch 2, Dec 4).
+ * Own route, NOT a top-level nav tab.
+ *
+ * Roles: school_admin (seats, domains, VIP codes, teacher approval) and
+ * teacher (tracker, tasks, AI material, Staff Lounge). Students are
+ * routed to the Custom School Student Version instead — they never
+ * land here.
+ *
+ * Six sections: (a) schedule + period switcher + rosters, (b) student
+ * activity/mastery tracker, (c) AI material generator, (d) create &
+ * share guides/tasks, (e) Staff Lounge, (f) plan/seat management.
+ *
+ * HONEST GAPS in the tracker (b): Music Studio /100, Teach-Back /10,
+ * Brain Dump accuracy, Pomodoro minutes and Tab-Lock streaks are NOT
+ * shown as numbers here, because those scores live only on the
+ * student's device / in-session today — they are not stored in a
+ * teacher-readable Supabase table. Showing a 0 or a guess would be
+ * inventing data. The section says so plainly instead.
+ */
+
+type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan";
+
+const SECTIONS: Array<{ id: SectionId; label: string }> = [
+  { id: "schedule", label: "Schedule & Rosters" },
+  { id: "tracker", label: "Student Tracker" },
+  { id: "ai", label: "AI Material" },
+  { id: "tasks", label: "Guides & Tasks" },
+  { id: "lounge", label: "Staff Lounge" },
+  { id: "plan", label: "Plan & Seats" },
+];
+
+export default function SchoolAdminPage() {
+  const [userId, setUserId] = useState<string | null>(null);
+  const [email, setEmail] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [school, setSchool] = useState<RegisteredSchool | null>(null);
+  const [membership, setMembership] = useState<SchoolMembership | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [section, setSection] = useState<SectionId>("schedule");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const sb = getSupabase();
+    if (!sb) {
+      setError("Accounts are not set up yet — Supabase is not configured.");
+      setLoading(false);
+      return;
+    }
+    const { data } = await sb.auth.getSession();
+    const session = data.session;
+    if (!session?.user) {
+      setError("Sign in to open your school's admin portal.");
+      setLoading(false);
+      return;
+    }
+    setUserId(session.user.id);
+    setEmail(session.user.email ?? null);
+    setToken(session.access_token);
+    const found = await findSchoolByEmail(session.user.email);
+    setSchool(found);
+    if (found) {
+      setMembership(await getMySchoolMembership(found.id, session.user.id));
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (loading) {
+    return (
+      <main className="mx-auto max-w-5xl p-4">
+        <p className="text-ink-600 dark:text-ink-300">Loading your school…</p>
+      </main>
+    );
+  }
+  if (error || !userId) {
+    return (
+      <main className="mx-auto max-w-5xl p-4">
+        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">School Admin</h1>
+        <p className="mt-2 text-ink-600 dark:text-ink-300">{error ?? "Sign in to continue."}</p>
+      </main>
+    );
+  }
+
+  if (!school) {
+    return (
+      <main className="mx-auto max-w-5xl space-y-4 p-4">
+        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">School Admin</h1>
+        <p className="text-ink-600 dark:text-ink-300">
+          No school is registered for {email ?? "your email"} yet. Register your school to open
+          the admin portal — or redeem a VIP pilot code once your school is registered.
+        </p>
+        <RegisterSchoolForm
+          email={email}
+          userId={userId}
+          token={token}
+          onDone={() => load()}
+        />
+        <FoundingSchoolsBanner />
+      </main>
+    );
+  }
+
+  if (!membership) {
+    return (
+      <main className="mx-auto max-w-5xl space-y-4 p-4">
+        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">
+          {school.name} — join
+        </h1>
+        <p className="text-ink-600 dark:text-ink-300">
+          Your email matches {school.name} ({school.domain}). Join as a teacher — a School Admin
+          approves teacher accounts — or as a student to open the school student version.
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+            onClick={async () => {
+              await joinSchool(school.id, userId, "teacher", token);
+              setNotice("Teacher request sent — a School Admin needs to approve it.");
+              load();
+            }}
+          >
+            Request teacher access
+          </button>
+          <button
+            type="button"
+            className="rounded-lg border border-ink-300 px-4 py-2 text-sm font-bold dark:border-ink-600"
+            onClick={async () => {
+              await joinSchool(school.id, userId, "student", token);
+              load();
+            }}
+          >
+            Join as a student
+          </button>
+        </div>
+        {notice && <p className="text-sm font-semibold text-emerald-700">{notice}</p>}
+      </main>
+    );
+  }
+
+  if (membership.status === "pending") {
+    return (
+      <main className="mx-auto max-w-5xl p-4">
+        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">{school.name}</h1>
+        <p className="mt-2 text-ink-600 dark:text-ink-300">
+          Your teacher request is waiting for a School Admin to approve it. You will see the
+          admin portal once it is approved.
+        </p>
+      </main>
+    );
+  }
+
+  const role: SchoolRole = membership.role;
+  const isAdmin = role === "school_admin";
+  const pilotLeft =
+    school.pilotRedeemedAt && isPilotActive(school.pilotRedeemedAt)
+      ? pilotDaysRemaining(school.pilotRedeemedAt)
+      : null;
+
+  return (
+    <main className="mx-auto max-w-5xl space-y-4 p-4">
+      <header>
+        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">
+          {school.name} — School Admin
+        </h1>
+        <p className="text-sm text-ink-500 dark:text-ink-400">
+          Signed in as {email} · {isAdmin ? "School Admin" : "Teacher"}
+          {pilotLeft !== null && ` · Pilot: ${pilotLeft} of ${PILOT_DAYS} days left`}
+          {school.subscriptionStatus === "active" &&
+            ` · ${formatUsd(SCHOOL_PRICE_MONTHLY_USD)}/mo (${formatUsd(SCHOOL_PRICE_YEARLY_USD)}/yr)`}
+        </p>
+      </header>
+
+      <nav className="flex flex-wrap gap-2" aria-label="School admin sections">
+        {SECTIONS.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => setSection(s.id)}
+            aria-current={section === s.id ? "page" : undefined}
+            className={`rounded-full px-3 py-1.5 text-sm font-bold ${
+              section === s.id
+                ? "bg-indigo-600 text-white"
+                : "border border-ink-300 text-ink-700 dark:border-ink-600 dark:text-ink-200"
+            }`}
+          >
+            {s.label}
+          </button>
+        ))}
+      </nav>
+
+      {notice && (
+        <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+          {notice}
+        </p>
+      )}
+
+      {section === "schedule" && (
+        <ScheduleSection school={school} userId={userId} token={token} setNotice={setNotice} />
+      )}
+      {section === "tracker" && <TrackerSection school={school} />}
+      {section === "ai" && (
+        <AiMaterialSection school={school} userId={userId} token={token} setNotice={setNotice} />
+      )}
+      {section === "tasks" && (
+        <TasksSection school={school} userId={userId} token={token} setNotice={setNotice} />
+      )}
+      {section === "lounge" && (
+        <LoungeSection school={school} userId={userId} token={token} setNotice={setNotice} />
+      )}
+      {section === "plan" && (
+        <PlanSection
+          school={school}
+          userId={userId}
+          token={token}
+          isAdmin={isAdmin}
+          setNotice={setNotice}
+          onSchoolChange={setSchool}
+        />
+      )}
+    </main>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Register a school (no-school state).
+// ---------------------------------------------------------------------------
+
+function RegisterSchoolForm({
+  email,
+  userId,
+  token,
+  onDone,
+}: {
+  email: string | null;
+  userId: string;
+  token: string | null;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const domain = email?.split("@")[1] ?? "";
+  return (
+    <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+      <h2 className="font-bold text-ink-900 dark:text-white">Register your school</h2>
+      <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+        Your school&apos;s email domain is {domain || "unknown — sign in with your school email"}.
+        Registering makes you the School Admin.
+      </p>
+      <div className="mt-3 flex gap-2">
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="School name, e.g. Menlo School"
+          className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+        />
+        <button
+          type="button"
+          disabled={busy || !name.trim() || !domain}
+          onClick={async () => {
+            setBusy(true);
+            const created = await registerSchool(name.trim(), domain, userId, token);
+            setBusy(false);
+            if (created) onDone();
+            else setMsg("Could not register the school — it may already be registered, or the school tables are not set up yet (migration 0016).");
+          }}
+          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+        >
+          {busy ? "Registering…" : "Register school"}
+        </button>
+      </div>
+      {msg && <p className="mt-2 text-sm font-semibold text-red-600">{msg}</p>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// (a) Schedule + period switcher + rosters.
+// ---------------------------------------------------------------------------
+
+function ScheduleSection({
+  school,
+  userId,
+  token,
+  setNotice,
+}: {
+  school: RegisteredSchool;
+  userId: string;
+  token: string | null;
+  setNotice: (s: string) => void;
+}) {
+  const [periods, setPeriods] = useState<SchedulePeriodRow[]>([]);
+  const [members, setMembers] = useState<SchoolMembership[]>([]);
+  const [selected, setSelected] = useState(0);
+  const [importText, setImportText] = useState("");
+  const [feedUrl, setFeedUrl] = useState("");
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setPeriods(await listSchedulePeriods(school.id));
+    setMembers(await listSchoolMembers(school.id));
+  }, [school.id]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const doImport = async () => {
+    setBusy(true);
+    setImportMsg(null);
+    try {
+      const res = await fetch("/api/school/schedule-import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          schoolId: school.id,
+          userId,
+          accessToken: token,
+          text: importText || undefined,
+          feedUrl: feedUrl || undefined,
+        }),
+      });
+      const body = await res.json();
+      if (body.ok) {
+        setImportMsg(
+          `Imported ${body.inserted} period(s) from ${body.sourceType}.` +
+            (body.errors?.length ? ` Notes: ${body.errors.join(" ")}` : "")
+        );
+        setImportText("");
+        refresh();
+      } else {
+        setImportMsg(body.error ?? body.errors?.join(" ") ?? "Import failed.");
+      }
+    } catch {
+      setImportMsg("Could not reach the import service — try again.");
+    }
+    setBusy(false);
+  };
+
+  const current = periods[selected];
+  const rosterByRole = (role: SchoolRole) => members.filter((m) => m.role === role);
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Teaching schedule</h2>
+        {periods.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+            No schedule imported yet. Paste a CSV/ICS export or give a schedule-feed URL below —
+            periods, block times, class names, rooms and teachers come from that file, nothing is
+            guessed.
+          </p>
+        ) : (
+          <>
+            <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="Periods">
+              {periods.map((p, i) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === selected}
+                  onClick={() => setSelected(i)}
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    i === selected
+                      ? "bg-indigo-600 text-white"
+                      : "border border-ink-300 dark:border-ink-600"
+                  }`}
+                >
+                  {p.period || p.class_name}
+                </button>
+              ))}
+            </div>
+            {current && (
+              <div className="mt-3 text-sm text-ink-700 dark:text-ink-200">
+                <p className="font-semibold text-ink-900 dark:text-white">{current.class_name}</p>
+                <p>
+                  {current.start_time}–{current.end_time}
+                  {current.days ? ` · ${current.days}` : ""}
+                  {current.room ? ` · ${current.room}` : ""}
+                  {current.teacher ? ` · ${current.teacher}` : ""}
+                </p>
+                <p className="text-xs text-ink-500 dark:text-ink-400">
+                  Source: {current.source_type} ({current.source_ref || "manual entry"})
+                </p>
+              </div>
+            )}
+            <table className="mt-3 w-full text-sm">
+              <thead>
+                <tr className="text-left text-ink-500 dark:text-ink-400">
+                  <th className="pb-1">Period</th>
+                  <th className="pb-1">Class</th>
+                  <th className="pb-1">Time</th>
+                  <th className="pb-1">Room</th>
+                  <th className="pb-1">Teacher</th>
+                </tr>
+              </thead>
+              <tbody>
+                {periods.map((p) => (
+                  <tr key={p.id} className="border-t border-ink-100 dark:border-ink-700">
+                    <td className="py-1.5">{p.period || "—"}</td>
+                    <td className="py-1.5 font-semibold">{p.class_name}</td>
+                    <td className="py-1.5">
+                      {p.start_time}–{p.end_time}
+                    </td>
+                    <td className="py-1.5">{p.room || "—"}</td>
+                    <td className="py-1.5">{p.teacher || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Import / sync schedule</h2>
+        <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+          Paste CSV or ICS text, or a schedule-feed URL from your SIS, Google Workspace or Canvas
+          calendar. The import parses periods, times, classes, rooms and teachers and stores them
+          — rows it cannot read are reported, never guessed.
+        </p>
+        <textarea
+          value={importText}
+          onChange={(e) => setImportText(e.target.value)}
+          placeholder={"period,class,start,end,room,teacher,days\n1,Algebra II,9:05 AM,9:50 AM,Room 204,Ms. Chen,Mon,Wed,Fri"}
+          rows={4}
+          className="mt-2 w-full rounded-lg border border-ink-300 px-3 py-2 font-mono text-xs dark:border-ink-600 dark:bg-ink-900"
+        />
+        <input
+          value={feedUrl}
+          onChange={(e) => setFeedUrl(e.target.value)}
+          placeholder="Or a schedule-feed URL (https://…/calendar.ics)"
+          className="mt-2 w-full rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+        />
+        <button
+          type="button"
+          disabled={busy || (!importText.trim() && !feedUrl.trim())}
+          onClick={doImport}
+          className="mt-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+        >
+          {busy ? "Importing…" : "Import schedule"}
+        </button>
+        {importMsg && <p className="mt-2 text-sm font-semibold">{importMsg}</p>}
+        <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">
+          Tip: a pasted file can also be previewed before saving — the parser reports bad rows
+          first. (Preview uses the same parser as the server import.)
+        </p>
+        <PreviewParsed text={importText} />
+      </section>
+
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Rosters</h2>
+        {members.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+            No members yet. Students and teachers join by signing in with a @{school.domain}{" "}
+            email.
+          </p>
+        ) : (
+          (["school_admin", "teacher", "student"] as SchoolRole[]).map((role) => (
+            <div key={role} className="mt-2">
+              <h3 className="text-sm font-bold capitalize text-ink-800 dark:text-ink-100">
+                {role.replace("_", " ")}s ({rosterByRole(role).length})
+              </h3>
+              <ul className="text-sm text-ink-600 dark:text-ink-300">
+                {rosterByRole(role).map((m) => (
+                  <li key={m.id}>
+                    {m.user_id.slice(0, 8)}… · {m.status}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        )}
+      </section>
+    </div>
+  );
+}
+
+function PreviewParsed({ text }: { text: string }) {
+  if (!text.trim()) return null;
+  const parsed = parseSchedule(text);
+  return (
+    <div className="mt-2 rounded-xl bg-ink-50 p-3 text-xs dark:bg-ink-900">
+      <p className="font-bold">Preview: {parsed.periods.length} period(s) found.</p>
+      {parsed.errors.length > 0 && (
+        <ul className="mt-1 list-disc pl-4 text-amber-700 dark:text-amber-300">
+          {parsed.errors.map((e, i) => (
+            <li key={i}>{e}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// (b) Student tracker.
+// ---------------------------------------------------------------------------
+
+function TrackerSection({ school }: { school: RegisteredSchool }) {
+  const [rows, setRows] = useState<StudentTrackerRow[]>([]);
+  const [studentCount, setStudentCount] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const members = await listSchoolMembers(school.id);
+      const students = members.filter((m) => m.role === "student" && m.status === "approved");
+      setStudentCount(students.length);
+      setRows(await getStudentTracker(students.map((s) => s.user_id), 7));
+      setLoaded(true);
+    })();
+  }, [school.id]);
+
+  const totalXp = rows.reduce((a, r) => a + r.xp_7d, 0);
+  const allStruggling = rows.flatMap((r) =>
+    r.struggling_concepts.map((c) => ({ concept: c, user: r.user_id }))
+  );
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Student activity — last 7 days</h2>
+        {!loaded ? (
+          <p className="mt-2 text-sm">Loading…</p>
+        ) : rows.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+            No student activity in the last 7 days ({studentCount} approved students). Activity
+            appears here as students study — nothing is shown until it really happens.
+          </p>
+        ) : (
+          <>
+            <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+              {studentCount} students · {totalXp} XP earned this week.
+            </p>
+            <table className="mt-3 w-full text-sm">
+              <thead>
+                <tr className="text-left text-ink-500 dark:text-ink-400">
+                  <th className="pb-1">Student</th>
+                  <th className="pb-1 text-right">XP</th>
+                  <th className="pb-1 text-right">Quiz accuracy</th>
+                  <th className="pb-1 text-right">Guides</th>
+                  <th className="pb-1 text-right">Sections done</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const acc =
+                    r.questions_answered_7d > 0
+                      ? Math.round((r.questions_correct_7d / r.questions_answered_7d) * 100)
+                      : null;
+                  return (
+                    <tr key={r.user_id} className="border-t border-ink-100 dark:border-ink-700">
+                      <td className="py-1.5">{r.user_id.slice(0, 8)}…</td>
+                      <td className="py-1.5 text-right">{r.xp_7d}</td>
+                      <td className="py-1.5 text-right">
+                        {acc === null ? "—" : `${acc}% (${r.questions_correct_7d}/${r.questions_answered_7d})`}
+                      </td>
+                      <td className="py-1.5 text-right">{r.guides_generated_7d}</td>
+                      <td className="py-1.5 text-right">{r.sections_completed_7d}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40">
+        <h2 className="font-bold text-amber-900 dark:text-amber-100">
+          Class-wide Struggling Concepts
+        </h2>
+        {allStruggling.length === 0 ? (
+          <p className="mt-1 text-sm text-amber-800 dark:text-amber-200">
+            No concept has 2+ recorded misses with no correct streak right now. Alerts appear
+            here from real wrong answers — never from guesses.
+          </p>
+        ) : (
+          <ul className="mt-2 list-disc pl-5 text-sm text-amber-900 dark:text-amber-100">
+            {allStruggling.map((s, i) => (
+              <li key={i}>
+                {s.concept} — student {s.user.slice(0, 8)}…
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Not yet visible to teachers</h2>
+        <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+          Music Studio /100 scores, Teach-Back /10 scores, Brain Dump accuracy, Pomodoro minutes
+          and Tab-Lock streaks are measured on the student&apos;s device today and are not stored
+          in a teacher-readable table — so this dashboard shows them as &ldquo;not measured
+          here&rdquo; instead of inventing a number. Wiring them in needs a small follow-up
+          migration that saves each score to Supabase when the student earns it.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// (c) AI material generator.
+// ---------------------------------------------------------------------------
+
+function AiMaterialSection({
+  school,
+  userId,
+  token,
+  setNotice,
+}: {
+  school: RegisteredSchool;
+  userId: string;
+  token: string | null;
+  setNotice: (s: string) => void;
+}) {
+  const [concepts, setConcepts] = useState("");
+  const [className, setClassName] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [hintOnly, setHintOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const generate = async () => {
+    const weakConcepts = concepts.split(",").map((c) => c.trim()).filter(Boolean);
+    if (weakConcepts.length === 0) {
+      setMsg("List at least one weak concept — use the struggling concepts from the tracker.");
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/school/ai-material", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          schoolId: school.id,
+          userId,
+          accessToken: token,
+          weakConcepts,
+          className,
+          dueDate: dueDate || null,
+          hintOnly,
+        }),
+      });
+      const body = await res.json();
+      if (body.ok) {
+        setNotice(`AI task created: “${body.task.title}” — review it in Guides & Tasks.`);
+        setConcepts("");
+      } else {
+        setMsg(body.error ?? "Generation failed.");
+      }
+    } catch {
+      setMsg("Could not reach the generator — try again.");
+    }
+    setBusy(false);
+  };
+
+  return (
+    <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+      <h2 className="font-bold text-ink-900 dark:text-white">AI material generator</h2>
+      <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+        Generate a practice task targeting the concepts your class is actually struggling with
+        (from the tracker). The provider chain writes it; you review it in Guides &amp; Tasks
+        before students see it.
+      </p>
+      <label className="mt-3 block text-sm font-semibold">
+        Weak concepts (comma-separated)
+        <input
+          value={concepts}
+          onChange={(e) => setConcepts(e.target.value)}
+          placeholder="e.g. Quadratic formula, Photosynthesis"
+          className="mt-1 w-full rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+        />
+      </label>
+      <div className="mt-2 flex gap-2">
+        <input
+          value={className}
+          onChange={(e) => setClassName(e.target.value)}
+          placeholder="Class (optional)"
+          className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+        />
+        <input
+          type="date"
+          value={dueDate}
+          onChange={(e) => setDueDate(e.target.value)}
+          className="rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+        />
+      </div>
+      <label className="mt-2 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={hintOnly} onChange={(e) => setHintOnly(e.target.checked)} />
+        Hint-Only — the tutor gives hints, never the answer, on this task
+      </label>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={generate}
+        className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+      >
+        {busy ? "Generating…" : "Generate task"}
+      </button>
+      {msg && <p className="mt-2 text-sm font-semibold text-red-600">{msg}</p>}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// (d) Create & share guides/tasks.
+// ---------------------------------------------------------------------------
+
+function TasksSection({
+  school,
+  userId,
+  token,
+  setNotice,
+}: {
+  school: RegisteredSchool;
+  userId: string;
+  token: string | null;
+  setNotice: (s: string) => void;
+}) {
+  const [tasks, setTasks] = useState<SchoolTask[]>([]);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [className, setClassName] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [hintOnly, setHintOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Record<string, { done: number; total: number; flagged: number }>>({});
+  const [questions, setQuestions] = useState<SchoolQuestion[]>([]);
+  const [answerText, setAnswerText] = useState<Record<string, string>>({});
+
+  const refresh = useCallback(async () => {
+    const list = await listSchoolTasks(school.id);
+    setTasks(list);
+    const p: Record<string, { done: number; total: number; flagged: number }> = {};
+    for (const t of list) {
+      const rows = await listTaskProgress(t.id);
+      p[t.id] = {
+        done: rows.filter((r) => r.status === "done").length,
+        total: rows.length,
+        flagged: rows.filter((r) => r.flagged_for_teacher).length,
+      };
+    }
+    setProgress(p);
+    setQuestions(await listSchoolQuestions(school.id));
+  }, [school.id]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const create = async () => {
+    if (!title.trim()) return;
+    setBusy(true);
+    const task = await createSchoolTask(
+      {
+        school_id: school.id,
+        created_by: userId,
+        title: title.trim(),
+        description: description.trim(),
+        class_name: className.trim(),
+        due_date: dueDate || null,
+        hint_only: hintOnly,
+        guide_id: null,
+      },
+      token
+    );
+    setBusy(false);
+    if (task) {
+      setNotice(`Task “${task.title}” shared with the school.`);
+      setTitle("");
+      setDescription("");
+      setClassName("");
+      setDueDate("");
+      setHintOnly(false);
+      refresh();
+    } else {
+      setNotice("Could not create the task — the school tables may not be set up yet (migration 0016).");
+    }
+  };
+
+  const unanswered = questions.filter((q) => !q.answer);
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Create &amp; share a task</h2>
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Task title"
+          className="mt-2 w-full rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+        />
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="What should students do?"
+          rows={3}
+          className="mt-2 w-full rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+        />
+        <div className="mt-2 flex gap-2">
+          <input
+            value={className}
+            onChange={(e) => setClassName(e.target.value)}
+            placeholder="Class (optional)"
+            className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+          />
+          <input
+            type="date"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+            className="rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+          />
+        </div>
+        <label className="mt-2 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={hintOnly} onChange={(e) => setHintOnly(e.target.checked)} />
+          Hint-Only — the tutor gives hints, never the answer, on this task
+        </label>
+        <button
+          type="button"
+          disabled={busy || !title.trim()}
+          onClick={create}
+          className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+        >
+          {busy ? "Sharing…" : "Share task"}
+        </button>
+      </section>
+
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Assigned tasks</h2>
+        {tasks.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">No tasks yet.</p>
+        ) : (
+          <ul className="mt-2 space-y-2">
+            {tasks.map((t) => {
+              const p = progress[t.id];
+              return (
+                <li key={t.id} className="rounded-xl border border-ink-100 p-3 text-sm dark:border-ink-700">
+                  <p className="font-semibold text-ink-900 dark:text-white">
+                    {t.title}
+                    {t.hint_only && (
+                      <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-800 dark:bg-violet-900/40 dark:text-violet-200">
+                        Hint-Only
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-ink-600 dark:text-ink-300">
+                    {t.class_name}
+                    {t.due_date ? ` · Due ${t.due_date}` : ""}
+                    {p ? ` · ${p.done}/${p.total} done${p.flagged ? ` · ${p.flagged} flagged` : ""}` : ""}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Ask My Teacher — unanswered questions</h2>
+        {unanswered.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+            No unanswered student questions. When a student asks from a task, it lands here for a
+            1-on-1 reply.
+          </p>
+        ) : (
+          <ul className="mt-2 space-y-3">
+            {unanswered.map((q) => (
+              <li key={q.id} className="rounded-xl border border-ink-100 p-3 text-sm dark:border-ink-700">
+                <p className="text-ink-800 dark:text-ink-100">{q.question}</p>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    value={answerText[q.id] ?? ""}
+                    onChange={(e) => setAnswerText((a) => ({ ...a, [q.id]: e.target.value }))}
+                    placeholder="Your reply…"
+                    className="min-w-0 flex-1 rounded-lg border border-ink-300 px-2 py-1.5 text-sm dark:border-ink-600 dark:bg-ink-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={!(answerText[q.id] ?? "").trim()}
+                    onClick={async () => {
+                      await answerQuestion(q.id, userId, (answerText[q.id] ?? "").trim(), token);
+                      refresh();
+                    }}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    Reply
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// (e) Staff Lounge.
+// ---------------------------------------------------------------------------
+
+function LoungeSection({
+  school,
+  userId,
+  token,
+  setNotice,
+}: {
+  school: RegisteredSchool;
+  userId: string;
+  token: string | null;
+  setNotice: (s: string) => void;
+}) {
+  const [threads, setThreads] = useState<StaffThread[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<StaffMessage[]>([]);
+  const [newTitle, setNewTitle] = useState("");
+  const [newDept, setNewDept] = useState("General");
+  const [body, setBody] = useState("");
+  const [tasks, setTasks] = useState<SchoolTask[]>([]);
+  const [shareTaskId, setShareTaskId] = useState("");
+
+  const refreshThreads = useCallback(async () => {
+    setThreads(await listStaffThreads(school.id));
+    setTasks(await listSchoolTasks(school.id));
+  }, [school.id]);
+
+  useEffect(() => {
+    refreshThreads();
+  }, [refreshThreads]);
+
+  useEffect(() => {
+    if (!activeId) {
+      setMessages([]);
+      return;
+    }
+    listStaffMessages(activeId).then(setMessages);
+  }, [activeId]);
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Staff Lounge — teacher-to-teacher</h2>
+        <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+          Department threads for coordinating test dates and sharing kits. Only your school&apos;s
+          teachers and admin can read this.
+        </p>
+        <div className="mt-3 flex gap-2">
+          <input
+            value={newDept}
+            onChange={(e) => setNewDept(e.target.value)}
+            placeholder="Department"
+            className="w-32 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+          />
+          <input
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            placeholder="New thread title, e.g. Finals week coordination"
+            className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+          />
+          <button
+            type="button"
+            disabled={!newTitle.trim()}
+            onClick={async () => {
+              const t = await createStaffThread(
+                { school_id: school.id, department: newDept.trim() || "General", title: newTitle.trim(), created_by: userId },
+                token
+              );
+              if (t) {
+                setNewTitle("");
+                setActiveId(t.id);
+                refreshThreads();
+              } else setNotice("Could not create the thread — the school tables may not be set up yet (migration 0016).");
+            }}
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          >
+            Start thread
+          </button>
+        </div>
+        {threads.length === 0 ? (
+          <p className="mt-3 text-sm text-ink-500 dark:text-ink-400">No threads yet.</p>
+        ) : (
+          <ul className="mt-3 space-y-1">
+            {threads.map((t) => (
+              <li key={t.id}>
+                <button
+                  type="button"
+                  onClick={() => setActiveId(t.id)}
+                  className={`w-full rounded-lg px-3 py-2 text-left text-sm font-semibold ${
+                    activeId === t.id ? "bg-indigo-50 dark:bg-indigo-950" : "hover:bg-ink-50 dark:hover:bg-ink-900"
+                  }`}
+                >
+                  [{t.department}] {t.title}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {activeId && (
+        <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+          <h3 className="font-bold text-ink-900 dark:text-white">Thread</h3>
+          {messages.length === 0 ? (
+            <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">No messages yet.</p>
+          ) : (
+            <ul className="mt-2 space-y-2 text-sm">
+              {messages.map((m) => (
+                <li key={m.id} className="rounded-xl bg-ink-50 p-2 dark:bg-ink-900">
+                  <p>{m.body}</p>
+                  {m.shared_task_id && (
+                    <p className="mt-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                      Shared kit: {tasks.find((t) => t.id === m.shared_task_id)?.title ?? "a task"}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-3 flex gap-2">
+            <input
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder="Write a message…"
+              className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+            />
+            <select
+              value={shareTaskId}
+              onChange={(e) => setShareTaskId(e.target.value)}
+              className="rounded-lg border border-ink-300 px-2 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+              aria-label="Share a task kit (optional)"
+            >
+              <option value="">No kit</option>
+              {tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Share: {t.title}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!body.trim()}
+              onClick={async () => {
+                const m = await postStaffMessage(
+                  {
+                    thread_id: activeId,
+                    user_id: userId,
+                    body: body.trim(),
+                    shared_task_id: shareTaskId || null,
+                    shared_guide_id: null,
+                  },
+                  token
+                );
+                if (m) {
+                  setBody("");
+                  setShareTaskId("");
+                  setMessages(await listStaffMessages(activeId));
+                }
+              }}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            >
+              Send
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// (f) Plan / seat management (admins) + VIP codes + invoice split.
+// ---------------------------------------------------------------------------
+
+function PlanSection({
+  school,
+  userId,
+  token,
+  isAdmin,
+  setNotice,
+  onSchoolChange,
+}: {
+  school: RegisteredSchool;
+  userId: string;
+  token: string | null;
+  isAdmin: boolean;
+  setNotice: (s: string) => void;
+  onSchoolChange: (s: RegisteredSchool) => void;
+}) {
+  const [members, setMembers] = useState<SchoolMembership[]>([]);
+  const [codes, setCodes] = useState<VipCodeRow[]>([]);
+  const [foundingCount, setFoundingCount] = useState<number | undefined>(undefined);
+
+  const refresh = useCallback(async () => {
+    setMembers(await listSchoolMembers(school.id));
+    setCodes(await listVipCodes(school.id));
+    const all = await listSchools();
+    setFoundingCount(all.filter((s) => s.foundingLocked).length);
+  }, [school.id]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const approvedTeachers = members.filter((m) => m.role === "teacher" && m.status === "approved");
+  const pendingTeachers = members.filter((m) => m.role === "teacher" && m.status === "pending");
+  const students = members.filter((m) => m.role === "student");
+  const pilotLeft =
+    school.pilotRedeemedAt && isPilotActive(school.pilotRedeemedAt)
+      ? pilotDaysRemaining(school.pilotRedeemedAt)
+      : null;
+  const teacherCapReached =
+    school.pilotActive && approvedTeachers.length >= PILOT_MAX_TEACHERS;
+
+  const redeem = async (code: string) => {
+    try {
+      const res = await fetch("/api/school/pilot-redeem", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, userId, accessToken: token }),
+      });
+      const body = await res.json();
+      if (body.ok && body.school) {
+        onSchoolChange(body.school as RegisteredSchool);
+        refresh();
+      }
+      return { ok: Boolean(body.ok), message: body.message ?? "Done." };
+    } catch {
+      return { ok: false, message: "Could not reach the redemption service — try again." };
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">School Plan status</h2>
+        <dl className="mt-2 space-y-1 text-sm text-ink-700 dark:text-ink-200">
+          <div className="flex justify-between">
+            <dt>School</dt>
+            <dd className="font-semibold">{school.name}</dd>
+          </div>
+          <div className="flex justify-between">
+            <dt>Registered domain</dt>
+            <dd className="font-semibold">@{school.domain}</dd>
+          </div>
+          <div className="flex justify-between">
+            <dt>Subscription</dt>
+            <dd className="font-semibold">
+              {school.subscriptionStatus === "active"
+                ? `${formatUsd(SCHOOL_PRICE_MONTHLY_USD)}/mo (${formatUsd(SCHOOL_PRICE_YEARLY_USD)}/yr)`
+                : school.subscriptionStatus === "pilot"
+                  ? pilotLeft !== null
+                    ? `VIP pilot — ${pilotLeft} days left`
+                    : "VIP pilot — not redeemed yet"
+                  : school.subscriptionStatus}
+            </dd>
+          </div>
+          <div className="flex justify-between">
+            <dt>Seats used</dt>
+            <dd className="font-semibold">
+              {students.length} students · {approvedTeachers.length} teachers
+              {school.pilotActive ? ` (pilot cap: ${PILOT_MAX_TEACHERS} teachers)` : ""}
+            </dd>
+          </div>
+          <div className="flex justify-between">
+            <dt>Master schedule feed</dt>
+            <dd className="font-semibold">
+              {school.masterScheduleFeedUrl ?? "Not set — import a file or add a feed URL in Schedule."}
+            </dd>
+          </div>
+        </dl>
+        {teacherCapReached && (
+          <p className="mt-2 text-sm font-semibold text-amber-700 dark:text-amber-300">
+            The pilot&apos;s {PILOT_MAX_TEACHERS}-teacher cap is reached. Further teacher requests
+            wait until the school moves to the paid plan.
+          </p>
+        )}
+        <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">
+          Standard rate rises to {formatUsd(SCHOOL_STANDARD_NEXT_YEAR_MONTHLY_USD)}/mo next school
+          year; Founding 10 schools keep {formatUsd(SCHOOL_PRICE_MONTHLY_USD)}/mo permanently.
+        </p>
+      </section>
+
+      <FoundingSchoolsBanner foundingCount={foundingCount} />
+      <SchoolInvoiceSplit schoolName={school.name} />
+
+      {isAdmin && (
+        <>
+          <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+            <h2 className="font-bold text-ink-900 dark:text-white">Approve teacher accounts</h2>
+            {pendingTeachers.length === 0 ? (
+              <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+                No teacher requests waiting.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-2">
+                {pendingTeachers.map((m) => (
+                  <li key={m.id} className="flex items-center justify-between text-sm">
+                    <span>{m.user_id.slice(0, 8)}… — teacher request</span>
+                    <span className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={teacherCapReached}
+                        title={teacherCapReached ? "Pilot teacher cap reached" : undefined}
+                        onClick={async () => {
+                          await setMembershipStatus(m.id, "approved", token);
+                          setNotice("Teacher approved.");
+                          refresh();
+                        }}
+                        className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await setMembershipStatus(m.id, "rejected", token);
+                          refresh();
+                        }}
+                        className="rounded-lg border border-ink-300 px-3 py-1 text-xs font-bold dark:border-ink-600"
+                      >
+                        Decline
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {approvedTeachers.length > 0 && (
+              <div className="mt-3">
+                <h3 className="text-sm font-bold">Approved teachers</h3>
+                <ul className="text-sm text-ink-600 dark:text-ink-300">
+                  {approvedTeachers.map((m) => (
+                    <li key={m.id}>{m.user_id.slice(0, 8)}…</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+            <h2 className="font-bold text-ink-900 dark:text-white">VIP Pilot Code Manager</h2>
+            <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+              Pre-generate a code from your school&apos;s name — it only becomes a live pilot when
+              someone redeems it, and the 30 days start that day.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <code className="rounded-lg bg-ink-100 px-3 py-2 font-mono text-sm dark:bg-ink-900">
+                {vipCodeForSchool(school.name, school.domain)}
+              </code>
+              <button
+                type="button"
+                onClick={async () => {
+                  const code = await createVipCode(
+                    school.id,
+                    vipCodeForSchool(school.name, school.domain),
+                    userId,
+                    token
+                  );
+                  if (code) {
+                    setNotice(`VIP code ${code.code} generated — share it with your school to start the 30-day pilot on redemption.`);
+                    refresh();
+                  } else {
+                    setNotice("Could not generate the code — it may already exist, or the school tables are not set up yet (migration 0016).");
+                  }
+                }}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+              >
+                Generate code
+              </button>
+            </div>
+            {codes.length > 0 && (
+              <ul className="mt-3 space-y-1 text-sm">
+                {codes.map((c) => (
+                  <li key={c.id} className="flex justify-between">
+                    <code className="font-mono">{c.code}</code>
+                    <span className="text-ink-500 dark:text-ink-400">
+                      {c.redeemed_at ? `Redeemed ${c.redeemed_at.slice(0, 10)}` : "Not redeemed yet"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-4">
+              <SchoolPilotRedeem
+                onRedeem={redeem}
+                redeemedSchool={school}
+                foundingCount={foundingCount}
+              />
+            </div>
+          </section>
+        </>
+      )}
+
+      {!isAdmin && (
+        <p className="text-sm text-ink-500 dark:text-ink-400">
+          Seat management, teacher approval and VIP codes are School Admin only — you are signed
+          in as a teacher.
+        </p>
+      )}
+    </div>
+  );
+}
