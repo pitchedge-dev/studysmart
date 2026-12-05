@@ -1,7 +1,9 @@
 import {
   BookOpen,
+  Clapperboard,
   Globe,
   Library,
+  Music,
   NotebookPen,
   RotateCcw,
   Swords,
@@ -18,7 +20,8 @@ import {
  * Every old section still exists exactly once, with the same id and
  * label — they are only grouped, never removed or renamed.
  *
- *   Learn    → Generate, Your Study Guides, Browse, Homework Help, Review
+ *   Learn    → Generate, Your Study Guides, Browse, Homework Help, Review,
+ *              Music Studio, Video & Research Hub
  *   Play     → Battle Arena (one item, so a plain button, no dropdown)
  *   Friends  → Friends (one item, so a plain button, no dropdown)
  *   You      → Progress, Achievements
@@ -37,6 +40,8 @@ export type SectionId =
   | "arena"
   | "homework"
   | "review"
+  | "music"
+  | "video-hub"
   | "progress"
   | "friends"
   | "achievements";
@@ -60,6 +65,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "browse", label: "Browse", icon: Globe },
       { id: "homework", label: "Homework Help", icon: NotebookPen },
       { id: "review", label: "Review", icon: RotateCcw },
+      { id: "music", label: "Music Studio", icon: Music },
+      { id: "video-hub", label: "Video & Research Hub", icon: Clapperboard },
     ],
   },
   {

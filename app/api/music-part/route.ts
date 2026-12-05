@@ -1,0 +1,287 @@
+import { NextRequest, NextResponse } from "next/server";
+import { generateText, type CoreMessage } from "ai";
+import {
+  getModelsFor,
+  getVisionModels,
+  isOverloadedError,
+  MISSING_KEY_MESSAGE,
+  modelLabel,
+  OVERLOADED_MESSAGE,
+} from "@/lib/providers";
+import {
+  CHAT_TOTAL_BUDGET_MS,
+  chatAttemptCapMs,
+  classifyChatError,
+  summarizeChatAttempts,
+  type ChatAttemptRecord,
+} from "@/lib/chatFallback";
+import {
+  buildImageNote,
+  formatTextAttachments,
+  hasVisionModel,
+  isVisionCapableModel,
+  normalizeChatAttachments,
+  type ChatAttachment,
+} from "@/lib/homeworkUploads";
+import {
+  isMusicInstrument,
+  isMusicPart,
+  parseMusicPartJson,
+} from "@/lib/musicStudio";
+
+export const maxDuration = 60;
+
+const NO_VISION_MUSIC_REPLY =
+  "I can't see the sheet-music photo you attached — none of the helpers available right now can read images. Type out the notes, or paste the lyrics or tab text, and I'll break down the part from that instead.";
+
+/**
+ * Break one part of a piece down note by note, for one instrument.
+ *
+ * The route reuses the app's existing AI chain (lib/providers.ts +
+ * lib/chatFallback.ts — the same call pattern as /api/chat): the
+ * "chat" models for text, the vision models when a sheet-music
+ * photo is attached. No new provider keys, no custom models.
+ *
+ * The AI is asked for strict JSON only — { notes: [{ note, letter,
+ * durationBeats, fingeringHint }] } — and the reply is validated
+ * with parseMusicPartJson. A reply that is not parseable counts as
+ * a failed attempt and the chain moves on; the route never
+ * fabricates notes to fill a gap.
+ *
+ * An audio/YouTube URL is a reference link only: the audio itself
+ * is never analysed. When one is supplied the model is told so
+ * plainly and works from the pasted text (or its knowledge of the
+ * named piece) instead.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { instrument, part, title, audioUrl } = body as {
+      instrument?: unknown;
+      part?: unknown;
+      title?: unknown;
+      audioUrl?: unknown;
+    };
+
+    if (!isMusicInstrument(instrument)) {
+      return NextResponse.json(
+        { error: "Choose an instrument first." },
+        { status: 400 }
+      );
+    }
+    if (!isMusicPart(part)) {
+      return NextResponse.json(
+        { error: "Choose which part to break down first." },
+        { status: 400 }
+      );
+    }
+    const cleanTitle =
+      typeof title === "string" && title.trim().length > 0
+        ? title.trim().slice(0, 200)
+        : "Untitled piece";
+    const cleanAudioUrl =
+      typeof audioUrl === "string" && audioUrl.trim().length > 0
+        ? audioUrl.trim().slice(0, 1000)
+        : null;
+    if (cleanAudioUrl !== null) {
+      try {
+        const parsed = new URL(cleanAudioUrl);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          return NextResponse.json(
+            { error: "That audio link doesn't look like a web link." },
+            { status: 400 }
+          );
+        }
+      } catch {
+        return NextResponse.json(
+          { error: "That audio link doesn't look like a web link." },
+          { status: 400 }
+        );
+      }
+    }
+
+    // Same attachment validation as /api/chat (images resized
+    // client-side, PDF/text extracted client-side).
+    const { attachments, error: attachmentsError } = normalizeChatAttachments(
+      body.attachments
+    );
+    if (attachmentsError) {
+      return NextResponse.json({ error: attachmentsError }, { status: 400 });
+    }
+    const hasImages = attachments.some((a) => a.kind === "image");
+    const hasText = attachments.some(
+      (a) => (a.kind === "text" || a.kind === "pdf") && a.text
+    );
+    if (attachments.length === 0 && cleanAudioUrl === null) {
+      return NextResponse.json(
+        {
+          error:
+            "Add something to break down first — a photo of the sheet music, a PDF, pasted notes or lyrics, or an audio link.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // Vision models when a photo is attached (same honest rule as
+    // /api/chat: a text-only model must never guess what the image
+    // shows), otherwise the chat chain.
+    const models = hasImages ? getVisionModels() : getModelsFor("chat");
+    if (models.length === 0) {
+      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+    }
+    if (hasImages && !hasVisionModel(models.map((m) => modelLabel(m)))) {
+      return NextResponse.json({ error: NO_VISION_MUSIC_REPLY }, { status: 422 });
+    }
+
+    const sourceLines: string[] = [];
+    if (hasText) sourceLines.push(formatTextAttachments(attachments));
+    if (cleanAudioUrl !== null) {
+      sourceLines.push(
+        `\n\n[Reference audio link (NOT analysed — the audio itself was not listened to): ${cleanAudioUrl}. Work from the pasted text above, or from your knowledge of the named piece "${cleanTitle}", and say in the breakdown only what that supports.]`
+      );
+    }
+    if (!hasText && cleanAudioUrl === null && hasImages) {
+      sourceLines.push(
+        "\n\n[The student attached a photo of the sheet music — read the notes from the image.]"
+      );
+    }
+
+    const system = [
+      "You break down one part of a piece of music note by note, for a student learning an instrument.",
+      `Instrument: ${instrument}. Part: ${part}. Piece: "${cleanTitle}".`,
+      "Return ONLY a JSON object, no other text, in exactly this shape:",
+      '{"notes": [{"note": "C4", "letter": "C", "durationBeats": 1, "fingeringHint": "Right-hand thumb on middle C"}]}',
+      "Rules:",
+      "- note is scientific pitch notation (letter, optional # or b, octave number, e.g. C4, F#3, Bb4). Every note must be a real, parseable note name.",
+      "- letter is the note's letter name (e.g. C, F sharp, B flat).",
+      "- durationBeats is the length in beats, a positive number (fractions allowed, e.g. 0.5).",
+      "- fingeringHint is one short, practical hint for playing this note on the chosen instrument (which finger, key, string, valve, or position).",
+      "- Break down ONLY the requested part — do not add other parts or instruments.",
+      "- Only include notes supported by the sheet music, the pasted text, or the named piece. If the source does not support a full breakdown, return the notes you can support and no invented ones.",
+      "- Keep the breakdown to at most 64 notes.",
+    ].join("\n");
+
+    const userText = `Break down the ${part} part of "${cleanTitle}" for ${instrument}, note by note.${sourceLines.join("")}`;
+
+    const startedAt = Date.now();
+    const attempts: ChatAttemptRecord[] = [];
+    let lastErr: unknown = null;
+    for (const model of models) {
+      const remaining = CHAT_TOTAL_BUDGET_MS - (Date.now() - startedAt);
+      if (remaining <= 0) break;
+      const label = modelLabel(model);
+      const seesImages = !hasImages || isVisionCapableModel(label);
+      const attemptStartedAt = Date.now();
+      try {
+        const messages = buildMessages(
+          userText,
+          attachments,
+          seesImages,
+          hasImages
+        );
+        const { text } = await generateText({
+          model,
+          system,
+          messages,
+          maxTokens: 2048,
+          maxRetries: 0,
+          abortSignal: AbortSignal.timeout(
+            Math.min(chatAttemptCapMs(label), remaining)
+          ),
+        });
+        const { notes, error } = parseMusicPartJson(text);
+        if (error || notes.length === 0) {
+          throw new Error(error ?? "The breakdown had no notes in it.");
+        }
+        return NextResponse.json({ notes, model: label });
+      } catch (err) {
+        lastErr = err;
+        const classified = classifyChatError(err, label);
+        attempts.push({
+          model: label,
+          ms: Date.now() - attemptStartedAt,
+          kind: classified.kind,
+          status: classified.status,
+          retryAfterMs: classified.retryAfterMs,
+          ...(hasImages ? { vision: seesImages } : {}),
+        });
+        console.error(
+          `[/api/music-part] attempt failed (${label}, ${classified.kind}${
+            classified.status ? ` ${classified.status}` : ""
+          }):`,
+          err
+        );
+      }
+    }
+
+    const elapsedMs = Date.now() - startedAt;
+    const summary = summarizeChatAttempts(attempts, elapsedMs);
+    console.error(
+      `[/api/music-part] all attempts failed in ${elapsedMs}ms: ${attempts
+        .map((a) => `${a.model} ${a.kind}${a.status ? ` ${a.status}` : ""} ${a.ms}ms`)
+        .join(" | ")}`
+    );
+    const failureBody = {
+      retryable: summary.retryable,
+      retryAfterMs: summary.retryAfterMs,
+      debug: { attempts },
+    };
+    if (isOverloadedError(lastErr)) {
+      return NextResponse.json(
+        { error: OVERLOADED_MESSAGE, ...failureBody },
+        { status: 503 }
+      );
+    }
+    return NextResponse.json(
+      {
+        error:
+          "The part breakdown could not be generated. Please try again.",
+        ...failureBody,
+      },
+      { status: 500 }
+    );
+  } catch (err) {
+    console.error("[/api/music-part] error:", err);
+    return NextResponse.json(
+      {
+        error: "The part breakdown could not be generated. Please try again.",
+        retryable: false,
+        retryAfterMs: 0,
+        debug: { attempts: [] },
+      },
+      { status: 500 }
+    );
+  }
+}
+
+/** Same image handling as /api/chat: images ride as image content
+ *  only for vision-capable models; text-only models get a plain
+ *  note that they cannot see them. */
+function buildMessages(
+  userText: string,
+  attachments: ChatAttachment[],
+  seesImages: boolean,
+  hasImages: boolean
+): CoreMessage[] {
+  const images = attachments.filter((a) => a.kind === "image");
+  const text =
+    userText +
+    (images.length > 0 && !seesImages
+      ? `\n\n${buildImageNote(images.length)}`
+      : "");
+  if (images.length === 0 || !seesImages) {
+    return [{ role: "user", content: text }];
+  }
+  return [
+    {
+      role: "user",
+      content: [
+        { type: "text", text },
+        ...images.map((img) => ({
+          type: "image" as const,
+          image: img.dataUrl as string,
+        })),
+      ],
+    },
+  ];
+}

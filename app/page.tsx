@@ -125,6 +125,8 @@ import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
 import HomeworkHelp from "@/components/HomeworkHelp";
+import MusicStudio from "@/components/MusicStudio";
+import VideoResearchHub from "@/components/VideoResearchHub";
 import {
   getGuideById,
   getProfilesByIds,
@@ -490,6 +492,8 @@ export default function Home() {
           a: "arena",
           h: "homework",
           r: "review",
+          m: "music",
+          v: "video-hub",
           p: "progress",
           f: "friends",
           c: "achievements",
@@ -647,6 +651,8 @@ export default function Home() {
     { id: "go-homework", label: "Get Homework Help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
     { id: "go-review", label: "Open Review queue", group: "Navigate", hint: "G R", run: () => goToSection("review") },
     { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
+    { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
+    { id: "go-video-hub", label: "Open Video & Research Hub", group: "Navigate", hint: "G V", run: () => goToSection("video-hub") },
     { id: "go-achievements", label: "View Achievements", group: "Navigate", hint: "G C", run: () => goToSection("achievements") },
     ...(activity.state.lastGuide?.guideId
       ? [
@@ -695,6 +701,21 @@ export default function Home() {
     setSection(next);
     setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  /** Video & Research Hub → study guide: prefill the generator with
+   *  the video's topic and its summary. The generator has one input
+   *  (inputText) that serves as both topic and notes — combinedNotes
+   *  is built from it — so the topic goes first and the summary
+   *  follows as the source notes. The previous guide, if any, is
+   *  left alone: the form is always visible on the generate section,
+   *  so the prefilled text is what the student sees. */
+  function handleTurnIntoGuide(topic: string, summary: string) {
+    const prefill = [topic.trim(), summary.trim()]
+      .filter(Boolean)
+      .join("\n\n");
+    setInputText(prefill);
+    goToSection("generate");
   }
 
   // ---- Account session -------------------------------------------------
@@ -3047,6 +3068,27 @@ export default function Home() {
             userId={user?.id ?? null}
             onSignIn={openSignIn}
             statsReady={activity.ready}
+          />
+        </section>
+      )}
+
+      {/* Music Studio — note-by-note music coach: part breakdown,
+          camera positioning coach, mic pitch test, performance
+          recording and scoring. */}
+      {section === "music" && (
+        <section className="mt-8 animate-fade-up">
+          <MusicStudio userId={user?.id ?? null} />
+        </section>
+      )}
+
+      {/* Video & Research Hub — AI video summarizer + curated Watch
+          Next / Read More links; a summary turns into a study guide
+          via handleTurnIntoGuide, which prefills the generator. */}
+      {section === "video-hub" && (
+        <section className="mt-8 animate-fade-up">
+          <VideoResearchHub
+            userId={user?.id ?? null}
+            onTurnIntoGuide={handleTurnIntoGuide}
           />
         </section>
       )}
