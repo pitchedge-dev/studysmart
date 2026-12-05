@@ -10,7 +10,14 @@
 import { getSupabase, getSupabaseWithToken } from "./supabase";
 import { emailDomain, type RegisteredSchool, type SchoolRole } from "./school";
 
-export type SchoolRow = RegisteredSchool & {
+/** One row of public.schools as Supabase returns it (snake_case). */
+export type SchoolRow = {
+  id: string;
+  name: string;
+  domain: string;
+  founding_locked: boolean;
+  subscription_status: "pilot" | "active" | "past_due" | "cancelled";
+  pilot_redeemed_at: string | null;
   pilot_redeemed_by?: string | null;
   master_schedule_feed_url?: string | null;
   created_at?: string;
