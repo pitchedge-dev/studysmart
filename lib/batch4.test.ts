@@ -1,0 +1,180 @@
+/**
+ * Logic tests for Batch 4 pure modules:
+ * lib/calculator.ts, lib/readiness.ts, lib/ageTier.ts,
+ * lib/tournament.ts, lib/sightReading.ts.
+ * Run: npx tsc lib/batch4.test.ts --outDir /tmp/batch4-test \
+ *        --module commonjs --target es2020 --esModuleInterop --skipLibCheck \
+ *        && node /tmp/batch4-test/batch4.test.js
+ * (No test runner in package.json; plain node:assert, no network, no DB.)
+ */
+import assert from "node:assert";
+import {
+  decimalToFraction,
+  describeData,
+  detectParameters,
+  evaluateExpression,
+  formatNumber,
+  fractionToString,
+  lineOfBestFit,
+  sampleFunction,
+  solveLinearSystem,
+  solveQuadratic,
+  solveTriangle,
+} from "./calculator";
+import { computeReadiness, predictedGradeFor, revealNextHint, xpForHintLevel, type HintLadderState } from "./readiness";
+import { ageTierById, moderateText, tierForGradeRange } from "./ageTier";
+import { advanceWinner, buildBracket, pendingMatches, seedPairings } from "./tournament";
+import { centsOff, convertUnits as convertUnits2, generateSightReading, hzToMidi, scoreSightReading } from "./sightReading";
+
+/* ---- calculator: expressions ---- */
+assert.deepEqual(evaluateExpression("2 + 3 * 4"), { ok: true, value: 14 });
+assert.deepEqual(evaluateExpression("(2 + 3) * 4"), { ok: true, value: 20 });
+assert.deepEqual(evaluateExpression("2^3"), { ok: true, value: 8 });
+assert.deepEqual(evaluateExpression("sqrt(16) + 1"), { ok: true, value: 5 });
+assert.deepEqual(evaluateExpression("5!"), { ok: true, value: 120 });
+assert.deepEqual(evaluateExpression("10 % 3"), { ok: true, value: 1 });
+assert.deepEqual(evaluateExpression("-5 + 3"), { ok: true, value: -2 });
+assert.deepEqual(evaluateExpression("sin(90)", {}, "deg"), { ok: true, value: 1 });
+assert.deepEqual(evaluateExpression("log(100)"), { ok: true, value: 2 });
+assert.deepEqual(evaluateExpression("ln(e)"), { ok: true, value: 1 });
+assert.equal(evaluateExpression("1 / 0").ok, false);
+assert.equal(evaluateExpression("2 +").ok, false);
+assert.equal(evaluateExpression("foo(2)").ok, false);
+const xSquared = evaluateExpression("x^2", { x: 3 });
+assert.ok(xSquared.ok && xSquared.value === 9);
+assert.equal(formatNumber(0.1 + 0.2), "0.3");
+assert.equal(formatNumber(1000000), "1000000");
+
+/* ---- calculator: fractions ---- */
+assert.deepEqual(decimalToFraction(0.5), { num: 1, den: 2 });
+assert.deepEqual(decimalToFraction(0.75), { num: 3, den: 4 });
+assert.equal(fractionToString(decimalToFraction(1 / 3)), "1/3");
+assert.equal(fractionToString({ num: 5, den: 1 }), "5");
+
+/* ---- calculator: solvers ---- */
+const quad = solveQuadratic(1, -5, 6);
+assert.deepEqual(quad.roots.map((r) => Math.round(r)), [3, 2]);
+assert.equal(quad.discriminant, 1);
+assert.equal(solveQuadratic(1, 0, 1).roots.length, 0);
+assert.deepEqual(solveQuadratic(0, 2, -4).roots, [2]);
+const sys = solveLinearSystem([[2, 1], [1, -1]], [5, 1]);
+assert.ok(sys && Math.abs(sys[0] - 2) < 1e-9 && Math.abs(sys[1] - 1) < 1e-9);
+assert.equal(solveLinearSystem([[1, 1], [2, 2]], [1, 2]), null);
+const stats = describeData([1, 2, 2, 3, 4]);
+assert.ok(stats);
+assert.equal(stats.mean, 2.4);
+assert.equal(stats.median, 2);
+assert.deepEqual(stats.mode, [2]);
+assert.equal(describeData([]), null);
+const tri = solveTriangle({ a: 3, b: 4, c: 5 });
+assert.ok(!("error" in tri));
+assert.ok(Math.abs(tri.C - 90) < 1e-6);
+assert.ok("error" in solveTriangle({ a: 1, b: 2, c: 10 }));
+const fit = lineOfBestFit([{ x: 0, y: 1 }, { x: 1, y: 3 }, { x: 2, y: 5 }]);
+assert.ok(fit);
+assert.ok(Math.abs(fit.slope - 2) < 1e-9 && Math.abs(fit.intercept - 1) < 1e-9);
+assert.ok(fit.rSquared > 0.999);
+assert.deepEqual(detectParameters("a*x^2 + b*x + c"), ["a", "b", "c"]);
+const sampled = sampleFunction("1/x", -2, 2, 40);
+assert.ok(sampled.some((p) => p.y === null), "1/x must break at the discontinuity");
+assert.ok(sampled.filter((p) => p.y !== null).length > 30);
+
+/* ---- readiness meter ---- */
+const fresh = computeReadiness({
+  totalModules: 5, modulesDone: 0, questionsAnswered: 0, questionsCorrect: 0,
+  questionsTotal: 20, brainDumps: 0, checkpointsPassed: 0, checkpointsTotal: 4,
+});
+assert.equal(fresh.score, 0);
+assert.equal(fresh.predictedGrade, "F");
+assert.equal(predictedGradeFor(95), "A");
+assert.equal(predictedGradeFor(85), "B");
+assert.equal(predictedGradeFor(72), "C−");
+const done = computeReadiness({
+  totalModules: 5, modulesDone: 5, questionsAnswered: 20, questionsCorrect: 18,
+  questionsTotal: 20, brainDumps: 3, checkpointsPassed: 4, checkpointsTotal: 4,
+});
+assert.ok(done.score >= 90, `expected >= 90, got ${done.score}`);
+assert.ok(done.predictedGrade.startsWith("A"));
+const guesser = computeReadiness({
+  totalModules: 5, modulesDone: 5, questionsAnswered: 20, questionsCorrect: 5,
+  questionsTotal: 20, brainDumps: 0, checkpointsPassed: 0, checkpointsTotal: 0,
+});
+assert.ok(guesser.score < 70, `guessing must cap the score, got ${guesser.score}`);
+
+/* ---- hint ladder ---- */
+let ladder: HintLadderState = { level: 0, exhausted: false };
+ladder = revealNextHint(ladder);
+assert.equal(ladder.level, 1);
+ladder = revealNextHint(ladder);
+ladder = revealNextHint(ladder);
+assert.equal(ladder.level, 3);
+assert.equal(ladder.exhausted, true);
+assert.equal(revealNextHint(ladder).level, 3);
+assert.equal(xpForHintLevel(0), 10);
+assert.equal(xpForHintLevel(3), 4);
+
+/* ---- age tiers + moderation ---- */
+assert.equal(ageTierById("high").label, "High School / AP");
+assert.equal(ageTierById("nonsense").id, "middle");
+assert.equal(tierForGradeRange(9, 12), "high");
+assert.equal(tierForGradeRange(0, 2), "early-elementary");
+assert.equal(tierForGradeRange(null, null), "middle");
+assert.equal(moderateText("Photosynthesis is how plants make food.", "middle").ok, true);
+assert.equal(moderateText("This is shit.", "college-adult").ok, false);
+assert.equal(moderateText("Let's talk about alcohol.", "middle").ok, false);
+assert.equal(moderateText("Let's talk about alcohol.", "college-adult").ok, true);
+assert.equal(moderateText("See https://example.com for more.", "middle").ok, false);
+
+/* ---- tournament bracket ---- */
+assert.deepEqual(seedPairings(8), [[1, 8], [2, 7], [3, 6], [4, 5]]);
+const players = Array.from({ length: 8 }, (_, i) => ({ id: `p${i + 1}`, name: `Player ${i + 1}` }));
+const bracket = buildBracket(players);
+assert.equal(bracket.rounds, 3);
+assert.equal(bracket.matches.length, 7);
+assert.equal(bracket.matches[0].player1?.seed, 1);
+assert.equal(bracket.matches[0].player2?.seed, 8);
+const ten = buildBracket(Array.from({ length: 10 }, (_, i) => ({ id: `p${i + 1}`, name: `P${i + 1}` })));
+assert.equal(ten.matches.filter((m) => m.round === 1 && m.bye).length, 6);
+assert.equal(pendingMatches(ten).length, 2);
+const after = advanceWinner(bracket, "r1-m1", "p1");
+assert.equal(after.matches.find((m) => m.id === "r1-m1")?.winnerId, "p1");
+assert.equal(after.matches.find((m) => m.id === "r2-m1")?.player1?.id, "p1");
+assert.throws(() => buildBracket(players.slice(0, 5)), /at least 8/);
+assert.throws(() => advanceWinner(after, "r1-m1", "p1"), /already has a winner/);
+
+/* ---- sight-reading ---- */
+assert.equal(hzToMidi(440), 69);
+assert.equal(hzToMidi(880), 81);
+assert.equal(centsOff(440, 69), 0);
+assert.ok(Math.abs(centsOff(466.16, 69) - 100) < 2);
+const targets = [
+  { midi: 60, beat: 0, beats: 1 },
+  { midi: 62, beat: 1, beats: 1 },
+  { midi: 64, beat: 2, beats: 1 },
+];
+const played = [
+  { midi: 60, startSec: 0, durationSec: 1 },
+  { midi: 62, startSec: 1, durationSec: 1 },
+  { midi: 65, startSec: 2, durationSec: 1 },
+];
+const sr = scoreSightReading(targets, played, 60);
+assert.equal(sr.correctNotes, 2);
+assert.equal(sr.score, 80);
+assert.equal(scoreSightReading(targets, [], 60).score, 0);
+const ex1 = generateSightReading("piano", "beginner", 42);
+const ex2 = generateSightReading("piano", "beginner", 42);
+assert.deepEqual(ex1, ex2);
+assert.equal(ex1.notes.length, 16);
+assert.ok(ex1.notes.every((n) => n.midi >= 60 && n.midi <= 72));
+
+/* ---- unit conversion ---- */
+const conv = convertUnits2(1, "km", "m", "length");
+assert.ok(!("error" in conv) && Math.abs(conv.result - 1000) < 1e-9);
+assert.ok(!("error" in conv) && conv.steps.length === 2);
+const temp = convertUnits2(32, "°F", "°C", "temperature");
+assert.ok(!("error" in temp) && Math.abs(temp.result - 0) < 1e-9);
+const bad = convertUnits2(1, "km", "kg", "length");
+assert.ok("error" in bad);
+assert.ok("error" in convertUnits2(1, "parsec", "m", "length"));
+
+console.log("Batch 4 logic tests: all passed.");

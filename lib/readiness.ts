@@ -1,0 +1,148 @@
+/**
+ * Test Readiness Meter (Batch 4, B1) — pure math.
+ *
+ * A live 0–100% readiness score at the top of every guide, computed
+ * only from real measured progress: modules completed, practice
+ * questions answered (and how many were right), Brain Dump entries,
+ * and the guide's finishing-section checkpoints. Nothing is guessed:
+ * with no activity the meter honestly says 0% and explains what to
+ * do first.
+ */
+
+export type ReadinessInputs = {
+  /** Total study modules in the guide's day-by-day plan. */
+  totalModules: number;
+  /** Modules the student has finished. */
+  modulesDone: number;
+  /** Practice questions answered across the guide. */
+  questionsAnswered: number;
+  /** Of those, how many were right on the first try. */
+  questionsCorrect: number;
+  /** Total practice questions the guide offers (0 = unknown). */
+  questionsTotal: number;
+  /** Brain Dump entries the student wrote (60-second canvases). */
+  brainDumps: number;
+  /** Section checkpoints passed (from SectionCheckpoint). */
+  checkpointsPassed: number;
+  /** Total section checkpoints in the guide (0 = none). */
+  checkpointsTotal: number;
+};
+
+export type ReadinessResult = {
+  /** 0–100, rounded. */
+  score: number;
+  /** Predicted letter grade at this readiness. */
+  predictedGrade: string;
+  /** What moves the score most right now. */
+  nextStep: string;
+  /** Per-part breakdown, for the meter's detail view. */
+  parts: Array<{ label: string; earned: number; max: number }>;
+};
+
+/** Letter grade from a readiness score (standard 90/80/70/60 bands). */
+export function predictedGradeFor(score: number): string {
+  if (score >= 97) return "A+";
+  if (score >= 93) return "A";
+  if (score >= 90) return "A−";
+  if (score >= 87) return "B+";
+  if (score >= 83) return "B";
+  if (score >= 80) return "B−";
+  if (score >= 77) return "C+";
+  if (score >= 73) return "C";
+  if (score >= 70) return "C−";
+  if (score >= 67) return "D+";
+  if (score >= 63) return "D";
+  if (score >= 60) return "D−";
+  return "F";
+}
+
+export function computeReadiness(input: ReadinessInputs): ReadinessResult {
+  const parts: Array<{ label: string; earned: number; max: number }> = [];
+
+  // Modules: 35 points, proportional to completion.
+  const modulePart = input.totalModules > 0
+    ? (Math.min(input.modulesDone, input.totalModules) / input.totalModules) * 35
+    : 0;
+  parts.push({ label: "Study modules", earned: modulePart, max: 35 });
+
+  // Practice accuracy: 35 points. Answering earns up to half; getting
+  // them right earns the rest — so guessing through everything caps
+  // at ~17/35 and the meter says so.
+  let practicePart = 0;
+  if (input.questionsTotal > 0 && input.questionsAnswered > 0) {
+    const coverage = Math.min(input.questionsAnswered, input.questionsTotal) / input.questionsTotal;
+    const accuracy = input.questionsCorrect / Math.max(1, input.questionsAnswered);
+    practicePart = coverage * 17.5 + coverage * accuracy * 17.5;
+  } else if (input.questionsAnswered > 0) {
+    const accuracy = input.questionsCorrect / input.questionsAnswered;
+    practicePart = 17.5 + accuracy * 17.5;
+  }
+  parts.push({ label: "Practice questions", earned: practicePart, max: 35 });
+
+  // Brain Dump recall: 15 points, one dump ≈ 5, capped at 3 dumps.
+  const dumpPart = Math.min(input.brainDumps, 3) * 5;
+  parts.push({ label: "Brain Dump recall", earned: dumpPart, max: 15 });
+
+  // Section checkpoints: 15 points, proportional (0/15 when the
+  // guide has no checkpoints — the meter says so in the detail).
+  const checkpointPart = input.checkpointsTotal > 0
+    ? (Math.min(input.checkpointsPassed, input.checkpointsTotal) / input.checkpointsTotal) * 15
+    : 0;
+  parts.push({ label: "Section checkpoints", earned: checkpointPart, max: 15 });
+
+  const raw = parts.reduce((s, p) => s + p.earned, 0);
+  const score = Math.max(0, Math.min(100, Math.round(raw)));
+
+  let nextStep: string;
+  if (score >= 90) {
+    nextStep = "You're test-ready — do one final Brain Dump, then rest.";
+  } else if (modulePart < 35) {
+    nextStep = "Finish the next study module — modules are the biggest chunk of readiness.";
+  } else if (practicePart < 35) {
+    nextStep = "Answer more practice questions — and review the ones you missed.";
+  } else if (dumpPart < 15) {
+    nextStep = "Do a 60-second Brain Dump — writing it from memory locks it in.";
+  } else if (checkpointPart < 15) {
+    nextStep = "Pass the remaining section checkpoints to close the gaps.";
+  } else {
+    nextStep = "Keep practising — accuracy on the questions you still miss is what lifts you now.";
+  }
+
+  return { score, predictedGrade: predictedGradeFor(score), nextStep, parts };
+}
+
+/**
+ * 3-Level Hint Ladder (Batch 4, B1) — pure state.
+ * Hint 1 Nudge → Hint 2 Formula/Rule → Hint 3 First Step. The ladder
+ * never hands over the full answer; the final step still leaves the
+ * student to finish it.
+ */
+export type HintLevel = 0 | 1 | 2 | 3;
+
+export type HintLadderState = {
+  level: HintLevel;
+  /** True once all three hints are revealed. */
+  exhausted: boolean;
+};
+
+/** Advance one rung. Returns the new state (idempotent at level 3). */
+export function revealNextHint(state: HintLadderState): HintLadderState {
+  if (state.level >= 3) return { level: 3, exhausted: true };
+  const level = (state.level + 1) as HintLevel;
+  return { level, exhausted: level === 3 };
+}
+
+/** How much of the answer a hint level may reveal — the UI enforces
+ *  this: level 1 is a nudge, level 2 names the rule, level 3 shows
+ *  the first step only. */
+export const HINT_LEVEL_LABELS: Record<1 | 2 | 3, string> = {
+  1: "Hint 1 — Nudge",
+  2: "Hint 2 — Formula / Rule",
+  3: "Hint 3 — First Step",
+};
+
+/** XP for solving a question unaided vs after hints: hints cost XP,
+ *  so the ladder is a help, not a shortcut. */
+export function xpForHintLevel(level: HintLevel, baseXp = 10): number {
+  return Math.max(2, baseXp - level * 2);
+}
