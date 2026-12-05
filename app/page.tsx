@@ -4195,6 +4195,7 @@ export default function Home() {
             records={guideErrors.records}
             quizAttempts={quizAttempts}
             educationLevel={educationLevel}
+            ageTier={effectiveAgeTier}
             onLaunchArena={(topic, content) => {
               writePendingArenaExport({ topic, content });
               goToSection("arena");

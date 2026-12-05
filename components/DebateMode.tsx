@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, MessageSquareWarning, Scale } from "lucide-react";
+import type { AgeTierId } from "@/lib/ageTier";
 
 /**
  * Debate the AI (Batch 3, item 12) — 3-minute devil's-advocate mode
@@ -12,6 +13,11 @@ import { Loader2, MessageSquareWarning, Scale } from "lucide-react";
  * timer keeps it sharp; "Grade me" scores persuasiveness 1–10 from
  * the exchange itself. The debate history is sent each round and
  * stored nowhere server-side.
+ *
+ * The student's age tier is sent to /api/debate (Dec 5, Wave 1):
+ * the route already adapted tone + vocabulary from it, but the
+ * client never sent it, so every debate ran at the default middle
+ * tier — too wordy for a K–2 student, too simple for a college one.
  */
 type Turn = { role: "student" | "ai"; text: string };
 
@@ -19,10 +25,13 @@ export default function DebateMode({
   topic,
   subject,
   notes,
+  ageTier,
 }: {
   topic: string;
   subject: "History" | "English";
   notes: string;
+  /** Student's age/grade tier — the debate API adapts tone + vocabulary. */
+  ageTier?: AgeTierId;
 }) {
   const [position, setPosition] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -58,6 +67,7 @@ export default function DebateMode({
           notes,
           history: turns,
           gradeMe,
+          ageTier,
         }),
       });
       const data = (await res.json()) as { challenge?: string; evidenceAskedFor?: string; grade?: { score: number; strong: string; missing: string } | null; error?: string };

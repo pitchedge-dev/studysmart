@@ -1898,7 +1898,7 @@ export default function GuideView({
           <WorksheetSection result={result} />
           {/* Concept map / timeline toggle + Snap-to-Solve + Exam-Day
               warmup (Dec 1–3 mega-spec, items 19 + 20). */}
-          <ConceptMapView result={result} />
+          <ConceptMapView result={result} ageTier={ageTier} />
           <SnapToSolve topic={result.guideTitle} />
           <ExamWarmup result={result} />
           {/* Batch 3 in-guide tools (Dec 5, job 5 — guide-path
@@ -1915,6 +1915,7 @@ export default function GuideView({
             records={guideErrors.records}
             quizAttempts={quizAttempts}
             educationLevel={meta?.educationLevel}
+            ageTier={ageTier}
             onLaunchArena={launchArenaFromTools}
             onBattleMistakes={handleBattleMistakes}
           />

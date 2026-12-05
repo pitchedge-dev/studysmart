@@ -8,6 +8,7 @@
  * value comes from a real row the user or a School Admin created.
  */
 import { getSupabase, getSupabaseWithToken } from "./supabase";
+import { latestTeachBackScore, loadTeachBackScores } from "./teachBack";
 import {
   emailDomain,
   matchSchoolForDomain,
@@ -1104,12 +1105,16 @@ function localDateKey(daysAgo: number): string {
  *    measured overall is what the teacher sees.
  *  - Pomodoro minutes: focusSessions per day × 25 min, summed over
  *    the last 7 days (localStorage, lib/activity.ts).
+ *  - Teach-Back /10: latest graded explanation score (localStorage,
+ *    lib/teachBack.ts). Gradings also record directly at grade time;
+ *    this sync is the retry path when that direct write failed
+ *    (offline at grade time, or the migration not applied yet).
  *
  * What cannot be synced (no client store exists — nothing is
- * invented): Teach-Back /10 (score lives only in-session), Brain Dump
- * accuracy (dumps are free text; no accuracy is ever measured),
- * Tab-Lock streaks (only an XP bonus is recorded, no count). Those
- * metrics stay "not measured" in the tracker until a store exists.
+ * invented): Brain Dump accuracy (dumps are free text; no accuracy
+ * is ever measured), Tab-Lock streaks (only an XP bonus is
+ * recorded, no count). Those metrics stay "not measured" in the
+ * tracker until a store exists.
  *
  * Never throws; returns what actually synced. Callers (student-side
  * widgets) ignore failures silently — the local stores remain the
@@ -1118,8 +1123,8 @@ function localDateKey(daysAgo: number): string {
 export async function syncMyMetricsToSupabase(
   userId: string,
   accessToken?: string | null
-): Promise<{ musicSynced: boolean; pomodoroMinutes: number | null }> {
-  const result = { musicSynced: false, pomodoroMinutes: null as number | null };
+): Promise<{ musicSynced: boolean; pomodoroMinutes: number | null; teachBackSynced: boolean }> {
+  const result = { musicSynced: false, pomodoroMinutes: null as number | null, teachBackSynced: false };
   if (typeof window === "undefined" || !userId) return result;
   const safe = safeUserKey(userId);
   try {
@@ -1156,6 +1161,19 @@ export async function syncMyMetricsToSupabase(
         const ok = await recordStudentMetric(userId, "pomodoro_minutes", minutes, accessToken);
         if (ok) result.pomodoroMinutes = minutes;
       }
+    }
+  } catch {
+    // Local store unreadable — nothing to sync.
+  }
+  try {
+    const latest = latestTeachBackScore(loadTeachBackScores(userId));
+    if (latest) {
+      result.teachBackSynced = await recordStudentMetric(
+        userId,
+        "teach_back",
+        latest.score,
+        accessToken
+      );
     }
   } catch {
     // Local store unreadable — nothing to sync.

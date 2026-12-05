@@ -12,6 +12,7 @@ import {
   type MiniVideoAutoOpenState,
 } from "@/lib/videoExplainer";
 import type { AutopsyAttempt } from "@/lib/autopsy";
+import type { AgeTierId } from "@/lib/ageTier";
 import AutopsyCard from "@/components/AutopsyCard";
 import MindMapView from "@/components/MindMapView";
 import MiniExplainer from "@/components/MiniExplainer";
@@ -38,6 +39,7 @@ export default function GuideBatch3Tools({
   records,
   quizAttempts,
   educationLevel,
+  ageTier,
   onLaunchArena,
   onBattleMistakes,
 }: {
@@ -45,6 +47,8 @@ export default function GuideBatch3Tools({
   records: GuideErrorRecord[];
   quizAttempts: AutopsyAttempt[];
   educationLevel?: string;
+  /** Student's age/grade tier — passed to Debate the AI (Dec 5, Wave 1). */
+  ageTier?: AgeTierId;
   onLaunchArena: (topic: string, content: string) => void;
   onBattleMistakes: () => void;
 }) {
@@ -206,7 +210,7 @@ export default function GuideBatch3Tools({
           <button type="button" onClick={() => setShowDebate((v) => !v)} className="btn-secondary text-xs">
             <MessageSquareWarning className="h-4 w-4" /> {showDebate ? "Hide debate" : "Debate the AI (3 min)"}
           </button>
-          {showDebate && <div className="mt-3"><DebateMode topic={topic} subject={/english|literature/i.test(topic) ? "English" : "History"} notes={notes} /></div>}
+          {showDebate && <div className="mt-3"><DebateMode topic={topic} subject={/english|literature/i.test(topic) ? "English" : "History"} notes={notes} ageTier={ageTier} /></div>}
         </div>
       )}
 

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2, Map as MapIcon, ListOrdered } from "lucide-react";
 import type { GenerateResult } from "@/app/page";
+import type { AgeTierId } from "@/lib/ageTier";
 
 /**
  * Diagram & concept map generator + interactive timeline / sequence
@@ -16,6 +17,11 @@ import type { GenerateResult } from "@/app/page";
  *    with a slider that steps through them — each step shows that
  *    module's concepts. No dates are invented: a guide has no dates,
  *    so the timeline is a learning sequence, and it says so.
+ *
+ * The student's age tier is sent to /api/concept-map (Dec 5,
+ * Wave 1): the route already adapted tone + vocabulary from it,
+ * but the client never sent it, so every map ran at the default
+ * middle tier.
  */
 
 type MapNode = { id: string; label: string; detail: string };
@@ -30,7 +36,14 @@ function nodePosition(i: number, total: number, w: number, h: number): { x: numb
   return { x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) };
 }
 
-export default function ConceptMapView({ result }: { result: GenerateResult }) {
+export default function ConceptMapView({
+  result,
+  ageTier,
+}: {
+  result: GenerateResult;
+  /** Student's age/grade tier — the concept-map API adapts tone + vocabulary. */
+  ageTier?: AgeTierId;
+}) {
   const [view, setView] = useState<"map" | "timeline">("map");
   const [nodes, setNodes] = useState<MapNode[] | null>(null);
   const [edges, setEdges] = useState<MapEdge[]>([]);
@@ -49,7 +62,7 @@ export default function ConceptMapView({ result }: { result: GenerateResult }) {
       const res = await fetch("/api/concept-map", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ guideTitle: result.guideTitle, concepts }),
+        body: JSON.stringify({ guideTitle: result.guideTitle, concepts, ageTier }),
       });
       const data = (await res.json()) as { nodes?: MapNode[]; edges?: MapEdge[]; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't build the concept map.");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BookOpen,
   CheckCircle2,
@@ -12,6 +12,9 @@ import {
   XCircle,
 } from "lucide-react";
 import type { AgeTierId } from "@/lib/ageTier";
+import { getSupabase } from "@/lib/supabase";
+import { recordStudentMetric } from "@/lib/schoolSupabase";
+import { saveTeachBackScore } from "@/lib/teachBack";
 
 /**
  * "Teach it back" (Feynman / self-explanation pattern).
@@ -60,6 +63,23 @@ export default function TeachBack({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TeachBackResult | null>(null);
   const [graded, setGraded] = useState(false);
+  /** Signed-in identity for the teacher tracker (null signed out —
+   *  the score is still saved on this device either way). */
+  const [userId, setUserId] = useState<string | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const sb = getSupabase();
+      if (!sb) return;
+      const { data } = await sb.auth.getSession();
+      const user = data.session?.user ?? null;
+      if (user) {
+        setUserId(user.id);
+        setAccessToken(data.session?.access_token ?? null);
+      }
+    })();
+  }, []);
 
   async function grade() {
     if (text.trim().length < 10 || loading) return;
@@ -86,6 +106,18 @@ export default function TeachBack({
       if (!graded) {
         setGraded(true);
         onAnswer(r.score >= 8, r);
+        // Persist the graded score (Dec 5, Wave 1): locally so it
+        // survives refresh, and best-effort to Supabase so the
+        // teacher tracker can show a real Teach-Back /10 instead of
+        // "not measured". Signed out, only the local save happens.
+        saveTeachBackScore(userId, {
+          conceptTitle,
+          score: r.score,
+          recordedAt: new Date().toISOString(),
+        });
+        if (userId) {
+          void recordStudentMetric(userId, "teach_back", r.score, accessToken);
+        }
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");

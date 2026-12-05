@@ -29,11 +29,13 @@ import {
   parseYouTubeVideoId,
   READ_MORE_DISCLAIMER,
   summaryToPlainText,
+  wikipediaArticleLink,
   youTubeWatchUrl,
   type CardMark,
   type Flashcard,
   type VideoSummary,
 } from "@/lib/videoHub";
+import type { WikiArticle } from "@/lib/wikiArticle";
 
 type SummaryResponse = {
   summary: VideoSummary;
@@ -89,6 +91,11 @@ type DeckState = {
  *    anything else is a search link, labelled as a search. No
  *    duration is shown: the resolver returns none, and inventing
  *    one would be fabrication.
+ *  - Read More is search links plus, when Wikipedia has an article
+ *    for the topic, one direct link to that exact article
+ *    (/api/wiki-article — the title came from Wikipedia's own
+ *    search API, never from the typed topic). No other Read More
+ *    link claims to be a specific article.
  *  - XP follows lib/activity.ts: a completed summary and one
  *    completed follow-up exploration per summary each count as a
  *    completed section (+15 XP); mastering a weak flashcard counts
@@ -138,6 +145,12 @@ export default function VideoResearchHub({
     null
   );
   const [watchNextLoading, setWatchNextLoading] = useState(false);
+
+  /** Direct Wikipedia article for this summary's topic (Dec 5,
+   *  Wave 1): resolved by /api/wiki-article from Wikipedia's own
+   *  search API. Null when Wikipedia has no matching article or the
+   *  lookup failed — the search links below still show. */
+  const [wikiArticle, setWikiArticle] = useState<WikiArticle | null>(null);
 
   const [deck, setDeck] = useState<DeckState | null>(null);
   const [xpEvents, setXpEvents] = useState<string[]>([]);
@@ -301,6 +314,37 @@ export default function VideoResearchHub({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summary?.topic]);
 
+  // Read More: direct Wikipedia article for this summary's topic
+  // (/api/wiki-article — Wikipedia's own search API, no key).
+  // Runs once per summary; a miss or a failed lookup leaves the
+  // article null, and the search links below still show.
+  useEffect(() => {
+    if (!summary) return;
+    let cancelled = false;
+    setWikiArticle(null);
+    const params = new URLSearchParams({ topic: summary.topic });
+    fetch(`/api/wiki-article?${params.toString()}`, {
+      signal: AbortSignal.timeout(10000),
+    })
+      .then((res) => res.json())
+      .then((data: { article?: WikiArticle | null }) => {
+        if (cancelled) return;
+        const a = data.article ?? null;
+        setWikiArticle(
+          a && typeof a.title === "string" && typeof a.url === "string" ? a : null
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setWikiArticle(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Re-fetch only when the summary topic changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summary?.topic]);
+
   /** One completed follow-up exploration per summary (first click
    *  on a Watch Next / Read More link). This is one completed
    *  activity, not XP per click — clicks alone never earn XP. */
@@ -394,7 +438,14 @@ export default function VideoResearchHub({
     0,
     Math.max(0, 6 - verifiedVideos.length)
   );
-  const readMoreLinks = summary ? buildReadMoreLinks(summary.topic) : [];
+  const readMoreLinks = summary
+    ? [
+        // The verified direct article first, when Wikipedia has one
+        // for this topic; otherwise the search links alone.
+        ...(wikiArticle ? [wikipediaArticleLink(wikiArticle)] : []),
+        ...buildReadMoreLinks(summary.topic),
+      ]
+    : [];
   const quickLinks = readMoreLinks.filter((l) => l.group === "quick");
   const deepLinks = readMoreLinks.filter((l) => l.group === "deep");
 

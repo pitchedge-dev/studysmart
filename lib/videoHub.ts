@@ -728,19 +728,21 @@ export type ReadMoreLink = {
   id: string;
   source: string;
   /** Label shown on the link. Search links say "search"; browse
-   *  links say "browse" — never a specific article title, because
-   *  no specific article URL was verified for this topic. */
+   *  links say "browse"; article links name the specific article
+   *  (Wikipedia only — its title came from Wikipedia's own search
+   *  API, see lib/wikiArticle.ts). */
   label: string;
   url: string;
   group: ReadMoreGroup;
   /** "search" opens that source's search for the topic; "browse"
    *  opens a verified browse page (the source has no verified
-   *  topic-search URL). Either way the link is NOT a direct article
-   *  — see READ_MORE_DISCLAIMER. */
-  kind: "search" | "browse";
-  /** Plain note about what the link does. Never claims the link IS
-   *  a specific article — it only ever says what searching or
-   *  browsing that source will find. */
+   *  topic-search URL); "article" opens one specific article whose
+   *  URL was verified against the source's own API — see
+   *  READ_MORE_DISCLAIMER. */
+  kind: "search" | "browse" | "article";
+  /** Plain note about what the link does. Search/browse notes only
+   *  ever say what searching or browsing that source will find;
+   *  article notes name the article the link opens. */
   note: string;
 };
 
@@ -756,7 +758,7 @@ export type ReadMoreLink = {
  * verified.
  */
 export const READ_MORE_DISCLAIMER =
-  "These are search links to each source, not direct articles — open a search and pick the article that matches your topic.";
+  "Most links below open that source's search for your topic — open a search and pick the article that matches. When Wikipedia has an article for your topic it appears first as a direct link to that article.";
 
 export function britannicaSearchUrl(topic: string): string {
   return `https://www.britannica.com/search?query=${encodeURIComponent(topic)}`;
@@ -793,7 +795,10 @@ export function isStemTopic(topic: string): boolean {
  *  Smithsonian (real search URL) + PhET (browse page, STEM topics
  *  only). Every link's label says "Search" or "Browse" and its note
  *  describes searching that source — none of them names a specific
- *  article, because no article URL was verified for this topic. */
+ *  article, because no article URL was verified for this topic.
+ *  A verified direct article (Wikipedia, resolved by
+ *  /api/wiki-article) is added separately by the hub via
+ *  wikipediaArticleLink below — it goes first in Quick Overview. */
 export function buildReadMoreLinks(topic: string): ReadMoreLink[] {
   const t = topic.trim();
   if (!t) return [];
@@ -847,6 +852,25 @@ export function buildReadMoreLinks(topic: string): ReadMoreLink[] {
     });
   }
   return links;
+}
+
+/**
+ * The Quick Overview link for a Wikipedia article resolved by
+ * /api/wiki-article. The title and URL come from Wikipedia's own
+ * search API (lib/wikiArticle.ts) — the link opens that exact
+ * article, not a search page. The hub prepends this to the search
+ * links; when there is no article it adds nothing.
+ */
+export function wikipediaArticleLink(article: { title: string; url: string }): ReadMoreLink {
+  return {
+    id: "wikipedia",
+    source: "Wikipedia",
+    label: `Read: ${article.title}`,
+    url: article.url,
+    group: "quick",
+    kind: "article",
+    note: `The Wikipedia article for ${article.title} — the full article, not a search page.`,
+  };
 }
 
 /** Format a file size for display ("1.2 MB", "843 KB"). */

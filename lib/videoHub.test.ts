@@ -22,6 +22,7 @@ import {
   resolveSummaryTopic,
   resolveVideoSummaryTopic,
   validateVideoSummary,
+  wikipediaArticleLink,
 } from "./videoHub";
 
 // ---------------------------------------------------------------------------
@@ -138,20 +139,42 @@ assert.strictEqual(
 // Every link must say so in its own label ("Search …" / "Browse …")
 // and kind, its note must describe searching that source (never
 // claim the link IS a specific article), and the section disclaimer
-// must say it outright. A verified-article resolver would need a
-// server route that fetches and parses each source's search page
-// (a browser fetch is CORS-blocked; the sources are not
-// oEmbed-verifiable the way /api/videos verifies YouTube videos),
-// so the honest fix is the label — no article URL is ever invented.
+// must say it outright.
+//
+// UPDATE (Dec 5, Wave 1): one exception now exists — a Wikipedia
+// article resolved by /api/wiki-article from Wikipedia's own search
+// API (lib/wikiArticle.ts). That link IS a direct article, and it
+// says so: kind "article", label "Read: <title>". It is built by
+// wikipediaArticleLink below and prepended by the hub; the search
+// links built here are unchanged, and the disclaimer now says most
+// links are searches and the Wikipedia one is direct when present.
 // ---------------------------------------------------------------------------
 
 assert.ok(
-  READ_MORE_DISCLAIMER.includes("search links"),
-  "the Read More disclaimer says the links are search links"
+  READ_MORE_DISCLAIMER.includes("search"),
+  "the Read More disclaimer says most links are searches"
 );
 assert.ok(
-  READ_MORE_DISCLAIMER.includes("not direct articles"),
-  "the Read More disclaimer says the links are not direct articles"
+  READ_MORE_DISCLAIMER.includes("direct link"),
+  "the Read More disclaimer says the Wikipedia article is a direct link when present"
+);
+
+// The verified direct article: kind "article", names the exact
+// article, lives in Quick Overview, and never pretends to be a
+// search.
+const wikiLink = wikipediaArticleLink({
+  title: "Photosynthesis",
+  url: "https://en.wikipedia.org/wiki/Photosynthesis",
+});
+assert.equal(wikiLink.id, "wikipedia");
+assert.equal(wikiLink.source, "Wikipedia");
+assert.equal(wikiLink.kind, "article");
+assert.equal(wikiLink.group, "quick");
+assert.equal(wikiLink.label, "Read: Photosynthesis");
+assert.equal(wikiLink.url, "https://en.wikipedia.org/wiki/Photosynthesis");
+assert.ok(
+  /full article, not a search page/i.test(wikiLink.note),
+  "the Wikipedia link note says it is the full article, not a search"
 );
 
 for (const topic of ["Photosynthesis", "Quadratic equations", "The French Revolution"]) {

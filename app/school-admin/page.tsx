@@ -106,14 +106,14 @@ import ConfessionsPoll from "@/components/ConfessionsPoll";
  * subject-adaptive symbol palette, publish (assign / printable PDF /
  * Battle Arena game) (Dec 5).
  *
- * Tracker honesty (b, Dec 5): Music Studio /100 and Pomodoro minutes
- * come from the student's own device, synced best-effort into
- * student_metrics (migration 0024) — until a student has synced, or
- * the migration is not applied live yet, those cells say "not
- * measured". Teach-Back /10, Brain Dump accuracy and Tab-Lock streaks
- * have no stored source anywhere yet, so they stay "not measured"
- * too — the section says so plainly instead of inventing a number.
- * The tracker polls every 10s while it is open.
+ * Tracker honesty (b, Dec 5): Music Studio /100, Teach-Back /10 and
+ * Pomodoro minutes come from the student's own device, synced
+ * best-effort into student_metrics (migration 0024) — until a
+ * student has synced, or the migration is not applied live yet,
+ * those cells say "not measured". Brain Dump accuracy and Tab-Lock
+ * streaks have no stored source anywhere yet, so they stay "not
+ * measured" too — the section says so plainly instead of inventing
+ * a number. The tracker polls every 10s while it is open.
  */
 
 type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts" | "class-tools" | "assignment-builder";
@@ -885,8 +885,13 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
     displayNameWhileLoading(userId, names, loaded);
   const musicOf = (userId: string): number | null =>
     metrics.get(userId)?.music_overall?.value ?? null;
+  const teachBackOf = (userId: string): number | null =>
+    metrics.get(userId)?.teach_back?.value ?? null;
   const syncedCount = rows.filter(
-    (r) => musicOf(r.user_id) !== null || r.focus_minutes_7d !== null
+    (r) =>
+      musicOf(r.user_id) !== null ||
+      teachBackOf(r.user_id) !== null ||
+      r.focus_minutes_7d !== null
   ).length;
 
   const exportTrackerCsv = () => {
@@ -922,7 +927,7 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
           <>
             <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
               {studentCount} students · {totalXp} XP earned this week · updates every 10 seconds
-              {syncedCount > 0 ? ` · ${syncedCount} student(s) synced Music / Pomodoro from their device` : ""}
+              {syncedCount > 0 ? ` · ${syncedCount} student(s) synced Music / Teach-Back / Pomodoro from their device` : ""}
             </p>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[640px] text-sm">
@@ -947,6 +952,7 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
                         ? Math.round((r.questions_correct_7d / r.questions_answered_7d) * 100)
                         : null;
                     const music = musicOf(r.user_id);
+                    const teachBack = teachBackOf(r.user_id);
                     return (
                       <tr key={r.user_id} className="border-t border-ink-100 dark:border-ink-700">
                         <td className="py-1.5 font-semibold">{displayName(r.user_id)}</td>
@@ -957,7 +963,7 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
                         <td className="py-1.5 text-right">{r.guides_generated_7d}</td>
                         <td className="py-1.5 text-right">{r.sections_completed_7d}</td>
                         <td className="py-1.5 text-right">{music === null ? "not measured" : `${music} /100`}</td>
-                        <td className="py-1.5 text-right">not measured</td>
+                        <td className="py-1.5 text-right">{teachBack === null ? "not measured" : `${teachBack} /10`}</td>
                         <td className="py-1.5 text-right">not measured</td>
                         <td className="py-1.5 text-right">
                           {r.focus_minutes_7d === null ? "not measured" : `${r.focus_minutes_7d} min`}
