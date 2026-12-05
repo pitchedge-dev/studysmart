@@ -56,7 +56,7 @@ type RawQuestion = {
 export function collectWorksheetQuestions(guide: CountableGuide & {
   modules?: Array<{
     title?: string;
-    practice?: Array<{ problems?: Array<{ question?: string; answer?: string; explanation?: string }> }>;
+    practice?: Array<{ problems?: Array<{ question?: string; correctAnswer?: string; answer?: string; explanation?: string }> }>;
     quiz?: { questions?: Array<{ question?: string; correctAnswer?: string; explanation?: string }> };
   }>;
   quiz?: Array<{ question?: string; correctAnswer?: string; explanation?: string }>;
@@ -77,7 +77,10 @@ export function collectWorksheetQuestions(guide: CountableGuide & {
     const moduleLabel = mod.title ? `Module: ${mod.title}` : "Module practice";
     for (const group of mod.practice ?? []) {
       for (const problem of group.problems ?? []) {
-        push(problem.question, moduleLabel, problem.answer, problem.explanation);
+        // Practice problems carry `correctAnswer` (see
+        // lib/guideSchema.ts PracticeProblemSchema); `answer` is the
+        // curveball field — accept either so older saved guides work.
+        push(problem.question, moduleLabel, problem.correctAnswer ?? problem.answer, problem.explanation);
       }
     }
     for (const q of mod.quiz?.questions ?? []) {

@@ -476,6 +476,36 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
     fr.questions = cleanMcqList(fr.questions);
   }
 
+  // Curveball questions: drop blank or refusal-text entries, strip
+  // refusal sentences from the rest. A guide with no valid curveball
+  // left renders no Curveball section — the /api/generate self-check
+  // flags the miss and tries a repair (see missingParts).
+  if (Array.isArray(g.curveballQuestions)) {
+    g.curveballQuestions = (
+      g.curveballQuestions as Record<string, unknown>[]
+    ).filter((q) => {
+      if (!q || typeof q !== "object") return false;
+      return (
+        typeof q.question === "string" &&
+        q.question.trim().length > 0 &&
+        typeof q.answer === "string" &&
+        q.answer.trim().length > 0 &&
+        typeof q.explanation === "string" &&
+        q.explanation.trim().length > 0 &&
+        !containsRefusal(q.question) &&
+        !containsRefusal(q.answer as string)
+      );
+    }) as never;
+    for (const q of g.curveballQuestions as Record<string, unknown>[]) {
+      if (typeof q.explanation === "string") {
+        q.explanation = stripRefusalSentences(q.explanation as string);
+      }
+      if (typeof q.hint === "string") {
+        q.hint = stripRefusalSentences(q.hint as string);
+      }
+    }
+  }
+
   return g as T;
 }
 

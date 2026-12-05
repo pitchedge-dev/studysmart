@@ -141,6 +141,16 @@ export const ConceptSchema = z.object({
     .describe(
       "A short memory aid for this concept — a mnemonic, an image, or a way to remember it — derived from the supplied material."
     ),
+  /** Which uploaded file / note this concept came from (file name as
+   *  the student uploaded it, e.g. "Chapter 5 notes.pdf") — the
+   *  source-grounding citation for this concept. Omit when the guide
+   *  was generated from typed text only with no uploaded files. */
+  sourceRef: z
+    .string()
+    .optional()
+    .describe(
+      "When the student uploaded files, the name of the file this concept was taken from — so the student can trace every concept back to their own material. Omit when nothing was uploaded."
+    ),
 });
 
 export const PracticeProblemSchema = z.object({
@@ -282,6 +292,36 @@ export const GivenResourceSchema = z.object({
 
 export type GivenResource = z.infer<typeof GivenResourceSchema>;
 
+/**
+ * A curveball application question (Dec 1–3 mega-spec, item 5):
+ * an unfamiliar problem solvable only by connecting the fundamentals
+ * the guide taught — never a recall of a stated fact, never a trick
+ * with missing information. Exactly 2 per guide, in their own
+ * dedicated section. Shape mirrors lib/curveball.ts.
+ */
+export const CurveballQuestionSchema = z.object({
+  question: z
+    .string()
+    .describe(
+      "The unfamiliar problem, stated completely — every fact needed to solve it is in the question itself."
+    ),
+  skill: z
+    .string()
+    .describe("The fundamental skill from the guide this tests, in a few words."),
+  hint: z
+    .string()
+    .optional()
+    .describe("A nudge toward the right approach — never the answer."),
+  answer: z.string().describe("The correct answer."),
+  explanation: z
+    .string()
+    .describe(
+      "Why the answer works, step by step, connecting back to the fundamentals the guide taught."
+    ),
+});
+
+export type CurveballQuestion = z.infer<typeof CurveballQuestionSchema>;
+
 export const GenerateResultSchema = z.object({
   topicType: z
     .string()
@@ -359,6 +399,13 @@ export const GenerateResultSchema = z.object({
   finalReview: CheckpointSchema.optional().describe(
     "A final review quiz covering the whole guide — filled in by the enrichment pass."
   ),
+  curveballQuestions: z
+    .array(CurveballQuestionSchema)
+    .max(2)
+    .optional()
+    .describe(
+      "Exactly 2 application questions in a dedicated Curveball section: unfamiliar problems solvable by connecting the fundamentals the guide taught, each with the skill it tests, a hint, the answer, and a step-by-step explanation."
+    ),
   givenResources: z
     .array(GivenResourceSchema)
     .max(20)

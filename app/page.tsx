@@ -119,6 +119,7 @@ import {
   studyHoursLabel,
   thinGuideNote,
 } from "@/lib/studyTime";
+import type { CurveballQuestion } from "@/lib/curveball";
 import AuthModal from "@/components/AuthModal";
 import { ensureProfile } from "@/lib/profileRepair";
 import YourGuides from "@/components/YourGuides";
@@ -178,6 +179,10 @@ export type GenerateResult = {
   faq?: { question: string; answer: string }[];
   /** Final review quiz covering the whole guide. */
   finalReview?: { questions: QuizQuestion[] };
+  /** Exactly 2 curveball application questions (Dec 1–3 mega-spec). */
+  curveballQuestions?: CurveballQuestion[];
+  /** Honest label when the guide came back below the 20-question floor. */
+  questionNote?: string;
   /** Materials the teacher gave for this unit (files uploaded when generating). */
   givenResources?: GivenResource[];
 };
@@ -218,7 +223,18 @@ type UploadedFile = {
   dataUrl?: string;
 };
 
-const MAX_TOTAL_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB across all files
+/**
+ * Total upload cap across all files (Dec 1–3 mega-spec, item 10):
+ * raised from 10 MB to 50 MB — image uploads are effectively
+ * unlimited in count, and each image is downscaled in the browser
+ * before it is sent (see downscaleImage below), so the total payload
+ * stays small. PLATFORM GUARD, stated honestly: the hosted app runs
+ * on Vercel serverless functions, whose request body limit is ~4.5 MB
+ * — a very large image set can still be refused by the platform
+ * itself, and the error message says so. The 50 MB cap is the app's
+ * own guard; the platform's is below it and out of our control.
+ */
+const MAX_TOTAL_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB across all files
 const MAX_PDF_PAGES = 50;
 const MAX_FILE_CHARS = 100000;
 
@@ -826,6 +842,46 @@ export default function Home() {
     return chunks.join("\n");
   }
 
+  /**
+   * Downscale an uploaded image in the browser before it is sent to
+   * the model: photos of notes are usually 3000+ px wide, and the
+   * model reads them fine at 1600 px. Keeps the generate payload
+   * small (see the MAX_TOTAL_UPLOAD_BYTES note — the hosted platform
+   * caps request bodies at ~4.5 MB). Returns the original data URL
+   * unchanged when the image is already small or downscaling fails —
+   * never blocks an upload.
+   */
+  function downscaleImage(dataUrl: string): Promise<string> {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const MAX_SIDE = 1600;
+          const longest = Math.max(img.naturalWidth, img.naturalHeight);
+          if (longest <= MAX_SIDE) {
+            resolve(dataUrl);
+            return;
+          }
+          const scale = MAX_SIDE / longest;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.naturalWidth * scale);
+          canvas.height = Math.round(img.naturalHeight * scale);
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve(dataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL("image/jpeg", 0.82));
+        } catch {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
   /** Upload .pdf / .txt / .md / .csv files and images. Text is extracted in
    *  the browser and appended to the notes at generate time; images keep the
    *  existing image path to Gemini. */
@@ -846,7 +902,8 @@ export default function Home() {
       const lower = file.name.toLowerCase();
       try {
         if (/\.(png|jpe?g|webp)$/.test(lower)) {
-          const dataUrl = await readFileAsDataUrl(file);
+          const rawDataUrl = await readFileAsDataUrl(file);
+          const dataUrl = await downscaleImage(rawDataUrl);
           setImages((prev) => [...prev, dataUrl]);
           done.push({ name: file.name, size: file.size, kind: "image", dataUrl });
         } else if (/\.pdf$/.test(lower)) {

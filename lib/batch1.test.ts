@@ -33,6 +33,7 @@ import { formatBibliography, formatCitation } from "./citationBuilder";
 import { buildDayPlan, daysUntilTest } from "./dayPlan";
 import { gradeFinalTest, letterGrade, pickFinalTestQuestions } from "./finalTest";
 import { CURVEBALL_COUNT, curveballPrompt, hasCurveballs } from "./curveball";
+import { citationCoverage, sourceGroundingPrompt } from "./sourceGrounding";
 
 // --- questionCount -------------------------------------------------------
 const thinGuide = {
@@ -119,8 +120,8 @@ const wsGuide = {
     {
       title: "Cells",
       practice: [
-        { problems: [{ question: "What is a cell?", answer: "Basic unit of life.", explanation: "All living things are made of cells." }] },
-        { problems: [{ question: "What is a cell?", answer: "dup" }] }, // deduped
+        { problems: [{ question: "What is a cell?", correctAnswer: "Basic unit of life.", explanation: "All living things are made of cells." }] },
+        { problems: [{ question: "What is a cell?", correctAnswer: "dup" }] }, // deduped
       ],
       quiz: { questions: [{ question: "Which organelle makes energy?", correctAnswer: "Mitochondria", explanation: "It makes ATP." }] },
     },
@@ -239,5 +240,27 @@ assert.strictEqual(
 );
 assert.strictEqual(hasCurveballs([{ question: "Q1", skill: "S1", answer: "A1", explanation: "E1" }]), false);
 assert.strictEqual(hasCurveballs(undefined), false);
+
+// --- sourceGrounding ---------------------------------------------------
+assert.ok(sourceGroundingPrompt(false).includes("Never invent"));
+assert.ok(sourceGroundingPrompt(true).includes("sourceRef"));
+const cov = citationCoverage({
+  modules: [
+    { concepts: [{ title: "C1", sourceRef: "notes.pdf" }, { title: "C2" }, { title: "C3", sourceRef: " " }] },
+  ],
+  givenResources: [{ name: "notes.pdf" }],
+});
+assert.strictEqual(cov.total, 3);
+assert.strictEqual(cov.cited, 1);
+assert.strictEqual(cov.uncited, 2);
+assert.deepStrictEqual(cov.uncitedTitles, ["C2", "C3"]);
+assert.strictEqual(cov.hasUploadedSources, true);
+assert.ok((cov.note ?? "").includes("2 of 3 concepts"));
+assert.strictEqual(citationCoverage(null).total, 0);
+// No uploaded files → no flag (typed notes only).
+assert.strictEqual(
+  citationCoverage({ modules: [{ concepts: [{ title: "C1" }] }], givenResources: [] }).note,
+  null
+);
 
 console.log("Batch 1 logic tests: all passed.");

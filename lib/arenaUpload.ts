@@ -2,7 +2,7 @@
  * File upload for Battle Arena — the same upload the Generate form
  * offers, for the Arena: .pdf / .txt / .md / .csv files whose text is
  * extracted in the browser and added to the material the game is built
- * from. Same limits as the guide form (10 MB total, 50 PDF pages,
+ * from. Same limits as the guide form (50 MB total, 50 PDF pages,
  * 100,000 characters per file). Images are NOT accepted here: the game
  * generator works from text only, so the upload says so instead of
  * silently dropping them. Uploaded files are never published.
@@ -15,7 +15,7 @@ export type ArenaUploadedFile = {
   text: string;
 };
 
-export const ARENA_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+export const ARENA_MAX_TOTAL_BYTES = 50 * 1024 * 1024; // 50 MB total (Dec 1–3 mega-spec, item 10: same raised cap as the guide form; the hosted platform's ~4.5 MB request-body limit still applies to the game request itself)
 export const ARENA_MAX_FILE_CHARS = 100000;
 const MAX_PDF_PAGES = 50;
 
