@@ -14,19 +14,26 @@ export const STUDY_HOURS_OPTIONS = [
   "1 hour",
   "2 hours",
   "3 hours",
-  "4+ hours",
+  "4 hours",
+  "5 hours",
   "No set time",
 ] as const;
 
 export type StudyHours = (typeof STUDY_HOURS_OPTIONS)[number];
 
-/** True only for the real durations — "No set time" is not a duration. */
+/** True only for the real durations — "No set time" is not a duration.
+ *  "4+ hours" is a legacy value (the old top option, replaced by
+ *  "4 hours" / "5 hours" in Dec 2026): it still counts as real so
+ *  older saved guides keep their depth instead of silently dropping
+ *  to standard. */
 export function isRealStudyHours(value: string | undefined): boolean {
   return (
     value === "30 minutes" ||
     value === "1 hour" ||
     value === "2 hours" ||
     value === "3 hours" ||
+    value === "4 hours" ||
+    value === "5 hours" ||
     value === "4+ hours"
   );
 }
@@ -34,7 +41,7 @@ export function isRealStudyHours(value: string | undefined): boolean {
 export function isValidStudyHours(value: string | undefined): boolean {
   return (
     typeof value === "string" &&
-    (STUDY_HOURS_OPTIONS as readonly string[]).includes(value)
+    ((STUDY_HOURS_OPTIONS as readonly string[]).includes(value) || value === "4+ hours")
   );
 }
 
@@ -49,6 +56,10 @@ export function studyHoursMinutes(value: string | undefined): number | null {
       return 120;
     case "3 hours":
       return 180;
+    case "4 hours":
+      return 240;
+    case "5 hours":
+      return 300;
     case "4+ hours":
       return 240;
     default:
@@ -68,6 +79,10 @@ export function studyHoursLabel(value: string | undefined): string | null {
       return "2-hour session";
     case "3 hours":
       return "3-hour session";
+    case "4 hours":
+      return "4-hour session";
+    case "5 hours":
+      return "5-hour session";
     case "4+ hours":
       return "4+ hour session";
     default:
@@ -99,6 +114,10 @@ export function studyTimeGuidance(value: string | undefined): string {
       return "The student will study for 2 hours: give a standard-depth guide — at least 3 modules with at least 3 concepts each (9 or more concepts in total), up to 6 modules with up to 6 concepts each, two practice problems per concept, and full explanations.";
     case "3 hours":
       return "The student will study for 3 hours: go deep — at least 4 modules with at least 3 concepts each, up to 6 modules with up to 6 concepts each, two practice problems per concept, extra worked examples, and full explanations.";
+    case "4 hours":
+      return "The student will study for 4 hours: go as deep as the material supports — at least 4 modules with at least 3 concepts each, up to 6 modules with up to 6 concepts each, extra worked examples, and full practice (two problems per concept). This is the fullest version of the guide.";
+    case "5 hours":
+      return "The student will study for 5 hours: this is a long session — about 5 hours of material and practice. Go as deep as the material supports: at least 5 modules with at least 3 concepts each (15 or more concepts), up to 6 modules with up to 6 concepts each, extra worked examples, three practice problems per concept where the material supports it, and full explanations. The guide must contain enough material and practice to actually fill ~5 hours of study — a short guide for a 5-hour session is incomplete.";
     case "4+ hours":
       return "The student will study for 4 or more hours: go as deep as the material supports — at least 4 modules with at least 3 concepts each, up to 6 modules with up to 6 concepts each, extra worked examples, and full practice (two problems per concept). This is the fullest version of the guide.";
     default:

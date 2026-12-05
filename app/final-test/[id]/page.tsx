@@ -1,0 +1,276 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { ArrowLeft, CheckCircle2, Clock, GraduationCap, Loader2, XCircle } from "lucide-react";
+import { getGuideById, isSupabaseConfigured, type StudyGuideRow } from "@/lib/supabase";
+import { gradeFinalTest, pickFinalTestQuestions, type FinalTestQuestion } from "@/lib/finalTest";
+import type { GenerateResult } from "@/app/page";
+
+/**
+ * Graded Final Test (Dec 1–3 mega-spec, item 7) — its own page at
+ * /final-test/[id].
+ *
+ * Questions are sampled from the guide itself (never invented — see
+ * lib/finalTest.ts pickFinalTestQuestions; a guide with few
+ * multiple-choice questions gets a shorter test, and the page says
+ * so). Timed: 1 minute per question. Each question has an optional
+ * "show your work" box; that work is NOT auto-graded (an auto-grader
+ * cannot honestly judge working) — it counts as submitted work in
+ * the breakdown, and the letter grade comes from the auto-graded
+ * questions only. The results screen shows the letter grade, the
+ * breakdown, and every question with its explanation.
+ */
+export default function FinalTestPage() {
+  const params = useParams();
+  const id = Array.isArray(params.id) ? params.id[0] : params.id;
+  const [row, setRow] = useState<StudyGuideRow | null>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "not-found">("loading");
+  const [started, setStarted] = useState(false);
+  const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [work, setWork] = useState<Record<number, string>>({});
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [submitted, setSubmitted] = useState(false);
+  const submittedRef = useRef(false);
+
+  useEffect(() => {
+    if (!id || !isSupabaseConfigured()) {
+      setStatus("not-found");
+      return;
+    }
+    getGuideById(id)
+      .then((r) => {
+        setRow(r);
+        setStatus(r ? "ready" : "not-found");
+      })
+      .catch(() => setStatus("not-found"));
+  }, [id]);
+
+  const questions: FinalTestQuestion[] = useMemo(() => {
+    if (!row) return [];
+    return pickFinalTestQuestions(row.guide as unknown as GenerateResult, 20);
+  }, [row]);
+
+  // 1 minute per question, 10–45 minutes.
+  const timeLimitSeconds = useMemo(
+    () => Math.min(45, Math.max(10, questions.length)) * 60,
+    [questions.length]
+  );
+
+  useEffect(() => {
+    if (!started || submitted) return;
+    setSecondsLeft(timeLimitSeconds);
+    const timer = window.setInterval(() => {
+      setSecondsLeft((s) => {
+        if (s <= 1) {
+          window.clearInterval(timer);
+          submit();
+          return 0;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+    // submit is stable enough here (reads refs/state via closure on submit)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [started, submitted, timeLimitSeconds]);
+
+  function submit() {
+    if (submittedRef.current) return;
+    submittedRef.current = true;
+    setSubmitted(true);
+  }
+
+  const score = useMemo(() => {
+    if (!submitted) return null;
+    let correct = 0;
+    questions.forEach((q, i) => {
+      if (answers[i] === q.correctAnswer) correct++;
+    });
+    const showWorkSubmitted = questions.filter((_, i) => (work[i] ?? "").trim().length > 0).length;
+    return gradeFinalTest({
+      mcqTotal: questions.length,
+      mcqCorrect: correct,
+      showWorkTotal: questions.length,
+      showWorkSubmitted,
+    });
+  }, [submitted, questions, answers, work]);
+
+  const mm = Math.floor(secondsLeft / 60);
+  const ss = String(secondsLeft % 60).padStart(2, "0");
+
+  if (status === "loading") {
+    return (
+      <main className="mx-auto flex max-w-2xl items-center justify-center gap-2 px-4 py-16 text-sm text-ink-600">
+        <Loader2 className="h-4 w-4 animate-spin" /> Loading your final test…
+      </main>
+    );
+  }
+
+  if (status === "not-found" || !row) {
+    return (
+      <main className="mx-auto max-w-2xl px-4 py-16 text-center">
+        <GraduationCap className="mx-auto h-8 w-8 text-brand-600" />
+        <p className="mt-3 text-lg font-bold">That guide wasn&apos;t found</p>
+        <p className="mt-1 text-sm text-ink-600">The final test needs a saved guide to draw its questions from.</p>
+        <Link href="/" className="btn-primary mt-4 inline-flex">
+          <ArrowLeft className="h-4 w-4" /> Back to Study Hub
+        </Link>
+      </main>
+    );
+  }
+
+  const guideTitle =
+    ((row.guide as Record<string, unknown>).guideTitle as string | undefined) || row.topic || "Study guide";
+
+  if (!started) {
+    return (
+      <main className="mx-auto max-w-2xl px-4 py-10">
+        <Link href={`/guide/${row.id}`} className="text-sm font-semibold text-brand-600 hover:underline">
+          ← Back to {guideTitle}
+        </Link>
+        <h1 className="mt-4 flex items-center gap-2 text-2xl font-bold tracking-tight">
+          <GraduationCap className="h-6 w-6 text-brand-600" /> Graded Final Test
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed text-ink-600">
+          {questions.length} questions drawn from <strong>{guideTitle}</strong> — every question comes from the guide
+          itself, nothing invented. Timed: {Math.round(timeLimitSeconds / 60)} minutes. Each question has an optional
+          &ldquo;show your work&rdquo; box; that work is shown in your results but not auto-graded — only the
+          multiple-choice answers are scored.
+        </p>
+        {questions.length < 10 && (
+          <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
+            This guide has only {questions.length} auto-gradeable questions, so the test is shorter than the usual 20.
+            Generate more practice in the guide to get a full-length test.
+          </p>
+        )}
+        <button type="button" onClick={() => setStarted(true)} className="btn-primary mt-6" disabled={questions.length === 0}>
+          <Clock className="h-4 w-4" /> Start the test ({Math.round(timeLimitSeconds / 60)} min)
+        </button>
+      </main>
+    );
+  }
+
+  if (submitted && score) {
+    return (
+      <main className="mx-auto max-w-2xl px-4 py-10">
+        <h1 className="text-2xl font-bold tracking-tight">Your result</h1>
+        <div className="card mt-4 p-6 text-center">
+          <p className="text-6xl font-bold tracking-tight">{score.letter}</p>
+          <p className="mt-2 text-lg font-semibold">
+            {score.mcqCorrect} / {score.mcqTotal} correct ({score.scorePct}%)
+          </p>
+          <p className="mt-2 text-sm leading-relaxed text-ink-600">{score.summary}</p>
+          <p className="mt-1 text-sm font-semibold text-ink-700">
+            {score.passed ? "Passed — nice work." : "Below the 70% pass mark — review the questions below, then retake it."}
+          </p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Link href={`/guide/${row.id}`} className="btn-secondary">
+              Back to the guide
+            </Link>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                submittedRef.current = false;
+                setSubmitted(false);
+                setAnswers({});
+                setWork({});
+                setStarted(true);
+              }}
+            >
+              Retake the test
+            </button>
+          </div>
+        </div>
+        <div className="mt-6 space-y-4">
+          {questions.map((q, i) => {
+            const picked = answers[i];
+            const correct = picked === q.correctAnswer;
+            return (
+              <div key={i} className="card p-4">
+                <p className="text-sm font-semibold leading-relaxed">
+                  {i + 1}. {q.question}
+                </p>
+                <p className={`mt-2 flex items-start gap-2 text-sm ${correct ? "text-emerald-700" : "text-rose-700"}`}>
+                  {correct ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+                  <span>
+                    Your answer: {picked ?? "— no answer —"}
+                    {!correct && (
+                      <>
+                        {" "}
+                        · Correct: <strong>{q.correctAnswer}</strong>
+                      </>
+                    )}
+                  </span>
+                </p>
+                {q.explanation && <p className="mt-1 text-sm leading-relaxed text-ink-600">{q.explanation}</p>}
+                {(work[i] ?? "").trim() && (
+                  <p className="mt-2 rounded-lg bg-ink-50 px-3 py-2 text-sm text-ink-700">
+                    <span className="font-semibold">Your working (not auto-graded):</span> {work[i]}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-2xl px-4 py-10">
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="text-xl font-bold tracking-tight">Final Test — {guideTitle}</h1>
+        <span className={`flex items-center gap-1 rounded-full px-3 py-1 text-sm font-bold ${secondsLeft < 120 ? "bg-rose-100 text-rose-800" : "bg-ink-100 text-ink-700"}`}>
+          <Clock className="h-4 w-4" /> {mm}:{ss} left
+        </span>
+      </div>
+      <p className="mt-1 text-sm text-ink-500">
+        {questions.length} questions · {Math.round(timeLimitSeconds / 60)} minutes · auto-submits when time runs out.
+      </p>
+      <div className="mt-6 space-y-5">
+        {questions.map((q, i) => (
+          <div key={i} className="card p-4">
+            <p className="text-sm font-semibold leading-relaxed">
+              {i + 1}. {q.question}
+            </p>
+            <div className="mt-3 grid gap-2">
+              {q.options.map((opt) => (
+                <label
+                  key={opt}
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium ${
+                    answers[i] === opt ? "border-brand-500 bg-brand-50/50" : "border-ink-200 bg-white"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={`final-q-${i}`}
+                    checked={answers[i] === opt}
+                    onChange={() => setAnswers((prev) => ({ ...prev, [i]: opt }))}
+                    className="h-4 w-4 accent-indigo-600"
+                  />
+                  {opt}
+                </label>
+              ))}
+            </div>
+            <label className="mt-3 block text-xs font-semibold text-ink-500">
+              Show your work (optional — shown in your results, not auto-graded)
+              <textarea
+                value={work[i] ?? ""}
+                onChange={(e) => setWork((prev) => ({ ...prev, [i]: e.target.value }))}
+                rows={2}
+                className="input mt-1 w-full"
+                placeholder="Write out your working here…"
+              />
+            </label>
+          </div>
+        ))}
+      </div>
+      <button type="button" onClick={submit} className="btn-primary mt-6 w-full justify-center">
+        Submit test
+      </button>
+    </main>
+  );
+}

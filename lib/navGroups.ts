@@ -2,11 +2,13 @@ import {
   BookOpen,
   Clapperboard,
   Globe,
+  Layers,
   Library,
   Music,
   NotebookPen,
   RotateCcw,
   Swords,
+  Tag,
   TrendingUp,
   Trophy,
   Users,
@@ -20,11 +22,11 @@ import {
  * Every old section still exists exactly once, with the same id and
  * label — they are only grouped, never removed or renamed.
  *
- *   Learn    → Generate, Your Study Guides, Browse, Homework Help, Review,
+ *   Learn    → Generate, Flashcards, Your Study Guides, Browse, Homework Help, Review,
  *              Music Studio, Video & Research Hub
  *   Play     → Battle Arena (one item, so a plain button, no dropdown)
  *   Friends  → Friends (one item, so a plain button, no dropdown)
- *   You      → Progress, Achievements
+ *   You      → Progress, Achievements, Pricing
  *
  * Groups with more than one item render as a dropdown (see
  * components/SectionNav.tsx); single-item groups render as a direct
@@ -35,6 +37,7 @@ import {
 
 export type SectionId =
   | "generate"
+  | "flashcards"
   | "my-guides"
   | "browse"
   | "arena"
@@ -44,7 +47,8 @@ export type SectionId =
   | "video-hub"
   | "progress"
   | "friends"
-  | "achievements";
+  | "achievements"
+  | "pricing";
 
 export type NavItem = { id: SectionId; label: string; icon: LucideIcon };
 export type NavGroup = {
@@ -61,6 +65,7 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: BookOpen,
     items: [
       { id: "generate", label: "Generate", icon: Wand2 },
+      { id: "flashcards", label: "Flashcards", icon: Layers },
       { id: "my-guides", label: "Your Study Guides", icon: Library },
       { id: "browse", label: "Browse", icon: Globe },
       { id: "homework", label: "Homework Help", icon: NotebookPen },
@@ -88,6 +93,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "progress", label: "Progress", icon: TrendingUp },
       { id: "achievements", label: "Achievements", icon: Trophy },
+      { id: "pricing", label: "Pricing", icon: Tag },
     ],
   },
 ];

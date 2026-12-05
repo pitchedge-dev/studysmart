@@ -63,6 +63,9 @@ import TutorPanel from "./TutorPanel";
 import BuilderBot from "./BuilderBot";
 import MeetYourBots from "./MeetYourBots";
 import { studyHoursLabel, thinGuideNote } from "@/lib/studyTime";
+import WorksheetSection from "./WorksheetSection";
+import CurveballSection from "./CurveballSection";
+import { citationCoverage } from "@/lib/sourceGrounding";
 import {
   buildArenaExportSourceFromResult,
   writePendingArenaExport,
@@ -161,6 +164,21 @@ export default function GuideView({
     modules.reduce((n, m) => n + (m.concepts?.length ?? 0), 0),
     result.studyHours
   );
+
+  /** Honest question-floor + source-grounding notes (Dec 1–3
+   *  mega-spec, items 2 + 8): the 20-question floor label from
+   *  /api/generate, and which concepts are (not) traced to an
+   *  uploaded file. Both render as plain banners near the top. */
+  const questionNote = result.questionNote ?? null;
+  const coverage = citationCoverage({
+    modules: modules.map((m) => ({
+      concepts: m.concepts.map((c) => ({
+        title: c.title,
+        sourceRef: (c as { sourceRef?: string }).sourceRef,
+      })),
+    })),
+    givenResources: (result as unknown as { givenResources?: GivenResource[] }).givenResources ?? [],
+  });
 
   /** "Given resources" — the materials the teacher gave for this unit
    *  (the files uploaded when the guide was made). Stored in the saved
@@ -560,6 +578,8 @@ export default function GuideView({
       entries.push({ id: "faq", label: "Frequently asked questions", kind: "section" });
     if (result.finalReview?.questions.length)
       entries.push({ id: "final-review", label: "Final review", kind: "section" });
+    if (result.curveballQuestions?.length)
+      entries.push({ id: "curveball", label: "Curveball questions", kind: "section" });
     if (modules.some((m) => m.practice.length > 0))
       entries.push({ id: "practice", label: "Targeted practice", kind: "section" });
     if (result.keyConcepts.length > 0)
@@ -569,6 +589,7 @@ export default function GuideView({
     entries.push({ id: "videos", label: "Videos that explain this", kind: "section" });
     if (quiz.length > 0)
       entries.push({ id: "practice-quiz", label: "Practice quiz", kind: "section" });
+    entries.push({ id: "worksheet", label: "Printable worksheet", kind: "section" });
     // Sources always renders — even with no external sources it says
     // so honestly — so it is always a nav target.
     entries.push({ id: "sources", label: "Sources", kind: "section" });
@@ -585,6 +606,8 @@ export default function GuideView({
     applications: "Real life",
     faq: "FAQ",
     "final-review": "Final review",
+    curveball: "Curveball",
+    worksheet: "Worksheet",
     practice: "Practice",
     "key-concepts": "Key concepts",
     videos: "Videos",
@@ -1109,6 +1132,29 @@ export default function GuideView({
               from typed notes never show the section. */}
           <GivenResources resources={givenResources} />
 
+          {/* Honest quality notes (Dec 1–3 mega-spec, items 2 + 8):
+              the 20-question floor label from /api/generate, and the
+              source-grounding flag for concepts not traced to an
+              uploaded file. Both are plain banners, never hidden. */}
+          {questionNote && (
+            <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">{questionNote}</div>
+          )}
+          {coverage.note && (
+            <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+              {coverage.note}
+              {coverage.uncitedTitles.length > 0 && (
+                <details className="mt-1">
+                  <summary className="cursor-pointer font-semibold">Which concepts aren&apos;t traced</summary>
+                  <ul className="mt-1 list-disc pl-5">
+                    {coverage.uncitedTitles.map((t) => (
+                      <li key={t}>{t}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
+
           {/* Objectives */}
           {result.objectives && result.objectives.length > 0 && (
             <section id="objectives" data-guide-section="objectives" className="scroll-mt-32">
@@ -1527,6 +1573,11 @@ export default function GuideView({
             />
           </section>
 
+          {/* Curveball application questions (Dec 1–3 mega-spec,
+              item 5) — the guide's 2 unfamiliar problems, in their own
+              dedicated section, right after the final review. */}
+          <CurveballSection questions={result.curveballQuestions ?? []} />
+
           {/* Practice quiz */}
           {quiz.length > 0 && (
             <section id="practice-quiz" data-guide-section="practice-quiz" className="scroll-mt-32 space-y-5">
@@ -1609,6 +1660,29 @@ export default function GuideView({
                 </div>
               )}
             </section>
+          )}
+
+          {/* Printable worksheet (Dec 1–3 mega-spec, item 1) + the
+              Graded Final Exam Simulator link (item 7, right after the
+              practice quiz). The exam needs a saved guide id — an
+              unsaved in-session guide says so instead of linking
+              nowhere. */}
+          <WorksheetSection result={result} />
+          {guideId ? (
+            <div className="card p-5 sm:p-6">
+              <h2 className="text-base font-bold tracking-tight text-ink-900">Graded Final Exam Simulator</h2>
+              <p className="mt-1 text-sm leading-relaxed text-ink-600">
+                A timed, auto-graded final test drawn from this guide — letter grade, breakdown, and every question
+                explained afterwards.
+              </p>
+              <Link href={`/final-test/${guideId}`} className="btn-primary mt-3 inline-flex">
+                <GraduationCap className="h-4 w-4" /> Take the graded final test
+              </Link>
+            </div>
+          ) : (
+            <p className="rounded-xl bg-ink-50 px-4 py-3 text-sm text-ink-600">
+              Save this guide to take its graded final test — the test page needs a saved guide to draw questions from.
+            </p>
           )}
 
           {/* Sources — every source actually used in this guide: the

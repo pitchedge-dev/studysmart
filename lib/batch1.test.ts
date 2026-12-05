@@ -263,6 +263,25 @@ assert.strictEqual(
   null
 );
 
+// --- study-time scaling (5-hour option, Dec 1–3 mega-spec item 3) ---
+import {
+  isRealStudyHours,
+  isValidStudyHours,
+  studyHoursLabel,
+  studyHoursMinutes,
+  studyTimeGuidance,
+} from "./studyTime";
+assert.strictEqual(studyHoursMinutes("5 hours"), 300);
+assert.strictEqual(studyHoursMinutes("4 hours"), 240);
+assert.strictEqual(studyHoursLabel("5 hours"), "5-hour session");
+assert.strictEqual(isRealStudyHours("5 hours"), true);
+assert.strictEqual(isValidStudyHours("5 hours"), true);
+// Legacy "4+ hours" still validates so older saved guides keep depth.
+assert.strictEqual(isValidStudyHours("4+ hours"), true);
+assert.strictEqual(studyHoursMinutes("4+ hours"), 240);
+assert.strictEqual(studyHoursMinutes("No set time"), null);
+assert.ok(studyTimeGuidance("5 hours").includes("5 hours of material"));
+
 // --- school-code normalisation (Batch 2 fix, Dec 4) --------------------
 // parseVipCode returns only the prefix (MENLO) and can never match the
 // full `code` column — validation must use normalizeVipCode, which

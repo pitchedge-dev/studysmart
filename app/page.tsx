@@ -73,6 +73,25 @@ import CommandPalette, { type PaletteAction } from "@/components/CommandPalette"
 import SectionNav from "@/components/SectionNav";
 import ReviewQueue from "@/components/ReviewQueue";
 import FocusTimer from "@/components/FocusTimer";
+import Flashcards from "@/components/Flashcards";
+import PricingTiers from "@/components/PricingTiers";
+import SchoolBranding from "@/components/SchoolBranding";
+import SchoolStudentPanel from "@/components/SchoolStudentPanel";
+import { detectSchoolAccess, type RegisteredSchool } from "@/lib/school";
+import {
+  askTeacher,
+  findSchoolByEmail,
+  getMySchoolMembership,
+  listSchoolTasks,
+  listStudySquads,
+  listTaskFeedback,
+  listTaskProgress,
+  setTaskProgress,
+  type SchoolFeedback,
+  type SchoolTask,
+  type StudySquad,
+  type TaskProgress,
+} from "@/lib/schoolSupabase";
 import TeachBack, { type TeachBackResult } from "@/components/TeachBack";
 import Confetti from "@/components/Confetti";
 import { MasteryBadge, MasterySummary } from "@/components/MasteryBadge";
@@ -197,6 +216,7 @@ const SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: "Ctrl/⌘ K", description: "Open the command palette" },
   { keys: "?", description: "Show this shortcut help" },
   { keys: "G then D", description: "Go to Generate" },
+  { keys: "G then L", description: "Go to Flashcards" },
   { keys: "G then G", description: "Go to Your Study Guides" },
   { keys: "G then B", description: "Go to Browse" },
   { keys: "G then A", description: "Go to Battle Arena" },
@@ -298,6 +318,16 @@ export default function Home() {
   // Row id of the just-generated guide once it is saved to the account —
   // the post-generation Builder Bot banner links to it.
   const [savedGuideId, setSavedGuideId] = useState<string | null>(null);
+
+  // School Plan (Batch 2 integration point): the registered school
+  // matching the signed-in user's email domain, when one exists —
+  // null for standard Free/Scholar users. Tasks / progress /
+  // feedback / squads load only for a matched student.
+  const [matchedSchool, setMatchedSchool] = useState<RegisteredSchool | null>(null);
+  const [schoolTasks, setSchoolTasks] = useState<SchoolTask[]>([]);
+  const [schoolProgressByTask, setSchoolProgressByTask] = useState<Record<string, TaskProgress | undefined>>({});
+  const [schoolFeedbackByTask, setSchoolFeedbackByTask] = useState<Record<string, SchoolFeedback[]>>({});
+  const [schoolSquads, setSchoolSquads] = useState<StudySquad[]>([]);
 
   // Welcome popup: show once, the first time the app is opened. The
   // flag lives in localStorage; the popup is reopenable from the header
@@ -503,6 +533,7 @@ export default function Home() {
         gPendingRef.current = false;
         const map: Record<string, Section> = {
           d: "generate",
+          l: "flashcards",
           g: "my-guides",
           b: "browse",
           a: "arena",
@@ -661,6 +692,7 @@ export default function Home() {
   // Command palette actions — every one of these really works.
   const paletteActions: PaletteAction[] = [
     { id: "go-generate", label: "Go to Generate", group: "Navigate", hint: "G D", run: () => goToSection("generate") },
+    { id: "go-flashcards", label: "Open Flashcards", group: "Navigate", hint: "G L", run: () => goToSection("flashcards") },
     { id: "go-guides", label: "Go to Your Study Guides", group: "Navigate", hint: "G G", run: () => goToSection("my-guides") },
     { id: "go-browse", label: "Go to Browse", group: "Navigate", hint: "G B", run: () => goToSection("browse") },
     { id: "go-arena", label: "Start Battle Arena", group: "Navigate", hint: "G A", run: () => goToSection("arena") },
@@ -765,6 +797,61 @@ export default function Home() {
     return () => listener.subscription.unsubscribe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // School Plan detection (Batch 2 integration point): when the
+  // signed-in user's email domain matches a registered school, the
+  // Study Hub shows the school branding + the student's task panel.
+  // Students land in the school version; teachers/admins use
+  // /school-admin instead, so only the student role loads tasks here.
+  // Everything here is a real lookup — an unregistered domain simply
+  // leaves matchedSchool null and the Hub stays standard.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!user?.email) {
+        if (!cancelled) {
+          setMatchedSchool(null);
+          setSchoolTasks([]);
+          setSchoolProgressByTask({});
+          setSchoolFeedbackByTask({});
+          setSchoolSquads([]);
+        }
+        return;
+      }
+      const school = await findSchoolByEmail(user.email);
+      if (cancelled) return;
+      if (!school) {
+        setMatchedSchool(null);
+        return;
+      }
+      const membership = await getMySchoolMembership(school.id, user.id);
+      if (cancelled) return;
+      const access = detectSchoolAccess(user.email, [school], membership?.role ?? null);
+      if (!access.matched || access.role !== "student") {
+        setMatchedSchool(null);
+        return;
+      }
+      setMatchedSchool(school);
+      const tasks = await listSchoolTasks(school.id);
+      if (cancelled) return;
+      setSchoolTasks(tasks);
+      const progress: Record<string, TaskProgress | undefined> = {};
+      const feedback: Record<string, SchoolFeedback[]> = {};
+      for (const task of tasks) {
+        const rows = await listTaskProgress(task.id);
+        const mine = rows.find((r) => r.user_id === user.id);
+        if (mine) progress[task.id] = mine;
+        feedback[task.id] = await listTaskFeedback(task.id);
+      }
+      if (cancelled) return;
+      setSchoolProgressByTask(progress);
+      setSchoolFeedbackByTask(feedback);
+      setSchoolSquads(await listStudySquads(school.id));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   // Keep the accepted-friends list loaded for Your Study Guides'
   // send-to-friend dropdown, even when the Friends section is not on screen.
@@ -1678,6 +1765,49 @@ export default function Home() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 sm:px-6">
+
+      {/* School Plan (Batch 2 integration point): school branding +
+          "From Your Teachers" panel at the top of the Study Hub, only
+          when the signed-in user's email domain matched a registered
+          school. Standard users never see this. */}
+      {section === "generate" && matchedSchool && (
+        <div className="mt-6 space-y-4">
+          <SchoolBranding school={matchedSchool} />
+          <SchoolStudentPanel
+            tasks={schoolTasks}
+            progressByTask={schoolProgressByTask}
+            feedbackByTask={schoolFeedbackByTask}
+            squads={schoolSquads}
+            onSetProgress={(taskId, status) => {
+              if (!user) return;
+              void setTaskProgress(taskId, user.id, status, false).then((ok) => {
+                if (ok) {
+                  setSchoolProgressByTask((prev) => ({
+                    ...prev,
+                    [taskId]: { ...(prev[taskId] ?? { task_id: taskId, user_id: user.id }), status } as TaskProgress,
+                  }));
+                }
+              });
+            }}
+            onFlagTask={(taskId) => {
+              if (!user) return;
+              const current = schoolProgressByTask[taskId]?.status ?? "not_started";
+              void setTaskProgress(taskId, user.id, current, true);
+            }}
+            onAskTeacher={(taskId, question) => {
+              if (!user || !matchedSchool) return;
+              void askTeacher({
+                school_id: matchedSchool.id,
+                task_id: taskId,
+                student_id: user.id,
+                teacher_id: null,
+                question,
+                answer: null,
+              });
+            }}
+          />
+        </div>
+      )}
 
       {/* Hero */}
       {section === "generate" && !result && !loading && (
@@ -3046,6 +3176,20 @@ export default function Home() {
             onActivity={activity.recordQuestion}
             onGenerate={() => goToSection("generate")}
           />
+        </section>
+      )}
+
+      {/* Flashcards — standalone spaced-repetition decks from your own guides */}
+      {section === "flashcards" && (
+        <section className="mt-8 animate-fade-up">
+          <Flashcards userId={user?.id ?? null} />
+        </section>
+      )}
+
+      {/* Pricing — Free / Scholar / School tiers + school code unlock */}
+      {section === "pricing" && (
+        <section className="mt-8 animate-fade-up">
+          <PricingTiers />
         </section>
       )}
 
