@@ -159,7 +159,9 @@ import {
   initialProgressState,
   type GenerationProgressState,
 } from "@/lib/generationProgress";
-import { streamGenerate } from "@/lib/generationStream";
+import { isLimitError, streamGenerate } from "@/lib/generationStream";
+import { authedFetch } from "@/lib/authedFetch";
+import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
 import {
@@ -378,6 +380,11 @@ export default function Home() {
     return () => window.clearInterval(id);
   }, [loading, generatingStartedAt]);
   const [error, setError] = useState<string | null>(null);
+  // True when the current `error` is a Free-plan limit refusal (HTTP
+  // 429 from a metered route) — the banner then offers the Scholar
+  // upgrade button next to the message. Reset wherever `error` is
+  // cleared before a new attempt.
+  const [limitError, setLimitError] = useState(false);
   const [result, setResult] = useState<GenerateResult | null>(null);
   const [section, setSection] = useState<Section>("generate");
   const [resultView, setResultView] = useState<ResultView>("guide");
@@ -544,9 +551,17 @@ export default function Home() {
   // Deep link from a standalone guide's "Turn into Battle Arena" button:
   // /?arena=1 opens the Arena, which consumes the pending export and
   // auto-generates the game templates from that guide.
+  // Stripe checkout landing (?checkout=success / ?checkout=cancelled):
+  // route to the pricing section so PricingTiers mounts and reads the
+  // params itself (it verifies server-side, then strips them). Do NOT
+  // strip the params here — PricingTiers needs them on mount.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
+    const checkout = params.get("checkout");
+    if (checkout === "success" || checkout === "cancelled") {
+      goToSection("pricing");
+    }
     if (params.get("arena") === "1") {
       params.delete("arena");
       const rest = params.toString();
@@ -1664,6 +1679,7 @@ export default function Home() {
     const notes = notesOverride ?? combinedNotes;
     if ((!notes && images.length === 0) || loading) return;
     setError(null);
+    setLimitError(false);
     setLoading(true);
     // "Generating" popup: a fresh run starts at the first stage, with
     // a fresh clock, and the popup visible again even if the last run
@@ -1828,6 +1844,10 @@ export default function Home() {
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
+      // A Free-plan limit refusal carries the marker from
+      // lib/generationStream.ts — the banner then offers the Scholar
+      // upgrade button next to the message.
+      setLimitError(isLimitError(e));
     } finally {
       setLoading(false);
     }
@@ -1915,8 +1935,12 @@ export default function Home() {
     if (!result || !editInstructions.trim() || editLoading) return;
     setEditLoading(true);
     setError(null);
+    setLimitError(false);
     try {
-      const res = await fetch("/api/chat", {
+      // Signed-in users send their session token so the route can
+      // resolve the plan and count server-side usage (see
+      // lib/authedFetch.ts); signed out, plain fetch as before.
+      const res = await authedFetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1930,8 +1954,13 @@ export default function Home() {
           ageTier: effectiveAgeTier,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "The edit could not be applied.");
+      const data = (await res.json()) as { error?: string; reply: string; upgrade?: string };
+      if (!res.ok) {
+        // Free-plan limit refusal (HTTP 429, upgrade: "scholar") —
+        // the banner offers the Scholar upgrade button next to it.
+        if (data.upgrade === "scholar") setLimitError(true);
+        throw new Error(data.error || "The edit could not be applied.");
+      }
       setResult({ ...result, studyGuide: data.reply });
       setEditInstructions("");
       setEditOpen(false);
@@ -3110,7 +3139,14 @@ export default function Home() {
           )}
 
           {error && (
-            <div className="feedback-wrong mt-4 font-medium">{error}</div>
+            <div className="feedback-wrong mt-4 font-medium">
+              {error}
+              {limitError && (
+                <span className="mt-2 block">
+                  <ScholarCheckoutButton />
+                </span>
+              )}
+            </div>
           )}
         </div>
       </section>

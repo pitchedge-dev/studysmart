@@ -27,6 +27,7 @@
  */
 
 import type { GenerationProgressEvent } from "./generationProgress";
+import { authedFetch } from "./authedFetch";
 
 /**
  * Pure SSE framing: pull every complete `data: {...}` payload out of
@@ -61,6 +62,15 @@ export function parseProgressChunk(buffer: string): {
   return { events, rest };
 }
 
+/** True when an error thrown by streamGenerate is a Free-plan limit refusal (HTTP 429). */
+export function isLimitError(e: unknown): boolean {
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    (e as { limitReached?: unknown }).limitReached === true
+  );
+}
+
 /** The request body /api/generate expects — same fields as before. */
 export type GenerateRequestBody = {
   text?: string;
@@ -85,7 +95,10 @@ export async function streamGenerate(args: {
   body: GenerateRequestBody;
   onProgress: (event: GenerationProgressEvent) => void;
 }): Promise<unknown> {
-  const res = await fetch("/api/generate", {
+  // Signed-in users send their session token so the route can resolve
+  // the plan and count server-side usage (see lib/authedFetch.ts);
+  // signed-out users get a plain fetch and the old localStorage limits.
+  const res = await authedFetch("/api/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(args.body),
@@ -95,13 +108,19 @@ export async function streamGenerate(args: {
     // Not a stream: a pre-stream failure answered as plain JSON
     // (validation error, or no models configured). Throw exactly as
     // the old code did, so the error UI is unchanged.
-    const data = (await res.json()) as { error?: string; detail?: string };
+    const data = (await res.json()) as { error?: string; detail?: string; upgrade?: string };
     if (!res.ok) {
-      throw new Error(
-        data.detail
-          ? `${data.error || "Failed to generate study material."} (${data.detail})`
-          : data.error || "Failed to generate study material."
-      );
+      const message = data.detail
+        ? `${data.error || "Failed to generate study material."} (${data.detail})`
+        : data.error || "Failed to generate study material.";
+      const err = new Error(message);
+      // Free-plan limit refusals (HTTP 429, upgrade: "scholar") carry
+      // a marker so the Hub can offer the Scholar upgrade button next
+      // to the message instead of a bare error.
+      if (data.upgrade === "scholar") {
+        (err as Error & { limitReached?: boolean }).limitReached = true;
+      }
+      throw err;
     }
     return data;
   }
