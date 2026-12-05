@@ -13,6 +13,14 @@
  * 7:30 AM slot is computed from the recipient's IANA zone with
  * Intl.DateTimeFormat, so daylight saving is handled by the runtime,
  * not by a hand-rolled offset table.
+ *
+ * Vercel-side note: the drip due-check cron in vercel.json runs once
+ * daily at 12:30 UTC (7:30 AM Eastern) because Vercel Hobby allows
+ * only one cron per day — hourly checks need the paid Pro plan. The
+ * per-recipient 7:30 AM local scheduling above still applies; the
+ * daily cron just sweeps every due row once. (Do NOT add explanatory
+ * fields to vercel.json itself — Vercel rejects unknown properties
+ * like "$comment" at deploy time.)
  */
 
 export const SEND_HOUR_LOCAL = 7;

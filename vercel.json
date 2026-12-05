@@ -1,1 +1,1 @@
-{"$comment":"Vercel Hobby allows one cron per day, so the outreach drip due-check runs once daily at 12:30 UTC (7:30 AM Eastern). Hourly checks need the paid Pro plan — do not change this back to hourly.","$schema":"https://openapi.vercel.sh/vercel.json","crons":[{"path":"/api/outreach/drip?scheduled=1","schedule":"30 12 * * *"}]}
+{"$schema":"https://openapi.vercel.sh/vercel.json","crons":[{"path":"/api/outreach/drip?scheduled=1","schedule":"30 12 * * *"}]}
