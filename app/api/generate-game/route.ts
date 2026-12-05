@@ -14,10 +14,13 @@ import {
   attemptWithService,
   serviceErrorResponse,
   serviceModels,
+  serviceVisionModels,
 } from "@/lib/ai/run";
 import { cleanQuestions, repairQuestion } from "@/lib/arenaQuestions";
 import {
+  classifyGameError,
   deriveCardsFromQuestions,
+  planGameBatches,
   shortfallFor,
 } from "@/lib/arenaGenerate";
 import { generateObjectSafe } from "@/lib/safeGenerate";
@@ -31,6 +34,23 @@ import {
 } from "@/lib/routeSchemas";
 
 export const maxDuration = 60;
+
+/**
+ * What the student sees when the providers were too slow to finish
+ * the game inside the function's time budget — specific (a timeout,
+ * not a generic failure) and actionable: a shorter game builds
+ * fastest, and a retry often lands.
+ */
+const GAME_TIMEOUT_MESSAGE =
+  "The game took too long to build — the AI was slow to respond. Try a shorter game (Quick 10) or try again in a moment.";
+
+/** The vision read of attached photos: what the notes actually show. */
+const ImageNotesSchema = z.object({
+  /** The topic the notes are about, in the student's own words. */
+  topic: z.string(),
+  /** The key facts, formulas, terms and labels visible in the photos. */
+  keyFacts: z.array(z.string()).max(12),
+});
 
 /** Max images per game request (the browser downscales them first;
  *  the hosted function body limit is ~4.5 MB, so each image is also
@@ -137,6 +157,18 @@ function studyHoursGameGuidance(hours?: string): string {
 }
 
 export async function POST(req: NextRequest) {
+  // Wall-clock deadline for the WHOLE request (Dec 5 fix): Vercel
+  // kills this function at 60s, and the old code could burn far
+  // longer than that — 3 sequential batches x up to 5 models x 15s
+  // each — so the platform killed it mid-build and the student got
+  // a generic error and no game at all. Every provider attempt
+  // below is capped against this deadline, and a partial game is
+  // always returned instead of letting the function die.
+  const handlerStartedAt = Date.now();
+  const GAME_DEADLINE_MS = 50_000;
+  const deadlineLeft = () =>
+    GAME_DEADLINE_MS - (Date.now() - handlerStartedAt);
+
   // Per-section AI service (Dec 5): the Arena AI runs on its own
   // service tier with its own cache, queue and 5-deep fallback
   // chain — a quota failure here never touches another section's
@@ -179,9 +211,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: imagesError }, { status: 400 });
     }
     const hasImages = images.length > 0;
-    const imageNote = hasImages
+    // Whether the game/template calls still carry the images (Dec 5
+    // fix): after the vision read below extracts the photos' text,
+    // the heavy generation calls run on TEXT ONLY — the proven path
+    // — so this flips to false and the prompt note is dropped with
+    // it. The images are read exactly once, by the small vision
+    // call, never once per batch.
+    let attachImages = hasImages;
+    let imageNote = hasImages
       ? ` Also use the ${images.length} attached image${images.length === 1 ? "" : "s"}: read the text, diagrams, and labels in them as part of the supplied material — questions may come from what the images show, but never from anything outside them.`
       : "";
+    // Shown when the photos could not be read but the game was still
+    // built from the typed topic — honest, not a silent drop.
+    let imageWarning: string | null = null;
 
     // Images alone are enough material — the topic is optional then
     // (the game is built from what the images show).
@@ -191,7 +233,7 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const topicText =
+    let topicText =
       typeof topicOrNotes === "string" && topicOrNotes.trim().length > 0
         ? topicOrNotes
         : "(the attached images — no written notes)";
@@ -266,6 +308,96 @@ export async function POST(req: NextRequest) {
     }
     slot = await acquireServiceSlot("arena-generation", serviceTier);
 
+    // ---- Vision read (Dec 5 fix): attached photos are read ONCE,
+    // up front, by a small vision call — then the heavy game build
+    // runs on the extracted TEXT through the proven text-only path.
+    // The old code sent the images with every 10-question batch,
+    // and the vision-capable models never led the chain (the Arena
+    // AI's "standard" weight drops the vision list — see
+    // lib/ai/router.ts orderModelsByWeight), so the image parts hit
+    // text-only models first and the batches timed out one by one
+    // until the function died. A small read (512 tokens out) is far
+    // less likely to time out than a 10-question JSON build, and a
+    // failed read no longer kills the game: with a typed topic the
+    // game is built from the topic and the student is told the photo
+    // could not be read.
+    async function extractImageText(
+      imgs: string[]
+    ): Promise<{ text: string | null }> {
+      // The real vision models (reasoning category), not the Arena's
+      // text chain: the first two, breaker-filtered.
+      const visionModels = serviceVisionModels(
+        "arena-generation",
+        serviceTier
+      ).slice(0, 2);
+      const prompt =
+        "Read the attached photos of study notes. Transcribe the topic and the key facts, formulas, terms and labels visible in them — including anything written in diagrams. Return only what is actually visible; never invent facts, and never add topics of your own.";
+      for (const model of visionModels) {
+        if (deadlineLeft() <= 8000) break;
+        try {
+          const { object } = await attemptWithService(
+            "arena-generation",
+            serviceTier,
+            model,
+            () =>
+              generateObjectSafe({
+                model,
+                zodSchema: ImageNotesSchema,
+                system:
+                  "You read photos of a student's study notes and report exactly what they show.",
+                messages: messageWithImages(prompt, imgs),
+                maxTokens: 512,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(
+                  Math.min(12000, Math.max(1000, deadlineLeft()))
+                ),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
+          const facts = (object.keyFacts ?? []).filter(Boolean);
+          return {
+            text: `Topic: ${object.topic}\nKey facts:\n${facts
+              .map((f) => `- ${f}`)
+              .join("\n")}`,
+          };
+        } catch (err) {
+          console.error("[/api/generate-game image-read] attempt failed:", err);
+          if (!isRetryableProviderError(err)) break;
+        }
+      }
+      return { text: null };
+    }
+
+    if (hasImages) {
+      const extracted = await extractImageText(images);
+      if (extracted.text !== null) {
+        topicText =
+          topicText === "(the attached images — no written notes)"
+            ? `From the attached photos of study notes:\n${extracted.text}`
+            : `${topicText}\n\nFrom the attached photos of study notes:\n${extracted.text}`;
+        attachImages = false;
+        imageNote = "";
+      } else if (
+        typeof topicOrNotes === "string" &&
+        topicOrNotes.trim().length > 0
+      ) {
+        // The photo could not be read, but the student typed a
+        // topic: build from the topic and say so plainly.
+        attachImages = false;
+        imageNote = "";
+        imageWarning =
+          "I couldn't read the attached photo, so this game is built from your topic only — try a clearer photo next time.";
+      } else {
+        return NextResponse.json(
+          {
+            error:
+              "I couldn't read the photo — try a clearer photo, or type the topic or notes instead.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // ---- Step 1: fast template previews (games category: Groq first,
     // fastest; vision models when images are attached) ----
     if (step === "templates") {
@@ -285,12 +417,14 @@ export async function POST(req: NextRequest) {
             // instead of failing the attempt (lib/safeGenerate.ts).
                 zodSchema: TemplatesSchema,
                 system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 3 DIFFERENT game ideas for the supplied topic or notes — make the game types different from each other where the topic allows (for example trivia race, flashcards, matching, quiz showdown, timed speed drill). These are INCOMPLETE previews, not full games: for each idea give only a short title, the game type, one line describing how it plays, and 1–2 sample questions with four options and the correct answer, all taken strictly from the supplied material. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Keep every description to one short line.`,
-                ...(hasImages
+                ...(attachImages
                   ? { messages: messageWithImages(templatePrompt, images) }
                   : { prompt: templatePrompt }),
                 maxTokens: 1024,
                 maxRetries: 0,
-                abortSignal: AbortSignal.timeout(10000),
+                abortSignal: AbortSignal.timeout(
+                  Math.min(10000, Math.max(1000, deadlineLeft()))
+                ),
               }),
             { isRetryable: isRetryableProviderError }
           );
@@ -320,7 +454,20 @@ export async function POST(req: NextRequest) {
           { status: 503 }
         );
       }
-      throw lastErr;
+      if (classifyGameError(lastErr) === "timeout") {
+        return NextResponse.json(
+          { error: GAME_TIMEOUT_MESSAGE, retryable: true },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json(
+        {
+          error:
+            "The AI couldn't dream up game ideas from this material right now — please try again.",
+          retryable: true,
+        },
+        { status: 500 }
+      );
     }
 
     // ---- Step 2: full game (from a chosen template, or the old direct way) ----
@@ -349,22 +496,30 @@ export async function POST(req: NextRequest) {
       templateInstruction = `The user chose this game template — build the FULL game from it, keeping its title, game type, and style: title "${t.title}", game type "${t.gameType}", how it plays: "${t.description}".${sampleText ? `\nSample questions to match in style and difficulty:\n${sampleText}` : ""} Expand it into the full game below; do not switch to a different game type. `;
     }
 
-    // Build the full game. Short games (10 questions) are generated in one
-    // call; longer games (20–30) are built in sequential 10-question
-    // batches behind the one loading state, so a long game cannot time out
-    // the 60s function. Each batch after the first is told the earlier
-    // questions so it does not repeat them, and keeps the same title, game
-    // type, and style. Cards come from the first batch only.
-    const CHUNK = 10;
-    const chunkCount = Math.ceil(count / CHUNK);
-
+    // Build the full game (Dec 5 fix — the Marathon 30 failure):
+    // short games (10 questions) are one batch; longer games (20–30)
+    // are split into 10-question slices by planGameBatches and built
+    // IN PARALLEL behind the one loading state. The old code built
+    // the slices SEQUENTIALLY — up to 5 models x 15s per slice —
+    // so a Marathon could burn 225s of provider time against the
+    // 60s function limit and die with no game at all. Parallel
+    // slices share one wall-clock deadline, and the merge below
+    // dedupes across slices; top-ups fill whatever is still
+    // missing. Cards come from the first fulfilled slice.
     async function runBatch(
       system: string,
       prompt: string,
-      abortMs: number
+      abortCapMs = 12000
     ): Promise<z.infer<typeof GameSchema>> {
       let batchErr: unknown = null;
       for (const model of models) {
+        // Out of time: stop starting new attempts — the game built so
+        // far is served with its shortfall instead of the platform
+        // killing the function mid-call.
+        if (deadlineLeft() <= 1000) {
+          batchErr = new Error("Game build deadline reached");
+          break;
+        }
         try {
           const { object } = await attemptWithService(
             "arena-generation",
@@ -378,12 +533,14 @@ export async function POST(req: NextRequest) {
             // instead of failing the attempt (lib/safeGenerate.ts).
                 zodSchema: GameSchema,
                 system,
-                ...(hasImages
+                ...(attachImages
                   ? { messages: messageWithImages(prompt, images) }
                   : { prompt }),
                 maxTokens: 3072,
                 maxRetries: 0,
-                abortSignal: AbortSignal.timeout(abortMs),
+                abortSignal: AbortSignal.timeout(
+                  Math.min(abortCapMs, Math.max(1000, deadlineLeft()))
+                ),
               }),
             { isRetryable: isRetryableProviderError }
           );
@@ -420,48 +577,37 @@ export async function POST(req: NextRequest) {
       cleanQuestions(questions, acceptedQuestions).filter(
         (q) => q.options.length === 4
       );
-    // Wall-clock guard for the full game (Dec 5 fix): a Marathon
-    // (30) needs 3 batches x 15s plus up to 2 top-ups x 15s, which
-    // can run past the 60s function limit. Batches stop starting
-    // after ~45s of work and the game built so far is served with
-    // an honest shortfall — a short game is never silently passed
-    // off as the full length the student asked for.
-    const FULL_GAME_WALL_MS = 45_000;
-    const fullGameStartedAt = Date.now();
-    const fullGameWallLeft = () => FULL_GAME_WALL_MS - (Date.now() - fullGameStartedAt);
-    try {
-      for (let c = 0; c < chunkCount; c++) {
-        // Out of wall clock: serve the game built so far, with the
-        // shortfall, rather than timing out and serving nothing.
-        if (fullGameWallLeft() <= 0) break;
-        const have = merged ? merged.questions.length : 0;
-        // Bring the total up to this batch's planned slice (or the full
-        // count on the last batch), including replacements for any
-        // questions dropped from earlier batches.
-        const planned = Math.min(count, (c + 1) * CHUNK);
-        const wanted = Math.max(0, planned - have);
-        if (wanted === 0) continue;
-        const prior = merged ? merged.questions.map((q) => q.question) : [];
+    // Build the slices in parallel, in plan order, and merge them in
+    // part order. A slice that fails does not kill the build — the
+    // game built so far is served with its honest shortfall, and
+    // the top-ups below try to fill the gaps. Parallel slices
+    // cannot see each other's questions, so a question repeated in
+    // another slice is dropped by the shared cleanBatch dedup.
+    const plans = planGameBatches(count);
+    const settled = await Promise.allSettled(
+      plans.map((plan) => {
         const system =
-          chunkCount === 1
-            ? `${baseSystem} Generate exactly ${wanted} questions for ${players} player(s).`
-            : c === 0
-              ? `${baseSystem} This is PART 1 of ${chunkCount} of one game — generate exactly ${wanted} questions (questions 1–${wanted} of ${count}) for ${players} player(s).`
-              : `${baseSystem} This is PART ${c + 1} of ${chunkCount} of the SAME game you started in part 1 — keep the same title, game type, and style. Generate exactly ${wanted} NEW questions for ${players} player(s). The full game needs ${count} questions; ${have} have been written so far. Do not repeat or rephrase any of these earlier questions from this same game:\n${prior
-                  .map((q, i) => `${i + 1}. ${q}`)
-                  .join("\n")}\nDo not include cards — part 1 already has them.`;
-        const part = await runBatch(
-          system,
-          basePrompt,
-          chunkCount === 1 ? 20000 : 15000
-        );
-        const cleaned = cleanBatch(part.questions);
+          plans.length === 1
+            ? `${baseSystem} Generate exactly ${plan.wanted} questions for ${players} player(s).`
+            : plan.part === 1
+              ? `${baseSystem} This is PART 1 of ${plans.length} of one game — generate exactly ${plan.wanted} questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s).`
+              : `${baseSystem} This is PART ${plan.part} of ${plans.length} of the SAME game — keep the same title, game type, and style. Generate exactly ${plan.wanted} NEW questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s). The other parts cover the same topic, so vary the angles and the specific facts tested — do not repeat a question another part would ask. Do not include cards — part 1 already has them.`;
+        return runBatch(system, basePrompt);
+      })
+    );
+    for (const s of settled) {
+      if (s.status === "fulfilled") {
+        const cleaned = cleanBatch(s.value.questions);
         if (!merged) {
-          merged = { ...part, questions: cleaned };
+          merged = { ...s.value, questions: cleaned };
         } else {
           merged.questions = [...merged.questions, ...cleaned];
         }
+      } else {
+        lastErr = s.reason;
+        console.error("[/api/generate-game batch] part failed:", s.reason);
       }
+    }
 
       // Still short after the planned batches (duplicates or broken
       // questions were dropped, or a batch came back short)? Top up
@@ -474,7 +620,7 @@ export async function POST(req: NextRequest) {
         merged &&
         merged.questions.length < count &&
         topUps < 2 &&
-        fullGameWallLeft() > 0
+        deadlineLeft() > 8000
       ) {
         topUps += 1;
         const missing = count - merged.questions.length;
@@ -484,30 +630,73 @@ export async function POST(req: NextRequest) {
             `${baseSystem} This is a TOP-UP for the SAME game you started — keep the same title, game type, and style. Generate exactly ${missing} NEW questions for ${players} player(s). The full game needs ${count} questions; ${merged.questions.length} are done. Do not repeat or rephrase any of these earlier questions from this same game:\n${prior
               .map((q, i) => `${i + 1}. ${q}`)
               .join("\n")}\nDo not include cards — part 1 already has them.`,
-            basePrompt,
-            15000
+            basePrompt
           );
           const cleaned = cleanBatch(part.questions);
           if (cleaned.length === 0) break;
           merged.questions = [...merged.questions, ...cleaned];
         } catch (err) {
+          lastErr = err;
           console.error("[/api/generate-game top-up] attempt failed:", err);
           break;
         }
       }
-    } catch (err) {
-      lastErr = err;
-      if (isOverloadedError(lastErr)) {
+
+    // ONE automatic server-side retry (Dec 5 fix): the first build
+    // failed on a transient error — the live re-test showed a
+    // Standard game failing once at ~90s and succeeding on a manual
+    // retry. Try once more with a single fast batch before telling
+    // the student the game failed; a retry that also fails returns
+    // the error below.
+    if (
+      !merged &&
+      lastErr &&
+      deadlineLeft() > 10000 &&
+      (isRetryableProviderError(lastErr) ||
+        classifyGameError(lastErr) === "timeout")
+    ) {
+      try {
+        const rescue = await runBatch(
+          `${baseSystem} Generate exactly ${Math.min(10, count)} questions for ${players} player(s).`,
+          basePrompt,
+          10000
+        );
+        const cleaned = cleanBatch(rescue.questions);
+        if (cleaned.length > 0) {
+          merged = { ...rescue, questions: cleaned };
+        }
+      } catch (err) {
+        lastErr = err;
+        console.error("[/api/generate-game rescue] attempt failed:", err);
+      }
+    }
+
+    // No game at all — say WHY, specifically: a timeout is not a
+    // provider failure, and an overloaded chain is not either. A
+    // partial game never reaches this branch: it is returned below
+    // with its shortfall instead of a hard failure.
+    if (!merged) {
+      const kind = classifyGameError(lastErr);
+      if (kind === "overloaded" || isOverloadedError(lastErr)) {
         return NextResponse.json(
           { error: OVERLOADED_MESSAGE },
           { status: 503 }
         );
       }
-      throw lastErr;
-    }
-
-    if (!merged) {
-      throw new Error("Game generation returned no content.");
+      if (kind === "timeout") {
+        return NextResponse.json(
+          { error: GAME_TIMEOUT_MESSAGE, retryable: true },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json(
+        {
+          error:
+            "The AI couldn't build a game from this material right now — please try again.",
+          retryable: true,
+        },
+        { status: 500 }
+      );
     }
     const object = merged;
     const questions = object.questions.slice(0, count);
@@ -539,6 +728,10 @@ export async function POST(req: NextRequest) {
       questions,
       requestedCount: count,
       shortfall: shortfallFor({ title: object.title, questions }, count),
+      // The attached photo could not be read, but the game was built
+      // from the typed topic anyway — the Arena shows this next to
+      // the shortfall instead of silently dropping the photo.
+      ...(imageWarning ? { imageWarning } : {}),
     };
     await setCached("arena-generation", serviceTier, cacheKeyInput, response);
     return NextResponse.json(response);

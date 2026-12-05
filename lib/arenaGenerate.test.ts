@@ -16,8 +16,11 @@ import assert from "node:assert";
 import {
   buildFullGameRequest,
   buildTemplatesRequest,
+  canGenerateGame,
+  classifyGameError,
   deriveCardsFromQuestions,
   mergeGameBatches,
+  planGameBatches,
   shortfallFor,
   validateFullGame,
   type ArenaGeneratedGame,
@@ -196,5 +199,118 @@ assert.ok(
 );
 // No game at all fails.
 assert.deepStrictEqual(validateFullGame(null, 20), ["No game was returned."]);
+
+// --- planGameBatches: the Marathon 30 fix ------------------------------
+// The Dec 5 live re-test failed Marathon 30 twice: the route built
+// 3 sequential 10-question batches, each trying up to 5 models at
+// 15s apiece — far past Vercel's 60s function limit — so the
+// function died and the student got a generic error and no game.
+// The route now builds these slices IN PARALLEL (Promise.allSettled)
+// behind one shared deadline and merges them in part order.
+assert.deepStrictEqual(planGameBatches(10), [
+  { part: 1, of: 1, from: 1, to: 10, wanted: 10 },
+]);
+assert.deepStrictEqual(planGameBatches(20), [
+  { part: 1, of: 2, from: 1, to: 10, wanted: 10 },
+  { part: 2, of: 2, from: 11, to: 20, wanted: 10 },
+]);
+assert.deepStrictEqual(planGameBatches(30), [
+  { part: 1, of: 3, from: 1, to: 10, wanted: 10 },
+  { part: 2, of: 3, from: 11, to: 20, wanted: 10 },
+  { part: 3, of: 3, from: 21, to: 30, wanted: 10 },
+]);
+// A ragged count: the last slice is the remainder.
+assert.deepStrictEqual(planGameBatches(25), [
+  { part: 1, of: 3, from: 1, to: 10, wanted: 10 },
+  { part: 2, of: 3, from: 11, to: 20, wanted: 10 },
+  { part: 3, of: 3, from: 21, to: 25, wanted: 5 },
+]);
+// Every slice covers its own range, none overlap, none are empty.
+for (const n of [1, 7, 10, 11, 19, 20, 21, 29, 30]) {
+  const plans = planGameBatches(n);
+  assert.strictEqual(
+    plans.reduce((sum, p) => sum + p.wanted, 0),
+    n,
+    `slices cover all ${n} questions`
+  );
+  assert.ok(plans.every((p) => p.wanted > 0 && p.from <= p.to));
+  assert.strictEqual(plans[plans.length - 1].to, n);
+}
+
+// --- canGenerateGame: the image-only failure ---------------------------
+// The Dec 5 live re-test: clearing the topic textbox disabled
+// Generate Game, 60-Second Blitz and Browse ideas, so a photo of
+// notes on its own could never drive a game. A topic OR at least one
+// attached image is enough.
+assert.strictEqual(
+  canGenerateGame({ topic: "Photosynthesis", imageCount: 0 }),
+  true,
+  "topic only"
+);
+assert.strictEqual(
+  canGenerateGame({ topic: "", imageCount: 1 }),
+  true,
+  "photo alone is enough"
+);
+assert.strictEqual(
+  canGenerateGame({ topic: "   ", imageCount: 2 }),
+  true,
+  "whitespace topic + photos"
+);
+assert.strictEqual(
+  canGenerateGame({ topic: "", imageCount: 0 }),
+  false,
+  "neither topic nor photo"
+);
+assert.strictEqual(
+  canGenerateGame({ topic: "   ", imageCount: 0 }),
+  false,
+  "whitespace topic alone is not a topic"
+);
+
+// --- classifyGameError: specific errors, not one generic line ----------
+// A timeout is a timeout (and the route's own "deadline reached"
+// marker counts as one); a 429/overload is overloaded; anything else
+// is a provider failure.
+assert.strictEqual(
+  classifyGameError(Object.assign(new Error("The operation timed out"), { name: "TimeoutError" })),
+  "timeout"
+);
+assert.strictEqual(
+  classifyGameError(new Error("Game build deadline reached")),
+  "timeout"
+);
+assert.strictEqual(
+  classifyGameError(new Error("aborted")),
+  "timeout"
+);
+assert.strictEqual(
+  classifyGameError(new Error("429 Too Many Requests")),
+  "overloaded"
+);
+assert.strictEqual(
+  classifyGameError(new Error("The model is overloaded. Please try again later.")),
+  "overloaded"
+);
+assert.strictEqual(
+  classifyGameError(new Error("Something unexpected happened")),
+  "provider"
+);
+assert.strictEqual(classifyGameError(null), "provider");
+
+// --- buildFullGameRequest: an image-only game is well-formed ----------
+// The route accepts images-only (topic falls back to the attached
+// images); the request body must carry the images and the step=full
+// marker even when the topic is empty.
+const imageOnlyBody = buildFullGameRequest({
+  ...baseInput,
+  source: "",
+  images: ["data:image/jpeg;base64,/9j/4AAQSkZJRg=="],
+});
+assert.strictEqual(imageOnlyBody.step, "full");
+assert.strictEqual(imageOnlyBody.questionCount, 20);
+assert.deepStrictEqual(imageOnlyBody.images, [
+  "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+]);
 
 console.log("arenaGenerate.test.ts: all assertions passed");

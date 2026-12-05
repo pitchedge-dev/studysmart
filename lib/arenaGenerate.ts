@@ -255,3 +255,96 @@ export function shortfallFor(
   if (!game) return requestedCount;
   return Math.max(0, requestedCount - (game.questions ?? []).length);
 }
+
+/** One slice of a full-game build: the route generates the slices in
+ *  PARALLEL (Dec 5 fix — the Marathon 30 failure). The old code built
+ *  3 sequential 10-question batches behind one loading state, each
+ *  trying up to 5 models at 15s apiece: worst case 225s of provider
+ *  time against Vercel's 60s function limit, so the function was
+ *  killed and the student got a generic error and no game at all.
+ *  Parallel slices share one wall-clock deadline instead, and the
+ *  merge dedupes across slices (a question repeated in another slice
+ *  is dropped there) with a top-up pass afterwards for the gaps. */
+export type GameBatchPlan = {
+  /** 1-based slice number. */
+  part: number;
+  /** Total slices in this game. */
+  of: number;
+  /** First question number this slice writes (1-based, inclusive). */
+  from: number;
+  /** Last question number this slice writes (inclusive). */
+  to: number;
+  /** How many questions this slice must write (to - from + 1). */
+  wanted: number;
+};
+
+/** Split a requested question count into 10-question slices. */
+export function planGameBatches(count: number): GameBatchPlan[] {
+  const CHUNK = 10;
+  const total = Math.max(1, Math.floor(count));
+  const n = Math.max(1, Math.ceil(total / CHUNK));
+  return Array.from({ length: n }, (_, i) => {
+    const from = i * CHUNK + 1;
+    const to = Math.min((i + 1) * CHUNK, total);
+    return { part: i + 1, of: n, from, to, wanted: to - from + 1 };
+  });
+}
+
+/**
+ * Whether the Arena setup screen may generate a game (Dec 5 fix —
+ * the image-upload failure). The buttons used to require a typed
+ * topic (`disabled={!topic.trim()}`), so a photo of notes on its own
+ * could never drive a game even though the route already accepts
+ * images-only. A topic OR at least one attached image is enough:
+ * with no topic the game is built from what the photo shows.
+ */
+export function canGenerateGame(input: {
+  topic: string;
+  imageCount: number;
+}): boolean {
+  return input.topic.trim().length > 0 || input.imageCount > 0;
+}
+
+/** Why a game build failed — so the student gets a SPECIFIC error
+ *  (timeout vs providers-down) instead of one generic line. */
+export type GameErrorKind = "timeout" | "overloaded" | "provider";
+
+/**
+ * Classify a generation failure for the student-facing message.
+ * Mirrors lib/providers.ts (isOverloadedError / isTimeoutError) —
+ * the patterns are duplicated here on purpose so this pure helper
+ * stays dependency-free for the plain node test harness.
+ */
+export function classifyGameError(err: unknown): GameErrorKind {
+  const text = (
+    err instanceof Error
+      ? `${err.name} ${err.message} ${JSON.stringify(
+          (err as { cause?: unknown }).cause ?? ""
+        )}`
+      : String(err)
+  ).toLowerCase();
+  if (
+    text.includes("timed out") ||
+    text.includes("timeout") ||
+    text.includes("timedout") ||
+    text.includes("aborted") ||
+    text.includes("deadline")
+  ) {
+    return "timeout";
+  }
+  if (
+    text.includes("503") ||
+    text.includes("429") ||
+    text.includes("overloaded") ||
+    text.includes("quota") ||
+    text.includes("rate limit") ||
+    text.includes("rate_limit") ||
+    text.includes("resource exhausted") ||
+    text.includes("too many requests") ||
+    text.includes("unavailable") ||
+    text.includes("high demand")
+  ) {
+    return "overloaded";
+  }
+  return "provider";
+}

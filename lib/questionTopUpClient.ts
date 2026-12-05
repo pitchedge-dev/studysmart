@@ -111,3 +111,26 @@ export function topUpMissing(guide: unknown): number {
     guide as Parameters<typeof missingQuestionCount>[0]
   );
 }
+
+/**
+ * Whether opening a saved guide should top it up automatically
+ * (Dec 5 fix — the saved-guide failure). Opening a saved thin guide
+ * on its dedicated page (/guide/[id]) never ran the top-up — only
+ * the manual "Generate more questions" button existed — so a thin
+ * saved guide stayed thin until the student tapped. Pure so the
+ * plain node test harness can exercise it: `total` is the guide's
+ * current question count, `alreadyAttemptedFor` is the guide id the
+ * auto top-up already ran for (null when it has never run), and the
+ * caller must be the guide's owner on a saved guide.
+ */
+export function shouldAutoTopUpOnOpen(input: {
+  total: number;
+  isOwner: boolean;
+  guideId: string | null;
+  alreadyAttemptedFor: string | null;
+}): boolean {
+  if (!input.isOwner) return false;
+  if (!input.guideId) return false;
+  if (input.alreadyAttemptedFor === input.guideId) return false;
+  return input.total < MIN_GUIDE_QUESTIONS;
+}

@@ -15,7 +15,11 @@ import {
   countGuideQuestions,
   MIN_GUIDE_QUESTIONS,
 } from "./questionCount";
-import { topUpGuideToFloor, topUpMissing } from "./questionTopUpClient";
+import {
+  shouldAutoTopUpOnOpen,
+  topUpGuideToFloor,
+  topUpMissing,
+} from "./questionTopUpClient";
 
 // A guide whose only questions are `n` quiz MCQs — the counter
 // reads quiz.length, so the total is exactly n.
@@ -175,6 +179,65 @@ async function runAll() {
   assert.strictEqual(topUpMissing(guideWithTotal(13)), 7);
   assert.strictEqual(topUpMissing(guideWithTotal(20)), 0);
   assert.strictEqual(topUpMissing(null), 20);
+
+  // shouldAutoTopUpOnOpen: the saved-guide failure (Dec 5 fix).
+  // Opening a saved 12- or 13-question guide on its dedicated page
+  // never topped it up — only the manual button existed. The
+  // GuideView mount effect now tops up automatically, owner only,
+  // once per guide, and never for a guide already at the floor.
+  const thinOwner = {
+    total: 13,
+    isOwner: true,
+    guideId: "guide-123",
+    alreadyAttemptedFor: null,
+  };
+  assert.strictEqual(
+    shouldAutoTopUpOnOpen(thinOwner),
+    true,
+    "thin saved guide, owner, never attempted"
+  );
+  assert.strictEqual(
+    shouldAutoTopUpOnOpen({ ...thinOwner, total: 12 }),
+    true,
+    "the 12-question guide from the live re-test"
+  );
+  assert.strictEqual(
+    shouldAutoTopUpOnOpen({ ...thinOwner, total: 20 }),
+    false,
+    "at the floor already"
+  );
+  assert.strictEqual(
+    shouldAutoTopUpOnOpen({ ...thinOwner, total: 21 }),
+    false,
+    "above the floor"
+  );
+  assert.strictEqual(
+    shouldAutoTopUpOnOpen({ ...thinOwner, isOwner: false }),
+    false,
+    "not the owner — keep the manual button"
+  );
+  assert.strictEqual(
+    shouldAutoTopUpOnOpen({ ...thinOwner, guideId: null }),
+    false,
+    "no saved guide id (inline/unsaved view)"
+  );
+  assert.strictEqual(
+    shouldAutoTopUpOnOpen({
+      ...thinOwner,
+      alreadyAttemptedFor: "guide-123",
+    }),
+    false,
+    "already attempted for this guide — once only"
+  );
+  assert.strictEqual(
+    shouldAutoTopUpOnOpen({
+      ...thinOwner,
+      guideId: "guide-456",
+      alreadyAttemptedFor: "guide-123",
+    }),
+    true,
+    "a different guide has not been attempted yet"
+  );
 
   globalThis.fetch = originalFetch;
   console.log("questionTopUpClient.test.ts: all assertions passed");

@@ -37,6 +37,7 @@ import { resolveBlitzPlayMode } from "@/lib/blitz";
 import {
   buildFullGameRequest,
   buildTemplatesRequest,
+  canGenerateGame,
   deriveCardsFromQuestions,
 } from "@/lib/arenaGenerate";
 import { dedupeQuestions, sameAnswer } from "@/lib/arenaQuestions";
@@ -276,6 +277,12 @@ export default function BattleArena({
    *  the full game). Shown as a plain notice — a 17-question game
    *  is never passed off as the Marathon 30 asked for. */
   const [gameShortfall, setGameShortfall] = useState<number | null>(null);
+  // The attached photo could not be read, but the game was still
+  // built from the typed topic — shown next to the shortfall so the
+  // student knows the photo was dropped, not silently ignored.
+  const [gameImageWarning, setGameImageWarning] = useState<string | null>(
+    null
+  );
   const [playMode, setPlayMode] = useState<PlayMode>("trivia");
   /** 60-Second Blitz launch from the setup screen (Dec 5 fix — the
    *  setup screen only offered Quick / Standard / Marathon, and
@@ -815,7 +822,12 @@ export default function BattleArena({
   // own options even before the form state has caught up; otherwise
   // the form's options are used.
   async function generateTemplates(source: string, opts?: ArenaOptions) {
-    if (!source.trim() || templatesLoading || loading) return;
+    if (
+      (!source.trim() && arenaImages.length === 0) ||
+      templatesLoading ||
+      loading
+    )
+      return;
     const o = opts ?? currentArenaOptions();
     setError(null);
     setTemplatesError(null);
@@ -883,6 +895,7 @@ export default function BattleArena({
     setGame(null);
     setFinished(false);
     setGameShortfall(null);
+    setGameImageWarning(null);
     try {
       const res = await fetch("/api/generate-game", {
         method: "POST",
@@ -905,6 +918,11 @@ export default function BattleArena({
           ? data.shortfall
           : null;
       setGameShortfall(shortfall);
+      setGameImageWarning(
+        typeof data.imageWarning === "string" && data.imageWarning
+          ? data.imageWarning
+          : null
+      );
       // A "60-Second Blitz" setup launch opens the finished game
       // straight in the Blitz round (see resolveBlitzPlayMode — a
       // question-less game falls back to flashcards); a normal
@@ -915,7 +933,9 @@ export default function BattleArena({
       resetPlayState(playerCount);
       setTimeLeft(g.timedSecondsPerQuestion ?? null);
       // Signed in? Save the game to the account automatically.
-      const rowId = await saveGameToAccount(g, source);
+      // An image-only game has no typed topic — save it under the
+      // game's own title so it still has a name in Your Study Guides.
+      const rowId = await saveGameToAccount(g, source.trim() || g.title);
       if (publishAfter) {
         if (rowId) {
           const ok = await setGuidePublic(rowId, true);
@@ -946,7 +966,11 @@ export default function BattleArena({
    * even before the form state has caught up.
    */
   async function generateFullGame(source: string, opts?: ArenaOptions) {
-    if (!source.trim() || loading) return;
+    // A photo alone is enough — the topic may be empty when images
+    // are attached (Dec 5 fix: the buttons used to stay disabled
+    // until a topic was typed, so a photo of notes could never
+    // drive a game on its own).
+    if ((!source.trim() && arenaImages.length === 0) || loading) return;
     const o = opts ?? currentArenaOptions();
     setTemplates(null);
     setChosenTemplate(null);
@@ -2057,6 +2081,7 @@ export default function BattleArena({
             />
             <span className="ml-2 text-xs leading-relaxed text-ink-400">
               .pdf, .txt, .md, .csv, or up to 3 images — the game is built from your files too, and vision models read the images.
+              A photo alone is enough — you don't need to type a topic.
               Your files are never published.
             </span>
             {arenaFileNotice && (
@@ -2143,7 +2168,15 @@ export default function BattleArena({
                 blitzAfterGenerateRef.current = false;
                 void generateFullGame(topic);
               }}
-              disabled={!topic.trim()}
+              // A photo alone is enough — the topic may be empty when
+              // images are attached (Dec 5 fix: the buttons used to
+              // stay disabled until a topic was typed).
+              disabled={
+                !canGenerateGame({
+                  topic,
+                  imageCount: arenaImages.length,
+                })
+              }
               className="btn-primary ml-auto"
             >
               <Play className="h-4 w-4" /> Generate Game
@@ -2159,7 +2192,12 @@ export default function BattleArena({
                 blitzAfterGenerateRef.current = true;
                 void generateFullGame(topic);
               }}
-              disabled={!topic.trim()}
+              disabled={
+                !canGenerateGame({
+                  topic,
+                  imageCount: arenaImages.length,
+                })
+              }
               className="btn-secondary"
               title="Generate a game from this topic, then jump straight into a 60-second rapid-fire Blitz round."
             >
@@ -2173,7 +2211,12 @@ export default function BattleArena({
                 blitzAfterGenerateRef.current = false;
                 void generateTemplates(topic);
               }}
-              disabled={!topic.trim()}
+              disabled={
+                !canGenerateGame({
+                  topic,
+                  imageCount: arenaImages.length,
+                })
+              }
               className="btn-ghost"
               title="See three quick game ideas first, then pick one to build the full game from."
             >
@@ -2711,6 +2754,11 @@ export default function BattleArena({
               {game.questions.length + gameShortfall} questions asked for
               — this game is still playable as it is. Generate again to
               try for the full set.
+            </p>
+          )}
+          {gameImageWarning && (
+            <p className="mt-2 rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+              {gameImageWarning}
             </p>
           )}
           {gameSavedNote && (

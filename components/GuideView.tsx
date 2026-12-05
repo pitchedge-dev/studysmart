@@ -44,7 +44,10 @@ import {
   MIN_GUIDE_QUESTIONS,
   questionFloorNote,
 } from "@/lib/questionCount";
-import { topUpGuideToFloor } from "@/lib/questionTopUpClient";
+import {
+  shouldAutoTopUpOnOpen,
+  topUpGuideToFloor,
+} from "@/lib/questionTopUpClient";
 import { initialsFor } from "@/lib/friends";
 import TargetedPractice, { type StudyModule } from "./TargetedPractice";
 import PersonalizedPractice from "./PersonalizedPractice";
@@ -317,6 +320,9 @@ export default function GuideView({
   // line; if every retry failed it offers a Retry button instead of
   // silently leaving the sections out.
   const enrichAttemptedForRef = useRef<string | null>(null);
+  // Which saved guide the auto top-up below already ran for — once
+  // per guide, so a re-render never starts a second top-up.
+  const autoTopUpGuideRef = useRef<string | null>(null);
   const [enrichmentStatus, setEnrichmentStatus] = useState<
     "idle" | "pending" | "done" | "failed"
   >("idle");
@@ -355,6 +361,35 @@ export default function GuideView({
     void runEnrichment();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guideId, isOwner, userId]);
+
+  // Auto top-up on open (Dec 5 fix): opening a saved guide on its
+  // dedicated page (/guide/[id]) never ran the top-up — only the
+  // manual "Generate more questions" button existed — so a thin
+  // saved guide stayed thin until the student tapped. The inline
+  // open path already tops up in the background; this mirrors it
+  // here, reusing the same runTopUpNow (same "Adding more
+  // questions… X/20" progress UI, same save back to the row).
+  // Owner only, once per guide. It waits for the enrichment pass
+  // above to settle first: both passes rewrite the guide object,
+  // and a top-up applied on the pre-enrichment copy would be
+  // clobbered by it (and vice versa). Anyone else keeps the manual
+  // button.
+  useEffect(() => {
+    if (enrichmentStatus === "pending" || enrichmentStatus === "idle")
+      return;
+    if (
+      !shouldAutoTopUpOnOpen({
+        total: countGuideQuestions(result).total,
+        isOwner: !!isOwner,
+        guideId: guideId ?? null,
+        alreadyAttemptedFor: autoTopUpGuideRef.current,
+      })
+    )
+      return;
+    autoTopUpGuideRef.current = guideId ?? null;
+    void runTopUpNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guideId, isOwner, enrichmentStatus]);
 
   // One-tap Publish / Unpublish for the guide owner. The published
   // state is read from the saved row (GuideView only gets the guide
