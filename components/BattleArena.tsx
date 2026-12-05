@@ -28,6 +28,7 @@ import {
   XCircle,
 } from "lucide-react";
 import TutorPanel from "./TutorPanel";
+import BlitzMode from "./BlitzMode";
 import { playArenaSound } from "@/lib/arenaSound";
 import { dedupeQuestions, sameAnswer } from "@/lib/arenaQuestions";
 import {
@@ -103,7 +104,7 @@ export type GameTemplate = {
 };
 
 type Mode = "1 Player" | "2 Player Local" | "Multiplayer";
-type PlayMode = "trivia" | "flashcards" | "matching";
+type PlayMode = "trivia" | "flashcards" | "matching" | "blitz";
 
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
@@ -1557,7 +1558,9 @@ export default function BattleArena({
                 ? `Question ${current + 1} of ${game.questions.length}`
                 : playMode === "flashcards"
                   ? `Card ${cardIndex + 1} of ${cards.length}`
-                  : `${matched.size} of ${cards.length} matched`}
+                  : playMode === "blitz"
+                    ? "Blitz — 60 seconds, +3s per 5-streak"
+                    : `${matched.size} of ${cards.length} matched`}
             </span>
           </div>
           {game.gameDescription && (
@@ -1574,8 +1577,13 @@ export default function BattleArena({
             </p>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            {(["trivia", ...(hasCards ? (["flashcards", "matching"] as PlayMode[]) : [])] as PlayMode[]).map(
-              (pm) => (
+            {(
+              [
+                "trivia",
+                "blitz",
+                ...(hasCards ? (["flashcards", "matching"] as PlayMode[]) : []),
+              ] as PlayMode[]
+            ).map((pm) => (
                 <button
                   key={pm}
                   type="button"
@@ -1591,6 +1599,27 @@ export default function BattleArena({
               )
             )}
           </div>
+
+          {/* 60-Second Blitz (Batch 3, item 2): the same game questions,
+              rapid-fire — 60 seconds, +3s per 5-in-a-row streak. XP is
+              recorded per correct answer through onAnswer (the standard
+              +10), and the round counts as a played game. */}
+          {playMode === "blitz" && game && (
+            <div className="mt-4">
+              <BlitzMode
+                items={game.questions.map((q) => ({
+                  prompt: q.question,
+                  answer: q.correctAnswer,
+                  choices: q.options,
+                }))}
+                scope="arena"
+                onFinish={(r) => {
+                  for (let i = 0; i < r.correct; i++) onAnswer?.(true);
+                  onGameFinished?.(r.correct, r.answered);
+                }}
+              />
+            </div>
+          )}
 
           {playMode === "trivia" && question && (
             <div key={current} className="arena-slide-in mt-4">

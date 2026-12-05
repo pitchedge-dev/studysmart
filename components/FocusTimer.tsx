@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Coffee, Pause, Play, RotateCcw, Timer, Zap } from "lucide-react";
+import FocusSoundMixer from "@/components/FocusSoundMixer";
 
 /**
  * Focus timer (Pomodoro pattern): 25 minutes of full focus, 5-minute
@@ -270,6 +271,9 @@ export default function FocusTimer({
           </div>
         </div>
       </div>
+      {/* Focus Sound Mixer (Batch 3, item 5): synthesised rain, library,
+          lo-fi and brown noise, right inside the Pomodoro pill. */}
+      <FocusSoundMixer />
     </div>
   );
 }

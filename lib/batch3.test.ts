@@ -78,7 +78,7 @@ assert.strictEqual(blitz.correct, 6);
 assert.strictEqual(blitz.answered, 7);
 assert.strictEqual(blitz.bestStreak, 5);
 assert.strictEqual(blitz.bonusSeconds, 3);
-assert.strictEqual(blitz.xp, 30);
+assert.strictEqual(blitz.xp, 60);
 assert.ok(Math.abs(blitz.accuracy - 6 / 7) < 1e-9);
 assert.deepStrictEqual(scoreBlitz([]), { correct: 0, answered: 0, accuracy: 0, score: 0, xp: 0, bestStreak: 0, bonusSeconds: 0 });
 assert.strictEqual(isPersonalBest(0, null), false);
@@ -118,6 +118,13 @@ const clean = autopsy([
 ]);
 assert.strictEqual(clean.totalWrong, 0);
 assert.strictEqual(clean.topTrap, "none");
+// No timing measured: rushing / slow checks are skipped, not guessed.
+const noTiming = autopsy([
+  { question: "Q1", picked: "A", correctAnswer: "B", correct: false },
+  { question: "Q2", picked: "A", correctAnswer: "B", correct: false },
+]);
+assert.strictEqual(noTiming.topTrap, "none");
+assert.strictEqual(noTiming.totalWrong, 2);
 
 // --- lab sim --------------------------------------------------------------
 assert.ok(Math.abs((phFromConcentration(0.001) ?? -1) - 3) < 1e-9);

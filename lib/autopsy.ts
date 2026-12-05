@@ -20,8 +20,10 @@ export type AutopsyAttempt = {
   picked: string;
   correctAnswer: string;
   correct: boolean;
-  /** Seconds spent on the question, measured by the quiz timer. */
-  secondsSpent: number;
+  /** Seconds spent on the question, measured by the quiz timer.
+   *  Optional: when the timing wasn't measured, the rushing and
+   *  slow-but-wrong checks are skipped rather than guessed. */
+  secondsSpent?: number;
   /** First pick, when the student changed their answer. */
   firstPick?: string | null;
 };
@@ -89,8 +91,10 @@ export function autopsy(attempts: AutopsyAttempt[]): AutopsyResult {
     "slow-but-wrong": 0,
   };
   for (const a of wrong) {
-    if (a.secondsSpent < 10) counts.rushing += 1;
-    if (a.secondsSpent >= 30) counts["slow-but-wrong"] += 1;
+    if (typeof a.secondsSpent === "number") {
+      if (a.secondsSpent < 10) counts.rushing += 1;
+      if (a.secondsSpent >= 30) counts["slow-but-wrong"] += 1;
+    }
     if (
       a.firstPick &&
       a.firstPick.trim().toLowerCase() === a.correctAnswer.trim().toLowerCase() &&

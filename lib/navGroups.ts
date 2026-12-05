@@ -45,6 +45,7 @@ export type SectionId =
   | "review"
   | "music"
   | "video-hub"
+  | "video-studio"
   | "progress"
   | "friends"
   | "achievements"
@@ -72,6 +73,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: "review", label: "Review", icon: RotateCcw },
       { id: "music", label: "Music Studio", icon: Music },
       { id: "video-hub", label: "Video & Research Hub", icon: Clapperboard },
+      { id: "video-studio", label: "Video Studio", icon: Clapperboard },
     ],
   },
   {

@@ -49,6 +49,10 @@ import { getSupabase } from "@/lib/supabase";
 import SchoolPilotRedeem from "@/components/SchoolPilotRedeem";
 import FoundingSchoolsBanner from "@/components/FoundingSchoolsBanner";
 import SchoolInvoiceSplit from "@/components/SchoolInvoiceSplit";
+import { BellRingerTool, GradebookExport, SilentHelpAlerts } from "@/components/TeacherTools";
+import GrowthBadges from "@/components/GrowthBadges";
+import AccommodationsPanel from "@/components/AccommodationsPanel";
+import ConfessionsPoll from "@/components/ConfessionsPoll";
 
 /**
  * /school-admin — the School Plan portal (Batch 2, Dec 4).
@@ -59,9 +63,12 @@ import SchoolInvoiceSplit from "@/components/SchoolInvoiceSplit";
  * routed to the Custom School Student Version instead — they never
  * land here.
  *
- * Six sections: (a) schedule + period switcher + rosters, (b) student
+ * Eight sections: (a) schedule + period switcher + rosters, (b) student
  * activity/mastery tracker, (c) AI material generator, (d) create &
- * share guides/tasks, (e) Staff Lounge, (f) plan/seat management.
+ * share guides/tasks, (e) Staff Lounge, (f) plan/seat management,
+ * (g) Teaching Tools — bell-ringer, gradebook export, growth badges,
+ * accommodations, confessions poll (Batch 3), (h) Alerts — silent-help
+ * pings + tab-switch alerts (Batch 3).
  *
  * HONEST GAPS in the tracker (b): Music Studio /100, Teach-Back /10,
  * Brain Dump accuracy, Pomodoro minutes and Tab-Lock streaks are NOT
@@ -71,7 +78,7 @@ import SchoolInvoiceSplit from "@/components/SchoolInvoiceSplit";
  * inventing data. The section says so plainly instead.
  */
 
-type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan";
+type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts";
 
 const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "schedule", label: "Schedule & Rosters" },
@@ -80,6 +87,8 @@ const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "tasks", label: "Guides & Tasks" },
   { id: "lounge", label: "Staff Lounge" },
   { id: "plan", label: "Plan & Seats" },
+  { id: "teaching", label: "Teaching Tools" },
+  { id: "alerts", label: "Alerts" },
 ];
 
 export default function SchoolAdminPage() {
@@ -275,6 +284,20 @@ export default function SchoolAdminPage() {
           onSchoolChange={setSchool}
         />
       )}
+      {/* Teaching Tools (Batch 3): bell-ringer, gradebook export,
+          growth badges, accommodations, confessions poll. Growth
+          badges need measured per-student scores — until the tracker
+          supplies them, the panel says so instead of guessing. */}
+      {section === "teaching" && (
+        <div className="space-y-4">
+          <BellRingerTool />
+          <GradebookExport />
+          <GrowthBadges entries={[]} periodLabel="This period" />
+          <AccommodationsPanel studentName="" />
+          <ConfessionsPoll period={`${school.id}-period-1`} topics={[]} />
+        </div>
+      )}
+      {section === "alerts" && <SilentHelpAlerts schoolId={school.id} />}
     </main>
   );
 }

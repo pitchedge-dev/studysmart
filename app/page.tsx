@@ -44,6 +44,7 @@ import {
   MASTERY_STREAK,
   saveErrors,
   useGuideErrors,
+  weakConcepts,
   type ErrorAnswerInput,
 } from "@/lib/errorTracking";
 import { useActivity } from "@/lib/activity";
@@ -73,6 +74,7 @@ import CommandPalette, { type PaletteAction } from "@/components/CommandPalette"
 import SectionNav from "@/components/SectionNav";
 import ReviewQueue from "@/components/ReviewQueue";
 import FocusTimer from "@/components/FocusTimer";
+import StudyBuddyPact from "@/components/StudyBuddyPact";
 import GuideExtras from "@/components/GuideExtras";
 import FloatingCalculator from "@/components/FloatingCalculator";
 import Flashcards from "@/components/Flashcards";
@@ -149,6 +151,24 @@ import Friends, { type FriendEntry } from "@/components/Friends";
 import HomeworkHelp from "@/components/HomeworkHelp";
 import MusicStudio from "@/components/MusicStudio";
 import VideoResearchHub from "@/components/VideoResearchHub";
+import MascotWidget from "@/components/MascotWidget";
+import PanicMode from "@/components/PanicMode";
+import SyllabusScanner from "@/components/SyllabusScanner";
+import VideoStudio from "@/components/VideoStudio";
+import LabSimulator from "@/components/LabSimulator";
+import MegaMerge from "@/components/MegaMerge";
+import BookmarkletPanel from "@/components/BookmarkletPanel";
+import WrappedRecap from "@/components/WrappedRecap";
+import ThemeShop from "@/components/ThemeShop";
+import GuideBatch3Tools from "@/components/GuideBatch3Tools";
+import WalkQuiz from "@/components/WalkQuiz";
+import GroupWhiteboard from "@/components/GroupWhiteboard";
+import SilentHelpButton from "@/components/SilentHelpButton";
+import SeatingLock from "@/components/SeatingLock";
+import ConfessionsPoll from "@/components/ConfessionsPoll";
+import ParentReport from "@/components/ParentReport";
+import { todayKey } from "@/lib/activity";
+import type { AutopsyAttempt } from "@/lib/autopsy";
 import {
   getGuideById,
   getProfilesByIds,
@@ -562,6 +582,7 @@ export default function Home() {
           r: "review",
           m: "music",
           v: "video-hub",
+          s: "video-studio",
           p: "progress",
           f: "friends",
           c: "achievements",
@@ -710,6 +731,29 @@ export default function Home() {
     goToSection("review");
   }
 
+  /** Battle My Mistakes (Batch 3, item 6): a solo AI Boss Battle
+   *  built ONLY from the questions this student actually missed
+   *  (the weak concepts' last missed question + correct answer).
+   *  Nothing is invented — a concept with no recorded miss never
+   *  appears. */
+  function handleBattleMistakes() {
+    const weak = weakConcepts(guideErrors.records);
+    const missed = weak.filter((r) => r.lastQuestion && r.lastCorrect);
+    if (missed.length === 0) return;
+    const content = [
+      `# ${result?.guideTitle ?? "My Mistakes"} — Boss Battle (my missed questions only)`,
+      ...missed.map(
+        (r) =>
+          `Q: ${r.lastQuestion}\nCorrect answer: ${r.lastCorrect}${r.lastExplanation ? `\nWhy: ${r.lastExplanation}` : ""}`
+      ),
+    ].join("\n\n");
+    writePendingArenaExport({
+      topic: `${result?.guideTitle ?? "My Mistakes"} — My Mistakes`,
+      content,
+    });
+    goToSection("arena");
+  }
+
   // Command palette actions — every one of these really works.
   const paletteActions: PaletteAction[] = [
     { id: "go-generate", label: "Go to Generate", group: "Navigate", hint: "G D", run: () => goToSection("generate") },
@@ -722,6 +766,7 @@ export default function Home() {
     { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
     { id: "go-video-hub", label: "Open Video & Research Hub", group: "Navigate", hint: "G V", run: () => goToSection("video-hub") },
+    { id: "go-video-studio", label: "Open Video Studio", group: "Navigate", hint: "G S", run: () => goToSection("video-studio") },
     { id: "go-achievements", label: "View Achievements", group: "Navigate", hint: "G C", run: () => goToSection("achievements") },
     ...(activity.state.lastGuide?.guideId
       ? [
@@ -758,6 +803,15 @@ export default function Home() {
 
   // Quiz state
   const [answers, setAnswers] = useState<Record<number, string>>({});
+  /** Seconds from when the Practice Quiz view opened until each answer
+   *  was picked — the Wrong Answer Autopsy's rushing check reads this.
+   *  It is a per-question proxy (all questions show at once), not a
+   *  per-question stopwatch, and the autopsy treats it as such. */
+  const quizShownAtRef = useRef<number | null>(null);
+  const [quizSeconds, setQuizSeconds] = useState<Record<number, number>>({});
+  useEffect(() => {
+    if (resultView === "quiz") quizShownAtRef.current = Date.now();
+  }, [resultView]);
   const [tutorOpen, setTutorOpen] = useState(false);
   const [tutorContext, setTutorContext] = useState<string | undefined>(undefined);
   const [tutorTitle, setTutorTitle] = useState<string | undefined>(undefined);
@@ -1518,6 +1572,10 @@ export default function Home() {
     const q = quiz[qi];
     if (!q || answers[qi]) return;
     setAnswers((prev) => ({ ...prev, [qi]: opt }));
+    if (quizShownAtRef.current !== null) {
+      const secs = Math.round((Date.now() - quizShownAtRef.current) / 1000);
+      setQuizSeconds((prev) => ({ ...prev, [qi]: secs }));
+    }
     recordAnswer({
       source: "quiz",
       moduleTitle: result?.guideTitle ?? "Practice Quiz",
@@ -1705,6 +1763,53 @@ export default function Home() {
   const correctCount = quiz.filter(
     (q, i) => answers[i] === q.correctAnswer
   ).length;
+
+  /** Panic Mode facts (Batch 3, item 11): the guide's concepts,
+   *  weighted by module order — earlier modules are the core
+   *  material, so they rank higher. */
+  const panicFacts = useMemo(() => {
+    const facts: Array<{ title: string; detail: string; weight: number }> = [];
+    const mods = result?.modules ?? [];
+    mods.forEach((m, mi) => {
+      const weight = mods.length - mi;
+      for (const c of m.concepts) {
+        facts.push({ title: c.title, detail: c.formulaOrDefinition, weight });
+      }
+    });
+    return facts;
+  }, [result]);
+
+  /** Autopsy attempts (Batch 3, item 4) from the inline practice quiz. */
+  const quizAttempts: AutopsyAttempt[] = useMemo(() => {
+    return quiz
+      .map((q, qi) => {
+        const picked = answers[qi];
+        if (!picked) return null;
+        return {
+          question: q.question,
+          picked,
+          correctAnswer: q.correctAnswer,
+          correct: picked === q.correctAnswer,
+          secondsSpent: quizSeconds[qi],
+        } as AutopsyAttempt;
+      })
+      .filter((a): a is AutopsyAttempt => a !== null);
+  }, [quiz, answers, quizSeconds]);
+
+  /** Last study day (YYYY-MM-DD) for the mascot's sleepy check. */
+  const lastStudyDate = useMemo(() => {
+    const keys = Object.keys(activity.state.days).filter((d) => {
+      const day = activity.state.days[d];
+      return (
+        day.questionsAnswered > 0 ||
+        day.sectionsCompleted > 0 ||
+        day.guidesGenerated > 0 ||
+        (day.focusSessions ?? 0) > 0
+      );
+    });
+    keys.sort();
+    return keys.length > 0 ? (keys[keys.length - 1] ?? null) : null;
+  }, [activity.state.days]);
 
   return (
     <div className="min-h-screen pb-24">
@@ -2121,6 +2226,21 @@ export default function Home() {
             onFocusComplete={() => {
               activity.recordFocusSession();
               setCelebration("Focus session done — +25 XP");
+            }}
+          />
+          {/* Study Buddy Daily Check-In Pact (Batch 4, B1) */}
+          <StudyBuddyPact />
+          {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
+              (item 3) — on the Study Hub, next to the focus timer. */}
+          <MascotWidget
+            xp={activity.xp}
+            streak={activity.streak}
+            lastStudyDate={lastStudyDate}
+            todayKey={todayKey()}
+          />
+          <SyllabusScanner
+            onPlanFromDate={(d) => {
+              setTestDate(d);
             }}
           />
         </div>
@@ -3383,6 +3503,65 @@ export default function Home() {
         </section>
       )}
 
+      {/* Batch 3 in-guide tools (item 11 Panic Mode + GuideBatch3Tools:
+          mini-explainers, mind map, autopsy, Battle My Mistakes,
+          debate) — under the guide, in the Study Hub. */}
+      {section === "generate" && result && !loading && (
+        <section className="mt-8 space-y-5">
+          <PanicMode facts={panicFacts} />
+          <GuideBatch3Tools
+            result={result}
+            records={guideErrors.records}
+            quizAttempts={quizAttempts}
+            educationLevel={educationLevel}
+            onLaunchArena={(topic, content) => {
+              writePendingArenaExport({ topic, content });
+              goToSection("arena");
+            }}
+            onBattleMistakes={handleBattleMistakes}
+          />
+          {/* Walk-to-School oral quiz (item 19) + Group whiteboard
+              (item 22) + Seating lockscreen (item 16) + Silent Help
+              (item 8) + Class Confessions poll (item 18) — all from
+              this guide's own material. */}
+          {result.quiz && result.quiz.length > 0 && (
+            <WalkQuiz
+              questions={result.quiz.map((q) => ({
+                question: q.question,
+                correctAnswer: q.correctAnswer,
+              }))}
+            />
+          )}
+          <GroupWhiteboard room={`guide-${result.guideTitle ?? "study"}`} displayName={certificateName} />
+          <div className="flex flex-wrap gap-2">
+            <SilentHelpButton studentName={certificateName} />
+            <SeatingLock
+              studentName={certificateName}
+              onTabSwitch={(detail) => {
+                void fetch("/api/silent-help", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    studentName: certificateName,
+                    problem: detail,
+                    kind: "tab-switch",
+                  }),
+                });
+              }}
+              onExit={() => setCelebration("Test mode off — good luck!")}
+            />
+          </div>
+          <ConfessionsPoll
+            period={`guide-${result.guideTitle ?? "study"}`}
+            topics={(result.modules ?? []).map((m) => m.title)}
+            onGroupReview={(topic) => {
+              setInputText(topic);
+              goToSection("video-studio");
+            }}
+          />
+        </section>
+      )}
+
       {/* Battle Arena — standalone, no guide needed */}
       {section === "arena" && (
         <section className="mt-8 animate-fade-up">
@@ -3446,13 +3625,28 @@ export default function Home() {
       {/* My Progress — your real activity, accuracy, mastery, weekly
           goal and review forecast. See components/ProgressDashboard.tsx. */}
       {section === "progress" && (
-        <section className="mt-8 animate-fade-up">
+        <section className="mt-8 animate-fade-up space-y-5">
           <ProgressDashboard
             userId={user?.id ?? null}
             days={activity.state.days}
             streak={activity.streak}
             xp={activity.xp}
             onGenerate={() => goToSection("generate")}
+          />
+          {/* Wrapped recap (Batch 3, item 26) + XP Theme Shop (item 17),
+              from this student's real activity only. */}
+          <WrappedRecap
+            input={{
+              days: Object.values(activity.state.days),
+              subjectMinutes: {},
+              musicHighScore: null,
+            }}
+          />
+          <ThemeShop xp={activity.xp} />
+          {/* Parent–Teacher 1-click report card (item 24). */}
+          <ParentReport
+            studentName={certificateName}
+            days={Object.values(activity.state.days)}
           />
         </section>
       )}
@@ -3544,6 +3738,24 @@ export default function Home() {
         </section>
       )}
 
+      {/* Video Studio (Batch 3, item 10) — standalone nav section:
+          AI Video Explainer with animated scenes, synced voiceover,
+          chapters, captions and download. */}
+      {section === "video-studio" && (
+        <section className="mt-8 animate-fade-up">
+          <VideoStudio
+            onWatchComplete={() => {
+              activity.recordSectionCompleted();
+              setCelebration("Video watched to the end — +15 XP");
+            }}
+            onLaunchArena={(topic, content) => {
+              writePendingArenaExport({ topic, content });
+              goToSection("arena");
+            }}
+          />
+        </section>
+      )}
+
       {/* Empty state hint */}
       {section === "generate" && !result && !loading && (
         <div className="mt-6 flex items-start gap-3 rounded-2xl border border-dashed border-brand-300 bg-white/70 p-5 text-sm leading-relaxed text-ink-500">
@@ -3553,6 +3765,17 @@ export default function Home() {
             you generate them. Everything is created fresh from your own notes —
             nothing is pre-filled.
           </p>
+        </div>
+      )}
+
+      {/* Study Tools (Batch 3): Lab Simulator (item 21), Mega-Merge
+          (item 20) and the Send-to-StudySMART bookmarklet (item 14) —
+          on the Study Hub, available before a guide exists. */}
+      {section === "generate" && !result && !loading && (
+        <div className="mt-6 space-y-5">
+          <LabSimulator />
+          <MegaMerge userId={user?.id ?? null} />
+          <BookmarkletPanel />
         </div>
       )}
 

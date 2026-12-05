@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Layers, Loader2, RotateCcw } from "lucide-react";
+import { BookOpen, Layers, Loader2, RotateCcw, Zap } from "lucide-react";
 import { listMyGuides, type StudyGuideRow } from "@/lib/supabase";
+import BlitzMode from "@/components/BlitzMode";
+import { recordActivityNow } from "@/lib/activity";
 import {
   SM2_QUALITY,
   sm2Schedule,
@@ -106,6 +108,8 @@ export default function Flashcards({ userId }: { userId: string | null }) {
   const [flipped, setFlipped] = useState(false);
   const [lastGrade, setLastGrade] = useState<string | null>(null);
   const [doneCount, setDoneCount] = useState(0);
+  /** 60-Second Blitz (Batch 3, item 2) — rapid round over this deck. */
+  const [showBlitz, setShowBlitz] = useState(false);
 
   useEffect(() => {
     if (!userId) {
@@ -252,9 +256,33 @@ export default function Flashcards({ userId }: { userId: string | null }) {
           <button type="button" onClick={startSession} className="btn-primary ml-auto">
             <BookOpen className="h-4 w-4" /> {queue.length > 0 ? "Restart session" : "Start reviewing"}
           </button>
+          <button
+            type="button"
+            onClick={() => setShowBlitz((v) => !v)}
+            className="btn-secondary"
+          >
+            <Zap className="h-4 w-4" /> {showBlitz ? "Hide Blitz" : "60-Second Blitz"}
+          </button>
         </div>
         {loadError && <p className="mt-2 text-sm text-rose-600">{loadError}</p>}
       </div>
+
+      {showBlitz && (
+        <BlitzMode
+          items={(selectedGuideId === "all" ? decks : decks.filter((c) => c.guideId === selectedGuideId)).map(
+            (c) => ({ prompt: c.front, answer: c.back })
+          )}
+          scope="flashcards"
+          onFinish={(r) => {
+            // Record each correct Blitz answer through the normal path
+            // (+10 XP each — the standard per-correct rate, matching
+            // lib/blitz.ts BLITZ_XP_PER_CORRECT).
+            for (let i = 0; i < r.correct; i++) {
+              recordActivityNow("question", { correct: true, userId });
+            }
+          }}
+        />
+      )}
 
       {queue.length === 0 && doneCount > 0 && (
         <div className="card p-6 text-center">

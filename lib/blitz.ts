@@ -4,8 +4,9 @@
  * A 60-second rapid round in Flashcards and Battle Arena. Every
  * 5-in-a-row streak adds +3 seconds (capped at +30s total bonus, so
  * a round can never run away). Points: 100 per correct answer plus
- * 10 per current streak step, so streaks matter. XP: 5 per correct
- * answer, recorded through the normal activity path by the caller.
+ * 10 per current streak step, so streaks matter. XP: 10 per correct
+ * answer — the standard per-correct rate (lib/activity.ts
+ * XP_PER_CORRECT) — recorded through the normal activity path by the caller.
  * Personal bests and leaderboards are built ONLY from scores the
  * student (or their friends / school, when supplied by the caller)
  * actually earned — an empty board stays empty, never seeded.
@@ -15,7 +16,7 @@ export const BLITZ_BASE_SECONDS = 60;
 export const BLITZ_BONUS_SECONDS_PER_STREAK = 3;
 export const BLITZ_STREAK_STEP = 5;
 export const BLITZ_MAX_BONUS_SECONDS = 30;
-export const BLITZ_XP_PER_CORRECT = 5;
+export const BLITZ_XP_PER_CORRECT = 10; // Same as XP_PER_CORRECT in lib/activity.ts — callers record each correct Blitz answer through the normal recordQuestion path, so the XP shown is the XP earned.
 
 export type BlitzAnswer = { correct: boolean };
 
