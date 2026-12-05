@@ -1,0 +1,618 @@
+/**
+ * School Plan — Supabase data layer.
+ *
+ * Every function degrades gracefully when the 0016 migration has not
+ * been applied live yet (missing-table errors return null/[] instead of
+ * throwing), so the app keeps working on the standard plan until the
+ * parent applies the migration. No fake schools, no fake rows: every
+ * value comes from a real row the user or a School Admin created.
+ */
+import { getSupabase, getSupabaseWithToken } from "./supabase";
+import { emailDomain, type RegisteredSchool, type SchoolRole } from "./school";
+
+export type SchoolRow = RegisteredSchool & {
+  pilot_redeemed_by?: string | null;
+  master_schedule_feed_url?: string | null;
+  created_at?: string;
+};
+
+export type SchoolMembership = {
+  id: string;
+  school_id: string;
+  user_id: string;
+  role: SchoolRole;
+  status: "pending" | "approved" | "rejected";
+  created_at?: string;
+};
+
+export type SchedulePeriodRow = {
+  id: string;
+  school_id: string;
+  period: string;
+  class_name: string;
+  start_time: string;
+  end_time: string;
+  days: string;
+  room: string;
+  teacher: string;
+  source_type: "csv" | "ics" | "feed" | "manual";
+  source_ref: string;
+  created_at?: string;
+};
+
+export type SchoolTask = {
+  id: string;
+  school_id: string;
+  created_by: string;
+  title: string;
+  description: string;
+  class_name: string;
+  due_date: string | null;
+  hint_only: boolean;
+  guide_id: string | null;
+  created_at?: string;
+};
+
+export type TaskProgress = {
+  task_id: string;
+  user_id: string;
+  status: "not_started" | "in_progress" | "done";
+  flagged_for_teacher: boolean;
+};
+
+export type SchoolFeedback = {
+  id: string;
+  task_id: string;
+  student_id: string;
+  teacher_id: string;
+  comment: string;
+  emoji: string | null;
+  created_at?: string;
+};
+
+export type SchoolQuestion = {
+  id: string;
+  school_id: string;
+  task_id: string | null;
+  student_id: string;
+  teacher_id: string | null;
+  question: string;
+  answer: string | null;
+  answered_at: string | null;
+  created_at?: string;
+};
+
+export type VipCodeRow = {
+  id: string;
+  school_id: string;
+  code: string;
+  generated_by: string | null;
+  redeemed_at: string | null;
+  redeemed_by: string | null;
+  created_at?: string;
+};
+
+export type StaffThread = {
+  id: string;
+  school_id: string;
+  department: string;
+  title: string;
+  created_by: string;
+  created_at?: string;
+};
+
+export type StaffMessage = {
+  id: string;
+  thread_id: string;
+  user_id: string;
+  body: string;
+  shared_task_id: string | null;
+  shared_guide_id: string | null;
+  created_at?: string;
+};
+
+export type StudySquad = {
+  id: string;
+  school_id: string;
+  name: string;
+  created_by: string;
+  created_at?: string;
+};
+
+/** True when a Supabase error means "this table does not exist yet". */
+function isMissingTable(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  return err.code === "42P01" || /relation .* does not exist/i.test(err.message ?? "");
+}
+
+function schoolRowToRegistered(row: SchoolRow): RegisteredSchool {
+  return {
+    id: row.id,
+    name: row.name,
+    domain: row.domain,
+    pilotActive: row.subscription_status === "pilot",
+    pilotRedeemedAt: row.pilot_redeemed_at ?? null,
+    foundingLocked: row.founding_locked,
+    subscriptionStatus: row.subscription_status,
+  };
+}
+
+/** Find the registered school for an email's domain, or null. */
+export async function findSchoolByEmail(
+  email: string | null | undefined
+): Promise<RegisteredSchool | null> {
+  const domain = emailDomain(email);
+  const sb = getSupabase();
+  if (!domain || !sb) return null;
+  const { data, error } = await sb
+    .from("schools")
+    .select("*")
+    .eq("domain", domain)
+    .maybeSingle();
+  if (error || !data) return null;
+  return schoolRowToRegistered(data as SchoolRow);
+}
+
+/** All registered schools (for the For Schools page count + admin lists). */
+export async function listSchools(): Promise<RegisteredSchool[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb.from("schools").select("*").order("name");
+  if (error || !data) return [];
+  return (data as SchoolRow[]).map(schoolRowToRegistered);
+}
+
+/** The caller's membership in one school, or null. */
+export async function getMySchoolMembership(
+  schoolId: string,
+  userId: string
+): Promise<SchoolMembership | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("school_memberships")
+    .select("*")
+    .eq("school_id", schoolId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data as SchoolMembership;
+}
+
+/** Register a new school (School Admin sign-up). Returns null on failure. */
+export async function registerSchool(
+  name: string,
+  domain: string,
+  accessToken?: string | null
+): Promise<RegisteredSchool | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("schools")
+    .insert({ name: name.trim(), domain: domain.trim().toLowerCase() })
+    .select()
+    .single();
+  if (error || !data) return null;
+  return schoolRowToRegistered(data as SchoolRow);
+}
+
+/** Join a school (student: approved at once; teacher: pending approval). */
+export async function joinSchool(
+  schoolId: string,
+  userId: string,
+  role: SchoolRole,
+  accessToken?: string | null
+): Promise<SchoolMembership | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("school_memberships")
+    .upsert(
+      {
+        school_id: schoolId,
+        user_id: userId,
+        role,
+        status: role === "teacher" ? "pending" : "approved",
+      },
+      { onConflict: "school_id,user_id" }
+    )
+    .select()
+    .single();
+  if (error || !data) return null;
+  return data as SchoolMembership;
+}
+
+/** Roster of one school (members only — RLS enforces it). */
+export async function listSchoolMembers(schoolId: string): Promise<SchoolMembership[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_memberships")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("created_at");
+  if (error || !data) return [];
+  return data as SchoolMembership[];
+}
+
+/** Approve / reject a pending teacher account (School Admin only). */
+export async function setMembershipStatus(
+  membershipId: string,
+  status: "approved" | "rejected",
+  accessToken?: string | null
+): Promise<boolean> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return false;
+  const { error } = await sb
+    .from("school_memberships")
+    .update({ status })
+    .eq("id", membershipId);
+  return !error;
+}
+
+// ---------------------------------------------------------------------------
+// Schedule
+// ---------------------------------------------------------------------------
+
+export async function listSchedulePeriods(schoolId: string): Promise<SchedulePeriodRow[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_schedule_periods")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("start_time");
+  if (error || !data) return [];
+  return data as SchedulePeriodRow[];
+}
+
+export async function insertSchedulePeriods(
+  schoolId: string,
+  periods: Array<{
+    period: string;
+    className: string;
+    startTime: string;
+    endTime: string;
+    days: string;
+    room: string;
+    teacher: string;
+    sourceType: "csv" | "ics" | "feed" | "manual";
+    sourceRef: string;
+  }>,
+  accessToken?: string | null
+): Promise<{ inserted: number; error: string | null }> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return { inserted: 0, error: "Supabase is not configured." };
+  const { error } = await sb.from("school_schedule_periods").insert(
+    periods.map((p) => ({
+      school_id: schoolId,
+      period: p.period,
+      class_name: p.className,
+      start_time: p.startTime,
+      end_time: p.endTime,
+      days: p.days,
+      room: p.room,
+      teacher: p.teacher,
+      source_type: p.sourceType,
+      source_ref: p.sourceRef,
+    }))
+  );
+  return { inserted: error ? 0 : periods.length, error: error?.message ?? null };
+}
+
+// ---------------------------------------------------------------------------
+// Tasks, progress, feedback, questions
+// ---------------------------------------------------------------------------
+
+export async function listSchoolTasks(schoolId: string): Promise<SchoolTask[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_tasks")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("due_date", { ascending: true, nullsFirst: false });
+  if (error || !data) return [];
+  return data as SchoolTask[];
+}
+
+export async function createSchoolTask(
+  task: Omit<SchoolTask, "id" | "created_at">,
+  accessToken?: string | null
+): Promise<SchoolTask | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb.from("school_tasks").insert(task).select().single();
+  if (error || !data) return null;
+  return data as SchoolTask;
+}
+
+export async function setTaskProgress(
+  taskId: string,
+  userId: string,
+  status: TaskProgress["status"],
+  flaggedForTeacher: boolean,
+  accessToken?: string | null
+): Promise<boolean> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return false;
+  const { error } = await sb.from("school_task_progress").upsert(
+    { task_id: taskId, user_id: userId, status, flagged_for_teacher: flaggedForTeacher },
+    { onConflict: "task_id,user_id" }
+  );
+  return !error;
+}
+
+export async function listTaskProgress(taskId: string): Promise<TaskProgress[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_task_progress")
+    .select("*")
+    .eq("task_id", taskId);
+  if (error || !data) return [];
+  return data as TaskProgress[];
+}
+
+export async function listTaskFeedback(taskId: string): Promise<SchoolFeedback[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_feedback")
+    .select("*")
+    .eq("task_id", taskId)
+    .order("created_at");
+  if (error || !data) return [];
+  return data as SchoolFeedback[];
+}
+
+export async function addTaskFeedback(
+  feedback: Omit<SchoolFeedback, "id" | "created_at">,
+  accessToken?: string | null
+): Promise<SchoolFeedback | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb.from("school_feedback").insert(feedback).select().single();
+  if (error || !data) return null;
+  return data as SchoolFeedback;
+}
+
+export async function askTeacher(
+  q: Omit<SchoolQuestion, "id" | "created_at" | "answered_at">,
+  accessToken?: string | null
+): Promise<SchoolQuestion | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb.from("school_questions").insert(q).select().single();
+  if (error || !data) return null;
+  return data as SchoolQuestion;
+}
+
+export async function listSchoolQuestions(schoolId: string): Promise<SchoolQuestion[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_questions")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("created_at", { ascending: false });
+  if (error || !data) return [];
+  return data as SchoolQuestion[];
+}
+
+export async function answerQuestion(
+  questionId: string,
+  teacherId: string,
+  answer: string,
+  accessToken?: string | null
+): Promise<boolean> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return false;
+  const { error } = await sb
+    .from("school_questions")
+    .update({ answer, teacher_id: teacherId, answered_at: new Date().toISOString() })
+    .eq("id", questionId);
+  return !error;
+}
+
+// ---------------------------------------------------------------------------
+// VIP codes
+// ---------------------------------------------------------------------------
+
+export async function listVipCodes(schoolId: string): Promise<VipCodeRow[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_vip_codes")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("created_at", { ascending: false });
+  if (error || !data) return [];
+  return data as VipCodeRow[];
+}
+
+export async function createVipCode(
+  schoolId: string,
+  code: string,
+  generatedBy: string,
+  accessToken?: string | null
+): Promise<VipCodeRow | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("school_vip_codes")
+    .insert({ school_id: schoolId, code, generated_by: generatedBy })
+    .select()
+    .single();
+  if (error || !data) return null;
+  return data as VipCodeRow;
+}
+
+/** Look a code up for redemption. Returns the row + its school, or null. */
+export async function findVipCode(
+  code: string
+): Promise<{ row: VipCodeRow; school: RegisteredSchool } | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("school_vip_codes")
+    .select("*, schools(*)")
+    .eq("code", code.trim().toUpperCase())
+    .maybeSingle();
+  if (error || !data) return null;
+  const row = data as VipCodeRow & { schools: SchoolRow };
+  return { row, school: schoolRowToRegistered(row.schools) };
+}
+
+// ---------------------------------------------------------------------------
+// Staff Lounge + Squads
+// ---------------------------------------------------------------------------
+
+export async function listStaffThreads(schoolId: string): Promise<StaffThread[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_staff_threads")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("created_at", { ascending: false });
+  if (error || !data) return [];
+  return data as StaffThread[];
+}
+
+export async function listStaffMessages(threadId: string): Promise<StaffMessage[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_staff_messages")
+    .select("*")
+    .eq("thread_id", threadId)
+    .order("created_at");
+  if (error || !data) return [];
+  return data as StaffMessage[];
+}
+
+export async function postStaffMessage(
+  msg: Omit<StaffMessage, "id" | "created_at">,
+  accessToken?: string | null
+): Promise<StaffMessage | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb.from("school_staff_messages").insert(msg).select().single();
+  if (error || !data) return null;
+  return data as StaffMessage;
+}
+
+export async function createStaffThread(
+  thread: Omit<StaffThread, "id" | "created_at">,
+  accessToken?: string | null
+): Promise<StaffThread | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb.from("school_staff_threads").insert(thread).select().single();
+  if (error || !data) return null;
+  return data as StaffThread;
+}
+
+export async function listStudySquads(schoolId: string): Promise<StudySquad[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_study_squads")
+    .select("*")
+    .eq("school_id", schoolId)
+    .order("created_at");
+  if (error || !data) return [];
+  return data as StudySquad[];
+}
+
+export async function createStudySquad(
+  schoolId: string,
+  name: string,
+  createdBy: string,
+  accessToken?: string | null
+): Promise<StudySquad | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("school_study_squads")
+    .insert({ school_id: schoolId, name: name.trim(), created_by: createdBy })
+    .select()
+    .single();
+  if (error || !data) return null;
+  return data as StudySquad;
+}
+
+// ---------------------------------------------------------------------------
+// Student tracker — aggregates REAL rows only (study_activity +
+// guide_errors). Returns null when the 0016 tables / data are absent.
+// "Struggling concepts" = concepts with at least 2 recorded wrong
+// answers and no later correct answer in guide_errors.
+// ---------------------------------------------------------------------------
+
+export type StudentTrackerRow = {
+  user_id: string;
+  xp_7d: number;
+  questions_answered_7d: number;
+  questions_correct_7d: number;
+  guides_generated_7d: number;
+  sections_completed_7d: number;
+  /** Pomodoro/focus minutes are not stored per-day yet — null, not 0. */
+  focus_minutes_7d: number | null;
+  struggling_concepts: string[];
+};
+
+export async function getStudentTracker(
+  userIds: string[],
+  daysBack = 7
+): Promise<StudentTrackerRow[]> {
+  const sb = getSupabase();
+  if (!sb || userIds.length === 0) return [];
+  const since = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  const { data, error } = await sb
+    .from("study_activity")
+    .select("user_id, activity_date, xp, questions_answered, questions_correct, guides_generated, sections_completed")
+    .in("user_id", userIds)
+    .gte("activity_date", since);
+  if (error) return [];
+  const rows = (data ?? []) as Array<Record<string, number | string>>;
+  const byUser = new Map<string, StudentTrackerRow>();
+  for (const id of userIds) {
+    byUser.set(id, {
+      user_id: id, xp_7d: 0, questions_answered_7d: 0, questions_correct_7d: 0,
+      guides_generated_7d: 0, sections_completed_7d: 0, focus_minutes_7d: null,
+      struggling_concepts: [],
+    });
+  }
+  for (const r of rows) {
+    const row = byUser.get(String(r.user_id));
+    if (!row) continue;
+    row.xp_7d += Number(r.xp ?? 0);
+    row.questions_answered_7d += Number(r.questions_answered ?? 0);
+    row.questions_correct_7d += Number(r.questions_correct ?? 0);
+    row.guides_generated_7d += Number(r.guides_generated ?? 0);
+    row.sections_completed_7d += Number(r.sections_completed ?? 0);
+  }
+  // Struggling concepts from real wrong-answer rows: a concept counts
+  // as struggling when it has 2+ recorded misses and no current
+  // correct streak (guide_errors.concept_title / misses / correct_streak).
+  const { data: errRows, error: errErr } = await sb
+    .from("guide_errors")
+    .select("user_id, concept_title, misses, correct_streak")
+    .in("user_id", userIds);
+  if (!errErr && errRows) {
+    for (const e of errRows as Array<{ user_id: string; concept_title: string; misses: number; correct_streak: number }>) {
+      if (Number(e.misses ?? 0) >= 2 && Number(e.correct_streak ?? 0) === 0) {
+        const row = byUser.get(e.user_id);
+        if (row && !row.struggling_concepts.includes(e.concept_title)) {
+          row.struggling_concepts.push(e.concept_title);
+        }
+      }
+    }
+  }
+  return [...byUser.values()];
+}
+
+export { isMissingTable };
