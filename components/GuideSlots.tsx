@@ -1,8 +1,28 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Brain, Mic, Pin, Volume2, VolumeX } from "lucide-react";
+import {
+  BookOpen,
+  Brain,
+  CheckCircle2,
+  Loader2,
+  Mic,
+  Pin,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  XCircle,
+} from "lucide-react";
 import type { GenerateResult } from "@/app/page";
+import type { AgeTierId } from "@/lib/ageTier";
+import { getSupabase } from "@/lib/supabase";
+import { recordStudentMetric } from "@/lib/schoolSupabase";
+import {
+  latestBrainDumpGrade,
+  loadBrainDumpGrades,
+  saveBrainDumpGrade,
+  type BrainDumpGradeEntry,
+} from "@/lib/brainDump";
 
 /**
  * In-guide slots, part 1 (Dec 1–3 mega-spec, item 19) — the top bar
@@ -59,8 +79,56 @@ const THEME_LABELS: Array<{ id: ReadingTheme; label: string }> = [
  * so it feeds the Test Readiness score wherever the meter renders.
  * A `studysmart:brain-dump-saved` window event is fired so a
  * mounted meter can refresh live.
+ *
+ * OPT-IN AI GRADE (Dec 5, Wave 2, Worker A): once a dump is saved
+ * AND the parent passes the guide's `concepts` (title + definition
+ * from result.modules), an opt-in "Check my dump (AI)" button
+ * appears — clearly labelled as an AI check, never automatic.
+ * It sends the LATEST saved dump to POST /api/brain-dump-grade,
+ * which grades it ONLY against those supplied concepts (never
+ * invented facts): 90–100 nearly every key concept covered in
+ * plain words with nothing wrong; 70–89 core ideas right with a
+ * small gap; 40–69 partly right with real gaps; 0–39 mostly wrong
+ * or empty. On a real grade the score is saved locally
+ * (lib/brainDump.ts, latest per guide) and synced to Supabase via
+ * recordStudentMetric("brain_dump_accuracy", …) when signed in,
+ * so the teacher tracker shows a real number instead of
+ * "not measured". Signed out, only the local save happens.
+ * Re-grading replaces the stored grade for that guide.
+ *
+ * HONESTY: on ANY failure — no concepts, empty/short dump,
+ * provider failure, moderation hold, or a malformed grade — the
+ * UI shows "not measured" and NO score is written anywhere.
+ * Where a mount cannot supply concepts, the button simply does
+ * not appear there (never a fake grade).
  */
-export function BrainDump({ guideKey }: { guideKey: string | null }) {
+export type BrainDumpGradeResult = {
+  score: number;
+  keyPointsCovered: string[];
+  missingPoints: string[];
+  misconceptions: string[];
+  feedback: string;
+};
+
+export type BrainDumpConcept = {
+  title: string;
+  definition?: string;
+};
+
+export function BrainDump({
+  guideKey,
+  concepts,
+  ageTier,
+  guideTitle,
+}: {
+  guideKey: string | null;
+  /** Key concepts of this guide (title + definition, from
+   *  result.modules). Without these the AI check button is hidden. */
+  concepts?: BrainDumpConcept[];
+  /** Student's age/grade tier — the grading API adapts tone. */
+  ageTier?: AgeTierId;
+  guideTitle?: string;
+}) {
   const storageKey = `studysmart-guide-extras:${guideKey ?? "session"}:brain-dumps`;
   const [dumps, setDumps] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
@@ -77,6 +145,137 @@ export function BrainDump({ guideKey }: { guideKey: string | null }) {
   const [running, setRunning] = useState(false);
   const [dumpDone, setDumpDone] = useState(false);
   const [savedThisRun, setSavedThisRun] = useState(false);
+
+  // --- Opt-in AI grade (Dec 5, Wave 2) ---------------------------------
+  /** Signed-in identity for the teacher tracker (null signed out —
+   *  the grade is still saved on this device either way). */
+  const [userId, setUserId] = useState<string | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [grading, setGrading] = useState(false);
+  const [gradeResult, setGradeResult] = useState<BrainDumpGradeResult | null>(null);
+  /** Failure reason — the UI always pairs this with "not measured"
+   *  and writes no score anywhere. */
+  const [gradeError, setGradeError] = useState<string | null>(null);
+  const [storedGrade, setStoredGrade] = useState<BrainDumpGradeEntry | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      const sb = getSupabase();
+      if (sb) {
+        const { data } = await sb.auth.getSession();
+        const user = data.session?.user ?? null;
+        if (user) {
+          setUserId(user.id);
+          setAccessToken(data.session?.access_token ?? null);
+        }
+      }
+      setSessionReady(true);
+    })();
+  }, []);
+
+  // The last graded score for this guide (if any), so a returning
+  // student still sees their last real check.
+  useEffect(() => {
+    if (!sessionReady) return;
+    const key = guideKey ?? "session";
+    const entries = loadBrainDumpGrades(userId).filter((e) => e.guideKey === key);
+    setStoredGrade(latestBrainDumpGrade(entries));
+  }, [sessionReady, userId, guideKey]);
+
+  // A dump saved by the OTHER BrainDump mount (same key, same
+  // "studysmart:brain-dump-saved" event) refreshes this mount's
+  // list too, so the AI check always grades the latest dump.
+  useEffect(() => {
+    const reload = () => {
+      try {
+        const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+        if (Array.isArray(parsed)) setDumps(parsed as string[]);
+      } catch {
+        // Keep the current list — the dump just won't refresh here.
+      }
+    };
+    window.addEventListener("studysmart:brain-dump-saved", reload);
+    return () => window.removeEventListener("studysmart:brain-dump-saved", reload);
+  }, [storageKey]);
+
+  /** The latest saved dump, read from storage at click time. */
+  function latestSavedDump(): string | null {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const last = parsed[parsed.length - 1];
+        return typeof last === "string" ? last : null;
+      }
+    } catch {
+      // Fall through to the in-memory list.
+    }
+    return dumps.length > 0 ? dumps[dumps.length - 1] : null;
+  }
+
+  const usableConcepts = (concepts ?? [])
+    .filter((c) => c.title.trim().length > 0)
+    .slice(0, 12);
+  const canGrade = dumps.length > 0 && usableConcepts.length > 0;
+
+  async function gradeDump() {
+    if (grading) return;
+    const dumpText = latestSavedDump();
+    if (!dumpText || dumpText.trim().length < 10 || usableConcepts.length === 0) {
+      setGradeError("Write and save a brain dump first — at least a sentence or two.");
+      return;
+    }
+    setGradeError(null);
+    setGradeResult(null);
+    setGrading(true);
+    try {
+      const res = await fetch("/api/brain-dump-grade", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          guideTitle: guideTitle ?? "",
+          concepts: usableConcepts,
+          dumpText,
+          ageTier,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok)
+        throw new Error(data.error || "Could not grade your brain dump.");
+      const r = data.result as BrainDumpGradeResult;
+      // Never trust a malformed grade: a score outside 0–100 (or
+      // not an integer) is treated as a failure, not a number.
+      if (
+        typeof r?.score !== "number" ||
+        !Number.isInteger(r.score) ||
+        r.score < 0 ||
+        r.score > 100
+      ) {
+        throw new Error("The grade came back in a bad shape — nothing was recorded.");
+      }
+      setGradeResult(r);
+      // Persist the graded score (Dec 5, Wave 2): locally so it
+      // survives refresh, and best-effort to Supabase so the
+      // teacher tracker can show a real Brain Dump % instead of
+      // "not measured". Signed out, only the local save happens.
+      // Re-grading replaces the stored grade for this guide.
+      const entry: BrainDumpGradeEntry = {
+        guideKey: guideKey ?? "session",
+        ...(guideTitle ? { guideTitle } : {}),
+        score: r.score,
+        recordedAt: new Date().toISOString(),
+      };
+      saveBrainDumpGrade(userId, entry);
+      setStoredGrade(entry);
+      if (userId) {
+        void recordStudentMetric(userId, "brain_dump_accuracy", r.score, accessToken);
+      }
+    } catch (e) {
+      setGradeError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setGrading(false);
+    }
+  }
 
   // One-second countdown while running; at 0 the run ends and what
   // was written is saved automatically (if anything was written).
@@ -217,6 +416,113 @@ export function BrainDump({ guideKey }: { guideKey: string | null }) {
           ))}
         </ul>
       )}
+
+      {/* Opt-in AI check (Dec 5, Wave 2): only when a dump is saved
+          AND the guide's concepts are available — otherwise the
+          button simply does not appear. Never automatic. */}
+      {canGrade && (
+        <div className="mt-3">
+          <button
+            type="button"
+            onClick={gradeDump}
+            disabled={grading}
+            className="btn-secondary btn-sm"
+          >
+            {grading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" /> Checking your dump…
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-4 w-4" /> Check my dump (AI)
+              </>
+            )}
+          </button>
+          <p className="mt-1 text-xs text-ink-400">
+            An AI check against this guide&apos;s key concepts — it scores how much of the guide your dump actually
+            covered.
+          </p>
+          {storedGrade && !gradeResult && !gradeError && (
+            <p className="mt-1 text-xs font-semibold text-ink-600">
+              Last AI check for this guide: {storedGrade.score}/100
+            </p>
+          )}
+        </div>
+      )}
+
+      {gradeError && (
+        <p className="mt-3 text-sm font-medium text-ink-600">
+          Brain dump accuracy: not measured — {gradeError}
+        </p>
+      )}
+
+      {gradeResult && (
+        <div className="mt-3 space-y-3">
+          <div className="flex items-center gap-3">
+            <span
+              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-base font-extrabold text-white ${
+                gradeResult.score >= 90
+                  ? "bg-emerald-500"
+                  : gradeResult.score >= 70
+                    ? "bg-emerald-500"
+                    : gradeResult.score >= 40
+                      ? "bg-amber-500"
+                      : "bg-rose-500"
+              }`}
+            >
+              {gradeResult.score}
+            </span>
+            <p className="text-sm leading-relaxed text-ink-600">
+              {gradeResult.feedback}
+            </p>
+          </div>
+
+          {gradeResult.keyPointsCovered.length > 0 && (
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-emerald-600">
+                <CheckCircle2 className="h-3.5 w-3.5" /> You covered
+              </p>
+              <ul className="mt-1 space-y-1">
+                {gradeResult.keyPointsCovered.map((p, i) => (
+                  <li key={i} className="text-sm leading-relaxed text-ink-600">
+                    • {p}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {gradeResult.missingPoints.length > 0 && (
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-amber-600">
+                <BookOpen className="h-3.5 w-3.5" /> Missing — go back and learn these
+              </p>
+              <ul className="mt-1 space-y-1">
+                {gradeResult.missingPoints.map((p, i) => (
+                  <li key={i} className="text-sm leading-relaxed text-ink-600">
+                    • {p}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {gradeResult.misconceptions.length > 0 && (
+            <div>
+              <p className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-rose-600">
+                <XCircle className="h-3.5 w-3.5" /> Not quite right
+              </p>
+              <ul className="mt-1 space-y-1">
+                {gradeResult.misconceptions.map((p, i) => (
+                  <li key={i} className="text-sm leading-relaxed text-ink-600">
+                    • {p}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -242,6 +548,16 @@ export default function GuideSlots({
 
   const concepts = (result.modules ?? []).flatMap((m) =>
     (m.concepts ?? []).map((c) => ({ title: c.title, module: m.title }))
+  );
+
+  // Concepts for the Brain Dump AI check (Dec 5, Wave 2): title +
+  // definition from the guide itself, so the grade is measured
+  // against the student's own guide and nothing invented.
+  const brainDumpConcepts: BrainDumpConcept[] = (result.modules ?? []).flatMap((m) =>
+    (m.concepts ?? []).map((c) => ({
+      title: c.title,
+      definition: c.formulaOrDefinition?.trim() ? c.formulaOrDefinition : undefined,
+    }))
   );
 
   // Load per-guide state (pinned concepts, confidence) once.
@@ -484,8 +800,11 @@ export default function GuideSlots({
       </div>
 
       {/* 60-Second Brain Dump — the one shared implementation (see
-          BrainDump above): saves feed the readiness meter. */}
-      <BrainDump guideKey={guideKey} />
+          BrainDump above): saves feed the readiness meter. The
+          guide's concepts are passed so the opt-in AI check can
+          grade the dump against this guide (no ageTier here —
+          the route defaults to Middle). */}
+      <BrainDump guideKey={guideKey} concepts={brainDumpConcepts} guideTitle={result.guideTitle} />
     </div>
   );
 }

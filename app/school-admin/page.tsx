@@ -106,14 +106,15 @@ import ConfessionsPoll from "@/components/ConfessionsPoll";
  * subject-adaptive symbol palette, publish (assign / printable PDF /
  * Battle Arena game) (Dec 5).
  *
- * Tracker honesty (b, Dec 5): Music Studio /100, Teach-Back /10 and
- * Pomodoro minutes come from the student's own device, synced
- * best-effort into student_metrics (migration 0024) — until a
- * student has synced, or the migration is not applied live yet,
- * those cells say "not measured". Brain Dump accuracy and Tab-Lock
- * streaks have no stored source anywhere yet, so they stay "not
- * measured" too — the section says so plainly instead of inventing
- * a number. The tracker polls every 10s while it is open.
+ * Tracker honesty (b, Dec 5): Music Studio /100, Teach-Back /10,
+ * Brain Dump accuracy, Tab-Lock streak and Pomodoro minutes come
+ * from the student's own device, synced best-effort into
+ * student_metrics (migration 0024) — until a student has synced,
+ * or the migration is not applied live yet, those cells say
+ * "not measured". Brain Dump only ever shows a real AI-graded
+ * score (opt-in check); Tab-Lock only ever shows consecutive days
+ * with a real locked focus session. The tracker polls every 10s
+ * while it is open.
  */
 
 type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts" | "class-tools" | "assignment-builder";
@@ -887,10 +888,20 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
     metrics.get(userId)?.music_overall?.value ?? null;
   const teachBackOf = (userId: string): number | null =>
     metrics.get(userId)?.teach_back?.value ?? null;
+  /** Latest AI-graded Brain Dump score /100 (opt-in check only —
+   *  null until the student checks a dump — never invented). */
+  const brainDumpOf = (userId: string): number | null =>
+    metrics.get(userId)?.brain_dump_accuracy?.value ?? null;
+  /** Consecutive days with a finished Tab-Lock focus session —
+   *  null until the student's device has synced a real streak. */
+  const tabLockOf = (userId: string): number | null =>
+    metrics.get(userId)?.tab_lock_streak?.value ?? null;
   const syncedCount = rows.filter(
     (r) =>
       musicOf(r.user_id) !== null ||
       teachBackOf(r.user_id) !== null ||
+      brainDumpOf(r.user_id) !== null ||
+      tabLockOf(r.user_id) !== null ||
       r.focus_minutes_7d !== null
   ).length;
 
@@ -927,7 +938,7 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
           <>
             <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
               {studentCount} students · {totalXp} XP earned this week · updates every 10 seconds
-              {syncedCount > 0 ? ` · ${syncedCount} student(s) synced Music / Teach-Back / Pomodoro from their device` : ""}
+              {syncedCount > 0 ? ` · ${syncedCount} student(s) synced Music / Teach-Back / Brain Dump / Tab-Lock / Pomodoro from their device` : ""}
             </p>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[640px] text-sm">
@@ -953,6 +964,8 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
                         : null;
                     const music = musicOf(r.user_id);
                     const teachBack = teachBackOf(r.user_id);
+                    const brainDump = brainDumpOf(r.user_id);
+                    const tabLock = tabLockOf(r.user_id);
                     return (
                       <tr key={r.user_id} className="border-t border-ink-100 dark:border-ink-700">
                         <td className="py-1.5 font-semibold">{displayName(r.user_id)}</td>
@@ -964,11 +977,11 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
                         <td className="py-1.5 text-right">{r.sections_completed_7d}</td>
                         <td className="py-1.5 text-right">{music === null ? "not measured" : `${music} /100`}</td>
                         <td className="py-1.5 text-right">{teachBack === null ? "not measured" : `${teachBack} /10`}</td>
-                        <td className="py-1.5 text-right">not measured</td>
+                        <td className="py-1.5 text-right">{brainDump === null ? "not measured" : `${brainDump} /100`}</td>
                         <td className="py-1.5 text-right">
                           {r.focus_minutes_7d === null ? "not measured" : `${r.focus_minutes_7d} min`}
                         </td>
-                        <td className="py-1.5 text-right">not measured</td>
+                        <td className="py-1.5 text-right">{tabLock === null ? "not measured" : `${tabLock}-day streak`}</td>
                       </tr>
                     );
                   })}
@@ -1012,7 +1025,7 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
       <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
         <h2 className="font-bold text-ink-900 dark:text-white">What the tracker shows</h2>
         <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
-          Music scores and focus minutes appear once a student&apos;s device has shared them. Teach-Back, Brain Dump and Tab-Lock aren&apos;t shown yet.
+          Music, Teach-Back, Brain Dump, Tab-Lock and focus minutes appear once a student&apos;s device has shared them — a cell says &quot;not measured&quot; until it does. Brain Dump only shows a score after the student opts into an AI check; Tab-Lock only shows days with a real locked focus session.
         </p>
       </section>
     </div>

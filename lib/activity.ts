@@ -17,6 +17,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSupabase } from "./supabase";
+import { computeTabLockStreak, dateKeyOffset, todayKey } from "./activityDays";
+
+// Pure day helpers live in lib/activityDays.ts (no React) so server
+// code can use them too — re-exported here so existing imports
+// (lib/activity.test.ts, lib/weeklyGoal.ts, app/page.tsx) keep working.
+export { computeTabLockStreak, todayKey } from "./activityDays";
 
 export const DAILY_GOAL_QUESTIONS = 5;
 export const XP_PER_CORRECT = 10;
@@ -46,6 +52,14 @@ export type ActivityDay = {
    *  column in the study_activity table, so it is never sent to Supabase
    *  (see syncDayToSupabase). */
   focusSessions: number;
+  /** Of those focus sessions, the ones finished without leaving the tab
+   *  (Tab-Lock — the FocusTimer saw no `visibilitychange → hidden`
+   *  during the session). Local only, like focusSessions (no column
+   *  in study_activity), so the Tab-Lock streak is computed client-side
+   *  from the local days, exactly like the study streak. Optional
+   *  because days saved before this field existed have no value —
+   *  every reader treats a missing value as 0. */
+  tabLockedSessions?: number;
 };
 
 export type LastGuide = {
@@ -72,7 +86,7 @@ export type ActivityState = {
  * legacy key and is NOT copied over (it cannot be attributed to one
  * account — that is exactly the leak). Their server-side days are
  * restored by the Supabase merge below; only the local-only counters
- * (arena wins, focus sessions) restart.
+ * (arena wins, focus sessions, tab-locked sessions) restart.
  */
 const LEGACY_STORAGE_KEY = "studysmart-activity:v1";
 
@@ -80,19 +94,6 @@ export function storageKeyFor(userId: string | null): string {
   if (!userId) return LEGACY_STORAGE_KEY;
   const safe = userId.replace(/[^a-zA-Z0-9_-]/g, "");
   return `${LEGACY_STORAGE_KEY}:${safe}`;
-}
-
-export function todayKey(d = new Date()): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function dateKeyOffset(daysAgo: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  return todayKey(d);
 }
 
 export function emptyDay(date: string): ActivityDay {
@@ -107,6 +108,7 @@ export function emptyDay(date: string): ActivityDay {
     arenaGames: 0,
     arenaWins: 0,
     focusSessions: 0,
+    tabLockedSessions: 0,
   };
 }
 
@@ -155,6 +157,9 @@ export function computeStreak(days: Record<string, ActivityDay>): number {
   return streak;
 }
 
+// computeTabLockStreak lives in lib/activityDays.ts (pure, no React)
+// and is re-exported at the top of this file.
+
 export function totalXp(days: Record<string, ActivityDay>): number {
   return Object.values(days).reduce((n, d) => n + d.xp, 0);
 }
@@ -169,6 +174,28 @@ export function totalQuestions(days: Record<string, ActivityDay>): number {
  *  has none, so this is 0 until a session is actually finished. */
 export function totalFocusSessions(days: Record<string, ActivityDay>): number {
   return Object.values(days).reduce((n, d) => n + (d.focusSessions ?? 0), 0);
+}
+
+/** All Tab-Lock focus sessions (finished without leaving the tab),
+ *  across all days — the companion total to the Tab-Lock streak
+ *  (computeTabLockStreak). A fresh account has none, so this is 0
+ *  until a locked session is actually finished. */
+export function totalTabLockedSessions(days: Record<string, ActivityDay>): number {
+  return Object.values(days).reduce((n, d) => n + (d.tabLockedSessions ?? 0), 0);
+}
+
+/** Pure day-mutation for one finished focus session — exported for
+ *  tests (the hook itself is not unit-testable without a renderer).
+ *  focusSessions increments once either way; tabLockedSessions
+ *  increments only when the session stayed on the tab; XP is +50
+ *  locked / +25 unlocked. */
+export function applyFocusSession(day: ActivityDay, tabLocked: boolean): ActivityDay {
+  return {
+    ...day,
+    focusSessions: (day.focusSessions ?? 0) + 1,
+    tabLockedSessions: (day.tabLockedSessions ?? 0) + (tabLocked ? 1 : 0),
+    xp: day.xp + (tabLocked ? XP_PER_FOCUS_SESSION_TAB_LOCKED : XP_PER_FOCUS_SESSION),
+  };
 }
 
 /** Best-effort sync of one day to Supabase. Silently no-ops when the
@@ -227,10 +254,11 @@ async function loadDaysFromSupabase(
         sectionsCompleted: Number(row.sections_completed ?? 0),
         conceptsMastered: Number(row.concepts_mastered ?? 0),
         arenaGames: Number(row.arena_games ?? 0),
-        // arenaWins + focusSessions are local-only; the table has no
-        // such columns.
+        // arenaWins + focusSessions + tabLockedSessions are local-only;
+        // the table has no such columns.
         arenaWins: 0,
         focusSessions: 0,
+        tabLockedSessions: 0,
       };
     }
     return out;
@@ -304,6 +332,15 @@ export type ActivityApi = {
    *  remounted — that was the 2026-11-25 "0 focus sessions done"
    *  vs "1 focus session" bug). */
   totalFocusSessions: number;
+  /** Consecutive days with at least one Tab-Lock focus session, ending
+   *  today (or yesterday, if today has none yet) — the teacher
+   *  tracker's "Tab-Lock streak" column reads this. Local-only, like
+   *  the study streak: computed from the local days, never from
+   *  Supabase (focus sessions have no table column). */
+  tabLockStreak: number;
+  /** All Tab-Lock focus sessions, across all days (see
+   *  totalTabLockedSessions) — the raw count behind the streak. */
+  totalTabLockedSessions: number;
   /** Milestone just crossed (3/7/14/30) that has not been celebrated yet. */
   milestone: number | null;
   dismissMilestone: () => void;
@@ -403,6 +440,7 @@ export function useActivity(userId: string | null): ActivityApi {
                     arenaGames: Math.max(l.arenaGames, r.arenaGames),
                     arenaWins: Math.max(l.arenaWins ?? 0, r.arenaWins ?? 0),
                     focusSessions: Math.max(l.focusSessions ?? 0, r.focusSessions ?? 0),
+                    tabLockedSessions: Math.max(l.tabLockedSessions ?? 0, r.tabLockedSessions ?? 0),
                   }
                 : r;
             }
@@ -531,17 +569,14 @@ export function useActivity(userId: string | null): ActivityApi {
   }, []);
 
   /** A completed 25-minute focus session: +25 XP, counts as a study day.
-   *  focusSessions is local-only (see ActivityDay) — the Supabase sync
-   *  only sends the table's own columns, so it never breaks.
-   *  Tab-Lock: when the student stayed on this tab for the whole
-   *  session (no tab switch, measured by the FocusTimer), the session
-   *  is worth double XP (+50) — it still counts as one session. */
+   *  focusSessions + tabLockedSessions are local-only (see ActivityDay)
+   *  — the Supabase sync only sends the table's own columns, so it
+   *  never breaks. Tab-Lock: when the student stayed on this tab for
+   *  the whole session (no tab switch, measured by the FocusTimer),
+   *  the session is worth double XP (+50) AND counts toward the
+   *  Tab-Lock streak — it still counts as one focus session. */
   const recordFocusSession = useCallback((tabLocked = false) => {
-    mutate((day) => ({
-      ...day,
-      focusSessions: (day.focusSessions ?? 0) + 1,
-      xp: day.xp + (tabLocked ? XP_PER_FOCUS_SESSION_TAB_LOCKED : XP_PER_FOCUS_SESSION),
-    }));
+    mutate((day) => applyFocusSession(day, tabLocked));
   }, [mutate]);
 
   const streak = computeStreak(state.days);
@@ -549,6 +584,8 @@ export function useActivity(userId: string | null): ActivityApi {
   const today = state.days[todayKey()] ?? emptyDay(todayKey());
   const totalQuestionsAnswered = totalQuestions(state.days);
   const totalFocusSessionsCount = totalFocusSessions(state.days);
+  const tabLockStreak = computeTabLockStreak(state.days);
+  const totalTabLockedSessionsCount = totalTabLockedSessions(state.days);
 
   // First uncelebrated milestone the current streak has reached.
   const milestone =
@@ -577,6 +614,8 @@ export function useActivity(userId: string | null): ActivityApi {
     todayGoalDone: today.questionsAnswered >= DAILY_GOAL_QUESTIONS,
     totalQuestionsAnswered,
     totalFocusSessions: totalFocusSessionsCount,
+    tabLockStreak,
+    totalTabLockedSessions: totalTabLockedSessionsCount,
     milestone,
     dismissMilestone,
     recordQuestion,

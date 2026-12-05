@@ -34,6 +34,16 @@ import {
   shortfallFor,
   validateFullGame,
   type ArenaGeneratedGame,
+  // Spot the Lie round + Bounty Hunter XP (Wave 2)
+  ageTierForEducationLevel,
+  bountyStealXp,
+  BOUNTY_STEAL_XP,
+  buildSpotTheLieRequest,
+  correctAnswerAward,
+  lieRoundSourceText,
+  SPOT_THE_LIE_BASE_POINTS,
+  SPOT_THE_LIE_STATEMENT_COUNT,
+  validateSpotTheLieRound,
 } from "./arenaGenerate";
 
 // --- buildFullGameRequest: the setup flow asks for a FULL game --------
@@ -543,3 +553,238 @@ assert.ok(
 );
 
 console.log("arenaGenerate.test.ts (Pollinations fallback): all assertions passed");
+
+// ---------------------------------------------------------------------------
+// Spot the Lie Arena round + Bounty Hunter XP (Wave 2)
+// ---------------------------------------------------------------------------
+
+// --- buildSpotTheLieRequest: the SAME kind GuideExtras uses -----------
+const lieBody = buildSpotTheLieRequest({
+  guideText: "Photosynthesis converts light into chemical energy.",
+  ageTier: "high",
+});
+assert.strictEqual(lieBody.kind, "spot-the-lie");
+assert.strictEqual(
+  lieBody.guideText,
+  "Photosynthesis converts light into chemical energy."
+);
+assert.strictEqual(lieBody.ageTier, "high");
+// No tier given: the route's own default, "middle".
+assert.strictEqual(
+  buildSpotTheLieRequest({ guideText: "x" }).ageTier,
+  "middle"
+);
+// The guide text is capped at 6000 chars like the route slices it.
+assert.strictEqual(
+  (buildSpotTheLieRequest({ guideText: "y".repeat(7000) }).guideText as string).length,
+  6000
+);
+
+// --- validateSpotTheLieRound: 5 statements, exactly 1 lie --------------
+function lieSet(lieIndex: number, count = 5) {
+  return {
+    statements: Array.from({ length: count }, (_, i) => ({
+      text: `Statement ${i + 1} about photosynthesis.`,
+      isLie: i === lieIndex,
+      why: i === lieIndex ? "The guide says the opposite." : "",
+    })),
+  };
+}
+const validLie = validateSpotTheLieRound(lieSet(2));
+assert.strictEqual(validLie.problems.length, 0);
+assert.ok(validLie.round);
+assert.strictEqual(
+  validLie.round.statements.length,
+  SPOT_THE_LIE_STATEMENT_COUNT
+);
+assert.strictEqual(
+  validLie.round.statements.filter((s) => s.isLie).length,
+  1
+);
+assert.strictEqual(validLie.round.statements[2].isLie, true);
+// Two lies is not a round: the player could never know which one counts.
+assert.ok(validateSpotTheLieRound(lieSet(1)).problems.length === 0);
+const twoLies = lieSet(1);
+twoLies.statements[3].isLie = true;
+twoLies.statements[3].why = "Also false.";
+assert.ok(
+  validateSpotTheLieRound(twoLies).problems.some((p) => p.includes("exactly 1 lie")),
+  "two lies are refused"
+);
+// No lie at all is not a round either.
+const noLie = lieSet(-1);
+assert.ok(
+  validateSpotTheLieRound(noLie).problems.some((p) => p.includes("exactly 1 lie")),
+  "zero lies are refused"
+);
+// Four statements is not a round.
+assert.ok(
+  validateSpotTheLieRound(lieSet(0, 4)).problems.some((p) =>
+    p.includes("Expected 5 statements")
+  ),
+  "four statements are refused"
+);
+// A lie with no "why" is refused — the player must be told what
+// contradicts it after guessing.
+const unexplained = lieSet(0);
+unexplained.statements[0].why = "";
+assert.ok(
+  validateSpotTheLieRound(unexplained).problems.some((p) =>
+    p.includes("no explanation")
+  ),
+  "an unexplained lie is refused"
+);
+// An empty statement is refused, and a non-object reply is refused.
+const emptyText = lieSet(0);
+emptyText.statements[1].text = "   ";
+assert.ok(
+  validateSpotTheLieRound(emptyText).problems.some((p) =>
+    p.includes("has no text")
+  ),
+  "an empty statement is refused"
+);
+assert.deepStrictEqual(validateSpotTheLieRound(null).round, null);
+assert.deepStrictEqual(validateSpotTheLieRound({}).round, null);
+
+// --- lieRoundSourceText: guide first, then topic, then the game -------
+assert.strictEqual(
+  lieRoundSourceText({
+    guideContent: "  The guide itself. ",
+    topicOrNotes: "topic",
+    gameQuestions: [{ question: "Q?", correctAnswer: "A" }],
+  }),
+  "The guide itself."
+);
+assert.strictEqual(
+  lieRoundSourceText({
+    topicOrNotes: "The topic text.",
+    gameQuestions: [{ question: "Q?", correctAnswer: "A" }],
+  }),
+  "The topic text."
+);
+assert.strictEqual(
+  lieRoundSourceText({
+    gameQuestions: [
+      { question: "What is 2+2?", correctAnswer: "4" },
+      { question: "Capital of France?", correctAnswer: "Paris" },
+    ],
+  }),
+  "What is 2+2? — 4\nCapital of France? — Paris"
+);
+assert.strictEqual(
+  lieRoundSourceText({ gameQuestions: [] }),
+  "",
+  "nothing to build from yields an empty source, never invented text"
+);
+
+// --- ageTierForEducationLevel ------------------------------------------
+assert.strictEqual(ageTierForEducationLevel("Middle School"), "middle");
+assert.strictEqual(ageTierForEducationLevel("High School"), "high");
+assert.strictEqual(
+  ageTierForEducationLevel("Elementary School"),
+  "upper-elementary"
+);
+assert.strictEqual(
+  ageTierForEducationLevel("College / University"),
+  "college-adult"
+);
+assert.strictEqual(ageTierForEducationLevel("Adult learning"), "college-adult");
+assert.strictEqual(ageTierForEducationLevel(""), "middle");
+assert.strictEqual(ageTierForEducationLevel("something else"), "middle");
+
+// --- correctAnswerAward: one formula for trivia and Spot the Lie ------
+assert.deepStrictEqual(
+  correctAnswerAward({ basePoints: 200, streakAfter: 1, shieldActive: false }),
+  { total: 200, comboBonus: 0 }
+);
+// 3 in a row pays +25, 4 pays +50 — the same combo trivia pays.
+assert.deepStrictEqual(
+  correctAnswerAward({ basePoints: 100, streakAfter: 3, shieldActive: false }),
+  { total: 125, comboBonus: 25 }
+);
+assert.deepStrictEqual(
+  correctAnswerAward({ basePoints: 100, streakAfter: 4, shieldActive: false }),
+  { total: 150, comboBonus: 50 }
+);
+// Speed bonus adds on top (trivia only — a lie pick passes none).
+assert.deepStrictEqual(
+  correctAnswerAward({
+    basePoints: 200,
+    speedBonus: 50,
+    streakAfter: 3,
+    shieldActive: false,
+  }),
+  { total: 275, comboBonus: 25 }
+);
+// A shield doubles the whole award.
+assert.deepStrictEqual(
+  correctAnswerAward({ basePoints: 100, streakAfter: 3, shieldActive: true }),
+  { total: 250, comboBonus: 25 }
+);
+// A lie pick's own numbers: base 100, no speed bonus, first pick.
+assert.deepStrictEqual(
+  correctAnswerAward({
+    basePoints: SPOT_THE_LIE_BASE_POINTS,
+    streakAfter: 1,
+    shieldActive: false,
+  }),
+  { total: 100, comboBonus: 0 }
+);
+assert.strictEqual(SPOT_THE_LIE_BASE_POINTS, 100);
+
+// --- bountyStealXp: +10 XP, once, only to Player 1 on a steal ---------
+// The steal: a holder exists, the top score beats theirs, 4+ players.
+const stealInput = {
+  bountyMode: true,
+  playerCount: 4,
+  relayActive: false,
+  topIndex: 0,
+  holder: { playerIndex: 2, score: 500 },
+  topScore: 620,
+};
+assert.deepStrictEqual(bountyStealXp(stealInput), { award: true, xp: 10 });
+assert.strictEqual(BOUNTY_STEAL_XP, 10);
+// The same steal by another local player earns the account nothing —
+// Player 1 is the signed-in account holder; their win is not ours.
+assert.deepStrictEqual(
+  bountyStealXp({ ...stealInput, topIndex: 3 }),
+  { award: false, xp: 0 }
+);
+// Taking an unclaimed bounty (no holder) earns no XP — the bonus is
+// for the STEAL, and the first take gets no bonus points either.
+assert.deepStrictEqual(
+  bountyStealXp({ ...stealInput, holder: null }),
+  { award: false, xp: 0 }
+);
+// No steal when the top score does not beat the holder.
+assert.deepStrictEqual(
+  bountyStealXp({ ...stealInput, topScore: 500 }),
+  { award: false, xp: 0 }
+);
+assert.deepStrictEqual(
+  bountyStealXp({ ...stealInput, topScore: 480 }),
+  { award: false, xp: 0 }
+);
+// Bounty Hunter is 4+ players only, and never in a relay.
+assert.deepStrictEqual(
+  bountyStealXp({ ...stealInput, playerCount: 2 }),
+  { award: false, xp: 0 }
+);
+assert.deepStrictEqual(
+  bountyStealXp({ ...stealInput, relayActive: true }),
+  { award: false, xp: 0 }
+);
+assert.deepStrictEqual(
+  bountyStealXp({ ...stealInput, bountyMode: false }),
+  { award: false, xp: 0 }
+);
+// No double-count: after the steal the stored holder score rises to
+// topScore + 100, so a repeat finish with the same topScore finds
+// the holder unbeaten and awards nothing a second time.
+const afterStealHolder = { playerIndex: 0, score: 620 + 100 };
+assert.deepStrictEqual(
+  bountyStealXp({ ...stealInput, holder: afterStealHolder }),
+  { award: false, xp: 0 }
+);
+
+console.log("arenaGenerate.test.ts (Spot the Lie + Bounty XP): all assertions passed");

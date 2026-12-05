@@ -36,10 +36,17 @@ import { playArenaSound } from "@/lib/arenaSound";
 import { resolveBlitzPlayMode } from "@/lib/blitz";
 import { authedFetch } from "@/lib/authedFetch";
 import {
+  ageTierForEducationLevel,
+  bountyStealXp,
   buildFullGameRequest,
+  buildSpotTheLieRequest,
   buildTemplatesRequest,
   canGenerateGame,
+  correctAnswerAward,
   deriveCardsFromQuestions,
+  lieRoundSourceText,
+  SPOT_THE_LIE_BASE_POINTS,
+  validateSpotTheLieRound,
 } from "@/lib/arenaGenerate";
 import { dedupeQuestions, sameAnswer } from "@/lib/arenaQuestions";
 import {
@@ -152,7 +159,18 @@ export type GameTemplate = {
 };
 
 type Mode = "1 Player" | "2 Player Local" | "Multiplayer";
-type PlayMode = "trivia" | "flashcards" | "matching" | "blitz";
+type PlayMode = "trivia" | "flashcards" | "matching" | "blitz" | "spot-the-lie";
+
+/** Display labels for the play-mode toggle row — "spot-the-lie"
+ *  would render as "Spot-the-lie" under CSS capitalize, so the
+ *  labels are explicit instead of the raw mode ids. */
+const PLAY_MODE_LABELS: Record<PlayMode, string> = {
+  trivia: "Trivia",
+  blitz: "Blitz",
+  flashcards: "Flashcards",
+  matching: "Matching",
+  "spot-the-lie": "Spot the Lie",
+};
 
 /** Sudden-death overtime state: the tied players take turns answering
  *  the same re-asked tiebreaker question; the first player to lead
@@ -303,6 +321,24 @@ export default function BattleArena({
    *  straight in the Blitz round. A ref, not state — it has to
    *  survive the template-pick step without re-rendering. */
   const blitzAfterGenerateRef = useRef(false);
+  /** Spot the Lie setup launch (Wave 2): mirrors the Blitz launch
+   *  above — set when the student taps "Spot the Lie" on the setup
+   *  screen, read once when the generated game lands, so the game
+   *  opens straight in the lie round with the first set generated. */
+  const lieAfterGenerateRef = useRef(false);
+  /** Spot the Lie round state (Wave 2): five statements from the
+   *  guide's real content via /api/guide-extra kind "spot-the-lie"
+   *  (the same kind GuideExtras uses) — four true, one lie. The
+   *  player taps the lie; a correct pick scores exactly like a
+   *  correct trivia answer (same points path, same XP). */
+  const [lieStatements, setLieStatements] = useState<Array<{
+    text: string;
+    isLie: boolean;
+    why: string;
+  }> | null>(null);
+  const [lieGuess, setLieGuess] = useState<number | null>(null);
+  const [lieLoading, setLieLoading] = useState(false);
+  const [lieError, setLieError] = useState<string | null>(null);
   const [current, setCurrent] = useState(0);
   const [scores, setScores] = useState<number[]>([0]);
   const [turn, setTurn] = useState(0);
@@ -452,6 +488,10 @@ export default function BattleArena({
   // path is somehow reached twice.
   const playIdRef = useRef(0);
   const recordedPlayRef = useRef(-1);
+  // One play-through = one bounty XP award at most (same guard shape
+  // as the leaderboard record above — finishGame's steal branch can
+  // only pay the +10 XP once per game).
+  const bountyXpAwardedForRef = useRef(-1);
 
   // ---- Battle Arena multiplayer (lobbies, Ghost, Wager, Sudden
   // Death, Boss Battles, Co-Op Relay). Local single-device play is untouched by
@@ -560,6 +600,17 @@ export default function BattleArena({
       : null;
 
   const hasCards = !!game?.cards && game.cards.length > 0;
+  /** Spot the Lie is offered only when there is real content to
+   *  build statements from (guide, topic/notes, or the game's own
+   *  questions) — a card-less, question-less game has no source, so
+   *  the mode stays hidden rather than failing on open. */
+  const hasLieSource =
+    !!game &&
+    lieRoundSourceText({
+      guideContent,
+      topicOrNotes: templatesSource || topic,
+      gameQuestions: game.questions,
+    }).length > 0;
   const timedSeconds = game?.timedSecondsPerQuestion;
 
   // Confetti pieces for the results screen — deterministic positions, so
@@ -683,6 +734,12 @@ export default function BattleArena({
     setMatchScore(0);
     setMatchMessage(null);
     setMisses([]);
+    // A new play-through starts with no lie round on screen — the
+    // next set is generated fresh when the player opens the mode.
+    setLieStatements(null);
+    setLieGuess(null);
+    setLieError(null);
+    setLieLoading(false);
     // Multiplayer play-through state resets too: the wager is per
     // game, the boss starts at full HP again, and any overtime ends.
     setWagerBet(0);
@@ -1023,10 +1080,17 @@ export default function BattleArena({
       );
       // A "60-Second Blitz" setup launch opens the finished game
       // straight in the Blitz round (see resolveBlitzPlayMode — a
-      // question-less game falls back to flashcards); a normal
-      // launch opens trivia. The flag is consumed here, so a later
-      // plain generation is never hijacked by a stale launch.
-      setPlayMode(resolveBlitzPlayMode(blitzAfterGenerateRef.current, g.questions.length));
+      // question-less game falls back to flashcards); a "Spot the Lie"
+      // setup launch opens it straight in the lie round instead; a
+      // normal launch opens trivia. The flags are consumed here, so a
+      // later plain generation is never hijacked by a stale launch.
+      const wantsLie = lieAfterGenerateRef.current;
+      lieAfterGenerateRef.current = false;
+      setPlayMode(
+        wantsLie
+          ? "spot-the-lie"
+          : resolveBlitzPlayMode(blitzAfterGenerateRef.current, g.questions.length)
+      );
       blitzAfterGenerateRef.current = false;
       // Co-Op Relay: the team for this game is the lobby's player
       // list at game start (or Player 1..N with no lobby), fixed now
@@ -1049,6 +1113,11 @@ export default function BattleArena({
       resetPlayState(
         nextRelayRoster ? nextRelayRoster.length : playerCount
       );
+      // A "Spot the Lie" setup launch generates the first set of
+      // five statements as soon as the game lands (the fresh game
+      // and source are passed explicitly — the state has not caught
+      // up yet). resetPlayState above cleared any stale lie round.
+      if (wantsLie) void generateLieRound(g, source);
       // Record mode=relay on the lobby row (its existing `game`
       // column — no new column, no migration) so a teammate joining
       // later has Relay switched on for them. Best-effort, host-only
@@ -1649,7 +1718,35 @@ export default function BattleArena({
         });
         const holder = { playerIndex: topIndex, score: topScore + bonus };
         setBountyHolder(holder);
-        setBountyNote(`🎯 Player ${topIndex + 1} stole the High-Value Bounty from Player ${bountyHolder.playerIndex + 1} — +${bonus} bonus points (double)!`);
+        // Bounty Hunter XP (Wave 2): the steal's double bonus was
+        // in-game points only — no account XP. A steal by Player 1
+        // (the signed-in account holder) now also awards ONE
+        // correct-answer equivalent of real XP (+10) through the
+        // same onAnswer/recordQuestion path every correct answer
+        // already uses — exactly once per steal (play-id guard),
+        // and only for Player 1: a steal by another local player
+        // is their win, not the account holder's. The +100 in-game
+        // points stay: in-game score and account XP are separate
+        // currencies counted separately, and the +100 is the bounty
+        // mechanic itself (the stored target is topScore + 100).
+        const steal = bountyStealXp({
+          bountyMode,
+          playerCount,
+          relayActive,
+          topIndex,
+          holder: bountyHolder,
+          topScore,
+        });
+        let note = `🎯 Player ${topIndex + 1} stole the High-Value Bounty from Player ${bountyHolder.playerIndex + 1} — +${bonus} bonus points (double)!`;
+        if (
+          steal.award &&
+          bountyXpAwardedForRef.current !== playIdRef.current
+        ) {
+          bountyXpAwardedForRef.current = playIdRef.current;
+          onAnswer?.(true);
+          note += ` Bounty claimed: +${steal.xp} XP.`;
+        }
+        setBountyNote(note);
         try {
           window.localStorage.setItem(`studysmart-arena-bounty:${game.title}`, JSON.stringify(holder));
         } catch {
@@ -1852,16 +1949,22 @@ export default function BattleArena({
       lastAnswerCorrectRef.current = true;
       // Points scale with speed (up to +50% of the base for a fast answer)
       // and streaks pay a combo bonus: 3 in a row = +25, 4 = +50, and so on.
+      // The formula lives in correctAnswerAward (lib/arenaGenerate) so
+      // trivia and Spot the Lie score identically.
       const speedBonus =
         timedSeconds && timeLeft !== null
           ? Math.round(q.points * 0.5 * (timeLeft / timedSeconds))
           : 0;
       const newStreak = (streaks[turn] ?? 0) + 1;
-      const comboBonus = newStreak >= 3 ? 25 * (newStreak - 2) : 0;
       // Double Points Shield: the next correct answer scores double.
       const shield = shieldActive;
       if (shield) setShieldActive(false);
-      const total = (q.points + speedBonus + comboBonus) * (shield ? 2 : 1);
+      const { total, comboBonus } = correctAnswerAward({
+        basePoints: q.points,
+        speedBonus,
+        streakAfter: newStreak,
+        shieldActive: shield,
+      });
       // Every 3-in-a-row streak unlocks a mystery-box power-up.
       if (newStreak % 3 === 0) {
         const kinds: PowerUpKind[] = ["freeze", "fifty", "shield"];
@@ -2012,6 +2115,176 @@ export default function BattleArena({
     }
   }
 
+  /**
+   * Generate one Spot the Lie round: five statements from the guide's
+   * real content via /api/guide-extra kind "spot-the-lie" — the SAME
+   * kind and call shape GuideExtras uses (plain fetch, same body).
+   * The source is the guide first, then the topic/notes the game was
+   * built from, then the game's own questions + answers. `sourceGame`
+   * / `sourceText` let the setup launch generate with the fresh game
+   * before the state has caught up. A malformed reply (not 5
+   * statements, not exactly 1 lie) is refused honestly — never played.
+   */
+  async function generateLieRound(sourceGame?: GameData, sourceText?: string) {
+    const g = sourceGame ?? game;
+    if (!g || lieLoading) return;
+    const source = lieRoundSourceText({
+      guideContent,
+      topicOrNotes: sourceText ?? templatesSource ?? topic,
+      gameQuestions: g.questions,
+    });
+    if (!source) {
+      setLieError(
+        "There is no guide or game content to build statements from — generate a game from a guide or topic first."
+      );
+      return;
+    }
+    setLieLoading(true);
+    setLieError(null);
+    setLieGuess(null);
+    setLieStatements(null);
+    try {
+      const res = await fetch("/api/guide-extra", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          buildSpotTheLieRequest({
+            guideText: source,
+            ageTier: ageTierForEducationLevel(arenaEducation),
+          })
+        ),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof (data as { error?: unknown })?.error === "string"
+            ? (data as { error: string }).error
+            : "The generator could not respond."
+        );
+      }
+      const { round, problems } = validateSpotTheLieRound(data);
+      if (!round) {
+        throw new Error(
+          problems[0] ??
+            "The generator did not return five statements with one lie."
+        );
+      }
+      setLieStatements(round.statements);
+    } catch (e) {
+      setLieError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setLieLoading(false);
+    }
+  }
+
+  /**
+   * Pick the lie: the same scoring path as a correct trivia answer
+   * in pick() — onAnswer (the +10 XP path), the shared
+   * correctAnswerAward formula (base 100, no speed bonus — no timer
+   * in a lie round — streak combo, shield doubling), streak and
+   * player stats, a power-up every 3-in-a-row streak. A wrong pick
+   * is a miss exactly like a wrong trivia answer: onAnswer(false),
+   * streak reset, a life lost, and the lie recorded in the misses
+   * for "Review your misses". Boss battles are trivia-only: a lie
+   * pick does not damage the boss or let it hit you.
+   */
+  function pickLie(index: number) {
+    if (lieGuess !== null || !lieStatements || !game) return;
+    const picked = lieStatements[index];
+    if (!picked) return;
+    setLieGuess(index);
+    const lie = lieStatements.find((s) => s.isLie);
+    if (picked.isLie) {
+      onAnswer?.(true);
+      const newStreak = (streaks[turn] ?? 0) + 1;
+      const shield = shieldActive;
+      if (shield) setShieldActive(false);
+      const award = correctAnswerAward({
+        basePoints: SPOT_THE_LIE_BASE_POINTS,
+        streakAfter: newStreak,
+        shieldActive: shield,
+      });
+      // Every 3-in-a-row streak unlocks a mystery-box power-up.
+      if (newStreak % 3 === 0) {
+        const kinds: PowerUpKind[] = ["freeze", "fifty", "shield"];
+        const kind = kinds[Math.floor(Math.random() * kinds.length)];
+        setPowerUps((prev) => [...prev, kind]);
+      }
+      setLastAward({
+        base: SPOT_THE_LIE_BASE_POINTS,
+        speed: 0,
+        combo: award.comboBonus,
+        total: award.total,
+      });
+      setScores((prev) => {
+        const next = [...prev];
+        next[turn] = (next[turn] ?? 0) + award.total;
+        return next;
+      });
+      setStreaks((prev) => {
+        const next = [...prev];
+        next[turn] = newStreak;
+        return next;
+      });
+      setPlayerStats((prev) =>
+        prev.map((s, i) =>
+          i === turn
+            ? {
+                ...s,
+                correct: s.correct + 1,
+                answered: s.answered + 1,
+                bestStreak: Math.max(s.bestStreak, newStreak),
+                bonus: s.bonus + award.comboBonus,
+              }
+            : s
+        )
+      );
+      playArenaSound("correct", muted);
+    } else {
+      onAnswer?.(false);
+      setMisses((prev) => [
+        ...prev,
+        {
+          question: "Spot the Lie — which statement is false?",
+          picked: picked.text,
+          correctAnswer: lie?.text ?? "",
+          explanation: lie?.why ?? "",
+        },
+      ]);
+      setLastAward(null);
+      setStreaks((prev) => {
+        const next = [...prev];
+        next[turn] = 0;
+        return next;
+      });
+      setPlayerStats((prev) =>
+        prev.map((s, i) =>
+          i === turn ? { ...s, answered: s.answered + 1 } : s
+        )
+      );
+      setLives((prev) => Math.max(0, prev - 1));
+      playArenaSound("wrong", muted);
+    }
+  }
+
+  /** Next lie round: the turn passes exactly as nextQuestion passes
+   *  it (relay roster order in a relay, round-robin otherwise), then
+   *  a fresh set of five statements is generated. */
+  function nextLieRound() {
+    if (!game) return;
+    setLieGuess(null);
+    setLieStatements(null);
+    setLieError(null);
+    if (relayActive && relayRoster) {
+      const nextIdx = nextRelayTurnIndex(turn, relayRoster.length);
+      setTurn(nextIdx);
+      setRelayHandoff(relayHandoffMessage(relayRoster[nextIdx]));
+    } else {
+      setTurn((t) => (t + 1) % playerCount);
+    }
+    void generateLieRound();
+  }
+
   function replayGame() {
     if (!game) return;
     // A replay re-runs the same relay with the same team — the
@@ -2127,7 +2400,7 @@ export default function BattleArena({
               <p className="mt-1 text-xs leading-relaxed text-brand-700">
                 The AI builds the full {gameLength}-question game straight
                 from this guide — every mode (trivia, matching,
-                flashcards, Blitz) plays from the same generated set.
+                flashcards, Blitz, Spot the Lie) plays from the same generated set.
               </p>
               <button
                 type="button"
@@ -2135,6 +2408,22 @@ export default function BattleArena({
                 className="btn-primary mt-3"
               >
                 <Play className="h-4 w-4" /> Generate Guide Game
+              </button>
+              {/* Spot the Lie setup launch (Wave 2) — mirrors the
+                  60-Second Blitz launch below: builds the same full
+                  game from this guide, then opens it straight in the
+                  lie round (five statements from the guide, one lie). */}
+              <button
+                type="button"
+                onClick={() => {
+                  lieAfterGenerateRef.current = true;
+                  blitzAfterGenerateRef.current = false;
+                  void generateFullGame(guideContent);
+                }}
+                className="btn-secondary mt-3"
+                title="Generate a game from this guide, then jump straight into a Spot the Lie round — five statements from the guide, one is a lie."
+              >
+                <Swords className="h-4 w-4" /> Spot the Lie
               </button>
             </div>
           )}
@@ -2389,6 +2678,7 @@ export default function BattleArena({
               type="button"
               onClick={() => {
                 blitzAfterGenerateRef.current = true;
+                lieAfterGenerateRef.current = false;
                 void generateFullGame(topic);
               }}
               disabled={
@@ -2402,12 +2692,35 @@ export default function BattleArena({
             >
               <Zap className="h-4 w-4" /> 60-Second Blitz
             </button>
+            {/* Spot the Lie (Wave 2) — mirrors the Blitz launch above:
+                builds the same full game, then opens it straight in
+                the lie round: five statements from the topic/guide,
+                four true, one lie. */}
+            <button
+              type="button"
+              onClick={() => {
+                lieAfterGenerateRef.current = true;
+                blitzAfterGenerateRef.current = false;
+                void generateFullGame(topic);
+              }}
+              disabled={
+                !canGenerateGame({
+                  topic,
+                  imageCount: arenaImages.length,
+                })
+              }
+              className="btn-secondary"
+              title="Generate a game from this topic, then jump straight into a Spot the Lie round — five statements, one is a lie."
+            >
+              <Swords className="h-4 w-4" /> Spot the Lie
+            </button>
             {/* Secondary path: three quick game ideas to browse first,
                 then the AI finishes the full game from the one picked. */}
             <button
               type="button"
               onClick={() => {
                 blitzAfterGenerateRef.current = false;
+                lieAfterGenerateRef.current = false;
                 void generateTemplates(topic);
               }}
               disabled={
@@ -3037,6 +3350,7 @@ export default function BattleArena({
               [
                 "trivia",
                 "blitz",
+                ...(hasLieSource ? (["spot-the-lie"] as PlayMode[]) : []),
                 ...(hasCards ? (["flashcards", "matching"] as PlayMode[]) : []),
               ] as PlayMode[]
             ).map((pm) => (
@@ -3044,13 +3358,13 @@ export default function BattleArena({
                   key={pm}
                   type="button"
                   onClick={() => setPlayMode(pm)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium capitalize ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${
                     playMode === pm
                       ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
                       : "bg-ink-100 text-ink-700 hover:bg-ink-200"
                   }`}
                 >
-                  <Layers className="h-4 w-4" /> {pm}
+                  <Layers className="h-4 w-4" /> {PLAY_MODE_LABELS[pm]}
                 </button>
               )
             )}
@@ -3242,6 +3556,132 @@ export default function BattleArena({
                   onGameFinished?.(r.correct, r.answered);
                 }}
               />
+            </div>
+          )}
+
+          {/* Spot the Lie (Wave 2): five statements from the guide's
+              real content — four true, one lie the guide itself
+              contradicts. Tap the lie. A correct pick scores exactly
+              like a correct trivia answer (same points, same +10 XP);
+              a wrong pick is a miss like any wrong answer (streak
+              reset, a life lost). Played on this device — players
+              take turns on the one screen, same as trivia, so it
+              works in a lobby the same way trivia does (the lobby is
+              a waiting room; no cross-device round sync exists for
+              any mode). Boss battles are trivia-only: a lie pick
+              neither damages the boss nor lets it hit you. */}
+          {playMode === "spot-the-lie" && game && (
+            <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-gradient-to-b from-brand-500 to-brand-600 px-3 py-1 text-xs font-medium text-white shadow-glow">
+                  {relayActive && relayRoster
+                    ? `${relayRoster[turn] ?? `Player ${turn + 1}`} · Team score: ${relayScore} pts`
+                    : `Player ${turn + 1}: ${scores[turn] ?? 0} pts`}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-100">
+                  <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />{" "}
+                  {lives} {lives === 1 ? "life" : "lives"} left
+                </span>
+                {streaks[turn] !== undefined && streaks[turn] >= 2 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-100">
+                    <Flame className="h-3.5 w-3.5" /> {streaks[turn]} in a row
+                  </span>
+                )}
+              </div>
+              <p className="text-sm leading-relaxed text-ink-600">
+                Five statements from this game — four are true, one is a
+                lie the guide itself contradicts. Find it. A correct
+                pick scores like a correct trivia answer (
+                {SPOT_THE_LIE_BASE_POINTS} base points, streak bonus, +10
+                XP). Played on this device — players take turns, same
+                as trivia.
+              </p>
+              {lieStatements === null && !lieLoading && (
+                <button
+                  type="button"
+                  onClick={() => void generateLieRound()}
+                  disabled={finished}
+                  className="btn-primary"
+                >
+                  <Swords className="h-4 w-4" /> Generate Spot the Lie
+                </button>
+              )}
+              {lieLoading && (
+                <p className="flex items-center gap-2 text-sm font-medium text-ink-600">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Writing
+                  the five statements…
+                </p>
+              )}
+              {lieError && (
+                <p className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
+                  {lieError}
+                </p>
+              )}
+              {lieStatements && (
+                <div className="space-y-2">
+                  {lieStatements.map((s, i) => {
+                    const guessed = lieGuess === i;
+                    const showAnswer = lieGuess !== null;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        disabled={showAnswer}
+                        onClick={() => pickLie(i)}
+                        className={`w-full rounded-xl border px-3 py-2 text-left text-sm ${
+                          showAnswer && s.isLie
+                            ? "border-red-300 bg-red-50 font-bold"
+                            : showAnswer && guessed
+                              ? "border-amber-300 bg-amber-50"
+                              : "border-ink-200 bg-white hover:border-brand-300"
+                        }`}
+                      >
+                        {s.text}
+                        {showAnswer && s.isLie && (
+                          <span className="mt-1 block text-xs font-normal text-red-700">
+                            ← The lie. {s.why}
+                          </span>
+                        )}
+                        {showAnswer && guessed && !s.isLie && (
+                          <span className="mt-1 block text-xs font-normal text-amber-700">
+                            Not the lie — this one is true according to
+                            the guide.
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {lieGuess !== null && (
+                    <div className="space-y-2 rounded-xl bg-ink-50 px-3 py-2">
+                      <p className="text-sm font-bold text-ink-900">
+                        {lieStatements[lieGuess]?.isLie
+                          ? `Correct — that was the lie! +${lastAward?.total ?? SPOT_THE_LIE_BASE_POINTS} pts (+10 XP).`
+                          : "Wrong pick — the lie is marked in red above."}
+                      </p>
+                      {lives <= 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => finishGame(scores)}
+                          className="btn-primary"
+                        >
+                          <Trophy className="h-4 w-4" /> Out of lives — see
+                          results
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={nextLieRound}
+                          disabled={lieLoading}
+                          className="btn-secondary"
+                        >
+                          <RefreshCw className="h-4 w-4" /> Next Spot the
+                          Lie
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

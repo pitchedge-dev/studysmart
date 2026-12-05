@@ -148,6 +148,15 @@ export default function GuideExtras({
   // only here; no other behaviour changes.
   const labels = ageLabelsFor(tier).guide;
   const modules = result.modules ?? [];
+  // Concepts for the Brain Dump AI check (Dec 5, Wave 2): title +
+  // definition from the guide itself, so the grade is measured
+  // against the student's own guide and nothing invented.
+  const brainDumpConcepts = modules.flatMap((m) =>
+    (m.concepts ?? []).map((c) => ({
+      title: c.title,
+      definition: c.formulaOrDefinition?.trim() ? c.formulaOrDefinition : undefined,
+    }))
+  );
   const quiz = result.quiz ?? [];
   const terms = useMemo(
     () => extractKeyTerms(result.keyTerms, result.studyGuide),
@@ -475,9 +484,11 @@ export default function GuideExtras({
 
       {/* 60-second Brain Dump — the one shared implementation, from
           GuideSlots (its own saves fire "studysmart:brain-dump-saved",
-          which reloads the count above for the readiness meter). */}
+          which reloads the count above for the readiness meter).
+          The guide's concepts + age tier are passed so the opt-in
+          AI check can grade the dump against this guide. */}
       <Section title={labels.brainDump} icon={<Brain className="h-4 w-4" />} defaultOpen={false}>
-        <BrainDump guideKey={guideKey ?? null} />
+        <BrainDump guideKey={guideKey ?? null} concepts={brainDumpConcepts} ageTier={tier} guideTitle={result.guideTitle} />
       </Section>
 
       {/* Spot the Lie */}

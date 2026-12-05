@@ -310,3 +310,25 @@ export const TeachBackSchema = z.object({
     .string()
     .describe("One short question that tests the biggest gap in the student's explanation."),
 });
+
+/** AI grade for a 60-second Brain Dump (Dec 5, Wave 2, Worker A). */
+export const BrainDumpGradeSchema = z.object({
+  score: z
+    .number()
+    .int()
+    .min(0)
+    .max(100)
+    .describe("Score out of 100: % of the guide's key concepts the dump actually covered. 90-100 nearly every key concept covered in plain words with nothing wrong; 70-89 core ideas right with a small gap; 40-69 partly right with real gaps; 0-39 mostly wrong or empty."),
+  keyPointsCovered: z
+    .array(z.string())
+    .describe("The key concepts from the guide that the student's dump actually covered, in plain words."),
+  missingPoints: z
+    .array(z.string())
+    .describe("Important concepts from the guide that the student left out or got vague about."),
+  misconceptions: z
+    .array(z.string())
+    .describe("Things the student wrote that are wrong or misleading. Empty when nothing was wrong."),
+  feedback: z
+    .string()
+    .describe("Two or three sentences of encouraging, specific feedback: what was strong, and the single most important thing to study next."),
+});

@@ -571,3 +571,222 @@ export function classifyGameError(err: unknown): GameErrorKind {
   }
   return "provider";
 }
+
+// ---------------------------------------------------------------------------
+// Spot the Lie Arena round + Bounty Hunter XP (Wave 2).
+//
+// Spot the Lie existed only as a guide extra (GuideExtras, kind
+// "spot-the-lie" on /api/guide-extra); Battle Arena had no round
+// type for it. And the Bounty Hunter steal's double bonus was
+// in-game points only — no account XP. Both are fixed here, in pure
+// helpers the component reuses, so the node tests can prove them.
+// ---------------------------------------------------------------------------
+
+/** One statement of a Spot the Lie round: exactly one per round is the lie. */
+export type SpotTheLieStatement = {
+  text: string;
+  isLie: boolean;
+  /** Which part of the guide contradicts the lie (empty for true statements). */
+  why: string;
+};
+
+/** A Spot the Lie round: five statements, exactly one lie. */
+export type SpotTheLieRound = {
+  statements: SpotTheLieStatement[];
+};
+
+/** How many statements a round has (matches the guide-extra schema). */
+export const SPOT_THE_LIE_STATEMENT_COUNT = 5;
+
+/**
+ * Base points for a correct lie pick — the floor of the trivia
+ * 100–500 band (validateFullGame), so a lie pick scores like a
+ * lowest-value trivia question. No new scoring currency: the pick
+ * runs through the same correct-answer award as trivia.
+ */
+export const SPOT_THE_LIE_BASE_POINTS = 100;
+
+/**
+ * The /api/guide-extra request body for a Spot the Lie round — the
+ * SAME kind GuideExtras uses ("spot-the-lie"), so the five
+ * statements come from the guide's real content, not from a new
+ * prompt or canned lines. `ageTier` is the guide-extra tier id
+ * ("middle" default, as the route does).
+ */
+export function buildSpotTheLieRequest(input: {
+  guideText: string;
+  ageTier?: string;
+}): Record<string, unknown> {
+  return {
+    kind: "spot-the-lie",
+    guideText: (input.guideText ?? "").slice(0, 6000),
+    ageTier: input.ageTier ?? "middle",
+  };
+}
+
+/**
+ * Validate a Spot the Lie round from the API: exactly 5 statements,
+ * exactly one lie, every statement non-empty, and the lie explained
+ * (the "why" names what contradicts it). Returns the round only
+ * when it is fully valid — a malformed set is never played.
+ */
+export function validateSpotTheLieRound(data: unknown): {
+  round: SpotTheLieRound | null;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  const statements = (data as { statements?: unknown } | null)?.statements;
+  if (!Array.isArray(statements)) {
+    return { round: null, problems: ["No statements were returned."] };
+  }
+  if (statements.length !== SPOT_THE_LIE_STATEMENT_COUNT) {
+    problems.push(
+      `Expected ${SPOT_THE_LIE_STATEMENT_COUNT} statements, got ${statements.length}.`
+    );
+  }
+  let lieCount = 0;
+  const clean: SpotTheLieStatement[] = [];
+  statements.forEach((s, i) => {
+    const obj = (s ?? {}) as Record<string, unknown>;
+    const text = typeof obj.text === "string" ? obj.text.trim() : "";
+    const isLie = obj.isLie === true;
+    const why = typeof obj.why === "string" ? obj.why.trim() : "";
+    if (!text) problems.push(`Statement ${i + 1} has no text.`);
+    if (isLie) {
+      lieCount += 1;
+      if (!why) {
+        problems.push(
+          `The lie (statement ${i + 1}) has no explanation of what contradicts it.`
+        );
+      }
+    }
+    clean.push({ text, isLie, why });
+  });
+  if (lieCount !== 1) {
+    problems.push(`Expected exactly 1 lie, got ${lieCount}.`);
+  }
+  if (problems.length > 0) return { round: null, problems };
+  return { round: { statements: clean }, problems: [] };
+}
+
+/**
+ * Source text for a lie round, best source first: the guide itself,
+ * then the topic/notes the game was built from, then the game's own
+ * questions + answers (real content, never invented). Empty when
+ * there is nothing to build statements from — the caller says so
+ * honestly instead of generating from nothing.
+ */
+export function lieRoundSourceText(input: {
+  guideContent?: string | null;
+  topicOrNotes?: string | null;
+  gameQuestions?: Array<{ question: string; correctAnswer: string }>;
+}): string {
+  const guide = (input.guideContent ?? "").trim();
+  if (guide) return guide.slice(0, 6000);
+  const topic = (input.topicOrNotes ?? "").trim();
+  if (topic) return topic.slice(0, 6000);
+  const lines = (input.gameQuestions ?? [])
+    .map((q) => {
+      const question = (q?.question ?? "").trim();
+      const answer = (q?.correctAnswer ?? "").trim();
+      return question && answer ? `${question} — ${answer}` : "";
+    })
+    .filter(Boolean);
+  return lines.join("\n").slice(0, 6000);
+}
+
+/**
+ * Map the Arena setup's education-level label to the guide-extra
+ * age-tier id (lib/ageTier.ts). Unknown / empty levels fall back to
+ * "middle", the route's own default.
+ */
+export function ageTierForEducationLevel(level: string): string {
+  const v = (level ?? "").toLowerCase();
+  if (v.includes("elementary")) return "upper-elementary";
+  if (v.includes("middle")) return "middle";
+  if (v.includes("high")) return "high";
+  if (v.includes("college") || v.includes("university") || v.includes("adult"))
+    return "college-adult";
+  return "middle";
+}
+
+/**
+ * The ONE correct-answer points formula trivia and Spot the Lie
+ * share: base points + speed bonus + streak combo (3 in a row =
+ * +25, 4 = +50, and so on), doubled by a Double Points Shield.
+ * Trivia passes its question's points + speed bonus; a lie pick
+ * passes SPOT_THE_LIE_BASE_POINTS and no speed bonus (no timer in
+ * a lie round). Extracted so the two paths cannot drift apart.
+ */
+export function correctAnswerAward(input: {
+  basePoints: number;
+  speedBonus?: number;
+  streakAfter: number;
+  shieldActive: boolean;
+}): { total: number; comboBonus: number } {
+  const comboBonus =
+    input.streakAfter >= 3 ? 25 * (input.streakAfter - 2) : 0;
+  const total =
+    (input.basePoints + (input.speedBonus ?? 0) + comboBonus) *
+    (input.shieldActive ? 2 : 1);
+  return { total, comboBonus };
+}
+
+// ---------------------------------------------------------------------------
+// Bounty Hunter XP.
+//
+// The bounty steal's double bonus (+100) was in-game points only:
+// finishGame added it to the on-screen score and the stored holder
+// target, and nothing ever reached account XP. The steal now also
+// awards ONE correct-answer equivalent of real XP — +10, the same
+// XP_PER_CORRECT in lib/activity.ts that every correct answer earns
+// through the onAnswer/recordQuestion path — exactly once per steal,
+// and only when Player 1 (the signed-in account holder) is the one
+// who steals it. A steal by another local player is their win, not
+// the account holder's, so it earns no account XP.
+//
+// The +100 in-game points STAY: in-game score (the leaderboard) and
+// account XP are separate currencies the code already counts
+// separately, so keeping both is not double-counting the same
+// reward — and the +100 is the bounty mechanic itself (the stored
+// holder target is topScore + 100, the score the next round must
+// beat). Removing it would remove the bounty.
+// ---------------------------------------------------------------------------
+
+/** Real account XP for a bounty steal: one correct-answer equivalent. */
+export const BOUNTY_STEAL_XP = 10;
+
+/** Inputs to the bounty-steal XP decision (mirrors finishGame's guards). */
+export type BountyStealInput = {
+  bountyMode: boolean;
+  playerCount: number;
+  relayActive: boolean;
+  /** Index of the top scorer this game (0 = Player 1, the account holder). */
+  topIndex: number;
+  /** The current holder, if any (null = the bounty is unclaimed). */
+  holder: { playerIndex: number; score: number } | null;
+  topScore: number;
+};
+
+/**
+ * Whether a bounty steal awards real account XP, and how much.
+ * Awards only on a STEAL (a holder exists and the top score beats
+ * theirs — taking an unclaimed bounty earns no bonus, in-game or
+ * XP) and only to Player 1. After a steal the stored holder score
+ * rises to topScore + 100, so the same finish can never award
+ * twice: a repeat check with the same topScore finds the holder
+ * unbeaten and returns award: false.
+ */
+export function bountyStealXp(input: BountyStealInput): {
+  award: boolean;
+  xp: number;
+} {
+  const steals =
+    input.bountyMode &&
+    input.playerCount >= 4 &&
+    !input.relayActive &&
+    input.holder !== null &&
+    input.topScore > input.holder.score;
+  const mine = steals && input.topIndex === 0;
+  return { award: mine, xp: mine ? BOUNTY_STEAL_XP : 0 };
+}

@@ -9,6 +9,8 @@
  */
 import { getSupabase, getSupabaseWithToken } from "./supabase";
 import { latestTeachBackScore, loadTeachBackScores } from "./teachBack";
+import { computeTabLockStreak } from "./activityDays";
+import { latestBrainDumpGrade, loadBrainDumpGrades } from "./brainDump";
 import {
   emailDomain,
   matchSchoolForDomain,
@@ -1109,12 +1111,18 @@ function localDateKey(daysAgo: number): string {
  *    lib/teachBack.ts). Gradings also record directly at grade time;
  *    this sync is the retry path when that direct write failed
  *    (offline at grade time, or the migration not applied yet).
+ *  - Brain Dump accuracy /100: latest AI-graded dump score
+ *    (localStorage, lib/brainDump.ts). Gradings also record directly
+ *    at grade time; this sync is the retry path when that direct
+ *    write failed. Ungraded dumps sync nothing — "not measured"
+ *    until the student opts into an AI check.
+ *  - Tab-Lock streak: consecutive days with a finished Tab-Lock
+ *    focus session, computed from the real local activity days
+ *    (lib/activity.ts). A 0 streak syncs nothing — a 0 must never
+ *    overwrite a real streak from another device.
  *
- * What cannot be synced (no client store exists — nothing is
- * invented): Brain Dump accuracy (dumps are free text; no accuracy
- * is ever measured), Tab-Lock streaks (only an XP bonus is
- * recorded, no count). Those metrics stay "not measured" in the
- * tracker until a store exists.
+ * Nothing is ever invented: a metric with no stored value simply
+ * is not recorded, and its tracker cell stays "not measured".
  *
  * Never throws; returns what actually synced. Callers (student-side
  * widgets) ignore failures silently — the local stores remain the
@@ -1123,8 +1131,8 @@ function localDateKey(daysAgo: number): string {
 export async function syncMyMetricsToSupabase(
   userId: string,
   accessToken?: string | null
-): Promise<{ musicSynced: boolean; pomodoroMinutes: number | null; teachBackSynced: boolean }> {
-  const result = { musicSynced: false, pomodoroMinutes: null as number | null, teachBackSynced: false };
+): Promise<{ musicSynced: boolean; pomodoroMinutes: number | null; teachBackSynced: boolean; brainDumpSynced: boolean; tabLockSynced: boolean }> {
+  const result = { musicSynced: false, pomodoroMinutes: null as number | null, teachBackSynced: false, brainDumpSynced: false, tabLockSynced: false };
   if (typeof window === "undefined" || !userId) return result;
   const safe = safeUserKey(userId);
   try {
@@ -1150,7 +1158,7 @@ export async function syncMyMetricsToSupabase(
     const rawActivity = window.localStorage.getItem(`${ACTIVITY_KEY_PREFIX}:${safe}`);
     if (rawActivity) {
       const state = JSON.parse(rawActivity) as {
-        days?: Record<string, { focusSessions?: number }>;
+        days?: Record<string, { focusSessions?: number; tabLockedSessions?: number }>;
       };
       const days = state.days ?? {};
       let minutes = 0;
@@ -1160,6 +1168,19 @@ export async function syncMyMetricsToSupabase(
       if (minutes > 0) {
         const ok = await recordStudentMetric(userId, "pomodoro_minutes", minutes, accessToken);
         if (ok) result.pomodoroMinutes = minutes;
+      }
+      // Tab-Lock streak (Dec 5, Wave 2): consecutive days with a
+      // finished Tab-Lock focus session, from the real local days —
+      // never invented. A 0 streak records nothing: it must never
+      // overwrite a real streak synced from another device.
+      const tabLockStreak = computeTabLockStreak(days);
+      if (tabLockStreak > 0) {
+        result.tabLockSynced = await recordStudentMetric(
+          userId,
+          "tab_lock_streak",
+          tabLockStreak,
+          accessToken
+        );
       }
     }
   } catch {
@@ -1171,6 +1192,23 @@ export async function syncMyMetricsToSupabase(
       result.teachBackSynced = await recordStudentMetric(
         userId,
         "teach_back",
+        latest.score,
+        accessToken
+      );
+    }
+  } catch {
+    // Local store unreadable — nothing to sync.
+  }
+  // Brain Dump accuracy (Dec 5, Wave 2): the latest AI-graded dump
+  // score, as the retry path for the direct write at grade time.
+  // Ungraded dumps sync nothing — "not measured" until the student
+  // opts into a check.
+  try {
+    const latest = latestBrainDumpGrade(loadBrainDumpGrades(userId));
+    if (latest) {
+      result.brainDumpSynced = await recordStudentMetric(
+        userId,
+        "brain_dump_accuracy",
         latest.score,
         accessToken
       );
