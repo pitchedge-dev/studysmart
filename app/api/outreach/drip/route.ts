@@ -7,6 +7,7 @@ import {
   nextDripStep,
   partnerLink,
   renderDripTemplate,
+  validDripTemplates,
   type DripTemplate,
   type OutreachSchool,
 } from "@/lib/outreach";
@@ -23,6 +24,7 @@ import {
   isOutreachAuthorized,
   loadCampaignState,
   loadAllSchools,
+  loadSavedTemplates,
   serviceRoleClient,
 } from "@/lib/outreachServer";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -78,6 +80,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * THREADING — steps 2–3 carry In-Reply-To / References set to the
  * step-1 Message-ID (stored on the row), so they land in the same
  * thread in the recipient's inbox.
+ *
+ * NO-TEMPLATE GUARD (Dec 5) — nothing sends until the founder has
+ * pasted their own demo email and saved it in the dashboard AND the
+ * campaign is started. The repo defaults exist only so the dry-run
+ * preview has something to show; the send engine refuses to use
+ * them. A manual POST may still pass templates explicitly in its
+ * body — that is the founder supplying the wording in the call
+ * itself — but a scheduled run, and any send without saved or
+ * supplied templates, sends nothing and says so plainly.
  */
 
 export const dynamic = "force-dynamic";
@@ -89,36 +100,17 @@ function notAuthed() {
   );
 }
 
-function validTemplates(value: unknown): DripTemplate[] | null {
-  if (!Array.isArray(value) || value.length !== 3) return null;
-  const steps = new Set<number>();
-  for (const t of value as Record<string, unknown>[]) {
-    if (
-      typeof t !== "object" ||
-      t === null ||
-      typeof t.step !== "number" ||
-      ![1, 2, 3].includes(t.step) ||
-      typeof t.subject !== "string" ||
-      !t.subject.trim() ||
-      typeof t.body !== "string" ||
-      !t.body.trim()
-    ) {
-      return null;
-    }
-    steps.add(t.step);
-  }
-  if (steps.size !== 3) return null;
-  return (value as DripTemplate[]).slice().sort((a, b) => a.step - b.step);
-}
-
-async function loadTemplates(sb: SupabaseClient): Promise<DripTemplate[]> {
-  const { data, error } = await sb
-    .from("outreach_templates")
-    .select("step, subject, body")
-    .order("step", { ascending: true });
-  if (error || !data || data.length !== 3) return DRIP_TEMPLATES;
-  const parsed = validTemplates(data);
-  return parsed ?? DRIP_TEMPLATES;
+/**
+ * The drip wording for this run: the founder's SAVED templates when
+ * they exist (saved: true), otherwise the repo defaults for preview
+ * only (saved: false — the send engine must refuse to use them).
+ */
+async function loadTemplates(
+  sb: SupabaseClient
+): Promise<{ templates: DripTemplate[]; saved: boolean }> {
+  const { templates, saved } = await loadSavedTemplates(sb);
+  if (saved && templates) return { templates, saved: true };
+  return { templates: DRIP_TEMPLATES, saved: false };
 }
 
 type BlockEntry = { email: string; domain: string };
@@ -248,13 +240,18 @@ async function dueDrafts(
  * and GET ?scheduled=1 (Vercel Cron, which can only issue GET).
  * `isManual` bypasses the paused switch — a manual send is the
  * founder's explicit action; a scheduled run sends nothing while
- * the campaign is paused.
+ * the campaign is paused. `templatesSaved` is false until the
+ * founder saves their own wording; without it (and without an
+ * explicit templates override in the POST body) NOTHING sends —
+ * the repo defaults are preview-only.
  */
 async function executeSend(
   sb: SupabaseClient,
   templates: DripTemplate[],
+  templatesSaved: boolean,
   now: Date,
-  isManual: boolean
+  isManual: boolean,
+  templatesOverride: boolean
 ) {
   const { state } = await loadCampaignState(sb);
   const scheduled = !isManual;
@@ -265,6 +262,18 @@ async function executeSend(
       queued: 0,
       paused: true,
       note: "Campaign is paused — the scheduled sender did nothing. Press Start Campaign in the dashboard to resume.",
+    });
+  }
+  if (!templatesSaved && !templatesOverride) {
+    // No founder wording yet: the defaults are preview-only, so
+    // the engine sends nothing — not one email — until the demo
+    // email is pasted and saved in the dashboard.
+    return NextResponse.json({
+      ok: true,
+      sent: 0,
+      queued: 0,
+      blocked: "no-template",
+      note: "No demo email template saved yet — paste your demo email in the dashboard template box and save it. Nothing was sent.",
     });
   }
   const { drafts, error, status } = await dueDrafts(sb, templates, now, {
@@ -396,10 +405,10 @@ export async function GET(req: NextRequest) {
   // the dry-run list only.
   const scheduled = new URL(req.url).searchParams.get("scheduled") === "1";
   if (scheduled) {
-    const templates = await loadTemplates(sb);
-    return executeSend(sb, templates, new Date(), false);
+    const { templates, saved } = await loadTemplates(sb);
+    return executeSend(sb, templates, saved, new Date(), false, false);
   }
-  const templates = await loadTemplates(sb);
+  const { templates, saved } = await loadTemplates(sb);
   const { drafts, error, status } = await dueDrafts(sb, templates, new Date(), {
     assignMissingSlots: false,
   });
@@ -410,8 +419,11 @@ export async function GET(req: NextRequest) {
     ok: true,
     dryRun: true,
     sent: false,
+    templatesSaved: saved,
     drafts: drafts.map(({ row: _row, ...rest }) => rest),
-    note: "Dry-run list only — nothing was sent.",
+    note: saved
+      ? "Dry-run list only — nothing was sent."
+      : "Dry-run list only — nothing was sent. These drafts use the default wording; save your own demo email template before anything can send.",
   });
 }
 
@@ -430,11 +442,13 @@ export async function POST(req: NextRequest) {
     );
   }
   const isManual = req.headers.get("x-outreach-manual") === "1";
-  let templates: DripTemplate[] = await loadTemplates(sb);
+  const { templates: savedTemplates, saved } = await loadTemplates(sb);
+  let templates: DripTemplate[] = savedTemplates;
+  let templatesOverride = false;
   try {
     const body = (await req.json()) as Record<string, unknown>;
     if (body?.templates !== undefined) {
-      const parsed = validTemplates(body.templates);
+      const parsed = validDripTemplates(body.templates);
       if (!parsed) {
         return NextResponse.json(
           { ok: false, error: "templates must be the 3 drip steps (1, 2, 3), each with a non-empty subject and body." },
@@ -442,9 +456,10 @@ export async function POST(req: NextRequest) {
         );
       }
       templates = parsed;
+      templatesOverride = true;
     }
   } catch {
     // Empty / non-JSON body: fall through with the saved templates.
   }
-  return executeSend(sb, templates, new Date(), isManual);
+  return executeSend(sb, templates, saved, new Date(), isManual, templatesOverride);
 }

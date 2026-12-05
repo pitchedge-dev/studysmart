@@ -29,7 +29,7 @@ import { generateVipCodeBatch } from "@/lib/schoolCodes";
  * yet") and nothing else — no form, no tracker, no fake data.
  *
  * Tracker rows come from the outreach_schools table (migrations
- * 0021 + 0030) through /api/outreach/schools (service-role key,
+ * 0021 + 0030 + 0032) through /api/outreach/schools (service-role key,
  * server-side only — the table has no public RLS policies by
  * design). If a migration isn't applied yet, or the service-role
  * key isn't set, the page says so instead of showing an empty
@@ -124,10 +124,12 @@ function normalizeSchool(raw: Partial<OutreachSchool> & Record<string, unknown>)
     city: String(raw.city ?? ""),
     state: String(raw.state ?? ""),
     contact_name: String(raw.contact_name ?? ""),
+    first_name: String(raw.first_name ?? ""),
     role: String(raw.role ?? ""),
     timezone: String(raw.timezone ?? "EST"),
     region: String(raw.region ?? ""),
     vip_code: String(raw.vip_code ?? ""),
+    source_url: String(raw.source_url ?? ""),
     campaign_status: (raw.campaign_status as CampaignStatus) ?? "queued",
     thread_message_id: (raw.thread_message_id as string | null) ?? null,
     step1_sent_at: (raw.step1_sent_at as string | null) ?? null,
@@ -139,6 +141,14 @@ function normalizeSchool(raw: Partial<OutreachSchool> & Record<string, unknown>)
     do_not_contact: Boolean(raw.do_not_contact ?? false),
   };
 }
+
+const TEMPLATE_TAGS = [
+  "{{FirstName}}",
+  "{{ContactName}}",
+  "{{SchoolName}}",
+  "{{Role}}",
+  "{{VIPCode}}",
+] as const;
 
 const inputCls =
   "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500";
@@ -175,10 +185,12 @@ export default function OutreachDashboardPage() {
     city: "",
     state: "",
     contact_name: "",
+    first_name: "",
     role: "",
     timezone: "EST",
     region: "",
     vip_code: "",
+    source_url: "",
   });
   const [formError, setFormError] = useState("");
   const [formBusy, setFormBusy] = useState(false);
@@ -192,10 +204,12 @@ export default function OutreachDashboardPage() {
     city: "",
     state: "",
     contact_name: "",
+    first_name: "",
     role: "",
     timezone: "EST",
     region: "",
     vip_code: "",
+    source_url: "",
   });
 
   const [csvMessage, setCsvMessage] = useState("");
@@ -210,6 +224,8 @@ export default function OutreachDashboardPage() {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [dripMessage, setDripMessage] = useState("");
   const [dripBusy, setDripBusy] = useState(false);
+  const templateSubjectRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const templateBodyRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
 
   const [blocklist, setBlocklist] = useState<BlockEntry[]>([]);
   const [blockEmail, setBlockEmail] = useState("");
@@ -254,6 +270,7 @@ export default function OutreachDashboardPage() {
       if (body.state) setCampaign(body.state as CampaignState);
       if (body.metrics) setMetrics(body.metrics as Metrics);
       if (body.mail) setMail(body.mail as MailStatus);
+      if (typeof body.templatesSaved === "boolean") setTemplatesSaved(body.templatesSaved);
     } catch {
       // Metrics are a nice-to-have; the tracker error line covers failures.
     }
@@ -401,10 +418,12 @@ export default function OutreachDashboardPage() {
         city: "",
         state: "",
         contact_name: "",
+        first_name: "",
         role: "",
         timezone: "EST",
         region: "",
         vip_code: "",
+        source_url: "",
       });
       await loadSchools();
       await loadCampaign();
@@ -513,11 +532,14 @@ export default function OutreachDashboardPage() {
             city: row.city,
             state: row.state,
             contact_name: row.contact_name,
+            first_name: row.first_name,
             role: row.role,
             contact_email: row.contact_email,
             timezone: row.timezone,
             region: row.region,
             vip_code: row.vip_code,
+            campaign_status: row.campaign_status || undefined,
+            source_url: row.source_url,
           }),
         });
         const body = await readJson(res);
@@ -554,6 +576,22 @@ export default function OutreachDashboardPage() {
     }
     setTemplatesSaved(true);
     setTemplateMessage("Templates saved — the scheduled sender will use this wording from now on.");
+  }
+
+  /** Insert a {{tag}} at the cursor in one template body (demo-email chips). */
+  function insertTemplateTag(index: number, tag: string) {
+    if (!templates) return;
+    const el = templateBodyRefs.current[index];
+    if (!el) return;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    const next = el.value.slice(0, start) + tag + el.value.slice(end);
+    setTemplates(templates.map((t, j) => (j === index ? { ...t, body: next } : t)));
+    const caret = start + tag.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
   }
 
   async function previewDrip() {
@@ -771,6 +809,12 @@ export default function OutreachDashboardPage() {
           )}
         </div>
         {campaignMessage && <p className="mt-2 text-sm text-gray-700">{campaignMessage}</p>}
+        {campaign && !campaign.running && !templatesSaved && (
+          <p className="mt-2 text-sm text-amber-700">
+            Save your demo email template below first — Start Campaign is blocked until your
+            email text is saved.
+          </p>
+        )}
         {metrics && (
           <div className="mt-3 flex flex-wrap gap-2">
             {[
@@ -927,18 +971,13 @@ export default function OutreachDashboardPage() {
                     </td>
                     <td className="px-3 py-2 text-gray-700">
                       {editingId === school.id ? (
-                        <select
+                        <input
                           value={editDraft.role}
                           onChange={(e) => setEditDraft({ ...editDraft, role: e.target.value })}
+                          placeholder="Role (exact title)"
+                          list="outreach-roles"
                           className={inputCls}
-                        >
-                          <option value="">—</option>
-                          {OUTREACH_ROLES.map((r) => (
-                            <option key={r} value={r}>
-                              {r}
-                            </option>
-                          ))}
-                        </select>
+                        />
                       ) : (
                         school.role || "—"
                       )}
@@ -1022,10 +1061,12 @@ export default function OutreachDashboardPage() {
                                 city: editDraft.city.trim(),
                                 state: editDraft.state.trim(),
                                 contact_name: editDraft.contact_name.trim(),
+                                first_name: editDraft.first_name.trim(),
                                 role: editDraft.role,
                                 timezone: editDraft.timezone,
                                 region: editDraft.region,
                                 vip_code: editDraft.vip_code.trim().toUpperCase(),
+                                source_url: editDraft.source_url.trim(),
                               });
                               setEditingId(null);
                             }}
@@ -1051,10 +1092,12 @@ export default function OutreachDashboardPage() {
                                 city: school.city,
                                 state: school.state,
                                 contact_name: school.contact_name,
+                                first_name: school.first_name,
                                 role: school.role,
                                 timezone: school.timezone || "EST",
                                 region: school.region,
                                 vip_code: school.vip_code,
+                                source_url: school.source_url,
                               });
                             }}
                           >
@@ -1109,18 +1152,24 @@ export default function OutreachDashboardPage() {
               placeholder="Contact name"
               className={inputCls}
             />
-            <select
+            <input
+              value={newSchool.first_name}
+              onChange={(e) => setNewSchool({ ...newSchool, first_name: e.target.value })}
+              placeholder="First name (for {{FirstName}})"
+              className={inputCls}
+            />
+            <input
               value={newSchool.role}
               onChange={(e) => setNewSchool({ ...newSchool, role: e.target.value })}
+              placeholder="Role (exact title, e.g. Director of Academic Technology)"
+              list="outreach-roles"
               className={inputCls}
-            >
-              <option value="">Role (optional)</option>
+            />
+            <datalist id="outreach-roles">
               {OUTREACH_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
+                <option key={r} value={r} />
               ))}
-            </select>
+            </datalist>
             <input
               value={newSchool.city}
               onChange={(e) => setNewSchool({ ...newSchool, city: e.target.value })}
@@ -1174,6 +1223,12 @@ export default function OutreachDashboardPage() {
               placeholder="VIP code (auto-generated if blank)"
               className={inputCls}
             />
+            <input
+              value={newSchool.source_url}
+              onChange={(e) => setNewSchool({ ...newSchool, source_url: e.target.value })}
+              placeholder="Source URL (directory page where the email was found)"
+              className={inputCls}
+            />
             <select
               value={newSchool.status}
               onChange={(e) => setNewSchool({ ...newSchool, status: e.target.value as OutreachStage })}
@@ -1202,17 +1257,20 @@ export default function OutreachDashboardPage() {
         <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
           <h3 className="text-sm font-semibold text-gray-900">Bulk import — paste rows or upload a CSV</h3>
           <p className="mt-1 text-xs text-gray-600">
-            Columns: school_name, city, state, contact_name, role, email, timezone, region,
-            vip_code. Role must be Tech Director, Division Head, Department Chair, or Music Chair;
-            timezone EST, CST, MST, or PST; region is filled in from the state when blank. Rows
-            with a duplicate email (in this import or already in the tracker) are skipped and
-            reported, never sent twice.
+            Columns: school_name, city, state, contact_name, first_name, role, email, timezone,
+            region, vip_code, campaign_status, source_url. Role is the exact title as published
+            on the school&apos;s site (e.g. Director of Academic Technology); campaign_status
+            can be &ldquo;Ready (Waiting for Email Template)&rdquo; (blank means Queued);
+            timezone EST, CST, MST, or PST; region is filled in from the state when blank.
+            source_url is the directory page the email was found on. Rows with a duplicate email
+            (in this import or already in the tracker) are skipped and reported, never sent
+            twice.
           </p>
           <textarea
             value={bulkText}
             onChange={(e) => setBulkText(e.target.value)}
             rows={5}
-            placeholder={"school_name,city,state,contact_name,role,email,timezone,region,vip_code\nMenlo School,Atherton,CA,Jane Smith,Tech Director,jane@menloschool.org,PST,West Coast,"}
+            placeholder={"school_name,city,state,contact_name,first_name,role,email,timezone,region,vip_code,campaign_status,source_url\nMenlo School,Atherton,CA,Jane Smith,Jane,Director of Academic Technology,jane@menloschool.org,PST,West Coast,MENLO-VIP30,Ready (Waiting for Email Template),https://menloschool.org/directory"}
             className={`${inputCls} mt-2 font-mono`}
           />
           <div className="mt-2 flex gap-2">
@@ -1228,11 +1286,15 @@ export default function OutreachDashboardPage() {
       <section className="mt-8">
         <h2 className="text-lg font-semibold text-gray-900">3-step email drip</h2>
         <p className="mt-1 text-sm text-gray-600">
-          Tags: {"{{SchoolName}} {{ContactName}} {{Role}} {{VIPCode}} {{PartnerLink}} "}
+          Step 1 is your demo email — paste your own text in the box below. Click a chip to
+          drop its tag into the email at your cursor; each tag fills in from the saved contact
+          when the campaign runs ({"{{FirstName}}"} is the casual greeting, {"{{ContactName}}"}{" "}
+          the full name). Tags: {"{{FirstName}} {{ContactName}} {{SchoolName}} {{Role}} {{VIPCode}} {{PartnerLink}} "}
           and {"{{DemoVideoLine}}"} (the walkthrough line, shown only once the video link is
           set). Step 1 goes on day 1, step 2 is a bump in the same thread 4 days later, step 3
           is the final note in the same thread 5 days after that. Every send is at 7:30 AM in
-          the recipient&apos;s time zone, weekdays only.
+          the recipient&apos;s time zone, weekdays only. Nothing can send until you save a
+          template below — the sender stays silent and Start Campaign is blocked until then.
         </p>
         {templates === null ? (
           <p className="mt-3 text-sm text-gray-600">Loading templates…</p>
@@ -1241,14 +1303,29 @@ export default function OutreachDashboardPage() {
             <p className="mt-2 text-sm text-gray-600">
               {templatesSaved
                 ? "Using your saved templates — the scheduled sender uses this wording."
-                : "No saved templates yet — the sender uses the defaults below until you press Save templates."}
+                : "No saved templates yet — NOTHING can send until you press Save templates below. The defaults shown here are preview-only."}
             </p>
             <div className="mt-3 space-y-4">
               {templates.map((template, i) => (
-                <div key={template.step} className="rounded-lg border border-gray-200 p-4">
-                  <h3 className="text-sm font-semibold text-gray-900">Step {template.step}</h3>
+                <div
+                  key={template.step}
+                  className={`rounded-lg border p-4 ${i === 0 ? "border-indigo-300 bg-indigo-50/40" : "border-gray-200"}`}
+                >
+                  <h3 className="text-sm font-semibold text-gray-900">
+                    {i === 0 ? "Demo email template — Step 1 (Day 1 pitch)" : `Step ${template.step}`}
+                  </h3>
+                  {i === 0 && (
+                    <p className="mt-1 text-xs text-gray-600">
+                      Paste your demo email here. Click a chip to insert its tag at your cursor
+                      in the body — it fills in for every saved contact when you launch the
+                      campaign.
+                    </p>
+                  )}
                   <label className="mt-2 block text-xs font-medium text-gray-500">Subject</label>
                   <input
+                    ref={(el) => {
+                      templateSubjectRefs.current[i] = el;
+                    }}
                     value={template.subject}
                     onChange={(e) =>
                       setTemplates(templates.map((t, j) => (j === i ? { ...t, subject: e.target.value } : t)))
@@ -1256,7 +1333,23 @@ export default function OutreachDashboardPage() {
                     className={`${inputCls} mt-1`}
                   />
                   <label className="mt-2 block text-xs font-medium text-gray-500">Body</label>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {TEMPLATE_TAGS.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => insertTemplateTag(i, tag)}
+                        className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-xs text-indigo-700 hover:bg-indigo-100"
+                        title={`Insert ${tag} at the cursor in the body`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
                   <textarea
+                    ref={(el) => {
+                      templateBodyRefs.current[i] = el;
+                    }}
                     value={template.body}
                     rows={10}
                     onChange={(e) =>

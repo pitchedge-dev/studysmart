@@ -14,7 +14,8 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
 import { isOutreachAuthed } from "./outreachAuth";
-import type { CampaignStatus, OutreachSchool } from "./outreach";
+import { validDripTemplates } from "./outreach";
+import type { CampaignStatus, DripTemplate, OutreachSchool } from "./outreach";
 
 export function serviceRoleClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -95,6 +96,28 @@ export type CampaignMetrics = {
   totalSchools: number;
   blockedEmails: number;
 };
+
+/**
+ * The founder's SAVED drip wording, if they have saved any.
+ * Returns { templates, saved: true } when outreach_templates holds
+ * a valid 3-step set, otherwise { templates: null, saved: false }.
+ * The drip engine MUST NOT send with the repo defaults: nothing
+ * goes out until the founder pastes their own demo email and saves
+ * it (Dec 5 contact-import rule). Callers use the defaults only
+ * for dry-run previews, never for sending.
+ */
+export async function loadSavedTemplates(
+  sb: SupabaseClient
+): Promise<{ templates: DripTemplate[] | null; saved: boolean }> {
+  const { data, error } = await sb
+    .from("outreach_templates")
+    .select("step, subject, body")
+    .order("step", { ascending: true });
+  if (error || !data) return { templates: null, saved: false };
+  const parsed = validDripTemplates(data);
+  if (!parsed) return { templates: null, saved: false };
+  return { templates: parsed, saved: true };
+}
 
 /** Live metrics for the dashboard bar — counted from real rows only. */
 export async function loadCampaignMetrics(

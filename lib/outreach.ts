@@ -96,8 +96,13 @@ export function isOutreachTimezone(value: unknown): value is OutreachTimezone {
   );
 }
 
-/** Campaign (drip) state of one tracker row. */
+/** Campaign (drip) state of one tracker row. "ready_template" is the
+ * pre-send state for contacts imported before the founder has pasted
+ * their demo email: the row waits for the template, then joins the
+ * drip (queued → email1_sent → …) when the campaign starts. It is
+ * NOT terminal — a ready row is still due a first email. */
 export const CAMPAIGN_STATUSES = [
+  "ready_template",
   "queued",
   "email1_sent",
   "day4_sent",
@@ -116,8 +121,26 @@ export function isCampaignStatus(value: unknown): value is CampaignStatus {
   );
 }
 
+/**
+ * Accept a campaign status as written in a CSV: either the stored
+ * enum value ("ready_template") or the human-readable label
+ * ("Ready (Waiting for Email Template)"), case-insensitive.
+ * Returns null for anything else — the row is then skipped, never
+ * silently invented.
+ */
+export function campaignStatusFromValue(value: string): CampaignStatus | null {
+  const raw = value.trim();
+  if (isCampaignStatus(raw)) return raw;
+  const lower = raw.toLowerCase();
+  for (const status of CAMPAIGN_STATUSES) {
+    if (CAMPAIGN_STATUS_LABELS[status].toLowerCase() === lower) return status;
+  }
+  return null;
+}
+
 /** Human-readable label for a campaign status (dashboard table). */
 export const CAMPAIGN_STATUS_LABELS: Record<CampaignStatus, string> = {
+  ready_template: "Ready (Waiting for Email Template)",
   queued: "Queued",
   email1_sent: "Email 1 Sent",
   day4_sent: "Day 4 Bump Sent",
@@ -178,11 +201,13 @@ export type OutreachSchool = {
   city: string;
   state: string;
   contact_name: string;
+  first_name: string;
   role: string;
   timezone: string;
   region: string;
   vip_code: string;
   campaign_status: CampaignStatus;
+  source_url: string;
   thread_message_id: string | null;
   step1_sent_at: string | null;
   step2_sent_at: string | null;
@@ -203,11 +228,13 @@ export type OutreachSchoolInput = {
   city?: string;
   state?: string;
   contact_name?: string;
+  first_name?: string;
   role?: string;
   timezone?: string;
   region?: string;
   vip_code?: string;
   campaign_status?: CampaignStatus;
+  source_url?: string;
 };
 
 // ---------------------------------------------------------------------------
@@ -233,6 +260,35 @@ export type DripTemplate = {
  * OUTREACH_DEMO_VIDEO_URL in Vercel once the video exists; the
  * dashboard says plainly when it is unset.
  */
+/**
+ * Validate a 3-step drip template set: exactly steps 1, 2 and 3,
+ * each with a non-empty subject and body. Returns the sorted set or
+ * null. Shared by the templates route, the drip route, and the
+ * server helper that reports whether the founder has saved their
+ * own wording yet — one rule, not three copies.
+ */
+export function validDripTemplates(value: unknown): DripTemplate[] | null {
+  if (!Array.isArray(value) || value.length !== 3) return null;
+  const steps = new Set<number>();
+  for (const t of value as Record<string, unknown>[]) {
+    if (
+      typeof t !== "object" ||
+      t === null ||
+      typeof t.step !== "number" ||
+      ![1, 2, 3].includes(t.step) ||
+      typeof t.subject !== "string" ||
+      !t.subject.trim() ||
+      typeof t.body !== "string" ||
+      !t.body.trim()
+    ) {
+      return null;
+    }
+    steps.add(t.step);
+  }
+  if (steps.size !== 3) return null;
+  return (value as DripTemplate[]).slice().sort((a, b) => a.step - b.step);
+}
+
 export function demoVideoUrl(): string {
   const value = process.env.OUTREACH_DEMO_VIDEO_URL;
   return value && value.trim().length > 0 ? value.trim() : "";
@@ -311,19 +367,21 @@ export type DripRenderContext = {
   name: string;
   contact_email: string;
   contact_name?: string;
+  first_name?: string;
   role?: string;
   vip_code?: string;
 };
 
 /**
  * Fill template tags from a tracker row. Supported tags:
- * {{SchoolName}} {{ContactName}} {{Role}} {{VIPCode}} {{DemoVideo}}
- * (the video URL, or "" until the video exists) {{DemoVideoLine}}
- * (the whole "Watch our walkthrough…" line, or "" until the video
- * exists) {{PartnerLink}} (the unlisted /schools-partner URL), plus
- * the legacy {{school}} / {{name}} tags the old templates used.
- * Unknown tags are left untouched so a typo is visible, never
- * silently swallowed.
+ * {{SchoolName}} {{ContactName}} {{FirstName}} (the stored
+ * first_name, or the first word of the contact name when none is
+ * stored) {{Role}} {{VIPCode}} {{DemoVideo}} (the video URL, or ""
+ * until the video exists) {{DemoVideoLine}} (the whole "Watch our
+ * walkthrough…" line, or "" until the video exists) {{PartnerLink}}
+ * (the unlisted /schools-partner URL), plus the legacy {{school}} /
+ * {{name}} tags the old templates used. Unknown tags are left
+ * untouched so a typo is visible, never silently swallowed.
  */
 export function renderDripTemplate(
   template: DripTemplate,
@@ -334,6 +392,8 @@ export function renderDripTemplate(
     school.contact_name?.trim() ||
     school.contact_email.split("@")[0] ||
     "";
+  const firstName =
+    school.first_name?.trim() || contactName.split(/\s+/)[0] || "";
   const video = opts?.demoVideoUrl ?? demoVideoUrl();
   const demoLine = video
     ? `Watch our ~4.5-minute teacher walkthrough here: ${video}`
@@ -345,6 +405,8 @@ export function renderDripTemplate(
       .join(school.name)
       .split("{{ContactName}}")
       .join(contactName)
+      .split("{{FirstName}}")
+      .join(firstName)
       .split("{{Role}}")
       .join(school.role?.trim() || "")
       .split("{{VIPCode}}")
@@ -557,9 +619,12 @@ export function validateOutreachSchoolInput(
   if (input.status !== undefined && !isOutreachStage(input.status)) {
     return `Unknown status — expected one of: ${OUTREACH_STAGES.join(", ")}.`;
   }
-  if (input.role !== undefined && input.role.trim() !== "" && !isOutreachRole(input.role.trim())) {
-    return `Unknown role — expected one of: ${OUTREACH_ROLES.join(", ")}.`;
-  }
+  // Role is the contact's EXACT title as published on the school's
+  // site ("Director of Academic Technology", "Upper School Division
+  // Head", …) — free text since the Dec 5 150-school import. The
+  // OUTREACH_ROLES list is only the dashboard's quick-pick filter
+  // set, not a validation gate: rejecting an exact title would
+  // throw away a verified contact.
   if (
     input.timezone !== undefined &&
     input.timezone.trim() !== "" &&
@@ -583,11 +648,22 @@ export function validateOutreachSchoolInput(
 // ---------------------------------------------------------------------------
 // Campaign CSV — the bulk-import format for the founder's school list.
 // Columns (all but school_name/email optional):
-// school_name, city, state, contact_name, role, email, timezone,
-// region, vip_code. Rows are deduplicated by email in the API route
-// (and again at send time) — this parser only reports malformed rows.
-// A pasted block of rows uses the same format, so the dashboard's
-// paste box and its file picker share this one parser.
+// school_name, city, state, contact_name, first_name, role, email,
+// timezone, region, vip_code, campaign_status, source_url.
+// - role is the contact's EXACT title as published on the school's
+//   site (free text — "Director of Academic Technology", not the
+//   dashboard's 5-value quick-pick list).
+// - campaign_status accepts the stored value ("ready_template") or
+//   the human label ("Ready (Waiting for Email Template)"); when
+//   the column is absent the row starts as "queued" (the schools
+//   route default).
+// - first_name defaults to the first word of contact_name when
+//   blank; source_url is the directory page the email was found on
+//   (audit trail, never sent anywhere).
+// Rows are deduplicated by email in the API route (and again at send
+// time) — this parser only reports malformed rows. A pasted block of
+// rows uses the same format, so the dashboard's paste box and its
+// file picker share this one parser.
 // ---------------------------------------------------------------------------
 
 export const CAMPAIGN_CSV_COLUMNS = [
@@ -595,11 +671,14 @@ export const CAMPAIGN_CSV_COLUMNS = [
   "city",
   "state",
   "contact_name",
+  "first_name",
   "role",
   "email",
   "timezone",
   "region",
   "vip_code",
+  "campaign_status",
+  "source_url",
 ] as const;
 
 export type CampaignCsvRow = {
@@ -607,11 +686,14 @@ export type CampaignCsvRow = {
   city: string;
   state: string;
   contact_name: string;
+  first_name: string;
   role: string;
   contact_email: string;
   timezone: OutreachTimezone;
   region: OutreachRegion | "";
   vip_code: string;
+  campaign_status: CampaignStatus | "";
+  source_url: string;
 };
 
 export type CampaignCsvParseResult = {
@@ -670,10 +752,12 @@ export function splitCsvRecords(text: string): string[][] {
  * Parse campaign CSV/pasted rows. The header must include
  * school_name and email (either may also be spelled "name" /
  * "contact_email" — the tracker export's names are accepted too).
- * Rows with a missing school name or email, an unknown role /
- * time zone / region, are skipped and reported — never silently
- * invented. Region is derived from the state when the column is
- * blank; time zone defaults to EST when blank.
+ * Rows with a missing school name or email, an unknown time zone /
+ * region / campaign status, are skipped and reported — never
+ * silently invented. Region is derived from the state when the
+ * column is blank; time zone defaults to EST when blank. Role is
+ * free text (the exact published title); first_name defaults to
+ * the first word of contact_name.
  */
 export function parseCampaignCsv(text: string): CampaignCsvParseResult {
   const rows: CampaignCsvRow[] = [];
@@ -729,12 +813,22 @@ export function parseCampaignCsv(text: string): CampaignCsvParseResult {
       continue;
     }
     seen.add(emailKey);
+    // Role is the exact published title — any non-empty string is
+    // accepted (free text since the Dec 5 150-school import).
     const roleRaw = get("role");
-    if (roleRaw !== "" && !isOutreachRole(roleRaw)) {
-      errors.push(
-        `Line ${lineNo}: skipped — unknown role "${roleRaw}" (expected one of: ${OUTREACH_ROLES.join(", ")}).`
-      );
-      continue;
+    const contactName = get("contact_name");
+    const firstNameRaw = get("first_name");
+    const statusRaw = get("campaign_status");
+    let campaignStatus: CampaignStatus | "" = "";
+    if (statusRaw !== "") {
+      const mapped = campaignStatusFromValue(statusRaw);
+      if (!mapped) {
+        errors.push(
+          `Line ${lineNo}: skipped — unknown campaign status "${statusRaw}" (expected one of: ${CAMPAIGN_STATUSES.join(", ")}).`
+        );
+        continue;
+      }
+      campaignStatus = mapped;
     }
     const tzRaw = get("timezone") || "EST";
     if (!isOutreachTimezone(tzRaw)) {
@@ -760,12 +854,15 @@ export function parseCampaignCsv(text: string): CampaignCsvParseResult {
       name,
       city: get("city"),
       state: get("state"),
-      contact_name: get("contact_name"),
+      contact_name: contactName,
+      first_name: firstNameRaw || contactName.split(/\s+/)[0] || "",
       role: roleRaw,
       contact_email: email,
       timezone: tzRaw as OutreachTimezone,
       region,
       vip_code: get("vip_code"),
+      campaign_status: campaignStatus,
+      source_url: get("source_url"),
     });
   }
   return { rows, errors };

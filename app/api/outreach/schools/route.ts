@@ -113,6 +113,7 @@ export async function POST(req: NextRequest) {
     city: typeof body.city === "string" ? body.city.trim() : "",
     state: typeof body.state === "string" ? body.state.trim() : "",
     contact_name: typeof body.contact_name === "string" ? body.contact_name.trim() : "",
+    first_name: typeof body.first_name === "string" ? body.first_name.trim() : "",
     role: typeof body.role === "string" ? body.role.trim() : "",
     timezone: typeof body.timezone === "string" ? body.timezone.trim() : "EST",
     region:
@@ -123,6 +124,7 @@ export async function POST(req: NextRequest) {
     campaign_status: (isCampaignStatus(body.campaign_status)
       ? body.campaign_status
       : "queued") as CampaignStatus,
+    source_url: typeof body.source_url === "string" ? body.source_url.trim() : "",
   };
   const validationError = validateOutreachSchoolInput(input);
   if (validationError) {
@@ -164,7 +166,11 @@ export async function POST(req: NextRequest) {
   // One VIP pilot code per school, auto-generated when the founder
   // didn't supply one. (The code becomes redeemable only once it is
   // saved for a registered school — see the dashboard note.)
+  // Up to 3 contacts per school legitimately SHARE one code, so a
+  // supplied code is never swapped for a fresh one on collision —
+  // only an auto-generated code gets one retry.
   let vipCode = input.vip_code;
+  const vipSupplied = vipCode.length > 0;
   if (!vipCode) {
     const prefix =
       input.name
@@ -173,6 +179,11 @@ export async function POST(req: NextRequest) {
         .slice(0, 8) || "SCHOOL";
     vipCode = generateVipCodeBatch(1, { prefix })[0];
   }
+  // First name defaults to the first word of the contact name when
+  // the importer didn't supply one (the {{FirstName}} tag needs it).
+  if (!input.first_name && input.contact_name) {
+    input.first_name = input.contact_name.split(/\s+/)[0] || "";
+  }
   const row = {
     ...input,
     vip_code: vipCode,
@@ -180,7 +191,7 @@ export async function POST(req: NextRequest) {
     next_send_at: null,
   };
   let { data, error } = await sb.from("outreach_schools").insert(row).select().single();
-  if (error && /vip_code|duplicate key/i.test(error.message)) {
+  if (error && /vip_code|duplicate key/i.test(error.message) && !vipSupplied) {
     // Astronomically unlikely code collision (random 4-char suffix):
     // one fresh code and a single retry, then an honest error.
     const retryPrefix =
@@ -225,7 +236,9 @@ export async function PATCH(req: NextRequest) {
   if (typeof body.city === "string") updates.city = body.city.trim();
   if (typeof body.state === "string") updates.state = body.state.trim();
   if (typeof body.contact_name === "string") updates.contact_name = body.contact_name.trim();
+  if (typeof body.first_name === "string") updates.first_name = body.first_name.trim();
   if (typeof body.role === "string") updates.role = body.role.trim();
+  if (typeof body.source_url === "string") updates.source_url = body.source_url.trim();
   if (typeof body.timezone === "string") updates.timezone = body.timezone.trim();
   if (typeof body.region === "string") updates.region = body.region.trim();
   if (typeof body.vip_code === "string") updates.vip_code = body.vip_code.trim().toUpperCase();

@@ -14,6 +14,8 @@ import {
   DRIP_TEMPLATES,
   OUTREACH_STAGES,
   campaignStatusAfterStep,
+  campaignStatusFromValue,
+  isCampaignStatus,
   isCampaignTerminal,
   isDripDue,
   isOutreachStage,
@@ -23,6 +25,7 @@ import {
   parseOutreachCsv,
   regionForState,
   renderDripTemplate,
+  validDripTemplates,
   validateOutreachSchoolInput,
   type OutreachSchool,
 } from "./outreach";
@@ -112,11 +115,13 @@ const sample: OutreachSchool[] = [
     city: "Weston",
     state: "MA",
     contact_name: "Amy Lee",
+    first_name: "Amy",
     role: "Department Chair",
     timezone: "EST",
     region: "Massachusetts",
     vip_code: "RIVERS-VIP30",
     campaign_status: "email1_sent",
+    source_url: "https://rivers.org/directory",
     thread_message_id: "<msg1@example.org>",
     step1_sent_at: "2026-12-05T12:30:00Z",
     step2_sent_at: null,
@@ -139,11 +144,13 @@ const sample: OutreachSchool[] = [
     city: "Atherton",
     state: "CA",
     contact_name: "Jane Smith",
+    first_name: "Jane",
     role: "Tech Director",
     timezone: "PST",
     region: "West Coast",
     vip_code: "MENLO-VIP30",
     campaign_status: "queued",
+    source_url: "https://menloschool.org/directory",
     thread_message_id: null,
     step1_sent_at: null,
     step2_sent_at: null,
@@ -313,26 +320,32 @@ assert.equal(dupCsv.rows.length, 1);
 assert.equal(dupCsv.errors.length, 1);
 assert.ok(dupCsv.errors[0].includes("already appears"));
 
-// Campaign CSV: bad role / timezone / missing email are skipped with errors.
+// Campaign CSV: bad timezone / missing email are skipped with errors.
+// Role is free text (the exact published title), so "Principal"
+// parses fine — it is no longer a rejection reason.
 const badCampaign = parseCampaignCsv(
   "school_name,city,state,contact_name,role,email,timezone,region,vip_code\n" +
-    "Bad Role School,,,,Principal,bad@x.org,EST,,\n" +
+    "Principal School,,,,Principal,bad@x.org,EST,,\n" +
     "Bad TZ School,,,,Tech Director,tz@x.org,XYZ,,\n" +
     "No Email School,,,,Tech Director,,EST,,\n" +
     "Good School,,,,Tech Director,good@x.org,EST,,\n"
 );
-assert.equal(badCampaign.rows.length, 1);
-assert.equal(badCampaign.rows[0].name, "Good School");
-assert.equal(badCampaign.errors.length, 3);
+assert.equal(badCampaign.rows.length, 2);
+assert.equal(badCampaign.rows[0].name, "Principal School");
+assert.equal(badCampaign.rows[0].role, "Principal");
+assert.equal(badCampaign.rows[1].name, "Good School");
+assert.equal(badCampaign.errors.length, 2);
 
 // Campaign CSV: missing required column → no rows, honest error.
 const noEmailCol = parseCampaignCsv("school_name,city\nMenlo,Atherton\n");
 assert.equal(noEmailCol.rows.length, 0);
 assert.ok(noEmailCol.errors.some((e) => e.includes("email")));
 
-// New-field validation: bad role / timezone / region are rejected.
-assert.ok(
-  (validateOutreachSchoolInput({ name: "X", contact_email: "a@b.org", role: "Principal" }) ?? "").includes("role")
+// New-field validation: bad timezone / region are rejected; role is
+// free text (the exact published title), so any title validates.
+assert.equal(
+  validateOutreachSchoolInput({ name: "X", contact_email: "a@b.org", role: "Director of Academic Technology" }),
+  null
 );
 assert.ok(
   (validateOutreachSchoolInput({ name: "X", contact_email: "a@b.org", timezone: "GMT" }) ?? "").includes("time zone")
@@ -348,6 +361,98 @@ assert.equal(
     timezone: "PST",
     region: "West Coast",
   }),
+  null
+);
+
+// ---------------------------------------------------------------------------
+// 150-school contact import (Dec 5): ready status, FirstName tag,
+// new CSV columns, template validator
+// ---------------------------------------------------------------------------
+
+// "Ready (Waiting for Email Template)" is a real campaign status:
+// a pre-send state, not terminal — a ready row is still due a
+// first email once the template is saved and the campaign starts.
+assert.equal(CAMPAIGN_STATUS_LABELS.ready_template, "Ready (Waiting for Email Template)");
+assert.equal(isCampaignStatus("ready_template"), true);
+assert.equal(isCampaignStatus("bogus"), false);
+assert.equal(campaignStatusFromValue("ready_template"), "ready_template");
+assert.equal(campaignStatusFromValue("Ready (Waiting for Email Template)"), "ready_template");
+assert.equal(campaignStatusFromValue("READY (WAITING FOR EMAIL TEMPLATE)"), "ready_template");
+assert.equal(campaignStatusFromValue("Queued"), "queued");
+assert.equal(campaignStatusFromValue("bogus"), null);
+assert.equal(isCampaignTerminal("ready_template"), false);
+
+// {{FirstName}}: stored first_name wins; otherwise the first word
+// of the contact name; empty when there is no name at all.
+const firstNameStored = renderDripTemplate(
+  { step: 1, subject: "Hi {{FirstName}}", body: "Hi {{FirstName}} ({{ContactName}})" },
+  { name: "Menlo School", contact_email: "jane@menloschool.org", contact_name: "Jane Smith", first_name: "Jane" }
+);
+assert.equal(firstNameStored.subject, "Hi Jane");
+assert.equal(firstNameStored.body, "Hi Jane (Jane Smith)");
+const firstNameDerived = renderDripTemplate(
+  { step: 1, subject: "Hi {{FirstName}}", body: "Hi {{FirstName}}" },
+  { name: "Menlo School", contact_email: "jane@menloschool.org", contact_name: "Mary-Jane Watson" }
+);
+assert.equal(firstNameDerived.subject, "Hi Mary-Jane");
+const firstNameEmpty = renderDripTemplate(
+  { step: 1, subject: "Hi {{FirstName}}", body: "Hi {{FirstName}}" },
+  { name: "Menlo School", contact_email: "jane@menloschool.org", contact_name: "" }
+);
+// No stored name: the name falls back to the email local part
+// (the same fallback {{ContactName}} uses), so {{FirstName}} does too.
+assert.equal(firstNameEmpty.subject, "Hi jane");
+const firstNameBlank = renderDripTemplate(
+  { step: 1, subject: "Hi {{FirstName}}", body: "Hi {{FirstName}}" },
+  { name: "Menlo School", contact_email: "", contact_name: "" }
+);
+assert.equal(firstNameBlank.subject, "Hi ");
+assert.ok(!firstNameBlank.subject.includes("{{FirstName}}"));
+
+// Campaign CSV with the new columns: first_name, campaign_status
+// (label or enum value), source_url. first_name derives from the
+// contact name when blank.
+const fullCsv = parseCampaignCsv(
+  "school_name,city,state,contact_name,first_name,role,email,timezone,region,vip_code,campaign_status,source_url\n" +
+    "Menlo School,Atherton,CA,Jane Smith,Jane,Director of Academic Technology,jane@menloschool.org,PST,West Coast,MENLO-VIP30,Ready (Waiting for Email Template),https://menloschool.org/directory\n" +
+    "Rivers,Weston,MA,Amy Lee,,Upper School Division Head,amy@rivers.org,EST,Massachusetts,RIVERS-VIP30,ready_template,https://rivers.org/faculty\n"
+);
+assert.deepEqual(fullCsv.errors, []);
+assert.equal(fullCsv.rows.length, 2);
+assert.equal(fullCsv.rows[0].first_name, "Jane");
+assert.equal(fullCsv.rows[0].campaign_status, "ready_template");
+assert.equal(fullCsv.rows[0].source_url, "https://menloschool.org/directory");
+assert.equal(fullCsv.rows[0].role, "Director of Academic Technology");
+assert.equal(fullCsv.rows[1].first_name, "Amy");
+assert.equal(fullCsv.rows[1].campaign_status, "ready_template");
+assert.equal(fullCsv.rows[1].role, "Upper School Division Head");
+
+// Unknown campaign status is skipped, never silently invented.
+const badStatusCsv = parseCampaignCsv(
+  "school_name,email,campaign_status\nBad School,bad@x.org,carrier pigeon\nGood School,good@x.org,Ready (Waiting for Email Template)\n"
+);
+assert.equal(badStatusCsv.rows.length, 1);
+assert.equal(badStatusCsv.rows[0].name, "Good School");
+assert.equal(badStatusCsv.errors.length, 1);
+assert.ok(badStatusCsv.errors[0].includes("campaign status"));
+
+// validDripTemplates: exactly 3 steps, non-empty subject + body.
+assert.ok(validDripTemplates(DRIP_TEMPLATES) !== null);
+assert.equal(validDripTemplates(DRIP_TEMPLATES.slice(0, 2)), null);
+assert.equal(
+  validDripTemplates([
+    { step: 1, subject: "a", body: "b" },
+    { step: 2, subject: "a", body: "b" },
+    { step: 3, subject: "a", body: "" },
+  ]),
+  null
+);
+assert.equal(
+  validDripTemplates([
+    { step: 1, subject: "a", body: "b" },
+    { step: 1, subject: "a", body: "b" },
+    { step: 3, subject: "a", body: "b" },
+  ]),
   null
 );
 

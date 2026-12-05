@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   loadCampaignMetrics,
   loadCampaignState,
+  loadSavedTemplates,
   serviceRoleClient,
 } from "@/lib/outreachServer";
 import { isOutreachAuthed } from "@/lib/outreachAuth";
@@ -19,6 +20,9 @@ import { missingMailConfig } from "@/lib/outreachMail";
  *         Founder cookie required.
  *
  * POST { action: "start" | "pause" } → flips the master switch.
+ *         Starting is BLOCKED until the founder has saved their own
+ *         demo email template (409) — the campaign cannot send
+ *         anything until the template is pasted AND Start is hit.
  *         Starting assigns a 7:30 AM local slot (weekdays only,
  *         staggered 4 minutes apart) to every queued row that has
  *         never been scheduled, so the hourly sender has something
@@ -53,10 +57,12 @@ export async function GET(req: NextRequest) {
   const { state, missingTable } = await loadCampaignState(sb);
   const metrics = await loadCampaignMetrics(sb);
   const missingMail = missingMailConfig();
+  const { saved: templatesSaved } = await loadSavedTemplates(sb);
   return NextResponse.json({
     ok: true,
     state,
     metrics,
+    templatesSaved,
     mail: {
       configured: missingMail.length === 0,
       missing: missingMail,
@@ -93,6 +99,23 @@ export async function POST(req: NextRequest) {
       { ok: false, error: 'action must be "start" or "pause".' },
       { status: 400 }
     );
+  }
+  if (action === "start") {
+    // No founder wording yet → the campaign cannot start. The drip
+    // engine would refuse to send anyway (defaults are preview
+    // only), so block here with a plain reason instead of starting
+    // a campaign that can never send.
+    const { saved: templatesSaved } = await loadSavedTemplates(sb);
+    if (!templatesSaved) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Save your demo email template first — the campaign can't start until your email text is saved in the dashboard template box.",
+        },
+        { status: 409 }
+      );
+    }
   }
   const now = new Date();
   const running = action === "start";

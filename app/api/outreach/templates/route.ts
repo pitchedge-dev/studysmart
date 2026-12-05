@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { DRIP_TEMPLATES, type DripTemplate } from "@/lib/outreach";
+import { DRIP_TEMPLATES, validDripTemplates, type DripTemplate } from "@/lib/outreach";
 import { serviceRoleClient } from "@/lib/outreachServer";
 import { isOutreachAuthed } from "@/lib/outreachAuth";
 
@@ -24,28 +24,6 @@ function notAuthed() {
   );
 }
 
-function validTemplates(value: unknown): DripTemplate[] | null {
-  if (!Array.isArray(value) || value.length !== 3) return null;
-  const steps = new Set<number>();
-  for (const t of value as Record<string, unknown>[]) {
-    if (
-      typeof t !== "object" ||
-      t === null ||
-      typeof t.step !== "number" ||
-      ![1, 2, 3].includes(t.step) ||
-      typeof t.subject !== "string" ||
-      !t.subject.trim() ||
-      typeof t.body !== "string" ||
-      !t.body.trim()
-    ) {
-      return null;
-    }
-    steps.add(t.step);
-  }
-  if (steps.size !== 3) return null;
-  return (value as DripTemplate[]).slice().sort((a, b) => a.step - b.step);
-}
-
 export async function GET(req: NextRequest) {
   if (!isOutreachAuthed(req)) return notAuthed();
   const sb = serviceRoleClient();
@@ -62,7 +40,7 @@ export async function GET(req: NextRequest) {
   if (error || !data || data.length !== 3) {
     return NextResponse.json({ ok: true, templates: DRIP_TEMPLATES, saved: false });
   }
-  const parsed = validTemplates(data);
+  const parsed = validDripTemplates(data);
   return NextResponse.json({
     ok: true,
     templates: parsed ?? DRIP_TEMPLATES,
@@ -85,7 +63,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ ok: false, error: "Request body must be JSON." }, { status: 400 });
   }
-  const templates = validTemplates(body.templates);
+  const templates = validDripTemplates(body.templates);
   if (!templates) {
     return NextResponse.json(
       { ok: false, error: "templates must be the 3 drip steps (1, 2, 3), each with a non-empty subject and body." },
