@@ -21,6 +21,7 @@ import {
   getSupabase,
   type AppUser,
 } from "@/lib/supabase";
+import { sumCupTotals, weekendCupWindow } from "./weekendCup";
 
 export type ArenaScoreRow = {
   id: string;
@@ -150,6 +151,9 @@ export async function recordArenaScore(args: {
   correct: number;
   answered: number;
   questionCount: number;
+  /** The player's school (Weekend Cup, migration 0018) — when known,
+   *  the score counts toward that school's cup total. */
+  schoolId?: string | null;
 }): Promise<string | null> {
   try {
     const sb = getSupabase();
@@ -165,25 +169,39 @@ export async function recordArenaScore(args: {
       profile?.display_name ||
       (args.user.user_metadata?.display_name as string | undefined) ||
       username;
-    const { data, error } = await sb
+    const row = {
+      user_id: args.user.id,
+      username: username.slice(0, 100),
+      display_name: displayName.slice(0, 100),
+      game_title: args.gameTitle.slice(0, 200),
+      game_type: args.gameType?.slice(0, 100) ?? null,
+      topic: args.topic?.slice(0, 500) ?? null,
+      mode: args.mode,
+      score: Math.max(0, Math.round(args.score)),
+      accuracy: Math.min(1, Math.max(0, args.accuracy)),
+      best_streak: Math.max(0, args.bestStreak),
+      correct: Math.max(0, args.correct),
+      answered: Math.max(0, args.answered),
+      question_count: Math.max(0, args.questionCount),
+      ...(args.schoolId ? { school_id: args.schoolId } : {}),
+    };
+    let { data, error } = await sb
       .from("arena_scores")
-      .insert({
-        user_id: args.user.id,
-        username: username.slice(0, 100),
-        display_name: displayName.slice(0, 100),
-        game_title: args.gameTitle.slice(0, 200),
-        game_type: args.gameType?.slice(0, 100) ?? null,
-        topic: args.topic?.slice(0, 500) ?? null,
-        mode: args.mode,
-        score: Math.max(0, Math.round(args.score)),
-        accuracy: Math.min(1, Math.max(0, args.accuracy)),
-        best_streak: Math.max(0, args.bestStreak),
-        correct: Math.max(0, args.correct),
-        answered: Math.max(0, args.answered),
-        question_count: Math.max(0, args.questionCount),
-      })
+      .insert(row)
       .select("id")
       .single();
+    // The school_id column lands with migration 0018 — until it is
+    // applied live, an insert carrying it fails; retry without it so
+    // the score still lands and the cup just can't count it yet.
+    if (error && args.schoolId && /school_id/i.test(error.message)) {
+      const { school_id: _dropped, ...rowWithoutSchool } = row;
+      void _dropped;
+      ({ data, error } = await sb
+        .from("arena_scores")
+        .insert(rowWithoutSchool)
+        .select("id")
+        .single());
+    }
     if (error || !data) {
       if (error) console.error("[arenaScores] save failed:", error.message);
       return null;
@@ -193,6 +211,36 @@ export async function recordArenaScore(args: {
     console.error("[arenaScores] save failed:", err);
     return null;
   }
+}
+
+/* ---------------- Weekend Academic Cup (Batch 4, B3) ---------------- */
+
+/** Cup totals for the current weekend: every arena score played since
+ *  Friday with a school attached, summed per school. Schools with no
+ *  scores are absent here — the leaderboard shows them as zero. */
+export async function fetchWeekendCupTotals(): Promise<{
+  totals: Record<string, number>;
+  wins: Record<string, number>;
+  tableMissing: boolean;
+}> {
+  const sb = getSupabase();
+  if (!sb) return { totals: {}, wins: {}, tableMissing: false };
+  const { start } = weekendCupWindow();
+  const { data, error } = await sb
+    .from("arena_scores")
+    .select("school_id, score, accuracy, answered")
+    .gte("played_at", start.toISOString())
+    .not("school_id", "is", null)
+    .limit(1000);
+  if (error) {
+    if (isTableMissingError(error)) return { totals: {}, wins: {}, tableMissing: true };
+    // A missing school_id column (migration 0018 not applied yet)
+    // fails the same way — the cup just has no school data yet.
+    if (/school_id/i.test(error.message)) return { totals: {}, wins: {}, tableMissing: false };
+    console.error("[arenaScores] cup load failed:", error.message);
+    return { totals: {}, wins: {}, tableMissing: false };
+  }
+  return { ...sumCupTotals((data ?? []) as Array<{ school_id: string | null; score: number; accuracy: number; answered: number }>), tableMissing: false };
 }
 
 /** Overall board: each player's single best score, all-time, best first. */

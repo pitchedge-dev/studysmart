@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 import TutorPanel from "./TutorPanel";
 import BlitzMode from "./BlitzMode";
+import { TournamentBracket, WeekendCup } from "./ArenaExtras";
+import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
 import { dedupeQuestions, sameAnswer } from "@/lib/arenaQuestions";
 import {
@@ -41,6 +43,7 @@ import {
   extractArenaFileText,
   type ArenaUploadedFile,
 } from "@/lib/arenaUpload";
+import { processHomeworkFile } from "@/lib/homeworkUploads";
 import { STUDY_HOURS_OPTIONS, studyHoursLabel } from "@/lib/studyTime";
 import {
   fetchArenaBoard,
@@ -238,6 +241,10 @@ export default function BattleArena({
   const [includeQuiz, setIncludeQuiz] = useState(true);
   const [includeConcepts, setIncludeConcepts] = useState(true);
   const [arenaFiles, setArenaFiles] = useState<ArenaUploadedFile[]>([]);
+  /** Uploaded images for the game (Batch 4, A1) — photos/screenshots
+   *  the vision models read as part of the material. At most 3; each
+   *  is downscaled in the browser before it is sent. */
+  const [arenaImages, setArenaImages] = useState<Array<{ name: string; dataUrl: string }>>([]);
   const [arenaFileNotice, setArenaFileNotice] = useState<string | null>(null);
   // Publishing: the saved row id for the game on screen (set when a
   // generated game is auto-saved), and whether that game is published.
@@ -255,6 +262,36 @@ export default function BattleArena({
   );
   const [lives, setLives] = useState(3);
   const [streaks, setStreaks] = useState<number[]>([0]);
+  /** Sabotage / Power-Up mystery boxes (Batch 4, B3): every 3-in-a-row
+   *  streak unlocks one school-safe power-up. Freeze delays the next
+   *  player's timer by 3s, 50/50 removes two wrong options, Double
+   *  Points Shield doubles the next correct answer. */
+  type PowerUpKind = "freeze" | "fifty" | "shield";
+  const POWER_UP_LABELS: Record<PowerUpKind, string> = {
+    freeze: "Freeze Opponent's Timer 3s",
+    fifty: "50/50",
+    shield: "Double Points Shield",
+  };
+  const [powerUps, setPowerUps] = useState<PowerUpKind[]>([]);
+  const [shieldActive, setShieldActive] = useState(false);
+  const [removedOptions, setRemovedOptions] = useState<string[]>([]);
+  /** Freeze bonus seconds for the NEXT question's timer (the
+   *  opponent's question, since turns alternate). A ref so the timer
+   *  effect can consume it without re-running. */
+  const freezeBonusRef = useRef(0);
+  /** Bounty Hunter target mode (Batch 4, B3): 4+ player lobbies only.
+   *  The top scorer holds a High-Value Bounty; beating their score
+   *  next round steals it for double bonus points. The holder is
+   *  stored per game title in localStorage so it survives between
+   *  rounds. */
+  const [bountyMode, setBountyMode] = useState(false);
+  const [bountyNote, setBountyNote] = useState<string | null>(null);
+  const [bountyHolder, setBountyHolder] = useState<{ playerIndex: number; score: number } | null>(null);
+  /** The signed-in player's school, for the Weekend Cup (Batch 4,
+   *  B3): resolved from their email domain so finished games count
+   *  toward their school's cup total. */
+  const [mySchoolId, setMySchoolId] = useState<string | null>(null);
+  const [showTournament, setShowTournament] = useState(false);
   const [playerStats, setPlayerStats] = useState<PlayerStats[]>(emptyStats(1));
   const [lastAward, setLastAward] = useState<{
     base: number;
@@ -351,6 +388,28 @@ export default function BattleArena({
       // Storage unavailable — the preference just won't persist.
     }
   }, [muted]);
+
+  // Resolve the signed-in player's school (Weekend Cup) from their
+  // email domain — only when signed in with a school email.
+  useEffect(() => {
+    if (!user?.email) { setMySchoolId(null); return; }
+    let cancelled = false;
+    void findSchoolByEmail(user.email).then((s) => {
+      if (!cancelled) setMySchoolId(s?.id ?? null);
+    });
+    return () => { cancelled = true; };
+  }, [user?.email]);
+
+  // Load the bounty holder for this game title (Bounty Hunter mode).
+  useEffect(() => {
+    if (!game?.title) { setBountyHolder(null); return; }
+    try {
+      const raw = window.localStorage.getItem(`studysmart-arena-bounty:${game.title}`);
+      setBountyHolder(raw ? (JSON.parse(raw) as { playerIndex: number; score: number }) : null);
+    } catch {
+      setBountyHolder(null);
+    }
+  }, [game?.title]);
 
   // Device-local results (signed-out play, local guest players).
   useEffect(() => {
@@ -512,10 +571,11 @@ export default function BattleArena({
     });
   }
 
-  /** Upload .pdf / .txt / .md / .csv files for the game. Text is
-   *  extracted in the browser; images are not accepted (the game
-   *  generator works from text only). Same 10 MB total limit as the
-   *  guide form. Files are never published. */
+  /** Upload .pdf / .txt / .md / .csv files — and now images too
+   *  (Batch 4, A1). Text is extracted in the browser; images are
+   *  downscaled in the browser and read by vision-capable models when
+   *  the game is generated. Same 50 MB total limit as the guide form.
+   *  Files are never published. */
   async function handleArenaUpload(files: FileList | null) {
     if (!files || files.length === 0) return;
     setArenaFileNotice(null);
@@ -524,12 +584,30 @@ export default function BattleArena({
     const incomingTotal = incoming.reduce((n, f) => n + f.size, 0);
     if (currentTotal + incomingTotal > ARENA_MAX_TOTAL_BYTES) {
       setArenaFileNotice(
-        "Those files are too large to process — keep total uploads under 10 MB."
+        "Those files are too large to process — keep total uploads under 50 MB."
       );
       return;
     }
     const done: ArenaUploadedFile[] = [];
+    const doneImages: Array<{ name: string; dataUrl: string }> = [];
     for (const file of incoming) {
+      // Images go through the homework uploader (resize + data URL)
+      // and are sent to vision-capable models with the game request.
+      if (file.type.startsWith("image/")) {
+        if (arenaImages.length + doneImages.length >= 3) {
+          setArenaFileNotice("Up to 3 images per game — remove one to add another.");
+          continue;
+        }
+        const result = await processHomeworkFile(file);
+        if ("error" in result) {
+          setArenaFileNotice(result.error);
+          continue;
+        }
+        if (result.attachment.kind === "image" && result.attachment.dataUrl) {
+          doneImages.push({ name: file.name, dataUrl: result.attachment.dataUrl });
+        }
+        continue;
+      }
       try {
         const text = await extractArenaFileText(file);
         if (!text.trim()) {
@@ -545,12 +623,15 @@ export default function BattleArena({
         });
       } catch {
         setArenaFileNotice(
-          `${file.name} is not a supported file type. Upload .pdf, .txt, .md, or .csv — images can't be used for games.`
+          `${file.name} is not a supported file type. Upload .pdf, .txt, .md, .csv, or an image — other files can't be used for games.`
         );
       }
     }
     if (done.length > 0) {
       setArenaFiles((prev) => [...prev, ...done]);
+    }
+    if (doneImages.length > 0) {
+      setArenaImages((prev) => [...prev, ...doneImages]);
     }
   }
 
@@ -582,6 +663,7 @@ export default function BattleArena({
           studyHours: o.studyHours || undefined,
           includeQuiz: o.includeQuiz,
           includeConcepts: o.includeConcepts,
+          ...(arenaImages.length > 0 ? { images: arenaImages.map((i) => i.dataUrl) } : {}),
         }),
       });
       const data = await res.json();
@@ -625,6 +707,7 @@ export default function BattleArena({
           studyHours: arenaStudyHours || undefined,
           includeQuiz,
           includeConcepts,
+          ...(arenaImages.length > 0 ? { images: arenaImages.map((i) => i.dataUrl) } : {}),
         }),
       });
       const data = await res.json();
@@ -770,7 +853,10 @@ export default function BattleArena({
   // first question could time out before the player could answer it.
   useEffect(() => {
     if (!game || playMode !== "trivia" || !timedSeconds || selected || finished || loading) return;
-    setTimeLeft(timedSeconds);
+    // A frozen opponent's timer starts 3s late (Freeze power-up).
+    const bonus = freezeBonusRef.current;
+    freezeBonusRef.current = 0;
+    setTimeLeft(timedSeconds + bonus);
     const id = setInterval(() => {
       setTimeLeft((prev) => (prev === null ? prev : Math.max(0, prev - 1)));
     }, 1000);
@@ -856,7 +942,16 @@ export default function BattleArena({
           : 0;
       const newStreak = (streaks[turn] ?? 0) + 1;
       const comboBonus = newStreak >= 3 ? 25 * (newStreak - 2) : 0;
-      const total = q.points + speedBonus + comboBonus;
+      // Double Points Shield: the next correct answer scores double.
+      const shield = shieldActive;
+      if (shield) setShieldActive(false);
+      const total = (q.points + speedBonus + comboBonus) * (shield ? 2 : 1);
+      // Every 3-in-a-row streak unlocks a mystery-box power-up.
+      if (newStreak % 3 === 0) {
+        const kinds: PowerUpKind[] = ["freeze", "fifty", "shield"];
+        const kind = kinds[Math.floor(Math.random() * kinds.length)];
+        setPowerUps((prev) => [...prev, kind]);
+      }
       setLastAward({ base: q.points, speed: speedBonus, combo: comboBonus, total });
       setScores((prev) => {
         const next = [...prev];
@@ -910,12 +1005,74 @@ export default function BattleArena({
     }
   }
 
+  /** Use a mystery-box power-up (Batch 4, B3). Freeze needs an
+   *  opponent (2+ players) — in solo play the button is disabled. */
+  function usePowerUp(kind: PowerUpKind) {
+    if (!game || selected || !powerUps.includes(kind)) return;
+    if (kind === "freeze" && playerCount < 2) return;
+    setPowerUps((prev) => {
+      const idx = prev.indexOf(kind);
+      if (idx === -1) return prev;
+      const next = [...prev];
+      next.splice(idx, 1);
+      return next;
+    });
+    if (kind === "fifty") {
+      const q = game.questions[current];
+      const wrong = q.options.filter((o) => !sameAnswer(o, q.correctAnswer));
+      setRemovedOptions(wrong.slice(0, 2));
+    } else if (kind === "freeze") {
+      // The next question's timer (the opponent's turn) starts 3s late.
+      freezeBonusRef.current = 3;
+    } else if (kind === "shield") {
+      setShieldActive(true);
+    }
+  }
+
   function nextQuestion() {
     if (!game) return;
     setTimedOut(false);
     setLastAward(null);
+    setRemovedOptions([]);
     if (current + 1 >= game.questions.length || lives <= 0) {
       setFinished(true);
+      // Bounty Hunter (4+ players): the top scorer holds the bounty.
+      // Beating the previous holder's score steals it for DOUBLE bonus
+      // points (+100 instead of the usual +50 steal bonus). The new
+      // holder is stored per game title for the next round.
+      if (bountyMode && playerCount >= 4) {
+        const topIndex = scores.reduce((best, s, i) => (s > scores[best] ? i : best), 0);
+        const topScore = scores[topIndex] ?? 0;
+        if (bountyHolder && topScore > bountyHolder.score) {
+          const bonus = 100;
+          setScores((prev) => {
+            const next = [...prev];
+            next[topIndex] = (next[topIndex] ?? 0) + bonus;
+            return next;
+          });
+          const holder = { playerIndex: topIndex, score: topScore + bonus };
+          setBountyHolder(holder);
+          setBountyNote(`🎯 Player ${topIndex + 1} stole the High-Value Bounty from Player ${bountyHolder.playerIndex + 1} — +${bonus} bonus points (double)!`);
+          try {
+            window.localStorage.setItem(`studysmart-arena-bounty:${game.title}`, JSON.stringify(holder));
+          } catch {
+            // Storage unavailable — the bounty just won't persist.
+          }
+        } else if (!bountyHolder && topScore > 0) {
+          const holder = { playerIndex: topIndex, score: topScore };
+          setBountyHolder(holder);
+          setBountyNote(`🎯 Player ${topIndex + 1} takes the High-Value Bounty (${topScore} pts) — beat it next round to steal it for double bonus points!`);
+          try {
+            window.localStorage.setItem(`studysmart-arena-bounty:${game.title}`, JSON.stringify(holder));
+          } catch {
+            // Storage unavailable — the bounty just won't persist.
+          }
+        } else {
+          setBountyNote(null);
+        }
+      } else {
+        setBountyNote(null);
+      }
       onGameFinished?.(
         playerStats.reduce((n, s) => n + s.correct, 0),
         playerStats.reduce((n, s) => n + s.answered, 0)
@@ -953,6 +1110,8 @@ export default function BattleArena({
             correct: myStats.correct,
             answered: myStats.answered,
             questionCount: game.questions.length,
+            // Weekend Cup: counts toward the player's school total.
+            schoolId: mySchoolId,
           }).then(async (saved) => {
             if (!saved) {
               setPlacementBusy(false);
@@ -1240,7 +1399,7 @@ export default function BattleArena({
             <input
               id="arena-upload"
               type="file"
-              accept=".pdf,.txt,.md,.csv"
+              accept=".pdf,.txt,.md,.csv,image/*"
               multiple
               className="hidden"
               onChange={(e) => {
@@ -1249,11 +1408,30 @@ export default function BattleArena({
               }}
             />
             <span className="ml-2 text-xs leading-relaxed text-ink-400">
-              .pdf, .txt, .md, .csv — the game is built from your files too.
+              .pdf, .txt, .md, .csv, or up to 3 images — the game is built from your files too, and vision models read the images.
               Your files are never published.
             </span>
             {arenaFileNotice && (
               <p className="feedback-wrong mt-2">{arenaFileNotice}</p>
+            )}
+            {arenaImages.length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {arenaImages.map((img, i) => (
+                  <li key={`${img.name}-${i}`} className="flex items-center gap-2 rounded-xl border border-ink-200 p-1.5 text-xs">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={img.dataUrl} alt={img.name} className="h-10 w-10 rounded-lg object-cover" />
+                    <span className="max-w-[120px] truncate">{img.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setArenaImages((prev) => prev.filter((_, j) => j !== i))}
+                      className="btn-ghost px-2 py-0.5 text-xs"
+                      aria-label={`Remove image ${img.name}`}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
             )}
             {arenaFiles.length > 0 && (
               <ul className="mt-2 space-y-1">
@@ -1351,12 +1529,46 @@ export default function BattleArena({
             >
               <Trophy className="h-4 w-4" /> Leaderboards
             </button>
+            <button
+              type="button"
+              onClick={() => setShowTournament((v) => !v)}
+              className="btn-secondary"
+              aria-expanded={showTournament}
+            >
+              <Swords className="h-4 w-4" /> {showTournament ? "Hide tournament bracket" : "Class Tournament Bracket"}
+            </button>
             {!user && (
               <p className="text-xs text-ink-400">
                 Sign in to put your scores on the shared board — you can
                 still play and see the boards.
               </p>
             )}
+          </div>
+          {/* Bounty Hunter target mode (Batch 4, B3) — 4+ player lobbies
+              (Multiplayer) only. The top scorer holds a High-Value
+              Bounty; beating their score next round steals it for
+              double bonus points. */}
+          {mode === "Multiplayer" && (
+            <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-sm leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
+              <input
+                type="checkbox"
+                checked={bountyMode}
+                onChange={(e) => setBountyMode(e.target.checked)}
+                className="mt-1 accent-amber-600"
+              />
+              <span>
+                <span className="font-bold">Bounty Hunter mode.</span>{" "}
+                The top scorer holds a High-Value Bounty{bountyHolder ? ` (Player ${bountyHolder.playerIndex + 1}, ${bountyHolder.score} pts)` : ""} — beat their score next round to steal it for double bonus points.
+              </span>
+            </label>
+          )}
+          {showTournament && (
+            <div className="mt-3">
+              <TournamentBracket />
+            </div>
+          )}
+          <div className="mt-3">
+            <WeekendCup mySchoolId={mySchoolId} />
           </div>
           {(error || templatesError) && (
             <div className="feedback-wrong mt-3 font-medium">
@@ -1678,11 +1890,45 @@ export default function BattleArena({
                   </span>
                 )}
               </div>
+              {/* Power-ups (Batch 4, B3): earned every 3-in-a-row streak.
+                  Freeze needs an opponent; 50/50 removes two wrong
+                  options; Shield doubles the next correct answer. */}
+              {(powerUps.length > 0 || shieldActive || bountyMode) && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {bountyMode && bountyHolder && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800 ring-1 ring-inset ring-amber-200">
+                      🎯 Bounty: Player {bountyHolder.playerIndex + 1} · {bountyHolder.score} pts
+                    </span>
+                  )}
+                  {shieldActive && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 ring-1 ring-inset ring-emerald-200">
+                      🛡️ Double Points Shield armed — next correct answer scores double
+                    </span>
+                  )}
+                  {(["freeze", "fifty", "shield"] as PowerUpKind[]).map((kind) => {
+                    const count = powerUps.filter((p) => p === kind).length;
+                    if (count === 0) return null;
+                    const disabled = !!selected || (kind === "freeze" && playerCount < 2);
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => usePowerUp(kind)}
+                        disabled={disabled}
+                        title={kind === "freeze" && playerCount < 2 ? "Freeze needs an opponent (2+ players)" : POWER_UP_LABELS[kind]}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3 py-1.5 text-xs font-bold text-violet-800 ring-1 ring-inset ring-violet-200 transition hover:bg-violet-200 disabled:opacity-50"
+                      >
+                        🎁 {POWER_UP_LABELS[kind]}{count > 1 ? ` ×${count}` : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <p className="mt-4 text-base font-bold leading-relaxed text-ink-900">
                 {question.question}
               </p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                {question.options.map((opt) => {
+                {question.options.filter((o) => !removedOptions.includes(o)).map((opt) => {
                   const isCorrect = sameAnswer(opt, question.correctAnswer);
                   const isPicked = opt === selected;
                   let cls = "";
@@ -1908,6 +2154,11 @@ export default function BattleArena({
             {lives <= 0 ? "Out of Lives!" : "Game Over!"}
           </h3>
           <p className="text-sm font-medium text-ink-400">{game.title}</p>
+          {bountyNote && (
+            <p className="mx-auto mt-2 max-w-md rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900 ring-1 ring-inset ring-amber-200">
+              {bountyNote}
+            </p>
+          )}
           {rankedPlayers[0] && (
             <p className="mt-2">
               <span className="chip-amber">

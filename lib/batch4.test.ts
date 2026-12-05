@@ -25,6 +25,7 @@ import { computeReadiness, predictedGradeFor, revealNextHint, xpForHintLevel, ty
 import { ageTierById, moderateText, tierForGradeRange } from "./ageTier";
 import { advanceWinner, buildBracket, pendingMatches, seedPairings } from "./tournament";
 import { centsOff, convertUnits as convertUnits2, generateSightReading, hzToMidi, scoreSightReading } from "./sightReading";
+import { weekendCupWindow, sumCupTotals } from "./weekendCup";
 
 /* ---- calculator: expressions ---- */
 assert.deepEqual(evaluateExpression("2 + 3 * 4"), { ok: true, value: 14 });
@@ -176,5 +177,29 @@ assert.ok(!("error" in temp) && Math.abs(temp.result - 0) < 1e-9);
 const bad = convertUnits2(1, "km", "kg", "length");
 assert.ok("error" in bad);
 assert.ok("error" in convertUnits2(1, "parsec", "m", "length"));
+
+/* ---- weekend cup window ---- */
+// Friday 2026-12-04 12:00 local — cup live, ends Sunday.
+const fri = weekendCupWindow(new Date(2026, 11, 4, 12, 0, 0));
+assert.equal(fri.active, true);
+assert.equal(fri.start.getDay(), 5);
+assert.equal(fri.end.getDay(), 0);
+// Monday 2026-12-07 — cup over, next starts Friday (4 days).
+const mon = weekendCupWindow(new Date(2026, 11, 7, 12, 0, 0));
+assert.equal(mon.active, false);
+assert.equal(mon.daysUntilNext, 4);
+// Sunday 2026-12-06 — still live.
+assert.equal(weekendCupWindow(new Date(2026, 11, 6, 23, 0, 0)).active, true);
+// Thursday 2026-12-10 — next cup tomorrow.
+assert.equal(weekendCupWindow(new Date(2026, 11, 10, 12, 0, 0)).daysUntilNext, 1);
+// Totals sum only rows with a school; wins need >=70% accuracy.
+const cup = sumCupTotals([
+  { school_id: "s1", score: 100, accuracy: 0.8, answered: 10 },
+  { school_id: "s1", score: 50, accuracy: 0.5, answered: 10 },
+  { school_id: "s2", score: 200, accuracy: 0.9, answered: 10 },
+  { school_id: null, score: 999, accuracy: 1, answered: 10 },
+]);
+assert.deepEqual(cup.totals, { s1: 150, s2: 200 });
+assert.deepEqual(cup.wins, { s1: 1, s2: 1 });
 
 console.log("Batch 4 logic tests: all passed.");

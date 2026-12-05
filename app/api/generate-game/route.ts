@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { CoreMessage } from "ai";
 import { z } from "zod";
 import {
   getModelsFor,
+  getVisionModels,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
@@ -19,6 +21,37 @@ import {
 } from "@/lib/routeSchemas";
 
 export const maxDuration = 60;
+
+/** Max images per game request (the browser downscales them first;
+ *  the hosted function body limit is ~4.5 MB, so each image is also
+ *  capped by length). */
+const MAX_GAME_IMAGES = 3;
+const MAX_GAME_IMAGE_CHARS = 2_000_000;
+
+/** Validate the optional images array: data-URL images only. */
+function parseGameImages(body: Record<string, unknown>): { images: string[]; error?: string } {
+  const raw = body.images;
+  if (raw === undefined) return { images: [] };
+  if (!Array.isArray(raw)) return { images: [], error: "Images must be an array of image data URLs." };
+  const images = raw.filter((v): v is string => typeof v === "string" && v.startsWith("data:image/")).slice(0, MAX_GAME_IMAGES);
+  if (images.length === 0) return { images: [], error: "No usable images were attached — upload a photo or screenshot image." };
+  if (images.some((i) => i.length > MAX_GAME_IMAGE_CHARS)) {
+    return { images: [], error: "One of the images is too large — use a smaller photo or screenshot." };
+  }
+  return { images };
+}
+
+/** Build the user message for a vision-capable model: the text
+ *  prompt plus the attached images as image content parts. */
+function messageWithImages(textPrompt: string, images: string[]): CoreMessage[] {
+  return [{
+    role: "user",
+    content: [
+      { type: "text", text: textPrompt },
+      ...images.map((image) => ({ type: "image" as const, image })),
+    ],
+  }];
+}
 
 const ChosenTemplateSchema = z.object({
   title: z.string(),
@@ -122,12 +155,31 @@ export async function POST(req: NextRequest) {
       includeConcepts?: boolean;
     };
 
-    if (typeof topicOrNotes !== "string" || topicOrNotes.trim().length === 0) {
+    // ---- Arena image upload (Batch 4, A1): up to 3 photos /
+    // screenshots the student attached. Vision-capable models read
+    // them as part of the supplied material; when none is available
+    // the request fails honestly instead of silently ignoring them.
+    const { images, error: imagesError } = parseGameImages(body);
+    if (imagesError) {
+      return NextResponse.json({ error: imagesError }, { status: 400 });
+    }
+    const hasImages = images.length > 0;
+    const imageNote = hasImages
+      ? ` Also use the ${images.length} attached image${images.length === 1 ? "" : "s"}: read the text, diagrams, and labels in them as part of the supplied material — questions may come from what the images show, but never from anything outside them.`
+      : "";
+
+    // Images alone are enough material — the topic is optional then
+    // (the game is built from what the images show).
+    if ((typeof topicOrNotes !== "string" || topicOrNotes.trim().length === 0) && !hasImages) {
       return NextResponse.json(
         { error: "Provide a topic or notes to generate a game from." },
         { status: 400 }
       );
     }
+    const topicText =
+      typeof topicOrNotes === "string" && topicOrNotes.trim().length > 0
+        ? topicOrNotes
+        : "(the attached images — no written notes)";
 
     const topicHint =
       typeof topicType === "string" && topicType.trim()
@@ -160,24 +212,30 @@ export async function POST(req: NextRequest) {
       .join(" ");
 
     // ---- Step 1: fast template previews (games category: Groq first,
-    // fastest) ----
+    // fastest; vision models when images are attached) ----
     if (step === "templates") {
-      const models = getModelsFor("games");
+      const models = hasImages ? getVisionModels() : getModelsFor("games");
       if (models.length === 0) {
-        return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+        return NextResponse.json(
+          { error: hasImages ? "No vision-capable model is available right now, so the attached images can't be read. Try again later, or generate from text instead." : MISSING_KEY_MESSAGE },
+          { status: 500 }
+        );
       }
 
       let lastErr: unknown = null;
       for (const model of models) {
         try {
+          const templatePrompt = `Topic / notes to dream up game ideas from:\n\n${topicText}`;
           const { object } = await generateObjectSafe({
             model,
 // The wrapper applies schemaForModel internally (see
             // lib/strictSchema.ts) and salvages a truncated response
             // instead of failing the attempt (lib/safeGenerate.ts).
             zodSchema: TemplatesSchema,
-            system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}Dream up exactly 3 DIFFERENT game ideas for the supplied topic or notes — make the game types different from each other where the topic allows (for example trivia race, flashcards, matching, quiz showdown, timed speed drill). These are INCOMPLETE previews, not full games: for each idea give only a short title, the game type, one line describing how it plays, and 1–2 sample questions with four options and the correct answer, all taken strictly from the supplied material. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Keep every description to one short line.`,
-            prompt: `Topic / notes to dream up game ideas from:\n\n${topicOrNotes}`,
+            system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 3 DIFFERENT game ideas for the supplied topic or notes — make the game types different from each other where the topic allows (for example trivia race, flashcards, matching, quiz showdown, timed speed drill). These are INCOMPLETE previews, not full games: for each idea give only a short title, the game type, one line describing how it plays, and 1–2 sample questions with four options and the correct answer, all taken strictly from the supplied material. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Keep every description to one short line.`,
+            ...(hasImages
+              ? { messages: messageWithImages(templatePrompt, images) }
+              : { prompt: templatePrompt }),
             maxTokens: 1024,
             maxRetries: 0,
             abortSignal: AbortSignal.timeout(10000),
@@ -211,9 +269,12 @@ export async function POST(req: NextRequest) {
     }
 
     // ---- Step 2: full game (from a chosen template, or the old direct way) ----
-    const models = getModelsFor("games");
+    const models = hasImages ? getVisionModels() : getModelsFor("games");
     if (models.length === 0) {
-      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+      return NextResponse.json(
+        { error: hasImages ? "No vision-capable model is available right now, so the attached images can't be read. Try again later, or generate from text instead." : MISSING_KEY_MESSAGE },
+        { status: 500 }
+      );
     }
 
     const count =
@@ -263,7 +324,9 @@ export async function POST(req: NextRequest) {
             // instead of failing the attempt (lib/safeGenerate.ts).
             zodSchema: GameSchema,
             system,
-            prompt,
+            ...(hasImages
+              ? { messages: messageWithImages(prompt, images) }
+              : { prompt }),
             maxTokens: 3072,
             maxRetries: 0,
             abortSignal: AbortSignal.timeout(abortMs),
@@ -278,8 +341,8 @@ export async function POST(req: NextRequest) {
       throw batchErr;
     }
 
-    const basePrompt = `Topic / notes to build the game from:\n\n${topicOrNotes}`;
-    const baseSystem = `You are StudySMART's Battle Arena game generator. ${topicHint}${templateInstruction}${optionGuidance ? `${optionGuidance} ` : ""}First decide the game type that fits this topic — for example a timed speed drill for quantitative material, matching or flashcards for vocabulary material, or a quiz race for other material — then build that game strictly from the topic or notes the user supplies. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Vary the difficulty and assign points between 100 and 500 per question based on difficulty. When the chosen game type is timed, set seconds per question. When the chosen game type uses cards, also provide front/back cards taken from the supplied material.`;
+    const basePrompt = `Topic / notes to build the game from:\n\n${topicText}`;
+    const baseSystem = `You are StudySMART's Battle Arena game generator. ${topicHint}${templateInstruction}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}First decide the game type that fits this topic — for example a timed speed drill for quantitative material, matching or flashcards for vocabulary material, or a quiz race for other material — then build that game strictly from the topic or notes the user supplies. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Vary the difficulty and assign points between 100 and 500 per question based on difficulty. When the chosen game type is timed, set seconds per question. When the chosen game type uses cards, also provide front/back cards taken from the supplied material.`;
 
     let merged: z.infer<typeof GameSchema> | null = null;
     let lastErr: unknown = null;

@@ -7,11 +7,14 @@ import {
   Flame,
   Loader2,
   RotateCcw,
+  Share2,
   Target,
   TrendingUp,
   Trophy,
   Zap,
 } from "lucide-react";
+import { buildProgressSnapshot } from "@/lib/progressSnapshot";
+import { getMyProfile } from "@/lib/supabase";
 import {
   todayKey,
   totalQuestions,
@@ -70,6 +73,39 @@ export default function ProgressDashboard({
   const [loadingErrors, setLoadingErrors] = useState(true);
   const [goal, setGoal] = useState<WeeklyGoal | null>(() => loadWeeklyGoal());
   const [editingGoal, setEditingGoal] = useState(false);
+  /** Shareable progress snapshot (Batch 4, A9): a read-only link a
+   *  parent or teacher can open. Built from this dashboard's real
+   *  numbers only. */
+  const [shareLink, setShareLink] = useState<string | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+
+  async function shareSnapshot() {
+    setShareBusy(true);
+    setShareError(null);
+    try {
+      const profile = userId ? await getMyProfile(userId).catch(() => null) : null;
+      const snapshot = buildProgressSnapshot({
+        studentName: profile?.display_name || profile?.username || "StudySMART student",
+        days,
+        streak,
+        weakConcepts: entries.filter((e) => (e.record.misses ?? 0) > 0).map((e) => e.record.conceptTitle),
+      });
+      const res = await fetch("/api/share-snapshot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentName: snapshot.studentName, snapshot }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not create that link.");
+      setShareLink(`${window.location.origin}${data.url as string}`);
+    } catch (e) {
+      setShareError(e instanceof Error ? e.message : "Could not create that link.");
+    } finally {
+      setShareBusy(false);
+    }
+  }
   const [goalKind, setGoalKind] = useState<WeeklyGoalKind>(
     goal?.kind ?? "questions"
   );
@@ -165,6 +201,29 @@ export default function ProgressDashboard({
           Your real studying, at a glance — questions, accuracy, mastery and
           what is due next. Nothing here is a sample: a new account starts
           at zero.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={shareSnapshot} disabled={shareBusy} className="btn-secondary btn-sm">
+            <Share2 className="h-4 w-4" /> {shareBusy ? "Making the link…" : "Share progress snapshot with a parent / teacher"}
+          </button>
+          {shareLink && (
+            <span className="flex items-center gap-2 text-xs">
+              <span className="max-w-64 truncate rounded-lg bg-ink-100 px-2 py-1 font-mono text-ink-700">{shareLink}</span>
+              <button
+                type="button"
+                className="font-bold text-brand-700"
+                onClick={async () => {
+                  try { await navigator.clipboard.writeText(shareLink); setShareCopied(true); window.setTimeout(() => setShareCopied(false), 2000); } catch { /* clipboard unavailable */ }
+                }}
+              >
+                {shareCopied ? "Copied!" : "Copy link"}
+              </button>
+            </span>
+          )}
+          {shareError && <span className="text-xs font-medium text-red-600">{shareError}</span>}
+        </div>
+        <p className="mt-1.5 text-xs text-ink-400">
+          The link opens a read-only page with your XP, streak, accuracy, last 7 days, and the concepts you&apos;re still working on — as of right now. Anyone with the link can open it.
         </p>
       </div>
 
