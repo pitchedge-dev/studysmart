@@ -263,4 +263,15 @@ assert.strictEqual(
   null
 );
 
+// --- school-code normalisation (Batch 2 fix, Dec 4) --------------------
+// parseVipCode returns only the prefix (MENLO) and can never match the
+// full `code` column — validation must use normalizeVipCode, which
+// returns the full MENLO-VIP30.
+import { normalizeVipCode, parseVipCode } from "./school";
+assert.strictEqual(parseVipCode("menlo-vip30"), "MENLO");
+assert.strictEqual(normalizeVipCode("menlo-vip30"), "MENLO-VIP30");
+assert.strictEqual(normalizeVipCode("  MENLO-VIP30 "), "MENLO-VIP30");
+assert.strictEqual(normalizeVipCode("not-a-code"), null);
+assert.strictEqual(normalizeVipCode(null), null);
+
 console.log("Batch 1 logic tests: all passed.");

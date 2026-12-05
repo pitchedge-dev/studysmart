@@ -20,14 +20,17 @@
  */
 
 import { getSupabase, isSupabaseConfigured } from "./supabase";
-import { parseVipCode } from "./school";
+// Full-code normaliser (Batch 2, lib/school.ts): parseVipCode returns
+// only the school prefix (e.g. MENLO), which can never match the full
+// `code` column — normalizeVipCode returns the full MENLO-VIP30.
+import { normalizeVipCode } from "./school";
 
 export type SchoolCodeResult =
   | { ok: true; schoolName: string; code: string }
   | { ok: false; reason: string };
 
 export async function validateSchoolCode(rawCode: string): Promise<SchoolCodeResult> {
-  const code = parseVipCode(rawCode);
+  const code = normalizeVipCode(rawCode);
   if (!code) {
     return { ok: false, reason: "That doesn't look like a school code — codes look like SCHOOL-VIP30." };
   }
