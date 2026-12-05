@@ -2,13 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import type { CoreMessage } from "ai";
 import { z } from "zod";
 import {
-  getModelsFor,
-  getVisionModels,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import { cleanQuestions, repairQuestion } from "@/lib/arenaQuestions";
 import {
   deriveCardsFromQuestions,
@@ -131,6 +137,11 @@ function studyHoursGameGuidance(hours?: string): string {
 }
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): the Arena AI runs on its own
+  // service tier with its own cache, queue and 5-deep fallback
+  // chain — a quota failure here never touches another section's
+  // budget. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const {
@@ -215,35 +226,74 @@ export async function POST(req: NextRequest) {
       .filter(Boolean)
       .join(" ");
 
+    // The StudySMART Brain routes arena generation to the Complex
+    // tier (arena-generation is an always-complex service: long,
+    // multi-batch generation, sometimes with images).
+    const serviceTier = dispatch({
+      serviceId: "arena-generation",
+      taskKind: "arena-game-generation",
+      inputLength: topicText.length,
+      hasImage: hasImages,
+      needsMultiStep: true,
+    }).tier;
+    const models = serviceModels("arena-generation", { tier: serviceTier, needsVision: hasImages });
+    if (models.length === 0) {
+      return NextResponse.json(
+        { error: hasImages ? "No vision-capable model is available right now, so the attached images can't be read. Try again later, or generate from text instead." : MISSING_KEY_MESSAGE },
+        { status: 500 }
+      );
+    }
+    // Identical game requests (same topic, template and options) are
+    // served from the Arena AI's cache — no provider call. The key
+    // includes the image data, so two different photos never share
+    // a game.
+    const cacheKeyInput = JSON.stringify({
+      step: step ?? "full",
+      topicText,
+      chosenTemplate,
+      educationLevel,
+      testTiming,
+      studyHours,
+      includeQuiz,
+      includeConcepts,
+      playerCount,
+      questionCount,
+      images,
+    });
+    const cachedGame = await getCached("arena-generation", serviceTier, cacheKeyInput);
+    if (cachedGame) {
+      return NextResponse.json({ ...(cachedGame as Record<string, unknown>), cached: true });
+    }
+    slot = await acquireServiceSlot("arena-generation", serviceTier);
+
     // ---- Step 1: fast template previews (games category: Groq first,
     // fastest; vision models when images are attached) ----
     if (step === "templates") {
-      const models = hasImages ? getVisionModels() : getModelsFor("games");
-      if (models.length === 0) {
-        return NextResponse.json(
-          { error: hasImages ? "No vision-capable model is available right now, so the attached images can't be read. Try again later, or generate from text instead." : MISSING_KEY_MESSAGE },
-          { status: 500 }
-        );
-      }
-
       let lastErr: unknown = null;
       for (const model of models) {
         try {
           const templatePrompt = `Topic / notes to dream up game ideas from:\n\n${topicText}`;
-          const { object } = await generateObjectSafe({
+          const { object } = await attemptWithService(
+            "arena-generation",
+            serviceTier,
             model,
+            () =>
+              generateObjectSafe({
+                model,
 // The wrapper applies schemaForModel internally (see
             // lib/strictSchema.ts) and salvages a truncated response
             // instead of failing the attempt (lib/safeGenerate.ts).
-            zodSchema: TemplatesSchema,
-            system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 3 DIFFERENT game ideas for the supplied topic or notes — make the game types different from each other where the topic allows (for example trivia race, flashcards, matching, quiz showdown, timed speed drill). These are INCOMPLETE previews, not full games: for each idea give only a short title, the game type, one line describing how it plays, and 1–2 sample questions with four options and the correct answer, all taken strictly from the supplied material. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Keep every description to one short line.`,
-            ...(hasImages
-              ? { messages: messageWithImages(templatePrompt, images) }
-              : { prompt: templatePrompt }),
-            maxTokens: 1024,
-            maxRetries: 0,
-            abortSignal: AbortSignal.timeout(10000),
-          });
+                zodSchema: TemplatesSchema,
+                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 3 DIFFERENT game ideas for the supplied topic or notes — make the game types different from each other where the topic allows (for example trivia race, flashcards, matching, quiz showdown, timed speed drill). These are INCOMPLETE previews, not full games: for each idea give only a short title, the game type, one line describing how it plays, and 1–2 sample questions with four options and the correct answer, all taken strictly from the supplied material. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Keep every description to one short line.`,
+                ...(hasImages
+                  ? { messages: messageWithImages(templatePrompt, images) }
+                  : { prompt: templatePrompt }),
+                maxTokens: 1024,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(10000),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
 
           // Template previews are only a taste, but their highlighted
           // correct answer still has to be one of the options — repair
@@ -255,6 +305,7 @@ export async function POST(req: NextRequest) {
               .map((q) => repairQuestion(q))
               .filter((q): q is NonNullable<typeof q> => q !== null),
           }));
+          await setCached("arena-generation", serviceTier, cacheKeyInput, { templates });
           return NextResponse.json({ templates });
         } catch (err) {
           lastErr = err;
@@ -273,13 +324,7 @@ export async function POST(req: NextRequest) {
     }
 
     // ---- Step 2: full game (from a chosen template, or the old direct way) ----
-    const models = hasImages ? getVisionModels() : getModelsFor("games");
-    if (models.length === 0) {
-      return NextResponse.json(
-        { error: hasImages ? "No vision-capable model is available right now, so the attached images can't be read. Try again later, or generate from text instead." : MISSING_KEY_MESSAGE },
-        { status: 500 }
-      );
-    }
+    // (Models were resolved once above, shared by both steps.)
 
     const count =
       typeof questionCount === "number" && questionCount > 0
@@ -321,20 +366,27 @@ export async function POST(req: NextRequest) {
       let batchErr: unknown = null;
       for (const model of models) {
         try {
-          const { object } = await generateObjectSafe({
+          const { object } = await attemptWithService(
+            "arena-generation",
+            serviceTier,
             model,
+            () =>
+              generateObjectSafe({
+                model,
 // The wrapper applies schemaForModel internally (see
             // lib/strictSchema.ts) and salvages a truncated response
             // instead of failing the attempt (lib/safeGenerate.ts).
-            zodSchema: GameSchema,
-            system,
-            ...(hasImages
-              ? { messages: messageWithImages(prompt, images) }
-              : { prompt }),
-            maxTokens: 3072,
-            maxRetries: 0,
-            abortSignal: AbortSignal.timeout(abortMs),
-          });
+                zodSchema: GameSchema,
+                system,
+                ...(hasImages
+                  ? { messages: messageWithImages(prompt, images) }
+                  : { prompt }),
+                maxTokens: 3072,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(abortMs),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
           return object;
         } catch (err) {
           batchErr = err;
@@ -475,7 +527,7 @@ export async function POST(req: NextRequest) {
     // `shortfall` says plainly how many questions are missing when
     // the model could not fill it — the Arena shows that instead of
     // pretending a 17-question game is the Marathon 30 asked for.
-    return NextResponse.json({
+    const response = {
       title: object.title,
       gameType: object.gameType,
       gameDescription: object.gameDescription,
@@ -487,12 +539,18 @@ export async function POST(req: NextRequest) {
       questions,
       requestedCount: count,
       shortfall: shortfallFor({ title: object.title, questions }, count),
-    });
+    };
+    await setCached("arena-generation", serviceTier, cacheKeyInput, response);
+    return NextResponse.json(response);
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/generate-game] error:", err);
     return NextResponse.json(
       { error: "Failed to generate the game. Please try again." },
       { status: 500 }
     );
+  } finally {
+    slot?.release();
   }
 }

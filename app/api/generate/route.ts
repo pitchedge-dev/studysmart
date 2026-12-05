@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { type LanguageModel } from "ai";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   isTimeoutError,
@@ -70,6 +69,14 @@ import {
 import { isPollinationsModel } from "@/lib/strictSchema";
 import { selectRepairModel } from "@/lib/repairModel";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 // Progress stream (2026-11-28): the client used to see nothing until
 // the whole guide landed, so its popup could only show stages and an
 // elapsed counter. The route now streams one Server-Sent Event per
@@ -244,17 +251,40 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Long structured guides route to the guide category: Gemini first
-    // (proven structured output here), then the no-key safety net
-    // Pollinations SECOND, Cohere, GitHub Models, then the no-key
-    // providers — and resolveSpecs interleaves them round-robin by
-    // provider, so one provider's outage cannot eat the wall (see
-    // lib/providers.ts). Moonshot, AIML, SambaNova and DeepSeek were
-    // removed from every chain 2026-11-27 (billing-dead).
-    const models = getModelsFor("guides");
+    // Per-section AI service (Dec 5): the Guide AI runs on its own
+    // service tier with its own cache, queue and 5-deep fallback
+    // chain — a quota failure here never touches another section's
+    // budget. Guide generation is ALWAYS Complex per the Brain's
+    // routing rules (full-capability, multimodal, multi-step). The
+    // queue slot is held for the whole stream run and released when
+    // run() settles (see the .finally() below).
+    const serviceTier = dispatch({
+      serviceId: "guide-generation",
+      taskKind: "guide-generation",
+      inputLength: typeof text === "string" ? text.length : 0,
+      hasImage: hasImages,
+      needsMultiStep: true,
+    }).tier;
+    const models = serviceModels("guide-generation", { tier: serviceTier, needsVision: hasImages });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
+    const slot = await acquireServiceSlot("guide-generation", serviceTier);
+    // Cache key: the exact generation request. Images are included
+    // (hashed by the cache layer), so two different homework photos
+    // never share a guide. Private content never caches (see
+    // lib/ai/cache.ts).
+    const cacheKeyInput = JSON.stringify({
+      text: typeof text === "string" ? text : "",
+      images: Array.isArray(images) ? images : [],
+      files: files ?? null,
+      includeQuiz: !!includeQuiz,
+      extractConcepts: !!extractConcepts,
+      educationLevel: educationLevel ?? "",
+      testTiming: testTiming ?? "",
+      studyHours: studyHours ?? "",
+      ageTier: ageTier ?? "",
+    });
 
     const level =
       typeof educationLevel === "string" &&
@@ -420,7 +450,15 @@ export async function POST(req: NextRequest) {
     const progress = createProgressStream();
     const run = async (): Promise<void> => {
       try {
-    const corePromise = (async (): Promise<{
+        // Cache first: an identical generation request is served
+        // from the Guide AI's cache without calling any provider.
+        const cachedGuide = await getCached("guide-generation", serviceTier, cacheKeyInput);
+        if (cachedGuide) {
+          progress.emit({ type: "done", guide: cachedGuide });
+          progress.close();
+          return;
+        }
+        const corePromise = (async (): Promise<{
       core: z.infer<typeof GenerateResultSchema> | null;
       modelUsed: LanguageModel | null;
       lastErr: unknown;
@@ -477,21 +515,28 @@ export async function POST(req: NextRequest) {
           // Truncated output is salvaged by the wrapper (see
           // lib/safeGenerate.ts): a model that stops mid-JSON still
           // returns the guide it already wrote, minus the tail.
-          const { object, salvaged } = await generateObjectSafe({
+          const { object, salvaged } = await attemptWithService(
+            "guide-generation",
+            serviceTier,
             model,
-            zodSchema: SimpleGenerateResultSchema,
-            system: simplePrompt,
-            messages: [{ role: "user", content }],
-            maxTokens: 3072,
-            maxRetries: 0,
-            abortSignal: AbortSignal.timeout(
-              attemptTimeoutMs(
-                startedAt,
-                GENERATE_WALL_CLOCK_MS,
-                GENERATE_SIMPLE_ATTEMPT_MS
-              )
-            ),
-          });
+            () =>
+              generateObjectSafe({
+                model,
+                zodSchema: SimpleGenerateResultSchema,
+                system: simplePrompt,
+                messages: [{ role: "user", content }],
+                maxTokens: 3072,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(
+                  attemptTimeoutMs(
+                    startedAt,
+                    GENERATE_WALL_CLOCK_MS,
+                    GENERATE_SIMPLE_ATTEMPT_MS
+                  )
+                ),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
           progress.emit({
             type: "attempt-succeeded",
             attempt: attemptNo,
@@ -548,21 +593,28 @@ export async function POST(req: NextRequest) {
             model: modelLabel(model),
             shape: "full",
           });
-          const { object, salvaged } = await generateObjectSafe({
+          const { object, salvaged } = await attemptWithService(
+            "guide-generation",
+            serviceTier,
             model,
-            zodSchema: GenerateResultSchema,
-            system: systemPromptFor(model),
-            messages: [{ role: "user", content }],
-            maxTokens: 8192,
-            maxRetries: 0,
-            abortSignal: AbortSignal.timeout(
-              attemptTimeoutMs(
-                startedAt,
-                GENERATE_WALL_CLOCK_MS,
-                fullCapMs
-              )
-            ),
-          });
+            () =>
+              generateObjectSafe({
+                model,
+                zodSchema: GenerateResultSchema,
+                system: systemPromptFor(model),
+                messages: [{ role: "user", content }],
+                maxTokens: 8192,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(
+                  attemptTimeoutMs(
+                    startedAt,
+                    GENERATE_WALL_CLOCK_MS,
+                    fullCapMs
+                  )
+                ),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
           progress.emit({
             type: "attempt-succeeded",
             attempt: i + 1,
@@ -680,21 +732,28 @@ export async function POST(req: NextRequest) {
           type: "repair-start",
           model: modelLabel(repairModel),
         });
-        const { object } = await generateObjectSafe({
-          model: repairModel,
-          zodSchema: GenerateResultSchema,
-          system: repairPrompt,
-          messages: [{ role: "user", content }],
-          maxTokens: 8192,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(
-            attemptTimeoutMs(
-              startedAt,
-              GENERATE_WALL_CLOCK_MS,
-              GENERATE_REPAIR_ATTEMPT_MS
-            )
-          ),
-        });
+        const { object } = await attemptWithService(
+          "guide-generation",
+          serviceTier,
+          repairModel,
+          () =>
+            generateObjectSafe({
+              model: repairModel,
+              zodSchema: GenerateResultSchema,
+              system: repairPrompt,
+              messages: [{ role: "user", content }],
+              maxTokens: 8192,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(
+                attemptTimeoutMs(
+                  startedAt,
+                  GENERATE_WALL_CLOCK_MS,
+                  GENERATE_REPAIR_ATTEMPT_MS
+                )
+              ),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         const repaired = sanitizeGuide(object);
         const repairedProblems =
           missingParts(repaired, checkOpts).length +
@@ -758,21 +817,28 @@ export async function POST(req: NextRequest) {
             model: modelLabel(topUpModel),
           });
           const { system, user } = topUpPrompt(topUpGuide, needed);
-          const { object } = await generateObjectSafe({
-            model: topUpModel,
-            zodSchema: TopUpQuestionsSchema,
-            system,
-            messages: [{ role: "user", content: user }],
-            maxTokens: 3072,
-            maxRetries: 0,
-            abortSignal: AbortSignal.timeout(
-              attemptTimeoutMs(
-                startedAt,
-                GENERATE_WALL_CLOCK_MS,
-                TOP_UP_ATTEMPT_MS
-              )
-            ),
-          });
+          const { object } = await attemptWithService(
+            "guide-generation",
+            serviceTier,
+            topUpModel,
+            () =>
+              generateObjectSafe({
+                model: topUpModel,
+                zodSchema: TopUpQuestionsSchema,
+                system,
+                messages: [{ role: "user", content: user }],
+                maxTokens: 3072,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(
+                  attemptTimeoutMs(
+                    startedAt,
+                    GENERATE_WALL_CLOCK_MS,
+                    TOP_UP_ATTEMPT_MS
+                  )
+                ),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
           const placed = appendTopUpQuestions(topUpGuide, object.questions ?? [], {
             includeQuiz: !!includeQuiz,
           });
@@ -856,7 +922,10 @@ export async function POST(req: NextRequest) {
     }
     // The finished guide travels as the final stream event — the
     // same object the old route returned as JSON. The client
-    // resolves when this event arrives.
+    // resolves when this event arrives. Store it in the Guide AI's
+    // cache first, so an identical request next time never calls a
+    // provider.
+    await setCached("guide-generation", serviceTier, cacheKeyInput, doneGuide);
     progress.emit({ type: "done", guide: doneGuide });
     progress.close();
     } catch (err) {
@@ -872,14 +941,17 @@ export async function POST(req: NextRequest) {
     };
     // Last-resort guard: run() already catches everything, but a
     // rejection here would otherwise leave the stream open forever.
-    void run().catch((err) => {
-      logError("[/api/generate] unexpected stream error:", err);
-      progress.emit({
-        type: "error",
-        message: "Failed to generate study material. Please try again.",
-      });
-      progress.close();
-    });
+    // The Guide AI's queue slot is released when run() settles.
+    void run()
+      .catch((err) => {
+        logError("[/api/generate] unexpected stream error:", err);
+        progress.emit({
+          type: "error",
+          message: "Failed to generate study material. Please try again.",
+        });
+        progress.close();
+      })
+      .finally(() => slot.release());
     return new Response(progress.stream, {
       headers: {
         "Content-Type": "text/event-stream",
@@ -889,6 +961,8 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     logError("[/api/generate] error:", err);
     return NextResponse.json(
       { error: "Failed to generate study material. Please try again." },

@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { logCostRoute, type CostTaskKind } from "@/lib/costRouter";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import type { ExplainerStyle } from "@/lib/videoExplainer";
 import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
 
@@ -47,6 +54,11 @@ const STYLE_GUIDANCE: Record<ExplainerStyle, string> = {
 };
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): the Video Explainer AI runs on
+  // its own service tier with its own cache, queue and 5-deep
+  // fallback chain — a quota failure here never touches another
+  // section's budget. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { topic, notes, educationLevel, style, ageTier } = body as {
@@ -64,7 +76,16 @@ export async function POST(req: NextRequest) {
     }
     const chosenStyle: ExplainerStyle =
       style === "quick" || style === "deep-dive" || style === "story" ? style : "quick";
-    const models = getModelsFor("guides");
+    // The StudySMART Brain routes video scripts to the Complex tier
+    // (video-explainer is an always-complex service: multimodal,
+    // multi-scene generation).
+    const serviceTier = dispatch({
+      serviceId: "video-explainer",
+      taskKind: "video-script",
+      inputLength: cleanTopic.length + cleanNotes.length,
+      needsMultiStep: true,
+    }).tier;
+    const models = serviceModels("video-explainer", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -81,17 +102,38 @@ export async function POST(req: NextRequest) {
       `Teach ONLY what is in the topic and notes below — never invent a fact, study, number or example beyond them. If the notes are thin, keep the video short and say so in the first scene's narration. ` +
       `Topic: ${cleanTopic || "(none — use the notes)"}\nNotes:\n${cleanNotes || "(no notes supplied — explain the topic at a general level and keep it short)"}`;
     let lastErr: unknown = null;
-    for (const model of models.slice(0, 3)) {
+    // Identical script requests (600 students, same topic) are
+    // served from the Video Explainer AI's cache — no provider call.
+    const cacheKeyInput = `style=${chosenStyle} level=${level} ageTier=${tier} topic=${cleanTopic} notes=${cleanNotes}`;
+    const cached = await getCached("video-explainer", serviceTier, cacheKeyInput);
+    if (cached) {
+      return NextResponse.json({
+        ...(cached as { title: string; scenes: unknown[] }),
+        style: chosenStyle,
+        notesOnly: !cleanNotes,
+        cached: true,
+      });
+    }
+    // No cache hit — take a queue slot before calling any provider.
+    slot = await acquireServiceSlot("video-explainer", serviceTier);
+    for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "video-explainer",
+          serviceTier,
           model,
-          zodSchema: ExplainerSchema,
-          system,
-          messages: [{ role: "user", content: "Write the explainer video script." }],
-          maxTokens: 4096,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(25000),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: ExplainerSchema,
+              system,
+              messages: [{ role: "user", content: "Write the explainer video script." }],
+              maxTokens: 4096,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(25000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         // Batch 4, B8 — moderation gate on the script before it is
         // returned: a flagged script is refused honestly instead of
         // being shown to the student.
@@ -101,12 +143,17 @@ export async function POST(req: NextRequest) {
             { status: 422 }
           );
         }
-        return NextResponse.json({
+        const response = {
           title: object.title,
           style: chosenStyle,
           scenes: object.scenes,
           notesOnly: !cleanNotes,
+        };
+        await setCached("video-explainer", serviceTier, cacheKeyInput, {
+          title: object.title,
+          scenes: object.scenes,
         });
+        return NextResponse.json(response);
       } catch (err) {
         lastErr = err;
         if (isRetryableProviderError(err)) continue;
@@ -119,7 +166,11 @@ export async function POST(req: NextRequest) {
     console.error("[/api/video-explainer] all attempts failed:", lastErr);
     return NextResponse.json({ error: "Couldn't write that explainer right now — the AI providers didn't answer." }, { status: 502 });
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/video-explainer] error:", err);
     return NextResponse.json({ error: "Couldn't write that explainer right now." }, { status: 500 });
+  } finally {
+    slot?.release();
   }
 }

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
@@ -9,6 +8,14 @@ import {
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { daysUntil, extractSyllabusDates, mentionsAssessmentWithoutDate } from "@/lib/syllabus";
 import { logCostRoute } from "@/lib/costRouter";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+  serviceVisionModels,
+} from "@/lib/ai/run";
 
 export const maxDuration = 60;
 
@@ -32,6 +39,11 @@ const TranscriptionSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Syllabus Scan AI — its own
+  // queue and 5-deep chain (vision models when a photo is supplied).
+  // The image path is the only AI call here; pasted text is parsed
+  // locally with no provider. Slot released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { text, image } = body as { text?: string; image?: string };
@@ -39,32 +51,47 @@ export async function POST(req: NextRequest) {
     let transcribed = false;
 
     if ((!syllabusText.trim() || syllabusText.trim().length < 20) && typeof image === "string" && image.startsWith("data:image/")) {
-      const models = getModelsFor("reasoning");
+      // A photo is always Complex per the Brain's rules (vision).
+      const serviceTier = dispatch({
+        serviceId: "syllabus-scan",
+        taskKind: "syllabus-scan",
+        inputLength: 0,
+        hasImage: true,
+      }).tier;
+      const models = serviceVisionModels("syllabus-scan", serviceTier);
       if (models.length === 0) {
         return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
       }
+      slot = await acquireServiceSlot("syllabus-scan", serviceTier);
       console.log("[/api/syllabus-scan] cost route:", logCostRoute("syllabus-scan"));
       let lastErr: unknown = null;
-      for (const model of models.slice(0, 3)) {
+      for (const model of models) {
         try {
-          const { object } = await generateObjectSafe({
+          const { object } = await attemptWithService(
+            "syllabus-scan",
+            serviceTier,
             model,
-            zodSchema: TranscriptionSchema,
-            system:
-              "Transcribe the syllabus in the image exactly as written — every date, test, quiz, exam, project and due date, with the words around each date. Transcribe only what you can actually read. If the image is blurry, cropped or unreadable, set readable to false and text to an empty string. Never guess a date.",
-            messages: [
-              {
-                role: "user",
-                content: [
-                  { type: "text", text: "Transcribe this syllabus, keeping every date and its label." },
-                  { type: "image", image },
+            () =>
+              generateObjectSafe({
+                model,
+                zodSchema: TranscriptionSchema,
+                system:
+                  "Transcribe the syllabus in the image exactly as written — every date, test, quiz, exam, project and due date, with the words around each date. Transcribe only what you can actually read. If the image is blurry, cropped or unreadable, set readable to false and text to an empty string. Never guess a date.",
+                messages: [
+                  {
+                    role: "user",
+                    content: [
+                      { type: "text", text: "Transcribe this syllabus, keeping every date and its label." },
+                      { type: "image", image },
+                    ],
+                  },
                 ],
-              },
-            ],
-            maxTokens: 2048,
-            maxRetries: 0,
-            abortSignal: AbortSignal.timeout(25000),
-          });
+                maxTokens: 2048,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(25000),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
           if (!object.readable || !object.text.trim()) {
             return NextResponse.json({
               dates: [],
@@ -111,7 +138,11 @@ export async function POST(req: NextRequest) {
       transcribed,
     });
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/syllabus-scan] error:", err);
     return NextResponse.json({ error: "Couldn't scan that syllabus right now." }, { status: 500 });
+  } finally {
+    slot?.release();
   }
 }

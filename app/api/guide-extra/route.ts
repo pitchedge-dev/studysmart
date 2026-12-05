@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, scrubPrompt, type AgeTierId } from "@/lib/ageTier";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 
 export const maxDuration = 60;
 
@@ -119,6 +126,9 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
 }
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Guide Extras AI — its own cache,
+  // queue and 5-deep chain. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = (await req.json()) as Record<string, unknown>;
     const kind = typeof body.kind === "string" ? body.kind : "";
@@ -131,23 +141,47 @@ export async function POST(req: NextRequest) {
     for (const key of ["guideText", "question", "problem", "code", "text", "essay", "variable", "concept", "topic", "scenario", "conclusion", "data", "prompt"]) {
       if (typeof body[key] === "string") body[key] = scrubPrompt(body[key] as string);
     }
-    const models = getModelsFor("guides");
+    // The StudySMART Brain routes guide extras to the Complex tier:
+    // these are Homework Help sub-tools, and Homework Help is always
+    // Complex per the user's routing rules.
+    const serviceTier = dispatch({
+      serviceId: "guide-extras",
+      taskKind: kind === "hints" ? "hint-nudge" : "homework-help",
+      inputLength: JSON.stringify(body).length,
+      isEssayGrading: kind === "roast-essay",
+    }).tier;
+    const models = serviceModels("guide-extras", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
     const system = systemFor(kind, body, tier);
+    // Identical extra requests are served from the Guide Extras AI's
+    // cache — no provider call.
+    const cacheKeyInput = `kind=${kind} ageTier=${tier} body=${JSON.stringify(body)}`;
+    const cached = await getCached("guide-extras", serviceTier, cacheKeyInput);
+    if (cached) {
+      return NextResponse.json({ kind, ...(cached as Record<string, unknown>), cached: true });
+    }
+    slot = await acquireServiceSlot("guide-extras", serviceTier);
     let lastErr: unknown = null;
-    for (const model of models.slice(0, 3)) {
+    for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "guide-extras",
+          serviceTier,
           model,
-          zodSchema: schema,
-          system,
-          messages: [{ role: "user", content: "Generate it from the supplied material." }],
-          maxTokens: 2048,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(20000),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: schema,
+              system,
+              messages: [{ role: "user", content: "Generate it from the supplied material." }],
+              maxTokens: 2048,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(20000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         // Moderation check on the reply — a flagged reply is refused
         // honestly, never silently sanitised.
         const flat = JSON.stringify(object);
@@ -158,6 +192,7 @@ export async function POST(req: NextRequest) {
             { status: 422 }
           );
         }
+        await setCached("guide-extras", serviceTier, cacheKeyInput, object);
         return NextResponse.json({ kind, ...object });
       } catch (err) {
         lastErr = err;
@@ -167,7 +202,11 @@ export async function POST(req: NextRequest) {
     }
     const message = lastErr instanceof Error ? lastErr.message : "The generator could not respond.";
     return NextResponse.json({ error: message }, { status: 502 });
-  } catch {
+  } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     return NextResponse.json({ error: "Could not read that request." }, { status: 400 });
+  } finally {
+    slot?.release();
   }
 }

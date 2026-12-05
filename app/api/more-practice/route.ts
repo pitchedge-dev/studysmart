@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import {
   appendTopUpQuestions,
   countGuideQuestions,
@@ -41,6 +47,11 @@ const MorePracticeSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Personalized Practice AI — its
+  // own queue and 5-deep chain. No cache: every call must produce
+  // FRESH questions (a cached top-up would return the same "new"
+  // questions twice). Slot released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { concept, topic, question, existingQuestions } = body as {
@@ -58,6 +69,21 @@ export async function POST(req: NextRequest) {
       topUp?: boolean;
       guide?: unknown;
     };
+
+    // The StudySMART Brain routes practice generation by input
+    // length: a whole-guide top-up is Complex, a single similar
+    // problem is Easy when it is short.
+    const serviceTier = dispatch({
+      serviceId: "personalized-practice",
+      taskKind: body.topUp === true ? "top-up" : "similar-problem",
+      inputLength: JSON.stringify(body).length,
+      needsMultiStep: body.topUp === true,
+    }).tier;
+    const models = serviceModels("personalized-practice", { tier: serviceTier });
+    if (models.length === 0) {
+      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
+    }
+    slot = await acquireServiceSlot("personalized-practice", serviceTier);
 
     // ---- Top-up mode: bring a whole guide up to the 20-question
     // floor. The client calls this after generation (and after the
@@ -83,10 +109,6 @@ export async function POST(req: NextRequest) {
           reachedFloor: true,
         });
       }
-      const models = getModelsFor("guides");
-      if (models.length === 0) {
-        return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
-      }
       const candidates = selectTopUpModels(models, null);
       if (candidates.length === 0) {
         return NextResponse.json(
@@ -98,15 +120,22 @@ export async function POST(req: NextRequest) {
       for (const model of candidates.slice(0, 2)) {
         try {
           const { system, user } = topUpPrompt(guide, missing);
-          const { object } = await generateObjectSafe({
+          const { object } = await attemptWithService(
+            "personalized-practice",
+            serviceTier,
             model,
-            zodSchema: TopUpQuestionsSchema,
-            system,
-            messages: [{ role: "user", content: user }],
-            maxTokens: 3072,
-            maxRetries: 0,
-            abortSignal: AbortSignal.timeout(15000),
-          });
+            () =>
+              generateObjectSafe({
+                model,
+                zodSchema: TopUpQuestionsSchema,
+                system,
+                messages: [{ role: "user", content: user }],
+                maxTokens: 3072,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(15000),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
           const placed = appendTopUpQuestions(guide, object.questions ?? [], {
             includeQuiz: true,
           });
@@ -133,10 +162,6 @@ export async function POST(req: NextRequest) {
     if (typeof question !== "string" || !question.trim()) {
       return NextResponse.json({ error: "Provide the question to make a similar problem for." }, { status: 400 });
     }
-    const models = getModelsFor("guides");
-    if (models.length === 0) {
-      return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
-    }
     const seen = (Array.isArray(existingQuestions) ? existingQuestions : [])
       .filter((q) => typeof q === "string" && q.trim())
       .slice(0, 20);
@@ -150,17 +175,24 @@ export async function POST(req: NextRequest) {
         : "") +
       `Return exactly 1 problem: question, correctAnswer, explanation (one or two sentences saying how to solve it), and options (3–4) when it suits multiple choice. Never invent facts beyond the topic.`;
     let lastErr: unknown = null;
-    for (const model of models.slice(0, 3)) {
+    for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "personalized-practice",
+          serviceTier,
           model,
-          zodSchema: MorePracticeSchema,
-          system,
-          messages: [{ role: "user", content: "Write the new similar problem." }],
-          maxTokens: 1024,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(15000),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: MorePracticeSchema,
+              system,
+              messages: [{ role: "user", content: "Write the new similar problem." }],
+              maxTokens: 1024,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(15000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         return NextResponse.json({ problems: object.problems });
       } catch (err) {
         lastErr = err;
@@ -174,7 +206,11 @@ export async function POST(req: NextRequest) {
       { status: 502 }
     );
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     console.error("[/api/more-practice] error:", err);
     return NextResponse.json({ error: "Couldn't generate a new problem right now." }, { status: 500 });
+  } finally {
+    slot?.release();
   }
 }

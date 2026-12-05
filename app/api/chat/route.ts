@@ -1,12 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateText, type CoreMessage } from "ai";
 import {
-  getModelsFor,
   isOverloadedError,
+  isRetryableProviderError,
   MISSING_KEY_MESSAGE,
   modelLabel,
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 import {
   CHAT_TOTAL_BUDGET_MS,
   chatAttemptCapMs,
@@ -76,6 +84,11 @@ function messagesForModel(
 }
 
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): the Tutor AI runs on its own
+  // service tier with its own cache, queue and 5-deep fallback
+  // chain — a quota failure here never touches another section's
+  // budget. The slot is released in the finally below.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
     const { messages, studyGuide, context, hintMode, homeworkMode, ageTier } = body as {
@@ -110,13 +123,20 @@ export async function POST(req: NextRequest) {
     }
     const hasImages = attachments.some((a) => a.kind === "image");
 
-    // Chat routes to the chat category (see CATEGORY_SPECS.chat in
-    // lib/providers.ts): Groq first when its key is set, then
-    // Gemini-lite, then Sarvam — the second keyed server for the
-    // Gemini overload waves — then Pollinations, Cohere, and the
-    // remaining Gemini models. Per-provider caps and the retry
-    // decision live in lib/chatFallback.ts.
-    const models = getModelsFor("chat");
+    // The StudySMART Brain routes by task: Homework Help is always
+    // Complex; a plain tutor question is Easy when it is short and
+    // has no image, Complex when it is long or has an image.
+    const totalInputLength =
+      messages.reduce((n, m) => n + (m.content?.length ?? 0), 0) +
+      (typeof studyGuide === "string" ? studyGuide.length : 0) +
+      (typeof context === "string" ? context.length : 0);
+    const serviceTier = dispatch({
+      serviceId: "tutor-chat",
+      taskKind: homeworkMode ? "homework-help" : "tutor-chat",
+      inputLength: totalInputLength,
+      hasImage: hasImages,
+    }).tier;
+    const models = serviceModels("tutor-chat", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -186,6 +206,24 @@ export async function POST(req: NextRequest) {
     const startedAt = Date.now();
     const attempts: ChatAttemptRecord[] = [];
     let lastErr: unknown = null;
+    // Identical tutor questions (same history, guide and
+    // attachments) are served from the Tutor AI's cache — no
+    // provider call. The key includes the attachment data, so two
+    // different homework photos never share an answer.
+    const cacheKeyInput = JSON.stringify({
+      system,
+      messages,
+      attachments: attachments.map((a) => ({
+        kind: a.kind,
+        name: (a as { name?: string }).name ?? "",
+        data: (a as { dataUrl?: string; text?: string }).dataUrl ?? (a as { text?: string }).text ?? "",
+      })),
+    });
+    const cachedReply = await getCached("tutor-chat", serviceTier, cacheKeyInput);
+    if (typeof cachedReply === "string" && cachedReply.length > 0) {
+      return NextResponse.json({ reply: cachedReply, cached: true });
+    }
+    slot = await acquireServiceSlot("tutor-chat", serviceTier);
     for (const model of models) {
       const remaining = CHAT_TOTAL_BUDGET_MS - (Date.now() - startedAt);
       if (remaining <= 0) break;
@@ -196,16 +234,23 @@ export async function POST(req: NextRequest) {
       const seesImages = !hasImages || isVisionCapableModel(label);
       const attemptStartedAt = Date.now();
       try {
-        const { text } = await generateText({
+        const { text } = await attemptWithService(
+          "tutor-chat",
+          serviceTier,
           model,
-          system,
-          messages: messagesForModel(messages, attachments, seesImages),
-          maxTokens: 2048,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(
-            Math.min(chatAttemptCapMs(label), remaining)
-          ),
-        });
+          () =>
+            generateText({
+              model,
+              system,
+              messages: messagesForModel(messages, attachments, seesImages),
+              maxTokens: 2048,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(
+                Math.min(chatAttemptCapMs(label), remaining)
+              ),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         // Batch 4, B8 — moderation gate on the tutor's reply. A
         // flagged reply is replaced with an honest refusal instead of
         // being shown to the student.
@@ -215,6 +260,7 @@ export async function POST(req: NextRequest) {
               "I can't help with that one — let's pick a different question or topic to work on.",
           });
         }
+        await setCached("tutor-chat", serviceTier, cacheKeyInput, text);
         return NextResponse.json({ reply: text });
       } catch (err) {
         lastErr = err;
@@ -260,6 +306,8 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     // Unexpected failure before the chain ran (e.g. bad JSON body):
     // no attempts exist, so there is nothing a retry could learn
     // from — report it as not retryable.
@@ -273,5 +321,7 @@ export async function POST(req: NextRequest) {
       },
       { status: 500 }
     );
+  } finally {
+    slot?.release();
   }
 }

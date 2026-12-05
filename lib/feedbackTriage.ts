@@ -1,7 +1,10 @@
 import { generateObjectSafe } from "./safeGenerate";
-import { getModelsFor, modelLabel } from "./providers";
+import { modelLabel } from "./providers";
 import { FeedbackTriageSchema } from "./routeSchemas";
 import type { z } from "zod";
+import { dispatch } from "./ai/dispatcher";
+import { attemptWithService, serviceModels } from "./ai/run";
+import { isRetryableProviderError } from "./gemini";
 
 /**
  * Feedback triage — the AI that reads every "what should we improve"
@@ -119,7 +122,17 @@ export async function triageSuggestion(args: {
   const text = args.text.trim();
   if (text.length === 0) return ratingOnlyTriage();
 
-  const models = getModelsFor("chat");
+  // Per-section AI service (Dec 5): the Feedback AI triages through
+  // its own 5-deep chain with per-model breaker + health tracking.
+  // No queue slot: triage runs as a background fire-and-forget task
+  // after a student submits feedback, never on the student's path.
+  // A null return means "leave untriaged" — never an invented verdict.
+  const serviceTier = dispatch({
+    serviceId: "feedback",
+    taskKind: "triage",
+    inputLength: text.length,
+  }).tier;
+  const models = serviceModels("feedback", { tier: serviceTier });
   if (models.length === 0) return null;
 
   const prompt = [
@@ -130,15 +143,22 @@ export async function triageSuggestion(args: {
   let lastErr: unknown = null;
   for (const model of models) {
     try {
-      const { object } = await generateObjectSafe({
+      const { object } = await attemptWithService(
+        "feedback",
+        serviceTier,
         model,
-        zodSchema: FeedbackTriageSchema,
-        system: FEEDBACK_TRIAGE_SYSTEM_PROMPT,
-        prompt,
-        maxTokens: 800,
-        maxRetries: 0,
-        abortSignal: AbortSignal.timeout(TRIAGE_ATTEMPT_MS),
-      });
+        () =>
+          generateObjectSafe({
+            model,
+            zodSchema: FeedbackTriageSchema,
+            system: FEEDBACK_TRIAGE_SYSTEM_PROMPT,
+            prompt,
+            maxTokens: 800,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(TRIAGE_ATTEMPT_MS),
+          }),
+        { isRetryable: isRetryableProviderError }
+      );
       if (!isConsistentTriage(object)) {
         console.error(
           `[feedbackTriage] inconsistent verdict from ${modelLabel(model)} (verdict ${object.verdict}, serious ${object.serious}, fits ${object.fitsPurpose}) — trying the next model`

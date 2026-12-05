@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  getModelsFor,
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { moderateText, scrubPrompt } from "@/lib/ageTier";
+import { getCached, setCached } from "@/lib/ai/cache";
+import { dispatch } from "@/lib/ai/dispatcher";
+import {
+  acquireServiceSlot,
+  attemptWithService,
+  serviceErrorResponse,
+  serviceModels,
+} from "@/lib/ai/run";
 
 export const maxDuration = 60;
 
@@ -39,6 +46,9 @@ const StandardsSchema = z.object({
  * and the reply is moderation-checked before it goes back.
  */
 export async function POST(req: NextRequest) {
+  // Per-section AI service (Dec 5): Standards Tagger AI — its own
+  // cache, queue and 5-deep chain. Slot released in the finally.
+  let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const raw = (await req.json()) as unknown;
     const parsed = BodySchema.safeParse(raw);
@@ -47,7 +57,13 @@ export async function POST(req: NextRequest) {
     }
     const { text, subject, state } = parsed.data;
     const cleanText = scrubPrompt(text);
-    const models = getModelsFor("guides");
+    // Teacher material is always Complex per the Brain's rules.
+    const serviceTier = dispatch({
+      serviceId: "teacher-material",
+      taskKind: "tag-standards",
+      inputLength: cleanText.length,
+    }).tier;
+    const models = serviceModels("teacher-material", { tier: serviceTier });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -66,17 +82,32 @@ export async function POST(req: NextRequest) {
       .filter(Boolean)
       .join("\n");
     let lastErr: unknown = null;
-    for (const model of models.slice(0, 3)) {
+    // Identical tagging requests are served from the Teacher AI's
+    // cache — no provider call.
+    const cacheKeyInput = `subject=${subject ?? ""} state=${state ?? ""} text=${cleanText}`;
+    const cached = await getCached("teacher-material", serviceTier, cacheKeyInput);
+    if (cached) {
+      return NextResponse.json({ ...(cached as Record<string, unknown>), cached: true });
+    }
+    slot = await acquireServiceSlot("teacher-material", serviceTier);
+    for (const model of models) {
       try {
-        const { object } = await generateObjectSafe({
+        const { object } = await attemptWithService(
+          "teacher-material",
+          serviceTier,
           model,
-          zodSchema: StandardsSchema,
-          system,
-          messages: [{ role: "user", content: user }],
-          maxTokens: 1024,
-          maxRetries: 0,
-          abortSignal: AbortSignal.timeout(20000),
-        });
+          () =>
+            generateObjectSafe({
+              model,
+              zodSchema: StandardsSchema,
+              system,
+              messages: [{ role: "user", content: user }],
+              maxTokens: 1024,
+              maxRetries: 0,
+              abortSignal: AbortSignal.timeout(20000),
+            }),
+          { isRetryable: isRetryableProviderError }
+        );
         const flat = JSON.stringify(object);
         const check = moderateText(flat, "high");
         if (!check.ok) {
@@ -85,6 +116,7 @@ export async function POST(req: NextRequest) {
             { status: 422 }
           );
         }
+        await setCached("teacher-material", serviceTier, cacheKeyInput, object);
         return NextResponse.json(object);
       } catch (err) {
         lastErr = err;
@@ -94,7 +126,11 @@ export async function POST(req: NextRequest) {
     }
     const message = lastErr instanceof Error ? lastErr.message : "The generator could not respond.";
     return NextResponse.json({ error: message }, { status: 502 });
-  } catch {
+  } catch (err) {
+    const busy = serviceErrorResponse(err);
+    if (busy) return busy;
     return NextResponse.json({ error: "Could not read that request." }, { status: 400 });
+  } finally {
+    slot?.release();
   }
 }
