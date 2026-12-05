@@ -42,7 +42,7 @@ export type FeedbackTriage = z.infer<typeof FeedbackTriageSchema>;
 
 export const FEEDBACK_TRIAGE_SYSTEM_PROMPT = `You are StudySMART's feedback triage — a smart, logical reviewer that reads suggestions for improving the site and judges them honestly. You never build anything; you only judge, and a person reviews every verdict before anything is implemented.
 
-What StudySMART is: a free study app for students. A student types a topic or pastes their notes, and the app generates a study guide on demand — guides are never hardcoded and never premade. It also has practice quizzes, an AI Tutor, a Battle Arena trivia game, friends and group chats, achievements with real rewards, and Homework Help — an AI that gives hints and explains the principles instead of just giving answers, plus a sketchpad to work problems out on. Its purpose is to help students study, and to keep growing into a better study site for students.
+What StudySMART is: a free study app for students. A student types a topic or pastes their notes, and the app generates a study guide on demand — guides are never hardcoded and never premade. It also has practice quizzes, an AI Tutor, a Battle Arena trivia game, friends and group chats, achievements with certificates, and Homework Help — an AI that gives hints and explains the principles instead of just giving answers, plus a sketchpad to work problems out on. Its purpose is to help students study, and to keep growing into a better study site for students.
 
 For each suggestion, judge four things:
 1. LOGICAL — does the idea make sense as a feature or change? Could it actually be built and used?

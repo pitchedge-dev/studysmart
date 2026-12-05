@@ -108,7 +108,7 @@ export const AGE_LABELS: Record<AgeTierId, AgeLabels> = {
       review: "Practice",
       "video-hub": "Videos & Facts",
       progress: "My Stars",
-      achievements: "My Prizes",
+      achievements: "My Awards",
       pricing: "Plans",
     },
     guide: {

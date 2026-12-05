@@ -1,17 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Award, Clock, Flame, Gift, Lock, Trophy, X, Zap } from "lucide-react";
+import { Award, Clock, Flame, Lock, Trophy, X, Zap } from "lucide-react";
 import Confetti from "./Confetti";
 import Certificate from "./Certificate";
-import {
-  ClaimedRewardBox,
-  RewardPickerModal,
-} from "./RewardPicker";
-import {
-  claimForAchievement,
-  useRewards,
-} from "@/lib/rewards";
 import {
   ACHIEVEMENTS,
   CATEGORY_META,
@@ -30,7 +22,13 @@ import {
  * Achievements section — every milestone the user has earned (or can
  * earn) from real study activity, with progress toward each one and a
  * fancy certificate for every unlocked achievement. New users start at
- * zero: locked cards show the requirement, never a seeded reward.
+ * zero: locked cards show the requirement, never a seeded unlock.
+ *
+ * NOTE (Dec 5, 2026): achievement rewards / prizes were cancelled —
+ * the Rewards box, per-card reward buttons and RewardPickerModal were
+ * removed from this component. Achievements, progress and certificates
+ * stay; the rewards backend (lib/rewards.ts, components/RewardPicker.tsx)
+ * is left in place but nothing imports it from the UI anymore.
  */
 
 const TIER_CARD: Record<string, string> = {
@@ -88,8 +86,9 @@ export default function Achievements({
   newlyUnlocked: NewUnlock[];
   onDismissNew: () => void;
   displayName: string;
-  /** Null when signed out — rewards can be browsed, but claiming
-   *  needs a signed-in account (the server checks it). */
+  /** Retained for API compatibility — no longer used: achievement
+   *  rewards / prizes were removed Dec 5, 2026, so nothing here
+   *  needs the signed-in user or a sign-in prompt anymore. */
   userId: string | null;
   onSignIn?: () => void;
   /** False while the server days are still merging in — the stat
@@ -103,17 +102,11 @@ export default function Achievements({
     def: AchievementDef;
     earnedAt: string;
   } | null>(null);
-  const [rewardFor, setRewardFor] = useState<{
-    def: AchievementDef;
-    earnedAt: string;
-  } | null>(null);
 
   const earnedById = useMemo(
     () => new Map(earned.map((e) => [e.id, e.earnedAt])),
     [earned]
   );
-  const earnedIds = useMemo(() => new Set(earned.map((e) => e.id)), [earned]);
-  const rewards = useRewards(userId, earnedIds);
 
   const visible = useMemo(
     () =>
@@ -204,56 +197,6 @@ export default function Achievements({
           </p>
         </div>
       </div>
-
-      {/* Rewards — real codes/vouchers donated by local businesses.
-          One reward per earned achievement, chosen by the student.
-          The status line is honest in every state: not ready yet,
-          none donated yet, or rewards waiting to be claimed. This
-          section is ALWAYS shown — hiding it until the first unlock
-          meant a new visitor saw no mention of rewards at all (the
-          2026-11-29 preview test searched the page for "reward" and
-          found nothing at 0/34). */}
-      <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
-          <p className="flex items-center gap-1.5 text-sm font-extrabold text-ink-900">
-            <Gift className="h-4 w-4 text-amber-500" /> Achievement rewards
-          </p>
-          {rewards.loading ? (
-            <p className="mt-1 text-sm text-ink-500">Loading rewards…</p>
-          ) : rewards.needsMigration ? (
-            <p className="mt-1 text-sm leading-relaxed text-ink-500">
-              Rewards aren&apos;t ready yet — check back soon.
-            </p>
-          ) : rewards.rewards.length === 0 &&
-            rewards.claims.length === 0 ? (
-            <p className="mt-1 text-sm leading-relaxed text-ink-500">
-              No rewards yet — check back soon. As soon as a local business
-              donates a treat, a fun outing, or a game, it will show up here
-              for your earned achievements.
-            </p>
-          ) : (
-            <p className="mt-1 text-sm leading-relaxed text-ink-500">
-              You&apos;ve earned {unlockedCount} achievement
-              {unlockedCount === 1 ? "" : "s"} — each one comes with a
-              reward to choose: food, an experience, a video game, or
-              more. Pick yours on the achievement card below.
-            </p>
-          )}
-          {rewards.claims.length > 0 && (
-            <div className="mt-3 space-y-3">
-              {rewards.claims.map((claim) => {
-                const def = ACHIEVEMENTS.find((d) => d.id === claim.achievementId);
-                return (
-                  <div key={claim.id}>
-                    <p className="text-xs font-bold text-ink-500">
-                      For {def ? def.title : "an achievement"}
-                    </p>
-                    <ClaimedRewardBox claim={claim} />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
 
       {/* New-unlock celebration (first time each achievement is earned). */}
       {newlyUnlocked.length > 0 && (
@@ -427,46 +370,6 @@ export default function Achievements({
                   >
                     <Award className="h-4 w-4" /> View certificate
                   </button>
-
-                  {/* Reward for this achievement. Locked cards show
-                      nothing here — only an earned achievement can be
-                      claimed, and the server checks it again. */}
-                  {(() => {
-                    const claim = claimForAchievement(
-                      rewards.claims,
-                      def.id
-                    );
-                    if (claim) return <ClaimedRewardBox claim={claim} />;
-                    if (rewards.loading || rewards.needsMigration)
-                      return null;
-                    if (rewards.rewards.length === 0) return null;
-                    if (!userId) {
-                      return onSignIn ? (
-                        <button
-                          type="button"
-                          onClick={onSignIn}
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-ink-900 px-4 py-2 text-sm font-extrabold text-white transition hover:bg-ink-700"
-                        >
-                          <Gift className="h-4 w-4" /> Sign in to choose your reward
-                        </button>
-                      ) : (
-                        <p className="mt-3 text-sm font-medium text-ink-500">
-                          Sign in to choose your reward for this achievement.
-                        </p>
-                      );
-                    }
-                    return (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRewardFor({ def, earnedAt: earnedAt! })
-                        }
-                        className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-gradient-to-b from-emerald-500 to-emerald-600 px-4 py-2 text-sm font-extrabold text-white shadow-sm transition hover:from-emerald-600 hover:to-emerald-700"
-                      >
-                        <Gift className="h-4 w-4" /> Choose your reward
-                      </button>
-                    );
-                  })()}
                 </>
               )}
             </article>
@@ -484,17 +387,6 @@ export default function Achievements({
           userName={displayName}
           earnedAt={certificate.earnedAt}
           onClose={() => setCertificate(null)}
-        />
-      )}
-
-      {rewardFor && (
-        <RewardPickerModal
-          achievementTitle={rewardFor.def.title}
-          achievementId={rewardFor.def.id}
-          earnedAt={rewardFor.earnedAt}
-          rewards={rewards.rewards}
-          onClaim={rewards.claim}
-          onClose={() => setRewardFor(null)}
         />
       )}
     </div>
