@@ -19,6 +19,9 @@ export type SilentHelpAlert = {
   step: string | null;
   class_name: string | null;
   kind: string;
+  /** Whether a teacher has resolved this alert (migration 0017).
+   *  The nav badge counts alerts with resolved === false. */
+  resolved?: boolean;
   created_at: string;
 };
 
@@ -34,7 +37,7 @@ export async function GET(req: NextRequest) {
   const schoolId = req.nextUrl.searchParams.get("schoolId");
   let query = sb
     .from("silent_help_alerts")
-    .select("id, student_name, problem, step, class_name, kind, created_at")
+    .select("id, student_name, problem, step, class_name, kind, resolved, created_at")
     .order("created_at", { ascending: false })
     .limit(50);
   if (schoolId) query = query.eq("school_id", schoolId);

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  PILOT_DAYS,
   PILOT_MAX_TEACHERS,
   SCHOOL_PRICE_MONTHLY_USD,
   SCHOOL_PRICE_YEARLY_USD,
@@ -66,7 +65,10 @@ import {
 import { generateTeacherInviteCode } from "@/lib/teacherInviteCodes";
 import { parseSchedule } from "@/lib/schoolSchedule";
 import { buildGradebookCsv, trackerRowsToGradebookRows } from "@/lib/gradebook";
-import { getSupabase, listMyGuides, type StudyGuideRow } from "@/lib/supabase";
+import { getSupabase, listMyGuides, getMyProfile, type AppUser, type Profile, type StudyGuideRow } from "@/lib/supabase";
+import { applyStyle, getStyle, type StyleId } from "@/lib/style";
+import TeacherPortalNav, { type PortalSectionId } from "@/components/TeacherPortalNav";
+import AuthModal from "@/components/AuthModal";
 import SchoolPilotRedeem from "@/components/SchoolPilotRedeem";
 import FoundingSchoolsBanner from "@/components/FoundingSchoolsBanner";
 import SchoolInvoiceSplit from "@/components/SchoolInvoiceSplit";
@@ -118,7 +120,9 @@ import ConfessionsPoll from "@/components/ConfessionsPoll";
  * while it is open.
  */
 
-type SectionId = "schedule" | "tracker" | "ai" | "tasks" | "lounge" | "plan" | "teaching" | "alerts" | "class-tools" | "assignment-builder";
+/** Portal sections — the same ids TeacherPortalNav deep-links to
+ *  (?tab=<section>, Wave 5). The nav owns the canonical list. */
+type SectionId = PortalSectionId;
 
 const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "schedule", label: "Schedule & Rosters" },
@@ -145,6 +149,23 @@ export default function SchoolAdminPage() {
   const [section, setSection] = useState<SectionId>("schedule");
   const [notice, setNotice] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  /** The signed-in Supabase user + profile (nav avatar menu /
+   *  account modal). */
+  const [user, setUser] = useState<AppUser | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [style, setStyle] = useState<StyleId>("indigo");
+  const [authOpen, setAuthOpen] = useState(false);
+  /** Class-period switcher (Wave 6 nav): the school's REAL imported
+   *  schedule periods; null = "All classes". Selecting one drives
+   *  the Schedule section and filters assigned tasks to that class. */
+  const [periods, setPeriods] = useState<SchedulePeriodRow[]>([]);
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
+  /** Student View preview (Wave 6 nav toggle): the Custom School
+   *  Student Version lives on the Study Hub home for student
+   *  accounts — there is no /school-student route in code — so the
+   *  toggle shows this honest banner + a link home, it does not
+   *  pretend to render the student panel inside the portal. */
+  const [previewingStudentView, setPreviewingStudentView] = useState(false);
   /** A task the teacher picked "Start Study Mode" on in Guides &
    *  Tasks — the Study Mode bar below preselects it as the session's
    *  assignment. */
@@ -167,12 +188,20 @@ export default function SchoolAdminPage() {
     setUserId(session.user.id);
     setEmail(session.user.email ?? null);
     setToken(session.access_token);
+    setUser(session.user);
+    setProfile(await getMyProfile(session.user.id));
     // Multi-domain aware (Dec 5): the token lets the extra-domains
     // read pass RLS.
     const found = await findSchoolByEmail(session.user.email, session.access_token);
     setSchool(found);
     if (found) {
       setMembership(await getMySchoolMembership(found.id, session.user.id));
+      // Period switcher data (Wave 6 nav): the real imported
+      // schedule periods; default to the first period when there is
+      // one, "All classes" (null) when there is none.
+      const loadedPeriods = await listSchedulePeriods(found.id);
+      setPeriods(loadedPeriods);
+      setSelectedPeriodId((cur) => cur ?? loadedPeriods[0]?.id ?? null);
     }
     setLoading(false);
   }, []);
@@ -193,6 +222,28 @@ export default function SchoolAdminPage() {
       setSection(tab as SectionId);
     }
   }, []);
+
+  /** Site style (Wave 6 nav account modal): the saved style wins,
+   *  same as the home page. */
+  useEffect(() => {
+    setStyle(getStyle());
+  }, []);
+
+  /** Tab switch from the top nav: switch in place AND keep the URL
+   *  deep-linkable (?tab=<section>) so a copied link reopens here. */
+  const handleNavigate = useCallback((next: SectionId) => {
+    setSection(next);
+    window.history.replaceState(null, "", `/school-admin?tab=${next}`);
+  }, []);
+
+  /** Period switcher: pick a period and jump to its schedule detail.
+   *  "All classes" (null) clears the task filter without moving tabs. */
+  const handleSelectPeriod = useCallback((periodId: string | null) => {
+    setSelectedPeriodId(periodId);
+    if (periodId) handleNavigate("schedule");
+  }, [handleNavigate]);
+
+  const selectedPeriod = periods.find((p) => p.id === selectedPeriodId) ?? null;
 
   /** Sign out from the portal header — the same mechanism as the
    *  home page account modal (supabase signOut), then back to the
@@ -323,132 +374,167 @@ export default function SchoolAdminPage() {
 
   const role: SchoolRole = membership.role;
   const isAdmin = role === "school_admin";
-  const pilotLeft =
-    school.pilotRedeemedAt && isPilotActive(school.pilotRedeemedAt)
-      ? pilotDaysRemaining(school.pilotRedeemedAt)
-      : null;
 
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-4">
-      <header>
-        {/* Way back + way out (Dec 5, Wave 3): the portal used to
-            have neither, so a mis-routed admin was trapped here with
-            no header and no sign-out. */}
-        <div className="flex flex-wrap items-center gap-2">
-          <a
-            href="/"
-            className="rounded-lg border border-ink-300 px-3 py-1.5 text-sm font-bold dark:border-ink-600"
-          >
-            ← Back to Study Hub
-          </a>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            disabled={signingOut}
-            className="rounded-lg border border-ink-300 px-3 py-1.5 text-sm font-bold disabled:opacity-60 dark:border-ink-600"
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
-        </div>
-        <h1 className="mt-3 text-2xl font-bold text-ink-900 dark:text-white">
-          {school.name} — School Admin
-        </h1>
-        <p className="text-sm text-ink-500 dark:text-ink-400">
-          Signed in as {email} · {isAdmin ? "School Admin" : "Teacher"}
-          {pilotLeft !== null && ` · Pilot: ${pilotLeft} of ${PILOT_DAYS} days left`}
-          {school.subscriptionStatus === "active" &&
-            ` · ${formatUsd(SCHOOL_PRICE_MONTHLY_USD)}/mo (${formatUsd(SCHOOL_PRICE_YEARLY_USD)}/yr)`}
-        </p>
-      </header>
-
-      {/* Activate Study Mode — the live classroom control bar (Batch 4,
-          B6). Always visible at the top of the portal so the teacher
-          can start or end a lock without hunting for it. */}
-      <StudyModeBar
+    <div>
+      {/* Sticky top nav bar (Wave 6): brand + period switcher, the 5
+          core tabs, Study Mode lockdown, Student View preview, avatar
+          menu. The old header + pill nav it replaces lived here. */}
+      <TeacherPortalNav
         school={school}
         userId={userId}
         token={token}
-        preselectedAssignmentId={studyModeTaskId}
+        email={email}
+        displayName={profile?.display_name ?? null}
+        avatarChoice={profile?.avatar_choice ?? null}
+        isAdmin={isAdmin}
+        roleLabel={isAdmin ? "School Admin" : "Teacher"}
+        activeSection={section}
+        onNavigate={handleNavigate}
+        periods={periods}
+        selectedPeriodId={selectedPeriodId}
+        onSelectPeriod={handleSelectPeriod}
+        previewingStudentView={previewingStudentView}
+        onToggleStudentPreview={() => setPreviewingStudentView((v) => !v)}
+        onOpenAccount={() => setAuthOpen(true)}
+        onSignOut={() => void handleSignOut()}
+        signingOut={signingOut}
+        onNotice={setNotice}
       />
+      <main className="mx-auto max-w-5xl space-y-4 p-4">
+        {/* Student View preview banner: the Custom School Student
+            Version lives on the Study Hub home for student accounts
+            (there is no /school-student route in code), so the
+            preview is this honest pointer + a link home — it never
+            pretends the student panel is rendered inside the portal. */}
+        {previewingStudentView && (
+          <div className="rounded-2xl border border-indigo-300 bg-indigo-50 p-4 dark:border-indigo-800 dark:bg-indigo-950/40">
+            <p className="font-bold text-indigo-900 dark:text-indigo-100">
+              Student View preview — what students at {school.name} see
+            </p>
+            <p className="mt-1 text-sm text-indigo-800/80 dark:text-indigo-200/70">
+              Students signed in with a @{school.domain} email land on the Study Hub home, where
+              the Custom School Student Version shows their assigned tasks, squads and teacher
+              feedback. This portal cannot render that panel for a teacher account, so open the
+              student home to see it as a student does.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <a
+                href="/"
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+              >
+                Open the student home
+              </a>
+              <button
+                type="button"
+                onClick={() => setPreviewingStudentView(false)}
+                className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-bold dark:border-indigo-700"
+              >
+                Back to Educator Portal
+              </button>
+            </div>
+          </div>
+        )}
 
-      <nav className="flex flex-wrap gap-2" aria-label="School admin sections">
-        {SECTIONS.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => setSection(s.id)}
-            aria-current={section === s.id ? "page" : undefined}
-            className={`rounded-full px-3 py-1.5 text-sm font-bold ${
-              section === s.id
-                ? "bg-indigo-600 text-white"
-                : "border border-ink-300 text-ink-700 dark:border-ink-600 dark:text-ink-200"
-            }`}
-          >
-            {s.label}
-          </button>
-        ))}
-      </nav>
-
-      {notice && (
-        <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
-          {notice}
-        </p>
-      )}
-
-      {section === "schedule" && (
-        <ScheduleSection school={school} userId={userId} token={token} setNotice={setNotice} />
-      )}
-      {section === "tracker" && <TrackerSection school={school} />}
-      {section === "ai" && (
-        <AiMaterialSection school={school} userId={userId} token={token} setNotice={setNotice} />
-      )}
-      {section === "tasks" && (
-        <TasksSection
+        {/* Activate Study Mode — the live classroom control bar (Batch 4,
+            B6). The nav bar above carries the 1-click lockdown button;
+            this full panel stays for custom settings, assignment and
+            duration. */}
+        <StudyModeBar
           school={school}
           userId={userId}
           token={token}
-          setNotice={setNotice}
-          onStartStudyMode={(task) => {
-            setStudyModeTaskId(task.id);
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }}
+          preselectedAssignmentId={studyModeTaskId}
         />
-      )}
-      {section === "lounge" && (
-        <LoungeSection school={school} userId={userId} token={token} setNotice={setNotice} />
-      )}
-      {section === "plan" && (
-        <PlanSection
-          school={school}
-          userId={userId}
-          token={token}
-          isAdmin={isAdmin}
-          setNotice={setNotice}
-          onSchoolChange={setSchool}
-        />
-      )}
-      {/* Teaching Tools (Batch 3): bell-ringer, gradebook export,
-          growth badges, accommodations, confessions poll. Growth
-          badges, accommodations and the poll are fed from the live
-          tracker data (see TeachingToolsSection) — never empty props. */}
-      {section === "teaching" && <TeachingToolsSection school={school} />}
-      {section === "alerts" && <SilentHelpAlerts schoolId={school.id} />}
-      {/* Class Tools (Batch 4, B5): reading-level splitter, nudges,
-          study groups, exit ticket, standards tagger, retake tickets. */}
-      {section === "class-tools" && (
-        <div className="space-y-4">
-          <ReadingLevelSplitter />
-          <MissingWorkNudges school={school} userId={userId} token={token} teacherName={email ?? undefined} />
-          <StudyGroupsBuilder school={school} userId={userId} token={token} />
-          <ExitTicketLive school={school} userId={userId} token={token} />
-          <StandardsTagger />
-          <RetakeTicketGenerator school={school} userId={userId} token={token} />
-        </div>
-      )}
-      {section === "assignment-builder" && (
-        <AssignmentBuilder school={school} userId={userId} token={token} email={email} />
-      )}
-    </main>
+
+        {notice && (
+          <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+            {notice}
+          </p>
+        )}
+
+        {section === "schedule" && (
+          <ScheduleSection
+            school={school}
+            userId={userId}
+            token={token}
+            setNotice={setNotice}
+            selectedPeriodId={selectedPeriodId}
+            onSelectPeriod={handleSelectPeriod}
+          />
+        )}
+        {section === "tracker" && <TrackerSection school={school} />}
+        {section === "ai" && (
+          <AiMaterialSection school={school} userId={userId} token={token} setNotice={setNotice} />
+        )}
+        {section === "tasks" && (
+          <TasksSection
+            school={school}
+            userId={userId}
+            token={token}
+            setNotice={setNotice}
+            classFilter={selectedPeriod?.class_name ?? null}
+            onClearClassFilter={() => setSelectedPeriodId(null)}
+            onStartStudyMode={(task) => {
+              setStudyModeTaskId(task.id);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        )}
+        {section === "lounge" && (
+          <LoungeSection school={school} userId={userId} token={token} setNotice={setNotice} />
+        )}
+        {section === "plan" && (
+          <PlanSection
+            school={school}
+            userId={userId}
+            token={token}
+            isAdmin={isAdmin}
+            setNotice={setNotice}
+            onSchoolChange={setSchool}
+          />
+        )}
+        {/* Teaching Tools (Batch 3): bell-ringer, gradebook export,
+            growth badges, accommodations, confessions poll. Growth
+            badges, accommodations and the poll are fed from the live
+            tracker data (see TeachingToolsSection) — never empty props. */}
+        {section === "teaching" && <TeachingToolsSection school={school} />}
+        {section === "alerts" && <SilentHelpAlerts schoolId={school.id} />}
+        {/* Class Tools (Batch 4, B5): reading-level splitter, nudges,
+            study groups, exit ticket, standards tagger, retake tickets. */}
+        {section === "class-tools" && (
+          <div className="space-y-4">
+            <ReadingLevelSplitter />
+            <MissingWorkNudges school={school} userId={userId} token={token} teacherName={email ?? undefined} />
+            <StudyGroupsBuilder school={school} userId={userId} token={token} />
+            <ExitTicketLive school={school} userId={userId} token={token} />
+            <StandardsTagger />
+            <RetakeTicketGenerator school={school} userId={userId} token={token} />
+          </div>
+        )}
+        {section === "assignment-builder" && (
+          <AssignmentBuilder school={school} userId={userId} token={token} email={email} />
+        )}
+      </main>
+
+      {/* Account settings (Wave 6 nav avatar menu): the real "Your
+          Account" modal from the Study Hub, opened in-portal. */}
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        initialAccountSection="account"
+        user={user}
+        profile={profile}
+        onAuthChanged={() => {
+          load();
+        }}
+        style={style}
+        onStyleChange={(id) => {
+          setStyle(id);
+          applyStyle(id, userId);
+        }}
+      />
+    </div>
   );
 }
 
@@ -652,15 +738,20 @@ function ScheduleSection({
   userId,
   token,
   setNotice,
+  selectedPeriodId,
+  onSelectPeriod,
 }: {
   school: RegisteredSchool;
   userId: string;
   token: string | null;
   setNotice: (s: string) => void;
+  /** Period selected in the top nav's switcher (Wave 6) — the
+   *  section shows that period's detail; null = first period. */
+  selectedPeriodId: string | null;
+  onSelectPeriod: (periodId: string) => void;
 }) {
   const [periods, setPeriods] = useState<SchedulePeriodRow[]>([]);
   const [members, setMembers] = useState<SchoolMembership[]>([]);
-  const [selected, setSelected] = useState(0);
   const [importText, setImportText] = useState("");
   const [feedUrl, setFeedUrl] = useState("");
   const [importMsg, setImportMsg] = useState<string | null>(null);
@@ -679,6 +770,21 @@ function ScheduleSection({
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  /** Keep the nav's period selection valid: default to the first
+   *  period when nothing is picked (or the picked one vanished after
+   *  a re-import). The nav and this section share the one selection. */
+  useEffect(() => {
+    if (periods.length === 0) return;
+    if (selectedPeriodId === null || !periods.some((p) => p.id === selectedPeriodId)) {
+      onSelectPeriod(periods[0].id);
+    }
+  }, [periods, selectedPeriodId, onSelectPeriod]);
+
+  const selected = Math.max(
+    0,
+    periods.findIndex((p) => p.id === selectedPeriodId)
+  );
 
   const doImport = async () => {
     setBusy(true);
@@ -746,7 +852,7 @@ function ScheduleSection({
                   type="button"
                   role="tab"
                   aria-selected={i === selected}
-                  onClick={() => setSelected(i)}
+                  onClick={() => onSelectPeriod(p.id)}
                   className={`rounded-full px-3 py-1 text-xs font-bold ${
                     i === selected
                       ? "bg-indigo-600 text-white"
@@ -1332,12 +1438,18 @@ function TasksSection({
   userId,
   token,
   setNotice,
+  classFilter,
+  onClearClassFilter,
   onStartStudyMode,
 }: {
   school: RegisteredSchool;
   userId: string;
   token: string | null;
   setNotice: (s: string) => void;
+  /** Class picked in the top nav's period switcher (Wave 6) — the
+   *  assigned-tasks list below filters to it; null = all classes. */
+  classFilter: string | null;
+  onClearClassFilter: () => void;
   /** Start a Study Mode session for this task (Batch 4, B6) — the
    *  parent scrolls to the control bar and preselects the task. */
   onStartStudyMode?: (task: SchoolTask) => void;
@@ -1423,6 +1535,9 @@ function TasksSection({
   };
 
   const unanswered = questions.filter((q) => !q.answer);
+  const visibleTasks = classFilter
+    ? tasks.filter((t) => t.class_name === classFilter)
+    : tasks;
 
   return (
     <div className="space-y-4">
@@ -1578,11 +1693,26 @@ function TasksSection({
 
       <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
         <h2 className="font-bold text-ink-900 dark:text-white">Assigned tasks</h2>
-        {tasks.length === 0 ? (
-          <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">No tasks yet.</p>
+        {classFilter && (
+          <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+            Showing tasks for <span className="font-bold">{classFilter}</span> (from the period
+            switcher) —{" "}
+            <button
+              type="button"
+              onClick={onClearClassFilter}
+              className="font-bold text-indigo-700 underline dark:text-indigo-300"
+            >
+              show all classes
+            </button>
+          </p>
+        )}
+        {visibleTasks.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+            {classFilter ? `No tasks for ${classFilter} yet.` : "No tasks yet."}
+          </p>
         ) : (
           <ul className="mt-2 space-y-2">
-            {tasks.map((t) => {
+            {visibleTasks.map((t) => {
               const p = progress[t.id];
               return (
                 <li key={t.id} className="rounded-xl border border-ink-100 p-3 text-sm dark:border-ink-700">
