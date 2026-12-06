@@ -6,6 +6,7 @@ import {
   SCHOOL_PRICE_MONTHLY_USD,
   SCHOOL_PRICE_YEARLY_USD,
 } from "@/lib/school";
+import { onboardingLinkForRole, TRIAL_ROLE_BUTTONS } from "@/lib/roleCodes";
 import SchoolsPartnerForms from "@/components/SchoolsPartnerForms";
 
 /**
@@ -133,6 +134,65 @@ export default async function SchoolsPartnerPage() {
         </p>
       )}
 
+      {/* 1b. TRIAL — one button per role (Wave 9 Item 3, Dec 6 2026):
+          the single "Activate Free 30-Day VIP Pilot" button is
+          replaced by four per-role buttons. Each one deep-links to
+          the MAIN make-an-account page (the site root, where the
+          OnboardingWizard mounts) with its role preselected
+          (/?role=<role>), where the user enters the code their
+          school was emailed for that role. No second sign-up page
+          is built. The VIP pilot form further down stays: it is
+          how the school's admin activates the pilot with the VIP
+          code in the first place. */}
+      <section
+        id="trial-roles"
+        style={{
+          border: "1px solid #ddd",
+          borderRadius: 12,
+          padding: 20,
+          marginBottom: 40,
+          scrollMarginTop: 16,
+        }}
+      >
+        <h2 style={{ fontSize: 20, margin: "0 0 8px" }}>
+          Activate your 30-day free trial
+        </h2>
+        <p style={{ margin: "0 0 16px" }}>
+          Your school was emailed four codes — one for each role.
+          Pick your role below to make your account, then enter the
+          code from your school&apos;s email. The trial is 30 days
+          free for up to 5 teachers and their classes, no card
+          required, and the codes stop working when the 30 days are
+          up.
+        </p>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+            gap: 12,
+          }}
+        >
+          {TRIAL_ROLE_BUTTONS.map((b) => (
+            <a
+              key={b.role}
+              href={onboardingLinkForRole(b.role)}
+              style={{
+                display: "inline-block",
+                padding: "12px 20px",
+                borderRadius: 8,
+                background: "#111",
+                color: "#fff",
+                fontSize: 15,
+                fontWeight: 600,
+                textDecoration: "none",
+              }}
+            >
+              {b.label}
+            </a>
+          ))}
+        </div>
+      </section>
+
       <div
         style={{
           display: "flex",
@@ -141,21 +201,6 @@ export default async function SchoolsPartnerPage() {
           marginBottom: 40,
         }}
       >
-        <a
-          href="#vip-pilot"
-          style={{
-            display: "inline-block",
-            padding: "12px 20px",
-            borderRadius: 8,
-            background: "#111",
-            color: "#fff",
-            fontSize: 15,
-            fontWeight: 600,
-            textDecoration: "none",
-          }}
-        >
-          Activate Free 30-Day VIP Pilot
-        </a>
         <a
           href="#school-checkout"
           style={{

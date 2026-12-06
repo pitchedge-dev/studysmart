@@ -17,6 +17,7 @@ import {
   OUTREACH_STAGES,
   PILOT_ACTIVATION_EMAIL_TEMPLATE,
   STRIPE_WELCOME_EMAIL_TEMPLATE,
+  buildRoleCodesEmailDraft,
   campaignStatusAfterStep,
   campaignStatusFromValue,
   canSendDripStep,
@@ -31,6 +32,8 @@ import {
   regionForState,
   renderDripTemplate,
   roleCodesBlock,
+  roleCodesEmailStepForSubscription,
+  roleCodesEmailTemplateForStep,
   validDripTemplates,
   validateOutreachSchoolInput,
   type OutreachSchool,
@@ -835,6 +838,72 @@ assert.equal(migrationLiterals[0], PILOT_ACTIVATION_EMAIL_TEMPLATE.subject);
 assert.equal(migrationLiterals[1], PILOT_ACTIVATION_EMAIL_TEMPLATE.body);
 assert.equal(migrationLiterals[2], STRIPE_WELCOME_EMAIL_TEMPLATE.subject);
 assert.equal(migrationLiterals[3], STRIPE_WELCOME_EMAIL_TEMPLATE.body);
+
+// Role-code re-issue drafts (Wave 9 Item 3, Dec 6 2026): the
+// regenerate route renders a stored template (step 4 pilot /
+// step 5 Stripe welcome) as a draft — same 4-code format, never
+// sent. The demo video URL is unset in tests, so no video line
+// renders.
+assert.equal(roleCodesEmailStepForSubscription("active"), 5, "paid school → Stripe welcome (step 5)");
+assert.equal(roleCodesEmailStepForSubscription("pilot"), 4, "pilot school → pilot activation (step 4)");
+assert.equal(roleCodesEmailStepForSubscription(null), 4, "unknown status → pilot activation (step 4)");
+assert.equal(roleCodesEmailTemplateForStep(4), PILOT_ACTIVATION_EMAIL_TEMPLATE, "step 4 is the pilot template");
+assert.equal(roleCodesEmailTemplateForStep(5), STRIPE_WELCOME_EMAIL_TEMPLATE, "step 5 is the Stripe welcome template");
+
+const reissueCodes = {
+  admin: "MENLO-ADMIN-1234",
+  tech: "MENLO-TECH-5678",
+  teacher: "MENLO-TEACHER-4821",
+  student: "MENLO-STUDENT-7392",
+};
+const pilotDraft = buildRoleCodesEmailDraft(PILOT_ACTIVATION_EMAIL_TEMPLATE, {
+  schoolName: "Menlo School",
+  contactEmail: "admin@menloschool.org",
+  firstName: "Jordan",
+  roleCodes: reissueCodes,
+});
+assert.equal(pilotDraft.subject, "Your StudySMART pilot is live — access codes for Menlo School");
+assert.ok(pilotDraft.body.includes("Hi Jordan,"), "draft greets the admin by first name");
+assert.ok(pilotDraft.body.includes("Your School's Administration Code: MENLO-ADMIN-1234"), "draft carries the admin code");
+assert.ok(pilotDraft.body.includes("Your School's Tech Department Code: MENLO-TECH-5678"), "draft carries the tech code");
+assert.ok(pilotDraft.body.includes("Your School's Teacher Code: MENLO-TEACHER-4821"), "draft carries the teacher code");
+assert.ok(pilotDraft.body.includes("Your School's Student Code: MENLO-STUDENT-7392"), "draft carries the student code");
+assert.ok(!pilotDraft.body.includes("{{"), "no unrendered tags survive in the draft");
+assert.ok(!pilotDraft.body.includes("Watch our"), "no video line renders until the demo video exists");
+
+// A missing code drops the whole 4-code block — a draft with a
+// partial block can never be produced.
+const partialDraft = buildRoleCodesEmailDraft(PILOT_ACTIVATION_EMAIL_TEMPLATE, {
+  schoolName: "Menlo School",
+  contactEmail: "admin@menloschool.org",
+  firstName: "Jordan",
+  roleCodes: { ...reissueCodes, student: "" },
+});
+assert.ok(!partialDraft.body.includes("MENLO-ADMIN-1234"), "one missing code omits the whole block");
+assert.ok(!partialDraft.body.includes("Your School's Teacher Code:"), "no code label lines survive a partial block");
+
+// Stripe welcome draft: same 4-code block; without a plan summary
+// the "Your plan:" line is dropped, never rendered dangling.
+const welcomeDraft = buildRoleCodesEmailDraft(STRIPE_WELCOME_EMAIL_TEMPLATE, {
+  schoolName: "Menlo School",
+  contactEmail: "admin@menloschool.org",
+  firstName: "Jordan",
+  roleCodes: reissueCodes,
+});
+assert.equal(welcomeDraft.subject, "Welcome to StudySMART — access codes for Menlo School");
+assert.ok(welcomeDraft.body.includes("Your School's Student Code: MENLO-STUDENT-7392"), "welcome draft carries the student code");
+assert.ok(!welcomeDraft.body.includes("Your plan:"), "no plan summary → no dangling plan line");
+const welcomeWithPlan = buildRoleCodesEmailDraft(STRIPE_WELCOME_EMAIL_TEMPLATE, {
+  schoolName: "Menlo School",
+  contactEmail: "admin@menloschool.org",
+  firstName: "Jordan",
+  roleCodes: reissueCodes,
+  planSummary: "$299/month — Founding Schools rate lock",
+});
+assert.ok(
+  welcomeWithPlan.body.includes("Your plan: $299/month — Founding Schools rate lock"),
+  "a caller-supplied plan summary renders on the plan line",
+);
 
 // DRIP_TEMPLATES steps 1–3 are UNCHANGED (founder-supplied verbatim):
 // pin at least one anchor per step so a future edit breaks loudly.

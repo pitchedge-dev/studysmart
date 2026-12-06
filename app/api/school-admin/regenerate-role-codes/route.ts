@@ -4,6 +4,13 @@ import {
   generateRoleCodesForSchool,
   type OnboardingRole,
 } from "@/lib/roleCodes";
+import {
+  buildRoleCodesEmailDraft,
+  demoVideoUrl,
+  roleCodesEmailStepForSubscription,
+  roleCodesEmailTemplateForStep,
+} from "@/lib/outreach";
+import { missingMailConfig } from "@/lib/outreachMail";
 import { hasSchoolPermission, schoolCodePrefix, type SchoolRole } from "@/lib/school";
 
 /**
@@ -19,6 +26,22 @@ import { hasSchoolPermission, schoolCodePrefix, type SchoolRole } from "@/lib/sc
  * screen so the admin can copy them to staff. The old codes stop
  * working immediately. Codes are never written to the audit log
  * or anywhere else.
+ *
+ * Re-issue email (Wave 9 Item 3, Dec 6 2026): the response also
+ * carries `email` — a DRAFT of the email that sends the new codes
+ * to the school, rendered from the STORED role-code template
+ * (outreach_templates step 4 pilot activation, or step 5 Stripe
+ * welcome when the school has a paid license; the code defaults
+ * in lib/outreach.ts are the fallback when the stored row is
+ * missing). The draft is stored in outreach_email_drafts
+ * (migration 0041) and returned in the response — it is NEVER
+ * sent here: sending still needs RESEND_API_KEY +
+ * OUTREACH_FROM_EMAIL (and the demo video URL for the video line),
+ * so until those exist the re-issue produces a stored draft and
+ * the response says so plainly, listing what is missing. The
+ * recipient is the admin who asked for the new codes (their
+ * account email); the draft is addressed to them by first name
+ * when their email yields one, otherwise "there".
  *
  * Caller auth is a Bearer session token; the school comes from the
  * caller's membership, NEVER from the request body.
@@ -87,7 +110,7 @@ export async function POST(req: NextRequest) {
   }
   const { data: school, error: sErr } = await sb
     .from("schools")
-    .select("id, name, domain")
+    .select("id, name, domain, subscription_status")
     .eq("id", schoolId)
     .maybeSingle();
   if (sErr || !school) {
@@ -96,7 +119,12 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     );
   }
-  const schoolRow = school as { id: string; name: string; domain: string };
+  const schoolRow = school as {
+    id: string;
+    name: string;
+    domain: string;
+    subscription_status: string | null;
+  };
 
   // Read the current shared codes first: if the insert of the new
   // set ever fails AFTER the delete below, the old rows are
@@ -188,5 +216,122 @@ export async function POST(req: NextRequest) {
       auditErr.message
     );
   }
-  return NextResponse.json({ ok: true, codes });
+
+  // --- Re-issue email draft (Wave 9 Item 3) -------------------------
+  // Rendered from the STORED role-code template (step 4 pilot
+  // activation, or step 5 Stripe welcome for a paid license),
+  // falling back to the code defaults when the stored row is
+  // missing — never invented wording. The draft is STORED, never
+  // sent: this route never calls a mail sender. Storing is
+  // best-effort (migration 0041 may not be applied yet) — a
+  // failed store still returns the draft in the response and says
+  // so, so the codes are never lost.
+  const templateStep = roleCodesEmailStepForSubscription(
+    schoolRow.subscription_status,
+  );
+  let template = roleCodesEmailTemplateForStep(templateStep);
+  let templateSource: "stored" | "default" = "default";
+  const { data: storedTemplate } = await sb
+    .from("outreach_templates")
+    .select("subject, body")
+    .eq("step", templateStep)
+    .maybeSingle();
+  const stored = storedTemplate as {
+    subject?: unknown;
+    body?: unknown;
+  } | null;
+  if (
+    stored &&
+    typeof stored.subject === "string" &&
+    stored.subject.trim() !== "" &&
+    typeof stored.body === "string" &&
+    stored.body.trim() !== ""
+  ) {
+    template = { subject: stored.subject, body: stored.body };
+    templateSource = "stored";
+  }
+  // Recipient: the admin who asked for the new codes. Their first
+  // name comes from the local part of their account email when it
+  // yields a name-like token, otherwise the draft says "Hi there".
+  let adminEmail = "";
+  try {
+    const { data: adminUser } = await sb.auth.admin.getUserById(userId);
+    if (typeof adminUser?.user?.email === "string") {
+      adminEmail = adminUser.user.email;
+    }
+  } catch {
+    // Recipient stays blank — the draft still builds, addressed
+    // to "there", and the response reports the missing address.
+  }
+  const nameToken = adminEmail
+    .split("@")[0]
+    .split(/[^a-zA-Z]+/)
+    .filter((t) => t.length >= 2)[0];
+  const draft = buildRoleCodesEmailDraft(template, {
+    schoolName: schoolRow.name,
+    contactEmail: adminEmail,
+    firstName: nameToken ?? "there",
+    roleCodes: {
+      admin: codes.administration,
+      tech: codes.tech_department,
+      teacher: codes.teacher,
+      student: codes.student,
+    },
+  });
+  let draftStored = false;
+  let draftId: string | null = null;
+  let draftStoreError: string | null = null;
+  const { data: draftRow, error: draftErr } = await sb
+    .from("outreach_email_drafts")
+    .insert({
+      school_id: schoolId,
+      template_step: templateStep,
+      recipient_email: adminEmail,
+      subject: draft.subject,
+      body: draft.body,
+      status: "draft",
+      created_by: userId,
+    })
+    .select("id")
+    .maybeSingle();
+  if (!draftErr && draftRow) {
+    draftStored = true;
+    draftId =
+      typeof (draftRow as { id?: unknown }).id === "string"
+        ? (draftRow as { id: string }).id
+        : null;
+  } else {
+    draftStoreError =
+      draftErr?.message ??
+      "The draft could not be stored — migration 0041 may not be applied yet.";
+    console.warn(
+      "[school-admin/regenerate-role-codes] draft store failed:",
+      draftStoreError,
+    );
+  }
+  // Why this is a draft and not a sent email: the mail sender is
+  // not configured until RESEND_API_KEY + OUTREACH_FROM_EMAIL are
+  // set, and the video line stays out until the demo video exists.
+  const missingConfig = missingMailConfig();
+  if (!demoVideoUrl()) missingConfig.push("OUTREACH_DEMO_VIDEO_URL");
+  return NextResponse.json({
+    ok: true,
+    codes,
+    email: {
+      sent: false,
+      templateStep,
+      templateSource,
+      to: adminEmail,
+      subject: draft.subject,
+      body: draft.body,
+      draftStored,
+      draftId,
+      draftStoreError,
+      missingConfig,
+      note:
+        "Nothing was sent — this is a stored draft of the email with the new codes. " +
+        "It can only be sent once the mail sender is configured " +
+        "(RESEND_API_KEY + OUTREACH_FROM_EMAIL) and the demo video exists.",
+    },
+  });
 }

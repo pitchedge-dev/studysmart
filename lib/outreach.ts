@@ -618,6 +618,76 @@ export type DripRenderContext = {
   planSummary?: string;
 };
 
+// ---------------------------------------------------------------------------
+// Role-code re-issue drafts (Wave 9 Item 3, Dec 6 2026).
+//
+// When a school admin regenerates the four shared codes
+// (POST /api/school-admin/regenerate-role-codes), the new codes
+// must go out with the same 4-code format as the activation /
+// welcome emails above — so the route renders one of those two
+// stored templates (step 4 pilot activation, step 5 Stripe
+// welcome) as a DRAFT. The draft is STORED, never sent: sending
+// still needs RESEND_API_KEY + OUTREACH_FROM_EMAIL (and the demo
+// video URL for the video line), so until those exist the route
+// returns the rendered draft and stores it in
+// outreach_email_drafts (migration 0041) for the founder/admin to
+// send later. Nothing here calls a sender.
+// ---------------------------------------------------------------------------
+
+/** Which stored template a re-issue draft uses: the Stripe welcome
+ *  (step 5) once the school has a paid license, otherwise the
+ *  pilot-activation email (step 4). */
+export function roleCodesEmailStepForSubscription(
+  subscriptionStatus: string | null | undefined,
+): 4 | 5 {
+  return subscriptionStatus === "active" ? 5 : 4;
+}
+
+/** The code-default template for a re-issue step — the same text
+ *  migration 0040 stores. The route prefers the STORED row when
+ *  it exists and falls back to this. */
+export function roleCodesEmailTemplateForStep(
+  step: 4 | 5,
+): RoleCodesEmailTemplate {
+  return step === 5
+    ? STRIPE_WELCOME_EMAIL_TEMPLATE
+    : PILOT_ACTIVATION_EMAIL_TEMPLATE;
+}
+
+export type RoleCodesDraftInput = {
+  schoolName: string;
+  contactEmail: string;
+  contactName?: string;
+  firstName?: string;
+  roleCodes: RoleCodes;
+  /** Built by the caller from the Stripe price when known; when
+   *  omitted the "Your plan:" line is dropped by the renderer
+   *  rather than rendered dangling (see renderDripTemplate). */
+  planSummary?: string;
+};
+
+/**
+ * Render a re-issued-codes draft email: subject + body with the
+ * four labelled code lines, the partner link, and the video line
+ * only when a demo video URL exists. Pure — no sending, no
+ * storage. A missing code drops the whole 4-code block (the
+ * renderer's all-or-nothing rule), so a draft with a partial
+ * block can never be produced.
+ */
+export function buildRoleCodesEmailDraft(
+  template: RoleCodesEmailTemplate,
+  input: RoleCodesDraftInput,
+): { subject: string; body: string } {
+  return renderDripTemplate(template, {
+    name: input.schoolName,
+    contact_email: input.contactEmail,
+    contact_name: input.contactName,
+    first_name: input.firstName,
+    roleCodes: input.roleCodes,
+    planSummary: input.planSummary,
+  });
+}
+
 /**
  * Fill template tags from a tracker row. Supported tags:
  * {{SchoolName}} {{ContactName}} {{FirstName}} (the stored

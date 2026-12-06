@@ -9,22 +9,36 @@
  * freetrial parsing, teacherCodeMatches accepting all three teacher
  * formats and rejecting a student code, roleCodeMatchesRole per
  * role, the owner master-code bypass, roleRoute mapping, and the
- * onboarding → membership role mapping.
+ * onboarding → membership role mapping. Wave 9 Item 3 adds: the
+ * 30-day expiry math + expiry reasons (day 29 valid, day 31
+ * expired), the per-role trial-button → role deep-link mapping,
+ * and the wizard's emailed-codes notice.
  */
 import assert from "node:assert";
 import {
+  EMAILED_CODES_NOTICE,
   generateRoleCodesForSchool,
   isFreetrialCode,
   isOwnerMasterCode,
   isPermanentTeacherCode,
+  isRoleCodeExpired,
+  onboardingLinkForRole,
   onboardingRoleToMembershipRole,
   parseRoleCode,
+  ROLE_CODE_EXPIRED_FREETRIAL_MESSAGE,
+  ROLE_CODE_EXPIRED_PILOT_MESSAGE,
+  ROLE_CODE_EXPIRED_SUBSCRIPTION_MESSAGE,
+  roleCodeExpiresAt,
+  roleCodeExpiryReason,
   roleCodeForSchool,
   roleCodeLabel,
   roleCodeMatchesRole,
+  roleFromQueryParam,
   roleRoute,
   teacherCodeMatches,
+  TRIAL_ROLE_BUTTONS,
   type OnboardingRole,
+  type RoleCodeExpiryInput,
 } from "./roleCodes";
 
 let checks = 0;
@@ -330,5 +344,227 @@ assert.equal(roleCodeLabel("student"), "School Student Code");
 assert.equal(roleCodeLabel("teacher"), "School Teacher Code");
 assert.equal(roleCodeLabel("administration"), "School Administration Code");
 assert.equal(roleCodeLabel("tech_department"), "School Tech Department Code");
+
+// ---------------------------------------------------------------------------
+// 30-day expiry (Wave 9 Item 3, Dec 6 2026)
+// ---------------------------------------------------------------------------
+
+// Expiry math: a code issued at T dies at T + 30 days.
+const issued = new Date("2026-12-06T12:00:00.000Z");
+assert.equal(
+  roleCodeExpiresAt(issued).toISOString(),
+  "2027-01-05T12:00:00.000Z",
+  "expires 30 days after issue",
+);
+const freetrialExpiresAt = roleCodeExpiresAt(issued).toISOString();
+const day29 = new Date("2027-01-04T12:00:00.000Z"); // 29 days in
+const day31 = new Date("2027-01-06T12:00:00.000Z"); // 31 days in
+check(
+  !isRoleCodeExpired(freetrialExpiresAt, day29),
+  "day 29: freetrial code still valid",
+);
+check(
+  isRoleCodeExpired(freetrialExpiresAt, day31),
+  "day 31: freetrial code expired",
+);
+check(
+  isRoleCodeExpired(freetrialExpiresAt, new Date("2027-01-05T12:00:00.000Z")),
+  "the expiry instant itself counts as expired",
+);
+check(
+  !isRoleCodeExpired(null, day31),
+  "no expiry recorded → never expires this way (permanent codes, shared codes)",
+);
+check(
+  isRoleCodeExpired("not-a-date", day29),
+  "unparseable expiry fails closed — treated as expired",
+);
+
+// Expiry reasons: null = valid, otherwise the honest message the
+// verify route shows the user. The message always says the code
+// has expired and who can give them a fresh one.
+function expiryInput(
+  over: Partial<RoleCodeExpiryInput>,
+): RoleCodeExpiryInput {
+  return {
+    kind: "shared",
+    expiresAt: null,
+    subscriptionStatus: "pilot",
+    pilotRedeemedAt: null,
+    ...over,
+  };
+}
+check(
+  roleCodeExpiryReason(
+    expiryInput({ kind: "freetrial", expiresAt: freetrialExpiresAt }),
+    day29,
+  ) === null,
+  "freetrial, day 29: valid",
+);
+assert.equal(
+  roleCodeExpiryReason(
+    expiryInput({ kind: "freetrial", expiresAt: freetrialExpiresAt }),
+    day31,
+  ),
+  ROLE_CODE_EXPIRED_FREETRIAL_MESSAGE,
+  "freetrial, day 31: rejected with the honest expiry message",
+);
+check(
+  (roleCodeExpiryReason(
+    expiryInput({ kind: "freetrial", expiresAt: freetrialExpiresAt }),
+    day31,
+  ) ?? "").includes("has expired"),
+  "the freetrial rejection says the code has expired",
+);
+// Shared code, pilot inside its 30 days: valid.
+check(
+  roleCodeExpiryReason(
+    expiryInput({
+      pilotRedeemedAt: "2026-12-06T12:00:00.000Z",
+    }),
+    day29,
+  ) === null,
+  "shared code, pilot day 29: valid",
+);
+// Shared code, pilot ended: expired, with the pilot message.
+assert.equal(
+  roleCodeExpiryReason(
+    expiryInput({
+      pilotRedeemedAt: "2026-12-06T12:00:00.000Z",
+    }),
+    day31,
+  ),
+  ROLE_CODE_EXPIRED_PILOT_MESSAGE,
+  "shared code, pilot day 31: rejected as an ended trial",
+);
+// Shared code, school subscribed: valid long after the pilot
+// would have ended.
+check(
+  roleCodeExpiryReason(
+    expiryInput({
+      subscriptionStatus: "active",
+      pilotRedeemedAt: "2026-12-06T12:00:00.000Z",
+    }),
+    new Date("2027-06-01T12:00:00.000Z"),
+  ) === null,
+  "shared code, subscribed school: valid after the pilot window",
+);
+// Shared code, lapsed subscription: expired.
+assert.equal(
+  roleCodeExpiryReason(
+    expiryInput({
+      subscriptionStatus: "past_due",
+      pilotRedeemedAt: "2026-12-06T12:00:00.000Z",
+    }),
+    day29,
+  ),
+  ROLE_CODE_EXPIRED_SUBSCRIPTION_MESSAGE,
+  "shared code, past-due subscription: rejected even inside 30 days",
+);
+assert.equal(
+  roleCodeExpiryReason(
+    expiryInput({
+      subscriptionStatus: "cancelled",
+      pilotRedeemedAt: "2026-12-06T12:00:00.000Z",
+    }),
+    day29,
+  ),
+  ROLE_CODE_EXPIRED_SUBSCRIPTION_MESSAGE,
+  "shared code, cancelled subscription: rejected",
+);
+// Shared code, pilot never activated: the 30-day clock has not
+// started, so the code is still valid (the Test School seed
+// codes rely on this — Test School has no pilot_redeemed_at).
+check(
+  roleCodeExpiryReason(
+    expiryInput({ subscriptionStatus: "pilot", pilotRedeemedAt: null }),
+    day31,
+  ) === null,
+  "shared code, pilot never redeemed: valid — clock starts at activation",
+);
+// A per-row expiry kills a shared code too, whatever the school.
+check(
+  (roleCodeExpiryReason(
+    expiryInput({ expiresAt: freetrialExpiresAt }),
+    day31,
+  ) ?? "").includes("has expired"),
+  "shared code with a passed per-row expiry: rejected",
+);
+// Permanent teacher code, no expiry: valid.
+check(
+  roleCodeExpiryReason(
+    expiryInput({ kind: "permanent", expiresAt: null }),
+    day31,
+  ) === null,
+  "permanent teacher code never expires",
+);
+
+// ---------------------------------------------------------------------------
+// Per-role trial buttons + deep links (Wave 9 Item 3)
+// ---------------------------------------------------------------------------
+
+assert.deepEqual(
+  TRIAL_ROLE_BUTTONS.map((b) => b.label),
+  [
+    "Students — activate your 30-day free trial",
+    "Teachers — activate your 30-day free trial",
+    "Administration — activate your 30-day free trial",
+    "Technology Department — activate your 30-day free trial",
+  ],
+  "the four /schools-partner buttons carry the exact labels",
+);
+assert.deepEqual(
+  TRIAL_ROLE_BUTTONS.map((b) => b.role),
+  ["student", "teacher", "administration", "tech_department"],
+  "the four buttons cover all four roles, in order",
+);
+// Every button deep-links to the main make-an-account page with
+// its role preselected — and the link round-trips back to the
+// same role through the wizard's query-param reader.
+for (const b of TRIAL_ROLE_BUTTONS) {
+  assert.equal(
+    onboardingLinkForRole(b.role),
+    `/?role=${b.role}`,
+    `button for ${b.role} links to the main sign-up page with its role`,
+  );
+  assert.equal(
+    roleFromQueryParam(
+      new URLSearchParams(onboardingLinkForRole(b.role).slice(1)).get("role"),
+    ),
+    b.role,
+    `deep link for ${b.role} preselects ${b.role}`,
+  );
+}
+assert.equal(roleFromQueryParam("Student"), "student", "role param is case-insensitive");
+assert.equal(roleFromQueryParam("  teacher  "), "teacher", "role param is trimmed");
+assert.equal(roleFromQueryParam("admin"), null, "'admin' is not a role word — no preselect");
+assert.equal(roleFromQueryParam("tech"), null, "'tech' is not a role word — no preselect");
+assert.equal(roleFromQueryParam(""), null, "empty role param — no preselect");
+assert.equal(roleFromQueryParam(null), null, "missing role param — no preselect");
+assert.equal(roleFromQueryParam(undefined), null, "undefined role param — no preselect");
+
+// ---------------------------------------------------------------------------
+// Wizard's emailed-codes notice (Wave 9 Item 3)
+// ---------------------------------------------------------------------------
+
+check(
+  EMAILED_CODES_NOTICE.includes("emailed"),
+  "the notice says the codes were emailed",
+);
+for (const label of [
+  "School Student Code",
+  "School Teacher Code",
+  "School Administration Code",
+  "School Tech Department Code",
+] as const) {
+  check(
+    EMAILED_CODES_NOTICE.includes(label),
+    `the notice names the ${label}`,
+  );
+}
+check(
+  EMAILED_CODES_NOTICE.includes("Enter the code for your role"),
+  "the notice tells the user to enter the code for their role",
+);
 
 console.log(`roleCodes.test.ts: ${checks} checks passed.`);

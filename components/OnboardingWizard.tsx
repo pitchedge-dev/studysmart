@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
 import {
+  EMAILED_CODES_NOTICE,
+  roleFromQueryParam,
   roleRoute,
   type OnboardingRole,
 } from "@/lib/roleCodes";
@@ -32,6 +34,12 @@ import {
  * and the code examples under the input are format illustrations
  * only (e.g. MENLO-TEACHER-4821). Every API failure shows the
  * server's reason inline — never a crash, never a fake success.
+ *
+ * Wave 9 Item 3 (Dec 6 2026): /schools-partner deep-links here
+ * with ?role=<role> — the wizard preselects that role and jumps
+ * to the code step. The code step states plainly that the school
+ * was emailed all four role codes (EMAILED_CODES_NOTICE) and the
+ * user enters the one for their role.
  */
 
 type Step = "ask" | "individual" | "roles" | "code" | "success";
@@ -124,6 +132,30 @@ export default function OnboardingWizard({
   const [message, setMessage] = useState<string | null>(null);
   const [schoolName, setSchoolName] = useState<string | null>(null);
   const [ownerBypass, setOwnerBypass] = useState(false);
+
+  // Deep link from /schools-partner (?role=teacher … — see
+  // onboardingLinkForRole in lib/roleCodes.ts): preselect the role
+  // and jump straight to the code step, so the user only has to
+  // type the code their school was emailed. Runs once, on mount —
+  // after that the user owns the role: Back / "Pick a different
+  // role" never re-applies the link. An unknown or missing role
+  // leaves the wizard on its normal "Are you part of a school?"
+  // first step. Read in an effect (not render) so server rendering
+  // never touches window.
+  const deepLinkApplied = useRef(false);
+  useEffect(() => {
+    if (deepLinkApplied.current) return;
+    deepLinkApplied.current = true;
+    if (typeof window === "undefined") return;
+    const linked = roleFromQueryParam(
+      new URLSearchParams(window.location.search).get("role"),
+    );
+    if (!linked) return;
+    setRole(linked);
+    setCode("");
+    setMessage(null);
+    setStep("code");
+  }, []);
 
   async function handleIndividualConfirm() {
     setBusy(true);
@@ -331,6 +363,13 @@ export default function OnboardingWizard({
           <div className="mt-4 space-y-3">
             <p className="text-sm font-bold">
               Enter your school&apos;s {roleLabel} code
+            </p>
+            {/* The codes live in the school's email, not here: the
+                school was emailed all four role codes, and the user
+                types the one for their role. (EMAILED_CODES_NOTICE,
+                lib/roleCodes.ts — it names all four codes.) */}
+            <p className="text-sm leading-relaxed text-ink-600">
+              {EMAILED_CODES_NOTICE}
             </p>
             <p className="text-sm leading-relaxed text-ink-600">
               {codeHint}

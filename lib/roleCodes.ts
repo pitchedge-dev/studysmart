@@ -38,6 +38,7 @@ import {
   constantTimeEqual,
   normalizeAccessCode,
 } from "./accessCodes";
+import { isPilotActive, PILOT_DAYS } from "./school";
 
 /** The four sign-up/onboarding roles. "administration" is the
  *  onboarding name for the membership role "school_admin"; see
@@ -327,3 +328,181 @@ export function onboardingRoleToMembershipRole(
 export function roleCodeLabel(role: OnboardingRole): string {
   return ROLE_CODE_LABELS[role];
 }
+
+// ---------------------------------------------------------------------------
+// 30-day expiry (Wave 9 Item 3, Dec 6 2026).
+//
+// Two clocks, both 30 days:
+//   - A freetrial code carries its own expiry: expires_at is set
+//     30 days from issue when the row is created (see the Test
+//     School seed — FREETRIAL-TEST-001, now() + 30 days), and the
+//     code dies when that instant passes. A permanent teacher code
+//     has no expiry (expires_at null) and never expires.
+//   - A shared code has no per-row expiry (expires_at null); it
+//     lives and dies with the school's pilot/subscription, read
+//     live from the schools row at verification time: valid while
+//     the subscription is 'active', or while the pilot is inside
+//     its 30 days from pilot_redeemed_at. A pilot that was never
+//     redeemed has no clock running yet — the codes stay valid
+//     until activation starts the 30 days (this is what the Test
+//     School seed codes rely on: Test School has no
+//     pilot_redeemed_at). A lapsed subscription ('past_due' /
+//     'cancelled') kills the codes.
+// Expiry is enforced ONLY at verification time, server-side
+// (app/api/onboarding/verify-role-code/route.ts) — never in this
+// module's format checks, and never silently: an expired code is
+// rejected with the honest reason below, never accepted and never
+// swallowed into a generic "not recognised".
+// ---------------------------------------------------------------------------
+
+/** The instant a code issued at `issuedAt` stops working: 30 days
+ *  later (PILOT_DAYS, lib/school.ts). `issuedAt` must parse as a
+ *  date — callers pass real timestamps. */
+export function roleCodeExpiresAt(issuedAt: Date | string): Date {
+  const start = new Date(issuedAt).getTime();
+  return new Date(start + PILOT_DAYS * 24 * 60 * 60 * 1000);
+}
+
+/** True when a code whose expiry instant is `expiresAt` is dead at
+ *  `now`: the instant itself counts as expired (same boundary as
+ *  the teacher-invite check in lib/teacherInviteCodes.ts). No
+ *  expiry recorded (null/blank) means the code never expires this
+ *  way; an unparseable expiry fails closed — treated as expired,
+ *  never as open-ended. */
+export function isRoleCodeExpired(
+  expiresAt: string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!expiresAt) return false;
+  const at = new Date(expiresAt).getTime();
+  if (Number.isNaN(at)) return true;
+  return at <= now.getTime();
+}
+
+/** The honest rejection shown when a code has expired — the user
+ *  is told it expired and who can give them a fresh one, never a
+ *  bare "invalid". */
+export const ROLE_CODE_EXPIRED_FREETRIAL_MESSAGE =
+  "This free-trial code has expired — ask your school for a fresh code.";
+export const ROLE_CODE_EXPIRED_PILOT_MESSAGE =
+  "This code has expired — your school's 30-day free trial has ended. Ask your school's admin for a fresh code.";
+export const ROLE_CODE_EXPIRED_SUBSCRIPTION_MESSAGE =
+  "This code has expired — your school's subscription has ended. Ask your school's admin for a fresh code.";
+export const ROLE_CODE_EXPIRED_GENERIC_MESSAGE =
+  "This code has expired — ask your school's admin for a fresh code.";
+
+/** Everything the expiry decision needs: the code row's kind +
+ *  expires_at, and the school row's subscription status + pilot
+ *  activation date. */
+export type RoleCodeExpiryInput = {
+  kind: RoleCodeKind;
+  expiresAt: string | null;
+  subscriptionStatus: string | null;
+  pilotRedeemedAt: string | null;
+};
+
+/**
+ * Null when the code is still valid at `now`, otherwise the honest
+ * expiry reason to show the user. A per-row expiry kills any kind
+ * first; then, for shared codes, the school's pilot/subscription
+ * decides (see the section header). An unknown subscription status
+ * (a school row the database should never produce) does not kill
+ * the code on its own — the per-row expiry above still applies.
+ */
+export function roleCodeExpiryReason(
+  input: RoleCodeExpiryInput,
+  now: Date = new Date(),
+): string | null {
+  if (isRoleCodeExpired(input.expiresAt, now)) {
+    return input.kind === "freetrial"
+      ? ROLE_CODE_EXPIRED_FREETRIAL_MESSAGE
+      : ROLE_CODE_EXPIRED_GENERIC_MESSAGE;
+  }
+  if (input.kind !== "shared") return null;
+  const status = input.subscriptionStatus;
+  if (status === "active") return null;
+  if (status === "past_due" || status === "cancelled") {
+    return ROLE_CODE_EXPIRED_SUBSCRIPTION_MESSAGE;
+  }
+  if (status === "pilot") {
+    // No activation date yet: the 30-day clock has not started,
+    // so the code is still valid (Test School seed codes).
+    if (!input.pilotRedeemedAt) return null;
+    return isPilotActive(input.pilotRedeemedAt, now)
+      ? null
+      : ROLE_CODE_EXPIRED_PILOT_MESSAGE;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Per-role trial buttons + deep links (Wave 9 Item 3, Dec 6 2026).
+//
+// /schools-partner shows one button per role (TRIAL_ROLE_BUTTONS,
+// exact labels below). Each button deep-links to the MAIN
+// make-an-account page — the site root, where the OnboardingWizard
+// mounts — with the role as a query param the wizard reads on
+// mount (roleFromQueryParam). No second sign-up page exists and
+// none is built: the link is `/?role=<role>`.
+// ---------------------------------------------------------------------------
+
+/** The four per-role trial buttons on /schools-partner, in the
+ *  order the page shows them. Labels are the user's exact wording. */
+export const TRIAL_ROLE_BUTTONS: {
+  role: OnboardingRole;
+  label: string;
+}[] = [
+  { role: "student", label: "Students — activate your 30-day free trial" },
+  { role: "teacher", label: "Teachers — activate your 30-day free trial" },
+  {
+    role: "administration",
+    label: "Administration — activate your 30-day free trial",
+  },
+  {
+    role: "tech_department",
+    label: "Technology Department — activate your 30-day free trial",
+  },
+];
+
+/** Deep link to the main make-an-account page with `role`
+ *  preselected, e.g. onboardingLinkForRole("teacher") →
+ *  "/?role=teacher". */
+export function onboardingLinkForRole(role: OnboardingRole): string {
+  return `/?role=${role}`;
+}
+
+/**
+ * The role a make-an-account deep link preselects, from the raw
+ * `role` query value. Strict: only the four exact role words count
+ * (case-insensitive, trimmed) — "admin", "tech", "" and anything
+ * else yield null, and the wizard then shows its normal role
+ * picker instead of preselecting a wrong role.
+ */
+export function roleFromQueryParam(
+  value: string | null | undefined,
+): OnboardingRole | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim().toLowerCase();
+  if (
+    v === "student" ||
+    v === "teacher" ||
+    v === "administration" ||
+    v === "tech_department"
+  ) {
+    return v;
+  }
+  return null;
+}
+
+/**
+ * The notice the make-an-account page (OnboardingWizard, code
+ * step) shows so nobody wonders where their code is: the school
+ * was emailed all four codes, one per role. Built from
+ * ROLE_CODE_LABELS so the four code names can never drift from
+ * the labels the wizard shows elsewhere.
+ */
+export const EMAILED_CODES_NOTICE =
+  `Your school was emailed four codes — one for each role ` +
+  `(${ROLE_CODE_LABELS.student}, ${ROLE_CODE_LABELS.teacher}, ` +
+  `${ROLE_CODE_LABELS.administration}, ${ROLE_CODE_LABELS.tech_department}). ` +
+  `Enter the code for your role below.`;

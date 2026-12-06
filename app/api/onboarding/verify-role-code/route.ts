@@ -3,7 +3,9 @@ import { getSupabaseServiceRole } from "@/lib/supabase";
 import {
   isOwnerMasterCode,
   parseRoleCode,
+  roleCodeExpiryReason,
   type OnboardingRole,
+  type RoleCodeKind,
 } from "@/lib/roleCodes";
 
 /**
@@ -32,6 +34,23 @@ import {
  * teacher code, or a freetrial code are all accepted by FORMAT —
  * but only when the exact code is a row in the table. A freetrial
  * code whose expires_at has passed is refused as expired.
+ *
+ * 30-day expiry (Wave 9 Item 3, Dec 6 2026) — enforced here, at
+ * verification time, for every kind, via roleCodeExpiryReason
+ * (lib/roleCodes.ts):
+ *   - a row whose expires_at has passed is dead (freetrial codes
+ *     carry expires_at = issue + 30 days; shared codes normally
+ *     have none);
+ *   - a shared code is valid only while its school's pilot is
+ *     active (30 days from pilot_redeemed_at) or the school has a
+ *     paid subscription ('active'); a lapsed subscription
+ *     ('past_due' / 'cancelled') or an ended pilot kills it. A
+ *     pilot that was never activated has no clock running yet, so
+ *     its codes stay valid until activation (the Test School seed
+ *     codes rely on this).
+ * An expired code is rejected with an honest "this code has
+ * expired" reason — never silently accepted, never silently
+ * swallowed into "not recognised".
  */
 
 export const dynamic = "force-dynamic";
@@ -59,6 +78,28 @@ type RoleCodeRow = {
   kind: string;
   expires_at: string | null;
 };
+
+type SchoolRow = {
+  name: string | null;
+  subscription_status: string | null;
+  pilot_redeemed_at: string | null;
+};
+
+/** The stored kind, when it is one of the three known kinds —
+ *  otherwise the kind the code's own format parses as. The two
+ *  agree for every row the app writes; the format is the fallback
+ *  so a mistyped stored kind can never silently change the
+ *  expiry rule that applies. */
+function rowKind(row: RoleCodeRow, parsedKind: RoleCodeKind): RoleCodeKind {
+  if (
+    row.kind === "shared" ||
+    row.kind === "permanent" ||
+    row.kind === "freetrial"
+  ) {
+    return row.kind;
+  }
+  return parsedKind;
+}
 
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
@@ -160,30 +201,45 @@ export async function POST(req: NextRequest) {
   if (row.role !== role) {
     return NextResponse.json({ ok: false, reason: NOT_RECOGNISED });
   }
-  // A freetrial code that has passed its expiry is dead, even
-  // though the row is still there.
-  if (
-    row.kind === "freetrial" &&
-    row.expires_at &&
-    new Date(row.expires_at).getTime() < Date.now()
-  ) {
-    return NextResponse.json({
-      ok: false,
-      reason:
-        "That free-trial code has expired — ask your school for a fresh code.",
-    });
-  }
-
-  // The school's real name from the schools table. "Your school" is
-  // only a fallback when that lookup itself fails — a name is never
-  // invented here.
-  let schoolName = "Your school";
-  const { data: school } = await sb
+  // The school's row: its name for the success screen, and its
+  // subscription status + pilot activation date for the expiry
+  // check below. A school row the FK guarantees exists but the
+  // read cannot load means expiry cannot be evaluated — honest
+  // 503, never a guess either way.
+  const { data: schoolData, error: schoolErr } = await sb
     .from("schools")
-    .select("name")
+    .select("name, subscription_status, pilot_redeemed_at")
     .eq("id", row.school_id)
     .maybeSingle();
-  const name = (school as { name?: unknown } | null)?.name;
+  if (schoolErr || !schoolData) {
+    return NextResponse.json(
+      {
+        ok: false,
+        reason: "School codes can't be checked right now — try again in a moment.",
+      },
+      { status: 503 }
+    );
+  }
+  const school = schoolData as SchoolRow;
+  // 30-day expiry (Wave 9 Item 3): a per-row expires_at that has
+  // passed, an ended pilot, or a lapsed subscription all refuse
+  // the code with an honest "this code has expired" reason —
+  // never silently accepted, never folded into "not recognised".
+  const expiryReason = roleCodeExpiryReason({
+    kind: rowKind(row, parsed.kind),
+    expiresAt: row.expires_at,
+    subscriptionStatus: school.subscription_status,
+    pilotRedeemedAt: school.pilot_redeemed_at,
+  });
+  if (expiryReason) {
+    return NextResponse.json({ ok: false, reason: expiryReason });
+  }
+
+  // The school's real name from the row already loaded. "Your
+  // school" is only a fallback when the row has no name — a name
+  // is never invented here.
+  let schoolName = "Your school";
+  const name = school.name;
   if (typeof name === "string" && name.trim() !== "") {
     schoolName = name.trim();
   }
