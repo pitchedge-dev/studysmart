@@ -10,6 +10,7 @@ import {
   submitFeedback,
   type FeedbackEntry,
 } from "@/lib/feedback";
+import { markFeedbackSubmitted, sessionPromptStorage } from "@/lib/feedbackPrompt";
 
 export { FEEDBACK_STORAGE_KEY } from "@/lib/feedback";
 export type { FeedbackEntry } from "@/lib/feedback";
@@ -102,6 +103,11 @@ export default function FeedbackModal({
       // Triage runs in the background — never awaited, never blocking.
       // If it fails, the row stays in the queue as "awaiting triage".
       requestTriage(result.id);
+      // The student has spoken: stop automatic prompts for the rest
+      // of this session (the menu's "Give feedback" and the board
+      // stay available for more). A dismissal never sets this — only
+      // a real submit does.
+      markFeedbackSubmitted(sessionPromptStorage());
       setSubmitState({ kind: "sent" });
       return;
     }

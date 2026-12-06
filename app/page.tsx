@@ -157,6 +157,15 @@ import WhyWrongList, { type WhyWrongEntryLike } from "@/components/WhyWrongList"
 import ProgressDashboard from "@/components/ProgressDashboard";
 import GuideNavBar, { type GuideNavSection } from "@/components/GuideNavBar";
 import FeedbackModal from "@/components/FeedbackModal";
+import {
+  FEEDBACK_PROMPT_DELAY_MS,
+  hasSubmittedFeedback,
+  markGuidePrompted,
+  readPromptedGuideKeys,
+  sessionPromptStorage,
+  shouldPromptAfterFocusSession,
+  shouldPromptForGuide,
+} from "@/lib/feedbackPrompt";
 import GeneratingPopup, {
   type GeneratingStage,
   shouldShowGeneratingPill,
@@ -410,6 +419,51 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  // Current prompt state for the delayed automatic triggers below:
+  // the 1.5s timer fires after the render that scheduled it, so it
+  // must not re-open a prompt the student just closed by hand.
+  const feedbackOpenRef = useRef(false);
+  useEffect(() => {
+    feedbackOpenRef.current = feedbackOpen;
+  }, [feedbackOpen]);
+  // Automatic feedback prompts (Wave 9 item 5) — see
+  // lib/feedbackPrompt.ts for the rules. One prompt per trigger
+  // event, never twice for the same guide, never again in this
+  // session once the student has submitted feedback, and never
+  // while the prompt is already open. Dismissing is "not now", not
+  // "never": the next new guide or completed focus session may
+  // prompt again.
+  function promptFeedbackForGuide(guideKey: string) {
+    const storage = sessionPromptStorage();
+    if (
+      !shouldPromptForGuide({
+        guideKey,
+        promptedGuideKeys: readPromptedGuideKeys(storage),
+        submittedThisSession: hasSubmittedFeedback(storage),
+        promptOpen: feedbackOpenRef.current,
+      })
+    ) {
+      return;
+    }
+    markGuidePrompted(guideKey, storage);
+    window.setTimeout(() => {
+      if (!feedbackOpenRef.current) setFeedbackOpen(true);
+    }, FEEDBACK_PROMPT_DELAY_MS);
+  }
+  function promptFeedbackAfterFocusSession() {
+    const storage = sessionPromptStorage();
+    if (
+      !shouldPromptAfterFocusSession({
+        submittedThisSession: hasSubmittedFeedback(storage),
+        promptOpen: feedbackOpenRef.current,
+      })
+    ) {
+      return;
+    }
+    window.setTimeout(() => {
+      if (!feedbackOpenRef.current) setFeedbackOpen(true);
+    }, FEEDBACK_PROMPT_DELAY_MS);
+  }
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   // Row id of the just-generated guide once it is saved to the account —
   // the post-generation Builder Bot banner links to it.
@@ -2074,6 +2128,9 @@ export default function Home() {
       // Either way, the guide copy gets its error-tracking key: the saved
       // row id when it was saved, a content hash otherwise.
       let savedId: string | null = null;
+      // Hoisted so the feedback prompt below can key on this guide:
+      // the saved row id when signed in, a content hash otherwise.
+      let guideKey: string;
       if (user) {
         const saved = await saveGuideToAccount({
           user,
@@ -2094,7 +2151,7 @@ export default function Home() {
             ? "Saved to Your Study Guides."
             : "Generated, but could not save it to your account."
         );
-        const guideKey = saved
+        guideKey = saved
           ? `guide:${saved.id}`
           : localGuideKey(
               generated.guideTitle ?? "Study guide",
@@ -2107,7 +2164,7 @@ export default function Home() {
           guideKey
         );
       } else {
-        const guideKey = localGuideKey(
+        guideKey = localGuideKey(
           generated.guideTitle ?? "Study guide",
           generated.studyGuide
         );
@@ -2160,16 +2217,13 @@ export default function Home() {
       setSection("generate");
       setResultView("guide");
       setWorkspaceOpen(false);
-      // Ask for feedback once per session, after the first guide lands —
-      // never on the blank landing page, and never on every load.
-      try {
-        if (!window.sessionStorage.getItem("studysmart-feedback-shown")) {
-          window.sessionStorage.setItem("studysmart-feedback-shown", "1");
-          window.setTimeout(() => setFeedbackOpen(true), 1500);
-        }
-      } catch {
-        // sessionStorage unavailable — skip the one-time prompt.
-      }
+      // Automatic feedback prompt (Wave 9 item 5): ask once for this
+      // guide, 1.5s after it lands — never on the blank landing page.
+      // The rules (once per guide, silent once feedback was submitted
+      // this session) live in lib/feedbackPrompt.ts; the old
+      // once-per-tab-session flag is gone, so dismissing the prompt
+      // no longer silences it for every later guide.
+      promptFeedbackForGuide(guideKey);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
       // A Free-plan limit refusal carries the marker from
@@ -2841,7 +2895,13 @@ export default function Home() {
         {menuOpen && (
           <nav
             aria-label="Sections"
-            className="border-t border-ink-100 bg-white px-4 py-2 lg:hidden"
+            // Wave 9: the menu is in-flow inside the sticky header, so
+            // without a cap it grows taller than a phone viewport and
+            // its bottom items can never be scrolled to. Cap it to the
+            // visible viewport minus the ~68px header row and let it
+            // scroll with momentum on phone Safari.
+            className="nav-drawer-scroll border-t border-ink-100 bg-white px-4 py-2 lg:hidden"
+            style={{ maxHeight: "calc(100dvh - 68px)" }}
           >
             {!user && (
               <button
@@ -3252,6 +3312,10 @@ export default function Home() {
                     ? "Focus session done — +50 XP (Tab-Lock!)"
                     : "Focus session done — +25 XP",
                 );
+                // Automatic feedback prompt (Wave 9 item 5): a
+                // completed focus session is a study session ending —
+                // ask once for it, 1.5s after the celebration lands.
+                promptFeedbackAfterFocusSession();
               }}
             />
           </div>
