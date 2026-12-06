@@ -143,4 +143,209 @@ assert.deepStrictEqual(
 );
 assert.ok(countGuideQuestions(trimmedHour).total >= 20);
 
+// --- (b2) sourceRef survives the whole generation chain -------------
+// Wave 4 live finding (Dec 5): a fresh topic-typed "Water Cycle"
+// guide showed NO "Source:" / "Not traced" chip on any concept card.
+// That is correct BY DESIGN for a typed-notes guide — but the chain
+// must still carry sourceRef on upload-based guides, or the chips
+// could never appear anywhere. These tests pin every link: schema
+// validation (full + simplified fallback), salvage (strict + repair),
+// sanitize, and the chip-gating inputs GuideView reads
+// (components/GuideView.tsx:1444 + 1474-1494: sourceRef ? "Source:"
+// chip : coverage.hasUploadedSources ? amber "Not traced" chip : null).
+import { GenerateResultSchema } from "./guideSchema";
+import { SimpleGenerateResultSchema } from "./routeSchemas";
+import { salvageObject } from "./salvageJson";
+import { sanitizeGuide } from "./guideQuality";
+import { citationCoverage } from "./sourceGrounding";
+
+const guideWithSources = {
+  topicType: "science",
+  guideTitle: "The Water Cycle Study Guide",
+  studyGuide: "# Water Cycle\nEvaporation, condensation, precipitation.",
+  summary: "How water moves through evaporation, condensation, and precipitation.",
+  keyTerms: [{ term: "Evaporation", definition: "Water turning to vapour." }],
+  keyConcepts: ["Evaporation", "Condensation"],
+  modules: [
+    {
+      moduleNumber: 1,
+      title: "The cycle",
+      intro: "How water moves.",
+      format: "core-ideas",
+      concepts: [
+        {
+          kind: "definition",
+          label: "1",
+          title: "Evaporation",
+          formulaOrDefinition: "Liquid water becomes vapour.",
+          example: "A puddle dries in the sun.",
+          sourceRef: "water-cycle-notes.pdf",
+        },
+        {
+          kind: "definition",
+          label: "2",
+          title: "Condensation",
+          formulaOrDefinition: "Vapour cools into droplets.",
+          example: "Dew on morning grass.",
+        },
+      ],
+      practice: [
+        {
+          conceptTitle: "Evaporation",
+          problems: [
+            {
+              question: "What is evaporation?",
+              correctAnswer: "Liquid turning to vapour.",
+              explanation: "Heat turns liquid water into vapour.",
+            },
+          ],
+        },
+        {
+          conceptTitle: "Condensation",
+          problems: [
+            {
+              question: "What is condensation?",
+              correctAnswer: "Vapour cooling into droplets.",
+              explanation: "Cooling makes vapour form droplets.",
+            },
+          ],
+        },
+      ],
+    },
+  ],
+  givenResources: [{ name: "water-cycle-notes.pdf", kind: "text" }],
+};
+
+// Full schema: sourceRef is a declared optional field, so zod keeps
+// it (never stripped as an unknown key); givenResources survives too.
+const parsedFull = GenerateResultSchema.safeParse(guideWithSources);
+assert.ok(parsedFull.success, "guide with sourceRef + givenResources validates");
+if (parsedFull.success) {
+  assert.strictEqual(
+    parsedFull.data.modules[0].concepts[0].sourceRef,
+    "water-cycle-notes.pdf",
+    "sourceRef survives full-schema validation"
+  );
+  // The uncited concept carries NO sourceRef — never an invented one.
+  assert.strictEqual(parsedFull.data.modules[0].concepts[1].sourceRef, undefined);
+  assert.strictEqual(parsedFull.data.givenResources?.[0].name, "water-cycle-notes.pdf");
+}
+
+// Simplified fallback schema (SimpleGenerateResultSchema, used when
+// the full shape fails): its modules also use ConceptSchema, so
+// sourceRef survives the fallback path as well.
+const parsedSimple = SimpleGenerateResultSchema.safeParse(guideWithSources);
+assert.ok(parsedSimple.success, "guide with sourceRef validates in the simplified shape");
+if (parsedSimple.success) {
+  assert.strictEqual(
+    parsedSimple.data.modules[0].concepts[0].sourceRef,
+    "water-cycle-notes.pdf",
+    "sourceRef survives the simplified-fallback schema"
+  );
+}
+
+// Salvage, strict pass: a complete guide JSON round-trips with its
+// sourceRef intact.
+const salvagedStrict = salvageObject(
+  JSON.stringify(guideWithSources),
+  GenerateResultSchema
+);
+assert.ok(salvagedStrict !== null, "complete guide salvages");
+assert.strictEqual(
+  salvagedStrict?.modules[0].concepts[0].sourceRef,
+  "water-cycle-notes.pdf",
+  "sourceRef survives the strict salvage pass"
+);
+
+// Salvage, repair pass: a complete guide that fails validation on a
+// NESTED rule (checkpoint with 2 questions, schema needs 5) is
+// repaired by dropping the bad checkpoint — and the concept's
+// sourceRef still survives the repair.
+const badCheckpoint = {
+  questions: [
+    {
+      question: "Q1?",
+      options: ["A", "B", "C"],
+      correctAnswer: "A",
+      explanation: "Because A.",
+    },
+    {
+      question: "Q2?",
+      options: ["A", "B", "C"],
+      correctAnswer: "B",
+      explanation: "Because B.",
+    },
+  ],
+};
+const guideBadCheckpoint = {
+  ...guideWithSources,
+  modules: [{ ...guideWithSources.modules[0], checkpoint: badCheckpoint }],
+};
+const salvagedRepaired = salvageObject(
+  JSON.stringify(guideBadCheckpoint),
+  GenerateResultSchema
+);
+assert.ok(salvagedRepaired !== null, "guide with a bad checkpoint still salvages");
+assert.strictEqual(
+  salvagedRepaired?.modules[0].checkpoint,
+  undefined,
+  "the unrepairable checkpoint is dropped, not kept broken"
+);
+assert.strictEqual(
+  salvagedRepaired?.modules[0].concepts[0].sourceRef,
+  "water-cycle-notes.pdf",
+  "sourceRef survives the salvage repair pass"
+);
+
+// sanitizeGuide (runs on EVERY generated guide before it is
+// returned) strips refusal text only — it never touches sourceRef
+// or givenResources.
+const sanitized = sanitizeGuide(
+  JSON.parse(JSON.stringify(guideWithSources)) as never
+);
+assert.strictEqual(
+  (sanitized as unknown as { modules: Array<{ concepts: Array<{ sourceRef?: string }> }> }).modules[0].concepts[0].sourceRef,
+  "water-cycle-notes.pdf",
+  "sourceRef survives sanitizeGuide"
+);
+assert.strictEqual(
+  (sanitized as unknown as { givenResources: Array<{ name?: string }> }).givenResources[0].name,
+  "water-cycle-notes.pdf",
+  "givenResources survives sanitizeGuide"
+);
+
+// Chip gating — the exact inputs GuideView's ternary reads:
+// Typed-notes guide (the Water Cycle live case): no uploads, no
+// sourceRef → hasUploadedSources false, no flag → NEITHER chip.
+const typedCoverage = citationCoverage({
+  modules: [{ concepts: [{ title: "Evaporation" }, { title: "Condensation" }] }],
+  givenResources: [],
+});
+assert.strictEqual(typedCoverage.hasUploadedSources, false);
+assert.strictEqual(typedCoverage.note, null);
+assert.strictEqual(conceptSourceRef({}), null);
+// Upload-based guide: a cited concept yields the "Source:" chip,
+// an uncited concept in the same guide yields the amber chip plus
+// the banner note.
+const uploadCoverage = citationCoverage({
+  modules: [
+    {
+      concepts: [
+        { title: "Evaporation", sourceRef: "water-cycle-notes.pdf" },
+        { title: "Condensation" },
+      ],
+    },
+  ],
+  givenResources: [{ name: "water-cycle-notes.pdf" }],
+});
+assert.strictEqual(uploadCoverage.hasUploadedSources, true);
+assert.strictEqual(uploadCoverage.cited, 1);
+assert.strictEqual(uploadCoverage.uncited, 1);
+assert.ok((uploadCoverage.note ?? "").includes("1 of 2 concepts"));
+assert.strictEqual(
+  conceptSourceRef({ sourceRef: "water-cycle-notes.pdf" }),
+  "water-cycle-notes.pdf"
+);
+assert.strictEqual(conceptSourceRef({}), null);
+
 console.log("Wave 3 logic tests: all passed.");
