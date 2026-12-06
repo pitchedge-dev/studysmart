@@ -78,6 +78,8 @@ export function getSupabaseServiceRole(): SupabaseClient | null {
 export type AppUser = User;
 
 import type { AgeTierId } from "./ageTier";
+import type { SiteVersion } from "./accessCodes";
+import { isSiteVersion } from "./accessCodes";
 import { isValidAvatarChoice } from "./avatar";
 
 export type Profile = {
@@ -90,6 +92,12 @@ export type Profile = {
   /** Built-in avatar choice (migration 0034). Null = no choice yet,
    *  the app shows display-name initials instead. */
   avatar_choice?: string | null;
+  /** Site version the account last chose (migration 0035).
+   *  Null = never chose; the app treats that as 'student'. */
+  site_version?: SiteVersion | null;
+  /** Whether the version switcher is unlocked for this account
+   *  (migration 0035). False = Account info shows the code entry. */
+  version_toggle_unlocked?: boolean | null;
   created_at?: string;
 };
 
@@ -150,14 +158,15 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
   if (!sb) return null;
   const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, age_tier, avatar_choice, created_at")
+    .select("user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, created_at")
     .eq("user_id", userId)
     .maybeSingle();
   if (!error) return (data as Profile | null) ?? null;
-  // age_tier (migration 0020) and avatar_choice (migration 0034) may
+  // age_tier (migration 0020), avatar_choice (migration 0034), and
+  // site_version / version_toggle_unlocked (migration 0035) may
   // not be applied live yet — retry without the missing column(s)
   // instead of reporting the profile as missing.
-  if (/age_tier|avatar_choice/i.test(error.message ?? "")) {
+  if (/age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(error.message ?? "")) {
     return selectProfileWithoutNewColumns(async (columns) => {
       const res = await sb
         .from("profiles")
@@ -174,7 +183,7 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
  *  from a migration not yet applied live fails with 42703, so the
  *  helpers below retry with the older sets instead of failing. */
 const PROFILE_SELECTS = [
-  "user_id, username, display_name, age_tier, avatar_choice, created_at",
+  "user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, created_at",
   "user_id, username, display_name, age_tier, created_at",
   "user_id, username, display_name, created_at",
 ] as const;
@@ -195,7 +204,7 @@ async function selectProfileWithoutNewColumns(
     if (!error) return (data as Profile | null) ?? null;
     const missingColumn =
       error.code === "42703" ||
-      /age_tier|avatar_choice/i.test(error.message ?? "");
+      /age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(error.message ?? "");
     if (!missingColumn) return null;
   }
   return null;
@@ -250,6 +259,44 @@ export async function updateProfileAvatarChoice(
   return { ok: false };
 }
 
+export type SiteVersionWriteResult = {
+  ok: boolean;
+  /** True when the write failed only because migration 0035 is not
+   *  applied live yet. The profile itself is untouched — the caller
+   *  falls back to per-device localStorage (lib/accessCodes.ts). */
+  needsMigration?: boolean;
+};
+
+/** Save the signed-in user's chosen site version + whether the
+ *  version switcher is unlocked (migration 0035). Only a shipped
+ *  version is ever stored; anything else is rejected here, before
+ *  any write. RLS allows a user to update their own profile row.
+ *  Returns needsMigration when the columns do not exist yet
+ *  (migration 0035 not applied) — the caller reports that honestly
+ *  and keeps the choice on this device only. */
+export async function updateProfileSiteVersion(
+  userId: string,
+  version: SiteVersion,
+  unlocked: boolean
+): Promise<SiteVersionWriteResult> {
+  if (!isSiteVersion(version)) return { ok: false };
+  const sb = getSupabase();
+  if (!sb) return { ok: false };
+  const { error } = await sb
+    .from("profiles")
+    .update({ site_version: version, version_toggle_unlocked: unlocked })
+    .eq("user_id", userId);
+  if (!error) return { ok: true };
+  if (
+    error.code === "42703" ||
+    /site_version|version_toggle_unlocked/i.test(error.message ?? "")
+  ) {
+    return { ok: false, needsMigration: true };
+  }
+  console.error("[supabase] save site version failed:", error.message);
+  return { ok: false };
+}
+
 export async function getProfileByUsername(
   username: string
 ): Promise<Profile | null> {
@@ -257,11 +304,11 @@ export async function getProfileByUsername(
   if (!sb) return null;
   const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, age_tier, avatar_choice, created_at")
+    .select("user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, created_at")
     .eq("username", username.trim().toLowerCase())
     .maybeSingle();
   if (!error) return (data as Profile | null) ?? null;
-  if (/age_tier|avatar_choice/i.test(error.message ?? "")) {
+  if (/age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(error.message ?? "")) {
     return selectProfileWithoutNewColumns(async (columns) => {
       const res = await sb
         .from("profiles")

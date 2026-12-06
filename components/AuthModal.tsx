@@ -7,11 +7,25 @@ import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
 import type { AccountSection } from "@/lib/navGroups";
 import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
+  readStoredSiteVersion,
+  readStoredToggleUnlocked,
+  resolveEnteredCode,
+  resolveSiteVersion,
+  routeForVersion,
+  SITE_VERSION_DESCRIPTIONS,
+  SITE_VERSION_LABELS,
+  SITE_VERSIONS,
+  storeSiteVersionLocally,
+  storeToggleUnlockedLocally,
+  type SiteVersion,
+} from "@/lib/accessCodes";
+import {
   getProfileByUsername,
   getSupabase,
   isSupabaseConfigured,
   updateProfileAgeTier,
   updateProfileAvatarChoice,
+  updateProfileSiteVersion,
   type AppUser,
   type Profile,
 } from "@/lib/supabase";
@@ -94,6 +108,18 @@ export default function AuthModal({
   const [avatarChoice, setAvatarChoice] = useState<string | null>(null);
   const [avatarSaving, setAvatarSaving] = useState(false);
   const [avatarMessage, setAvatarMessage] = useState<string | null>(null);
+  // Site version (Wave 6, Dec 5): which version this account uses
+  // (Student / Teacher / Free) and whether the switcher is unlocked.
+  // The profile columns (migration 0035) are the source of truth;
+  // until they are applied live the choice falls back to this
+  // device's localStorage — the modal says so honestly.
+  const [currentVersion, setCurrentVersion] = useState<SiteVersion>("student");
+  const [toggleUnlocked, setToggleUnlocked] = useState(false);
+  const [versionCode, setVersionCode] = useState("");
+  const [versionCodeBusy, setVersionCodeBusy] = useState(false);
+  const [versionCodeMessage, setVersionCodeMessage] = useState<string | null>(null);
+  const [versionSaving, setVersionSaving] = useState(false);
+  const [versionMessage, setVersionMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -113,8 +139,23 @@ export default function AuthModal({
       setMessage(null);
       setTierMessage(null);
       setAvatarMessage(null);
+      setVersionCode("");
+      setVersionCodeMessage(null);
+      setVersionMessage(null);
       setAgeTier(ageTierById(profile?.age_tier).id);
       setAvatarChoice(profile?.avatar_choice ?? null);
+      // Site version (Wave 6): the profile wins when migration 0035
+      // is applied; otherwise the per-device fallback from the last
+      // switch on this device. Never default a teacher to student
+      // silently — the stored value is what the switcher shows.
+      setCurrentVersion(
+        profile?.site_version
+          ? resolveSiteVersion(profile.site_version)
+          : (readStoredSiteVersion() ?? "student"),
+      );
+      setToggleUnlocked(
+        profile?.version_toggle_unlocked ?? readStoredToggleUnlocked(),
+      );
       // Account deep-link (signed-in view only): scroll the asked
       // block into view, expanding the collapsed AI health details
       // when that is the target. Reopening without the prop scrolls
@@ -137,7 +178,7 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialMode, initialAccountSection, profile?.age_tier, profile?.avatar_choice]);
+  }, [open, initialMode, initialAccountSection, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked]);
 
   if (!open) return null;
 
@@ -193,6 +234,106 @@ export default function AuthModal({
       );
     } else {
       setAvatarMessage("Couldn't save your avatar yet — try again in a moment.");
+    }
+  }
+
+  // Site version (Wave 6): persist the choice on the account and,
+  // when it changes to teacher, take the user to the Educator
+  // Portal; student / free live on this page, so no navigation.
+  // Until migration 0035 is applied live the write reports
+  // needsMigration and the choice is kept on this device only —
+  // the switch still works, it just does not follow the account.
+  async function persistSiteVersion(
+    version: SiteVersion,
+    unlocked: boolean,
+  ): Promise<"saved" | "device-only" | "failed"> {
+    if (!user) return "failed";
+    const res = await updateProfileSiteVersion(user.id, version, unlocked);
+    if (res.ok) return "saved";
+    if (res.needsMigration) {
+      storeSiteVersionLocally(version);
+      if (unlocked) storeToggleUnlockedLocally();
+      return "device-only";
+    }
+    return "failed";
+  }
+
+  async function handleSwitchVersion(version: SiteVersion) {
+    if (!user || versionSaving || version === currentVersion) return;
+    setVersionSaving(true);
+    setVersionMessage(null);
+    const result = await persistSiteVersion(version, toggleUnlocked);
+    setVersionSaving(false);
+    if (result === "failed") {
+      setVersionMessage(
+        "Couldn't save that version yet — try again in a moment.",
+      );
+      return;
+    }
+    setCurrentVersion(version);
+    onAuthChanged();
+    if (result === "device-only") {
+      setVersionMessage(
+        `Switched to ${SITE_VERSION_LABELS[version]} — saved on this device only until a quick database update is applied.`,
+      );
+    }
+    if (version === "teacher") {
+      window.location.assign(routeForVersion("teacher"));
+    }
+  }
+
+  // Site version code entry (Wave 6): one input for all four codes.
+  // A version code switches straight to that version (and unlocks
+  // the switcher); the unlock code only reveals the switcher.
+  async function handleSubmitVersionCode() {
+    if (!user || versionCodeBusy) return;
+    const entered = resolveEnteredCode(versionCode);
+    if (entered.kind === "invalid") {
+      setVersionCodeMessage(
+        "That code isn't recognised — check it and try again.",
+      );
+      return;
+    }
+    setVersionCodeBusy(true);
+    setVersionCodeMessage(null);
+    if (entered.kind === "unlock") {
+      const result = await persistSiteVersion(currentVersion, true);
+      setVersionCodeBusy(false);
+      if (result === "failed") {
+        setVersionCodeMessage(
+          "Couldn't unlock the switcher yet — try again in a moment.",
+        );
+        return;
+      }
+      setToggleUnlocked(true);
+      setVersionCode("");
+      setVersionCodeMessage(
+        result === "device-only"
+          ? "Switcher unlocked — saved on this device only until a quick database update is applied."
+          : "Switcher unlocked — pick a version below.",
+      );
+      onAuthChanged();
+      return;
+    }
+    const result = await persistSiteVersion(entered.version, true);
+    setVersionCodeBusy(false);
+    if (result === "failed") {
+      setVersionCodeMessage(
+        "Couldn't switch versions yet — try again in a moment.",
+      );
+      return;
+    }
+    setToggleUnlocked(true);
+    setCurrentVersion(entered.version);
+    setVersionCode("");
+    setVersionCodeMessage(
+      result === "device-only"
+        ? `Switched to ${SITE_VERSION_LABELS[entered.version]} — saved on this device only until a quick database update is applied.`
+        : `Switched to ${SITE_VERSION_LABELS[entered.version]}.`,
+    );
+    onAuthChanged();
+    if (entered.version === "teacher") {
+      window.location.assign(routeForVersion("teacher"));
     }
   }
 
@@ -421,6 +562,88 @@ export default function AuthModal({
                   <User className="h-4 w-4" /> Classroom
                 </a>
               </div>
+            </div>
+            {/* Site version (Wave 6, Dec 5): Student / Teacher / Free.
+                The switcher is locked until a code is entered — the
+                unlock code reveals it, and a version code switches
+                straight to that version. Teacher opens the Educator
+                Portal (/school-admin); Student and Free are this
+                app, Free on the Free plan. The codes are a
+                convenience gate, not real authentication — teacher
+                access is still governed by school membership/roles. */}
+            <div id="account-version">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
+                Site version
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                You are on the{" "}
+                <strong>{SITE_VERSION_LABELS[currentVersion]}</strong>{" "}
+                version.{" "}
+                {SITE_VERSION_DESCRIPTIONS[currentVersion]}
+              </p>
+              {toggleUnlocked ? (
+                <>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {SITE_VERSIONS.map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => void handleSwitchVersion(v)}
+                        disabled={versionSaving || v === currentVersion}
+                        aria-pressed={v === currentVersion}
+                        className={
+                          v === currentVersion
+                            ? "btn-primary btn-sm"
+                            : "btn-secondary btn-sm"
+                        }
+                      >
+                        {SITE_VERSION_LABELS[v]}
+                      </button>
+                    ))}
+                  </div>
+                  {versionMessage && (
+                    <p className="feedback-neutral mt-2">{versionMessage}</p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                    Have a version code or the switcher unlock code? Enter
+                    it here — a version code switches you straight to
+                    that version.
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      id="auth-version-code"
+                      value={versionCode}
+                      onChange={(e) => setVersionCode(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleSubmitVersionCode();
+                      }}
+                      placeholder="WORD-WORD-1234"
+                      autoCapitalize="characters"
+                      autoComplete="off"
+                      className="input flex-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSubmitVersionCode()}
+                      disabled={versionCodeBusy || !versionCode.trim()}
+                      className="btn-secondary btn-sm shrink-0"
+                    >
+                      {versionCodeBusy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : null}
+                      Use code
+                    </button>
+                  </div>
+                  {versionCodeMessage && (
+                    <p className="feedback-neutral mt-2">
+                      {versionCodeMessage}
+                    </p>
+                  )}
+                </>
+              )}
             </div>
             {/* Plan & billing (Dec 5, plans job; full Stripe spec):
                 Scholar upgrade goes straight to Stripe Checkout, and

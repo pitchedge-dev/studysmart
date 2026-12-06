@@ -50,6 +50,7 @@ import {
   type ErrorAnswerInput,
 } from "@/lib/errorTracking";
 import { useActivity } from "@/lib/activity";
+import { SITE_VERSION_LABELS } from "@/lib/accessCodes";
 import { isEducationLevel } from "@/lib/videoHub";
 import { computeAchievementStats, useAchievements } from "@/lib/achievements";
 import Achievements from "@/components/Achievements";
@@ -2497,6 +2498,19 @@ export default function Home() {
               <span className="max-w-16 truncate sm:max-w-24">
                 {user ? (profile?.display_name ?? "Account") : "Sign in"}
               </span>
+              {/* Site version (Wave 6): once the switcher is unlocked,
+                  show which version this account is on — Teacher and
+                  Free get a badge, Student is the default and shows
+                  none. Tapping the button opens Your Account, where
+                  the switcher lives. */}
+              {user &&
+                profile?.version_toggle_unlocked &&
+                profile?.site_version &&
+                profile.site_version !== "student" && (
+                  <span className="rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
+                    {SITE_VERSION_LABELS[profile.site_version]}
+                  </span>
+                )}
             </button>
             {!user && (
               <button
