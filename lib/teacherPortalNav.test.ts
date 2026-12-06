@@ -8,6 +8,13 @@ import {
   NAV_TABS,
   periodDisplayLabel,
   resolveTeacherPortalTab,
+  teacherPortalNavLayoutMode,
+  teacherPortalNavSingleRowWorstCasePx,
+  teacherPortalNavTwoRowFirstRowAt1024Px,
+  teacherPortalNavTwoRowFirstRowPx,
+  teacherPortalNavTwoRowSecondRowPx,
+  TEACHER_PORTAL_NAV_SINGLE_ROW_MIN_WIDTH,
+  TEACHER_PORTAL_NAV_WIDTH_BUDGET,
   teacherPortalTabHref,
   unreadSilentHelpCount,
 } from "../components/TeacherPortalNav";
@@ -144,6 +151,57 @@ check("unreadSilentHelpCount counts only unresolved alerts", () => {
   );
   assert.strictEqual(unreadSilentHelpCount([{ resolved: true }]), 0);
   assert.strictEqual(unreadSilentHelpCount([]), 0);
+});
+
+// --- Wave 7 layout fix: width budget (Dec 6) ---
+// These pin the layout math in the file header — they are estimates
+// of the per-group widths, not DOM measurements. If a label grows
+// past the budget, the worst-case check below fails first.
+
+check("layout mode splits at 1900px: two rows at 1366, one row at 1920", () => {
+  assert.strictEqual(TEACHER_PORTAL_NAV_SINGLE_ROW_MIN_WIDTH, 1900);
+  assert.strictEqual(teacherPortalNavLayoutMode(1366), "two-row");
+  assert.strictEqual(teacherPortalNavLayoutMode(1024), "two-row");
+  assert.strictEqual(teacherPortalNavLayoutMode(1899), "two-row");
+  assert.strictEqual(teacherPortalNavLayoutMode(1900), "single-row");
+  assert.strictEqual(teacherPortalNavLayoutMode(1920), "single-row");
+});
+
+check("single-row worst case fits a 1920px viewport with slack", () => {
+  const b = TEACHER_PORTAL_NAV_WIDTH_BUDGET;
+  // Worst case = Silent Help badge present + Study Mode active.
+  const worst = teacherPortalNavSingleRowWorstCasePx();
+  assert.strictEqual(worst, 1795);
+  const available = 1920 - b.containerPadding;
+  assert.ok(worst <= available, `worst ${worst} > available ${available}`);
+  assert.ok(available - worst >= 50, `only ${available - worst}px slack at 1920`);
+  // The no-icon tabs must be narrower than the with-icon tabs.
+  assert.ok(b.tabsNoIcons < b.tabsWithIcons);
+  // Single-row pills are the compressed versions.
+  assert.ok(b.schoolPillSingleRow < b.schoolPillTwoRow);
+  assert.ok(b.rightGroupSingleRow < b.rightGroupTwoRow);
+});
+
+check("two-row mode fits a 1366px laptop viewport on both rows", () => {
+  const b = TEACHER_PORTAL_NAV_WIDTH_BUDGET;
+  const available = 1366 - b.containerPadding;
+  const row1 = teacherPortalNavTwoRowFirstRowPx();
+  const row2 = teacherPortalNavTwoRowSecondRowPx();
+  assert.strictEqual(row1, 1132);
+  assert.strictEqual(row2, 883);
+  assert.ok(row1 <= available, `row 1 ${row1} > available ${available}`);
+  assert.ok(row2 <= available, `row 2 ${row2} > available ${available}`);
+  assert.ok(available - row1 >= 100, `only ${available - row1}px slack, row 1`);
+  assert.ok(available - row2 >= 100, `only ${available - row2}px slack, row 2`);
+});
+
+check("two-row mode also fits a 1024px viewport (badge hidden below xl)", () => {
+  const b = TEACHER_PORTAL_NAV_WIDTH_BUDGET;
+  const available = 1024 - b.containerPadding;
+  const row1 = teacherPortalNavTwoRowFirstRowAt1024Px();
+  assert.strictEqual(row1, 888);
+  assert.ok(row1 <= available, `row 1 ${row1} > available ${available}`);
+  assert.ok(teacherPortalNavTwoRowSecondRowPx() <= available, "row 2 fits at 1024");
 });
 
 console.log(`\n${passed} teacher-portal-nav checks passed`);

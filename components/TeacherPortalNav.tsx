@@ -44,6 +44,39 @@ import Avatar from "@/components/Avatar";
  * /schools-partner and /admin/outreach are NOT part of /school-admin
  * and are deliberately not linked from this bar.
  *
+ * LAYOUT FIX (Wave 7, Dec 6): the bar used to cap its content at
+ * max-w-7xl (1280px) while the content needs ~1800px, so at a
+ * 1920px viewport the center tabs overflowed their flex box and
+ * painted over the right group (and the pills over the tabs). The
+ * fix: no width cap (full viewport width), and TWO layout modes
+ * split at TEACHER_PORTAL_NAV_SINGLE_ROW_MIN_WIDTH (1900px):
+ * - < 1900px: TWO ROWS — row 1 is brand + pills + right group,
+ *   row 2 (basis-full) is the 5 tabs, centered, icons shown.
+ * - >= 1900px: ONE ROW — school pill capped tighter, tab icons
+ *   hidden, "Preview Student View" shortened to "Student View",
+ *   tab padding px-2. Nothing is dropped in either mode.
+ * The nav never gets overflow-x-auto: the tab dropdowns are
+ * absolutely positioned inside it, and overflow-x-auto would clip
+ * them. Overlap is prevented by the width budget below instead —
+ * the numbers are pinned by lib/teacherPortalNav.test.ts, so a
+ * future label change that breaks the budget fails a test first.
+ *
+ * Width budget (estimated px, text-sm bold, system sans):
+ * - 1366px viewport, two-row mode: row 1 = brand 274 + school
+ *   pill 192 + period 192 + right group 450 + gaps 24 = 1132 of
+ *   1342 available; row 2 = tabs with icons 847 + Silent Help
+ *   badge 36 = 883 of 1342. Both rows have 200px+ slack.
+ * - 1920px viewport, single-row mode: brand 274 + school pill
+ *   144 + period 160 + tabs without icons 747 + right group 372
+ *   (short Student View label) + gaps 32 = 1729 of 1896
+ *   available; worst case (+36 Silent Help badge, +30 active
+ *   "End Study Mode (Active)" label) = 1795, still 101px slack.
+ * - Below xl (1280px) the "Educator Portal" badge hides and the
+ *   pills cap tighter, so row 1 still fits at a 1024px viewport
+ *   (brand 140 + pill 160 + period 192 + right 372 + gaps 24 =
+ *   888 of 1000). Below lg the bar is the hamburger + slide-out
+ *   menu, and flex-wrap lets row 1 wrap rather than overlap.
+ *
  * Honesty rules enforced here:
  * - The period switcher is driven by the school's REAL imported
  *   schedule periods (listSchedulePeriods). With no imported schedule
@@ -201,6 +234,110 @@ export function unreadSilentHelpCount(
   alerts: Array<{ resolved?: boolean | null }>
 ): number {
   return alerts.filter((a) => a.resolved !== true).length;
+}
+
+/**
+ * Single-row breakpoint for the nav bar (Wave 7 layout fix): at or
+ * above this viewport width the bar fits on one row; below it the
+ * tabs wrap to a second full-width row. The `min-[1900px]:` classes
+ * in the JSX below must use this exact value.
+ */
+export const TEACHER_PORTAL_NAV_SINGLE_ROW_MIN_WIDTH = 1900;
+
+export type TeacherPortalNavLayoutMode = "two-row" | "single-row";
+
+/** Which layout mode a viewport width gets (see the budget above). */
+export function teacherPortalNavLayoutMode(
+  viewportWidthPx: number
+): TeacherPortalNavLayoutMode {
+  return viewportWidthPx >= TEACHER_PORTAL_NAV_SINGLE_ROW_MIN_WIDTH
+    ? "single-row"
+    : "two-row";
+}
+
+/**
+ * Estimated per-group widths (px) behind the budget in the file
+ * header. These are estimates for text-sm bold system sans, not DOM
+ * measurements — they exist so the budget is checkable in a test
+ * instead of living only in a comment.
+ */
+export const TEACHER_PORTAL_NAV_WIDTH_BUDGET = {
+  /** Wordmark + cap icon + "Educator Portal" badge. */
+  leftGroup: 274,
+  /** Same, with the badge hidden below xl (1024–1279px). */
+  leftGroupNoBadge: 140,
+  /** School pill: truncated harder in single-row mode; compact at lg. */
+  schoolPillSingleRow: 144,
+  schoolPillTwoRow: 192,
+  schoolPillCompact: 160,
+  /** Period switcher: 160px in single-row mode, 192px in two-row. */
+  periodSwitcherSingleRow: 160,
+  periodSwitcherTwoRow: 192,
+  /** All 5 tabs, labels + chevrons + padding, with / without icons. */
+  tabsWithIcons: 847,
+  tabsNoIcons: 747,
+  /** Single-row right group uses the short "Student View" label. */
+  rightGroupSingleRow: 372,
+  /** Two-row right group uses the full "Preview Student View" label. */
+  rightGroupTwoRow: 450,
+  /** Silent Help badge on the Classroom tab (up to 2 digits). */
+  silentHelpBadge: 36,
+  /** "End Study Mode (Active)" is longer than "Activate Study Mode". */
+  activeStudyModeExtra: 30,
+  /** gap-x-2 between the groups (4 gaps single-row, 3 gaps two-row). */
+  groupGapsSingleRow: 32,
+  groupGapsTwoRow: 24,
+  /** Container px-3 on both sides. */
+  containerPadding: 24,
+} as const;
+
+/** Worst-case single-row width: badge present + Study Mode active. */
+export function teacherPortalNavSingleRowWorstCasePx(): number {
+  const b = TEACHER_PORTAL_NAV_WIDTH_BUDGET;
+  return (
+    b.leftGroup +
+    b.schoolPillSingleRow +
+    b.periodSwitcherSingleRow +
+    b.tabsNoIcons +
+    b.rightGroupSingleRow +
+    b.groupGapsSingleRow +
+    b.silentHelpBadge +
+    b.activeStudyModeExtra
+  );
+}
+
+/** Two-row mode at 1366px: width of row 1 (brand + pills + right). */
+export function teacherPortalNavTwoRowFirstRowPx(): number {
+  const b = TEACHER_PORTAL_NAV_WIDTH_BUDGET;
+  return (
+    b.leftGroup +
+    b.schoolPillTwoRow +
+    b.periodSwitcherTwoRow +
+    b.rightGroupTwoRow +
+    b.groupGapsTwoRow
+  );
+}
+
+/** Two-row mode at 1366px: width of row 2 (tabs + Silent Help badge). */
+export function teacherPortalNavTwoRowSecondRowPx(): number {
+  const b = TEACHER_PORTAL_NAV_WIDTH_BUDGET;
+  return b.tabsWithIcons + b.silentHelpBadge;
+}
+
+/**
+ * Two-row mode at 1024px: width of row 1. The badge is hidden below
+ * xl, the school pill caps at 160px, and the right group uses the
+ * short "Student View" label (all per the JSX classes).
+ */
+export function teacherPortalNavTwoRowFirstRowAt1024Px(): number {
+  const b = TEACHER_PORTAL_NAV_WIDTH_BUDGET;
+  return (
+    b.leftGroupNoBadge +
+    b.schoolPillCompact +
+    b.periodSwitcherTwoRow +
+    b.rightGroupSingleRow +
+    b.groupGapsTwoRow
+  );
 }
 
 const STUDY_MODE_POLL_MS = 10_000;
@@ -439,16 +576,21 @@ export default function TeacherPortalNav({
       }`}
     >
       <Eye className="h-4 w-4" />
-      <span className="hidden xl:inline">
+      {/* Full label up to the single-row breakpoint; the short label
+          in single-row mode saves ~76px toward the 1920px budget. */}
+      <span className="hidden xl:inline min-[1900px]:hidden">
         {previewingStudentView ? "Back to Educator Portal" : "Preview Student View"}
       </span>
-      <span className="xl:hidden">Student View</span>
+      <span className="xl:hidden min-[1900px]:inline">Student View</span>
     </button>
   );
 
   return (
     <header className="sticky top-0 z-50 border-b border-ink-200 bg-white/95 shadow-sm backdrop-blur dark:border-ink-700 dark:bg-ink-900/95">
-      <div className="relative z-50 mx-auto flex max-w-7xl items-center gap-2 px-2 py-2 sm:px-3">
+      {/* No max-w cap (Wave 7): the bar uses the full viewport width.
+          flex-wrap + the nav's basis-full below 1900px gives the
+          two-row mode; min-[1900px]:flex-nowrap is the single row. */}
+      <div className="relative z-50 mx-auto flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-2 py-2 sm:px-3 min-[1900px]:flex-nowrap">
         {/* Hamburger — mobile / tablet slide-out menu. */}
         <button
           type="button"
@@ -469,12 +611,16 @@ export default function TeacherPortalNav({
           <span className="text-base font-extrabold tracking-tight text-ink-900 dark:text-white">
             StudySMART
           </span>
-          <span className="hidden rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200 sm:inline-block">
+          {/* Badge hides below xl: same responsive-compression pattern
+              as the short button labels — it is visible at both
+              pinned widths (1366px and 1920px). */}
+          <span className="hidden rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200 xl:inline-block">
             Educator Portal
           </span>
         </a>
+        {/* School pill truncates harder in single-row mode (144px). */}
         <span
-          className="hidden max-w-56 truncate rounded-full border border-ink-200 px-2.5 py-1 text-xs font-bold text-ink-600 dark:border-ink-700 dark:text-ink-300 md:inline-block"
+          className="hidden max-w-40 truncate rounded-full border border-ink-200 px-2.5 py-1 text-xs font-bold text-ink-600 dark:border-ink-700 dark:text-ink-300 md:inline-block xl:max-w-48 min-[1900px]:max-w-36"
           title={`StudySMART × ${school.name}`}
         >
           StudySMART × {school.name}
@@ -494,7 +640,7 @@ export default function TeacherPortalNav({
                   ? `Current period: ${periodDisplayLabel(selectedPeriod)} — switch class period`
                   : "Switch class period"
             }
-            className="inline-flex max-w-36 items-center gap-1 rounded-lg border border-ink-300 px-2.5 py-2 text-xs font-bold text-ink-700 hover:bg-ink-50 dark:border-ink-600 dark:text-ink-200 dark:hover:bg-ink-800 sm:max-w-48 sm:text-sm"
+            className="inline-flex max-w-36 items-center gap-1 rounded-lg border border-ink-300 px-2.5 py-2 text-xs font-bold text-ink-700 hover:bg-ink-50 dark:border-ink-600 dark:text-ink-200 dark:hover:bg-ink-800 sm:max-w-48 sm:text-sm min-[1900px]:max-w-40"
           >
             <ClockIcon />
             <span className="truncate">
@@ -565,9 +711,14 @@ export default function TeacherPortalNav({
           )}
         </div>
 
-        {/* CENTER — the 5 core tabs (desktop). */}
+        {/* CENTER — the 5 core tabs (desktop). Below 1900px this is
+            a full-width second row (order-3 + basis-full); at 1900px+
+            it sits between the left and right groups as flex-1
+            min-w-0, so it can never paint over the right group.
+            NO overflow-x-auto here: it would clip the tab dropdowns
+            (absolutely positioned inside this nav). */}
         <nav
-          className="hidden min-w-0 flex-1 items-center justify-center gap-0.5 lg:flex"
+          className="order-3 hidden min-w-0 basis-full items-center justify-center gap-0.5 lg:flex min-[1900px]:order-none min-[1900px]:basis-auto min-[1900px]:flex-1"
           aria-label="Teacher portal"
         >
           {visibleTabs.map((tab) => {
@@ -575,27 +726,30 @@ export default function TeacherPortalNav({
             const tabBadge = tab.badge === "silent-help" ? unreadHelp : null;
             const icon =
               tab.id === "classroom" ? (
-                <Users className="mr-1 h-4 w-4" />
+                <Users className="h-4 w-4" />
               ) : tab.id === "create" ? (
-                <Sparkles className="mr-1 h-4 w-4" />
+                <Sparkles className="h-4 w-4" />
               ) : tab.id === "schedule" ? (
-                <CalendarDays className="mr-1 h-4 w-4" />
+                <CalendarDays className="h-4 w-4" />
               ) : tab.id === "lounge" ? (
-                <BookOpen className="mr-1 h-4 w-4" />
+                <BookOpen className="h-4 w-4" />
               ) : (
-                <Settings className="mr-1 h-4 w-4" />
+                <Settings className="h-4 w-4" />
               );
             const tabLinkEl = (
               <a
                 {...tabLink(tab.section)}
                 aria-current={isActive ? "page" : undefined}
-                className={`relative inline-flex items-center whitespace-nowrap rounded-t-lg px-2 py-2 text-sm font-bold xl:px-2.5 ${
+                className={`relative inline-flex items-center whitespace-nowrap rounded-t-lg px-2 py-2 text-sm font-bold ${
                   isActive
                     ? "text-indigo-700 dark:text-indigo-300"
                     : "text-ink-600 hover:text-ink-900 dark:text-ink-300 dark:hover:text-white"
                 }`}
               >
-                {icon}
+                {/* Icons show in two-row mode; hidden in single-row
+                    mode to save ~100px toward the 1920px budget —
+                    the labels carry the meaning. */}
+                <span className="mr-1 inline-flex min-[1900px]:hidden">{icon}</span>
                 {tab.label}
                 {badge(tabBadge)}
                 <span
@@ -645,8 +799,10 @@ export default function TeacherPortalNav({
           })}
         </nav>
 
-        {/* RIGHT — lockdown, student view, avatar menu. */}
-        <div className="ml-auto flex shrink-0 items-center gap-2 lg:ml-0">
+        {/* RIGHT — lockdown, student view, avatar menu. ml-auto puts
+            it at the right edge of row 1 in two-row mode; in
+            single-row mode the flex-1 nav already pushes it right. */}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {studyModeButton}
           <div className="hidden md:block">{studentViewButton}</div>
 
