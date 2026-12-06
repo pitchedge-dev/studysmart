@@ -72,6 +72,11 @@ export type FullGameRequestInput = {
   imageThumbs?: string[];
   /** A template the student picked (secondary path only). */
   chosenTemplate?: unknown;
+  /** A game CONCEPT the student picked (Wave 9, item 4 — the new
+   *  front door): the full game is built as this concept. An
+   *  ArenaConcept (name / pitch / mechanic / howItPlays / realmLook);
+   *  the route validates it and folds it into the game prompt. */
+  chosenConcept?: unknown;
   /** Open the finished game straight in the Blitz round. */
   blitz?: boolean;
 };
@@ -107,6 +112,9 @@ export function buildFullGameRequest(
   if (input.chosenTemplate !== undefined) {
     body.chosenTemplate = input.chosenTemplate;
   }
+  if (input.chosenConcept !== undefined) {
+    body.chosenConcept = input.chosenConcept;
+  }
   return body;
 }
 
@@ -129,6 +137,46 @@ export function buildTemplatesRequest(input: {
   return {
     topicOrNotes: input.source,
     step: "templates",
+    topicType: input.topicType,
+    educationLevel: input.educationLevel || undefined,
+    testTiming: input.testTiming || undefined,
+    studyHours: input.studyHours || undefined,
+    includeQuiz: input.includeQuiz,
+    includeConcepts: input.includeConcepts,
+    ...(input.images && input.images.length > 0
+      ? { images: input.images }
+      : {}),
+    ...(input.imageThumbs && input.imageThumbs.length > 0
+      ? { imageThumbs: input.imageThumbs }
+      : {}),
+  };
+}
+
+/**
+ * The request body for game CONCEPTS (step=concepts) — the new
+ * front door (Wave 9, item 4): 3–4 DIFFERENT interactive game
+ * concepts in the spirit of Kahoot / Blooket, generated from the
+ * study material, for the user to pick from. Concepts are ideas,
+ * not a game build: no question count, no player count. The full
+ * game comes only after the pick (buildFullGameRequest with
+ * chosenConcept). Mirrors buildTemplatesRequest's option pass-through
+ * so the concepts are written for the same level / timing / study
+ * time as the game that follows.
+ */
+export function buildConceptsRequest(input: {
+  source: string;
+  topicType?: string;
+  educationLevel?: string;
+  testTiming?: string;
+  studyHours?: string;
+  includeQuiz?: boolean;
+  includeConcepts?: boolean;
+  images?: string[];
+  imageThumbs?: string[];
+}): Record<string, unknown> {
+  return {
+    topicOrNotes: input.source,
+    step: "concepts",
     topicType: input.topicType,
     educationLevel: input.educationLevel || undefined,
     testTiming: input.testTiming || undefined,

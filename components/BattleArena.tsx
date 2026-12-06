@@ -15,6 +15,7 @@ import {
   Layers,
   LayoutTemplate,
   Loader2,
+  MessageSquareHeart,
   Play,
   RefreshCw,
   RotateCcw,
@@ -30,6 +31,9 @@ import {
 } from "lucide-react";
 import TutorPanel from "./TutorPanel";
 import BlitzMode from "./BlitzMode";
+import ArenaConceptPicker from "./ArenaConceptPicker";
+import ArenaRealm from "./ArenaRealm";
+import FeedbackModal from "./FeedbackModal";
 import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
@@ -39,6 +43,7 @@ import { authedFetch } from "@/lib/authedFetch";
 import {
   ageTierForEducationLevel,
   bountyStealXp,
+  buildConceptsRequest,
   buildFullGameRequest,
   buildSpotTheLieRequest,
   buildTemplatesRequest,
@@ -49,6 +54,15 @@ import {
   SPOT_THE_LIE_BASE_POINTS,
   validateSpotTheLieRound,
 } from "@/lib/arenaGenerate";
+import {
+  modeForPlayerCount,
+  PLAYER_COUNT_OPTIONS,
+  playerCountLabel,
+  playerCountOverrideFor,
+  powerUpTileKind,
+  validateConcepts,
+  type ArenaConcept,
+} from "@/lib/arenaConcepts";
 import { dedupeQuestions, sameAnswer } from "@/lib/arenaQuestions";
 import {
   readPendingArenaExport,
@@ -160,12 +174,22 @@ export type GameTemplate = {
 };
 
 type Mode = "1 Player" | "2 Player Local" | "Multiplayer";
-type PlayMode = "trivia" | "flashcards" | "matching" | "blitz" | "spot-the-lie";
+/** "realm" is the new front door (Wave 9, item 4): the game plays on
+ *  the animated board world. The old modes stay reachable from the
+ *  toggle row below and the setup screen's direct buttons. */
+type PlayMode =
+  | "realm"
+  | "trivia"
+  | "flashcards"
+  | "matching"
+  | "blitz"
+  | "spot-the-lie";
 
 /** Display labels for the play-mode toggle row — "spot-the-lie"
  *  would render as "Spot-the-lie" under CSS capitalize, so the
  *  labels are explicit instead of the raw mode ids. */
 const PLAY_MODE_LABELS: Record<PlayMode, string> = {
+  realm: "Realm",
   trivia: "Trivia",
   blitz: "Blitz",
   flashcards: "Flashcards",
@@ -303,16 +327,48 @@ export default function BattleArena({
 } = {}) {
   const [topic, setTopic] = useState("");
   const [mode, setMode] = useState<Mode>("1 Player");
+  /** A 3-player game keeps Multiplayer mode but plays with 3 local
+   *  players (Multiplayer defaults to 4). Set only by the
+   *  player-count prompt; cleared when the mode buttons are used. */
+  const [playerCountOverride, setPlayerCountOverride] = useState<
+    number | null
+  >(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [game, setGame] = useState<GameData | null>(null);
   const [gameSavedNote, setGameSavedNote] = useState<string | null>(null);
+  /** Feedback offer (Wave 9, item 4e): the results screen offers the
+   *  pinned FeedbackModal when a game finishes. */
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   // Two-step flow state: fast template previews, then the finished game.
   const [templates, setTemplates] = useState<GameTemplate[] | null>(null);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [templatesSource, setTemplatesSource] = useState("");
   const [chosenTemplate, setChosenTemplate] = useState<GameTemplate | null>(null);
+  // Wave 9, item 4 — the new front door: game CONCEPTS first, then
+  // the full realm for the picked concept.
+  const [concepts, setConcepts] = useState<ArenaConcept[] | null>(null);
+  const [conceptsLoading, setConceptsLoading] = useState(false);
+  const [conceptsError, setConceptsError] = useState<string | null>(null);
+  const [conceptsSource, setConceptsSource] = useState("");
+  const [chosenConcept, setChosenConcept] = useState<ArenaConcept | null>(
+    null
+  );
+  /** Set when a concept pick lands the game — the game opens in the
+   *  Realm instead of trivia. A ref, not state, like the Blitz/Lie
+   *  launch flags below. */
+  const realmAfterGenerateRef = useRef(false);
+  /** Player-count prompt (Wave 9, item 4d): a guide → Arena
+   *  conversion asks how many people are playing BEFORE building.
+   *  The pending build waits in this ref until the count is picked. */
+  const [playerCountPromptOpen, setPlayerCountPromptOpen] = useState(false);
+  const pendingGuideBuildRef = useRef<{
+    kind: "full" | "concepts";
+    source: string;
+    opts?: ArenaOptions;
+    lie?: boolean;
+  } | null>(null);
   /** Honest shortfall for the game on screen: how many questions
    *  short of the requested length the generator managed (0/null =
    *  the full game). Shown as a plain notice — a 17-question game
@@ -593,7 +649,8 @@ export default function BattleArena({
   );
 
   const playerCount =
-    mode === "1 Player" ? 1 : mode === "2 Player Local" ? 2 : 4;
+    playerCountOverride ??
+    (mode === "1 Player" ? 1 : mode === "2 Player Local" ? 2 : 4);
 
   /** A relay game is running when a roster was fixed at game start.
    *  Every relay branch in this file keys off this one flag, so solo
@@ -729,6 +786,7 @@ export default function BattleArena({
   // Reset everything about a play-through (scores, lives, streaks, stats).
   function resetPlayState(playerN: number) {
     playIdRef.current += 1;
+    setFeedbackOpen(false);
     setPlacement(null);
     setPlacementBusy(false);
     setCurrent(0);
@@ -906,9 +964,9 @@ export default function BattleArena({
   }
 
   /** Start the Arena from a guide export: carry the guide's options over
-   *  (level, timing, study time → length), then build the FULL game
-   *  straight from the guide's real content — a guide export wants to
-   *  play, not to browse ideas. */
+   *  (level, timing, study time → length), then ask how many people
+   *  are playing (Wave 9, item 4d) BEFORE building — the game is
+   *  built only once the count is picked. */
   async function startFromExportSource(source: ArenaExportSource) {
     setArenaEducation(source.educationLevel ?? "");
     setArenaTestTiming(source.testTiming ?? "");
@@ -920,14 +978,52 @@ export default function BattleArena({
     setGamePublished(false);
     setPublishNote(null);
     setGameSavedNote(null);
-    await generateFullGame(source.content, {
-      educationLevel: source.educationLevel ?? "",
-      testTiming: source.testTiming ?? "",
-      studyHours: source.studyHours ?? "",
-      topicType: source.topicType,
-      includeQuiz: true,
-      includeConcepts: true,
+    askPlayerCountForGuide({
+      kind: "full",
+      source: source.content,
+      opts: {
+        educationLevel: source.educationLevel ?? "",
+        testTiming: source.testTiming ?? "",
+        studyHours: source.studyHours ?? "",
+        topicType: source.topicType,
+        includeQuiz: true,
+        includeConcepts: true,
+      },
     });
+  }
+
+  /** Player-count prompt (Wave 9, item 4d): a guide → Arena build
+   *  asks how many people are playing BEFORE any generation starts.
+   *  The build waits in pendingGuideBuildRef until the count is
+   *  picked; cancelling the prompt drops the build entirely. */
+  function askPlayerCountForGuide(input: {
+    kind: "full" | "concepts";
+    source: string;
+    opts?: ArenaOptions;
+    lie?: boolean;
+  }) {
+    pendingGuideBuildRef.current = input;
+    setPlayerCountPromptOpen(true);
+  }
+
+  /** The count was picked: apply it (mode + the 3-player override),
+   *  then run the pending guide build with that exact count. */
+  function confirmPlayerCount(n: number) {
+    const pending = pendingGuideBuildRef.current;
+    pendingGuideBuildRef.current = null;
+    setPlayerCountPromptOpen(false);
+    if (!pending) return;
+    setMode(modeForPlayerCount(n));
+    setPlayerCountOverride(playerCountOverrideFor(n));
+    if (pending.kind === "concepts") {
+      void generateConcepts(pending.source, pending.opts);
+      return;
+    }
+    if (pending.lie) {
+      lieAfterGenerateRef.current = true;
+      blitzAfterGenerateRef.current = false;
+    }
+    void generateFullGame(pending.source, pending.opts, n);
   }
 
   /** Upload .pdf / .txt / .md / .csv files — and now images too
@@ -1071,6 +1167,100 @@ export default function BattleArena({
     }
   }
 
+  // NEW FRONT DOOR (Wave 9, item 4): game CONCEPTS first. The AI
+  // dreams up 3–4 DIFFERENT interactive game concepts from the
+  // material (Kahoot / Blooket spirit — competitive, visual, fast)
+  // and the student picks one; only then is the full game built, as
+  // that concept, and played in the Realm. `opts` lets a guide pass
+  // its own options even before the form state has caught up.
+  async function generateConcepts(source: string, opts?: ArenaOptions) {
+    if (
+      (!source.trim() && arenaImages.length === 0) ||
+      conceptsLoading ||
+      loading
+    )
+      return;
+    const o = opts ?? currentArenaOptions();
+    setError(null);
+    setConceptsError(null);
+    setConceptsLoading(true);
+    setGame(null);
+    setFinished(false);
+    setConcepts(null);
+    setChosenConcept(null);
+    setGameShortfall(null);
+    setConceptsSource(source.trim());
+    try {
+      const res = await authedFetch("/api/generate-game", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          buildConceptsRequest({
+            source: sourceWithUploads(source.trim()),
+            topicType: o.topicType ?? topicType,
+            educationLevel: o.educationLevel,
+            testTiming: o.testTiming,
+            studyHours: o.studyHours,
+            includeQuiz: o.includeQuiz,
+            includeConcepts: o.includeConcepts,
+            images:
+              arenaImages.length > 0
+                ? arenaImages.map((i) => i.dataUrl)
+                : undefined,
+            imageThumbs:
+              arenaImages.some((i) => i.thumbUrl)
+                ? arenaImages.map((i) => i.thumbUrl)
+                : undefined,
+          })
+        ),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to dream up game concepts.");
+      const { concepts: list, problems } = validateConcepts(data);
+      if (!list) {
+        throw new Error(
+          problems[0] ?? "No game concepts came back — try again."
+        );
+      }
+      setConcepts(list);
+    } catch (e) {
+      setConceptsError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setConceptsLoading(false);
+    }
+  }
+
+  // The student picked a concept — build the FULL game as that
+  // concept (same runFullGame as every other path) and open it in
+  // the Realm when it lands.
+  async function chooseConcept(concept: ArenaConcept) {
+    setChosenConcept(concept);
+    realmAfterGenerateRef.current = true;
+    await runFullGame(
+      buildFullGameRequest({
+        source: sourceWithUploads(conceptsSource),
+        gameLength,
+        playerCount,
+        topicType,
+        educationLevel: arenaEducation,
+        testTiming: arenaTestTiming,
+        studyHours: arenaStudyHours,
+        includeQuiz,
+        includeConcepts,
+        images:
+          arenaImages.length > 0
+            ? arenaImages.map((i) => i.dataUrl)
+            : undefined,
+        imageThumbs:
+          arenaImages.some((i) => i.thumbUrl)
+            ? arenaImages.map((i) => i.thumbUrl)
+            : undefined,
+        chosenConcept: concept,
+      }),
+      conceptsSource
+    );
+  }
+
   /**
    * The ONE full-game fetch: POSTs step=full to /api/generate-game
    * and lands the finished game. The route builds the FULL question
@@ -1086,9 +1276,14 @@ export default function BattleArena({
   async function runFullGame(
     body: Record<string, unknown>,
     source: string,
-    publishAfter = false
+    publishAfter = false,
+    /** Explicit player count (the player-count prompt's pick) — the
+     *  mode state has not re-rendered yet when the prompt confirms,
+     *  so the count is threaded through instead of read from state. */
+    players?: number
   ) {
     if (loading) return;
+    const resolvedPlayers = players ?? playerCount;
     setError(null);
     setLoading(true);
     setGame(null);
@@ -1130,12 +1325,22 @@ export default function BattleArena({
       // later plain generation is never hijacked by a stale launch.
       const wantsLie = lieAfterGenerateRef.current;
       lieAfterGenerateRef.current = false;
+      const wantsRealm = realmAfterGenerateRef.current;
+      realmAfterGenerateRef.current = false;
+      const blitzMode = resolveBlitzPlayMode(
+        blitzAfterGenerateRef.current,
+        g.questions.length
+      );
+      blitzAfterGenerateRef.current = false;
       setPlayMode(
         wantsLie
           ? "spot-the-lie"
-          : resolveBlitzPlayMode(blitzAfterGenerateRef.current, g.questions.length)
+          : blitzMode === "blitz"
+            ? "blitz"
+            : wantsRealm
+              ? "realm"
+              : "trivia"
       );
-      blitzAfterGenerateRef.current = false;
       // Co-Op Relay: the team for this game is the lobby's player
       // list at game start (or Player 1..N with no lobby), fixed now
       // so teammates joining later can't reshuffle the turn order
@@ -1147,7 +1352,7 @@ export default function BattleArena({
         relayEnabled && mode === "Multiplayer"
           ? buildRelayRoster(
               lobbyPlayers.map((p) => p.displayName),
-              playerCount
+              resolvedPlayers
             )
           : null;
       setRelayRoster(nextRelayRoster);
@@ -1155,7 +1360,7 @@ export default function BattleArena({
         nextRelayRoster ? relayHandoffMessage(nextRelayRoster[0]) : null
       );
       resetPlayState(
-        nextRelayRoster ? nextRelayRoster.length : playerCount
+        nextRelayRoster ? nextRelayRoster.length : resolvedPlayers
       );
       // A "Spot the Lie" setup launch generates the first set of
       // five statements as soon as the game lands (the fresh game
@@ -1201,21 +1406,29 @@ export default function BattleArena({
    * round. `opts` lets a guide export pass the guide's own options
    * even before the form state has caught up.
    */
-  async function generateFullGame(source: string, opts?: ArenaOptions) {
+  async function generateFullGame(
+    source: string,
+    opts?: ArenaOptions,
+    /** Explicit player count (the player-count prompt's pick). */
+    explicitPlayerCount?: number
+  ) {
     // A photo alone is enough — the topic may be empty when images
     // are attached (Dec 5 fix: the buttons used to stay disabled
     // until a topic was typed, so a photo of notes could never
     // drive a game on its own).
     if ((!source.trim() && arenaImages.length === 0) || loading) return;
     const o = opts ?? currentArenaOptions();
+    const resolvedPlayers = explicitPlayerCount ?? playerCount;
     setTemplates(null);
     setChosenTemplate(null);
+    setConcepts(null);
+    setChosenConcept(null);
     setTemplatesSource(source.trim());
     await runFullGame(
       buildFullGameRequest({
         source: sourceWithUploads(source.trim()),
         gameLength,
-        playerCount,
+        playerCount: resolvedPlayers,
         topicType: o.topicType ?? topicType,
         educationLevel: o.educationLevel,
         testTiming: o.testTiming,
@@ -1231,7 +1444,9 @@ export default function BattleArena({
             ? arenaImages.map((i) => i.thumbUrl)
             : undefined,
       }),
-      source.trim()
+      source.trim(),
+      false,
+      resolvedPlayers
     );
   }
 
@@ -1904,7 +2119,7 @@ export default function BattleArena({
   // question. Before this fix the interval started on game load, so the
   // first question could time out before the player could answer it.
   useEffect(() => {
-    if (!game || playMode !== "trivia" || !timedSeconds || selected || finished || loading) return;
+    if (!game || (playMode !== "trivia" && playMode !== "realm") || !timedSeconds || selected || finished || loading) return;
     // A frozen opponent's timer starts 3s late (Freeze power-up).
     const bonus = freezeBonusRef.current;
     freezeBonusRef.current = 0;
@@ -1918,7 +2133,7 @@ export default function BattleArena({
 
   // Time ran out on this question: counts as a miss — streak lost, a life lost.
   useEffect(() => {
-    if (timeLeft !== 0 || selected || !game || playMode !== "trivia" || finished)
+    if (timeLeft !== 0 || selected || !game || (playMode !== "trivia" && playMode !== "realm") || finished)
       return;
     setTimedOut(true);
     setSelected("__timeout__");
@@ -1961,7 +2176,7 @@ export default function BattleArena({
       timeLeft > 0 &&
       !selected &&
       game &&
-      playMode === "trivia" &&
+      (playMode === "trivia" || playMode === "realm") &&
       !finished
     ) {
       playArenaSound("tick", muted);
@@ -2014,6 +2229,13 @@ export default function BattleArena({
         const kinds: PowerUpKind[] = ["freeze", "fifty", "shield"];
         const kind = kinds[Math.floor(Math.random() * kinds.length)];
         setPowerUps((prev) => [...prev, kind]);
+      }
+      // Realm power-up tile (Wave 9, item 4): in the Realm, a correct
+      // answer on a power-up tile earns that tile's power-up. Trivia
+      // has no board, so it never grants one.
+      if (playMode === "realm") {
+        const tileKind = powerUpTileKind(current);
+        if (tileKind) setPowerUps((prev) => [...prev, tileKind]);
       }
       setLastAward({ base: q.points, speed: speedBonus, combo: comboBonus, total });
       // Boss Battle: a correct answer damages the boss — more with a
@@ -2074,6 +2296,19 @@ export default function BattleArena({
       setLives((prev) => Math.max(0, prev - 1));
       playArenaSound("wrong", muted);
     }
+  }
+
+  /** Open the AI Tutor on the current question's miss — shared by
+   *  the trivia block and the Realm, so a wrong answer gets the same
+   *  explanation either way. */
+  function openTutorForCurrentMiss() {
+    if (!game || !selected || selected === "__timeout__") return;
+    const q = game.questions[current];
+    if (!q || sameAnswer(selected, q.correctAnswer)) return;
+    setTutorContext(
+      `In a Battle Arena game titled "${game.title}", the question was: "${q.question}". The options were: ${q.options.join("; ")}. The correct answer is "${q.correctAnswer}" but the player chose "${selected}". Explain why the chosen answer is wrong and why the correct answer is right.`
+    );
+    setTutorOpen(true);
   }
 
   /** Use a mystery-box power-up (Batch 4, B3). Freeze needs an
@@ -2352,6 +2587,13 @@ export default function BattleArena({
     setTemplates(null);
     setChosenTemplate(null);
     setTemplatesError(null);
+    // Wave 9, item 4: a new game also starts concept-free and
+    // single-player — the next flow picks its own concept and count.
+    setConcepts(null);
+    setChosenConcept(null);
+    setConceptsError(null);
+    setPlayerCountOverride(null);
+    setFeedbackOpen(false);
     setError(null);
     setGameSavedNote(null);
     setSavedGameRowId(null);
@@ -2413,8 +2655,8 @@ export default function BattleArena({
         <div>
           <h2 className="text-xl font-extrabold tracking-tight">Battle Arena</h2>
           <p className="text-sm leading-relaxed text-ink-400">
-            Pick a game style from a few quick ideas — then the AI finishes
-            the full game for you.
+            Dream up a few fun game ideas, pick your favourite, and play
+            the full game realm — or build a classic game straight away.
           </p>
         </div>
         <button
@@ -2433,7 +2675,7 @@ export default function BattleArena({
         </button>
       </div>
 
-      {!game && !loading && !templates && !templatesLoading && (
+      {!game && !loading && !templates && !templatesLoading && !concepts && !conceptsLoading && (
         <div className="mt-4 space-y-3">
           {guideContent && (
             <div className="rounded-2xl bg-gradient-to-br from-brand-50 to-accent-50 p-4 ring-1 ring-inset ring-brand-100">
@@ -2448,10 +2690,31 @@ export default function BattleArena({
               </p>
               <button
                 type="button"
-                onClick={() => generateFullGame(guideContent)}
+                onClick={() =>
+                  askPlayerCountForGuide({ kind: "full", source: guideContent })
+                }
                 className="btn-primary mt-3"
+                title="First pick how many people are playing, then the game builds from this guide."
               >
                 <Play className="h-4 w-4" /> Generate Guide Game
+              </button>
+              {/* Build a game realm from this guide (Wave 9, item 4):
+                  dream up concepts first, then build the full realm
+                  for the one picked. The player-count prompt comes
+                  first here too — the realm is built for that many
+                  players. */}
+              <button
+                type="button"
+                onClick={() =>
+                  askPlayerCountForGuide({
+                    kind: "concepts",
+                    source: guideContent,
+                  })
+                }
+                className="btn-primary mt-3"
+                title="Dream up a few fun game ideas from this guide, pick your favourite, and play it as a full game realm."
+              >
+                <Sparkles className="h-4 w-4" /> Build a game realm
               </button>
               {/* Spot the Lie setup launch (Wave 2) — mirrors the
                   60-Second Blitz launch below: builds the same full
@@ -2460,12 +2723,14 @@ export default function BattleArena({
               <button
                 type="button"
                 onClick={() => {
-                  lieAfterGenerateRef.current = true;
-                  blitzAfterGenerateRef.current = false;
-                  void generateFullGame(guideContent);
+                  askPlayerCountForGuide({
+                    kind: "full",
+                    source: guideContent,
+                    lie: true,
+                  });
                 }}
                 className="btn-secondary mt-3"
-                title="Generate a game from this guide, then jump straight into a Spot the Lie round — five statements from the guide, one is a lie."
+                title="Pick how many people are playing, then generate a game from this guide and jump straight into a Spot the Lie round — five statements from the guide, one is a lie."
               >
                 <Swords className="h-4 w-4" /> Spot the Lie
               </button>
@@ -2678,7 +2943,12 @@ export default function BattleArena({
                 <button
                   key={m}
                   type="button"
-                  onClick={() => setMode(m)}
+                  onClick={() => {
+                    setMode(m);
+                    // A manual mode pick clears a prompt-picked count
+                    // (the 3-player override) — the mode decides now.
+                    setPlayerCountOverride(null);
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${
                     mode === m
                       ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
@@ -2712,6 +2982,27 @@ export default function BattleArena({
               className="btn-primary ml-auto"
             >
               <Play className="h-4 w-4" /> Generate Game
+            </button>
+            {/* Build a game realm (Wave 9, item 4) — the NEW front
+                door: dream up a few fun game concepts first, pick
+                one, then play the full realm built for it. */}
+            <button
+              type="button"
+              onClick={() => {
+                blitzAfterGenerateRef.current = false;
+                lieAfterGenerateRef.current = false;
+                void generateConcepts(topic);
+              }}
+              disabled={
+                !canGenerateGame({
+                  topic,
+                  imageCount: arenaImages.length,
+                })
+              }
+              className="btn-primary"
+              title="Dream up a few fun game ideas from your topic, pick your favourite, and play the full game realm built for it."
+            >
+              <Sparkles className="h-4 w-4" /> Build a game realm
             </button>
             {/* 60-Second Blitz (Dec 5 fix) — the setup screen only
                 offered Quick / Standard / Marathon, so Blitz was
@@ -3081,6 +3372,88 @@ export default function BattleArena({
         </div>
       )}
 
+      {/* Player-count prompt (Wave 9, item 4d): a guide → Arena
+          conversion asks how many people are playing BEFORE the game
+          builds. The pending build runs the moment a count is picked;
+          cancelling drops it. */}
+      {playerCountPromptOpen && (
+        <div className="mt-4 rounded-2xl border border-brand-200 bg-gradient-to-br from-brand-50 to-accent-50 p-4 sm:p-5">
+          <h3 className="flex items-center gap-2 text-base font-extrabold tracking-tight">
+            <Users className="h-5 w-5 text-brand-600" /> How many people
+            are playing?
+          </h3>
+          <p className="mt-1 text-sm leading-relaxed text-ink-600">
+            Pick a count first — the game is built for exactly that many
+            players. One or two players share this device; three or four
+            can host or join a lobby, or pass this device around.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {PLAYER_COUNT_OPTIONS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => confirmPlayerCount(n)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-b from-brand-500 to-brand-600 px-4 py-2 text-sm font-bold text-white shadow-glow transition hover:opacity-90"
+              >
+                <Users className="h-4 w-4" /> {playerCountLabel(n)}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                pendingGuideBuildRef.current = null;
+                setPlayerCountPromptOpen(false);
+              }}
+              className="btn-secondary"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Step 1 result (new front door): the generated game concepts
+          to choose from — ArenaConceptPicker. */}
+      {!game && !loading && concepts && (
+        <ArenaConceptPicker
+          concepts={concepts}
+          gameLength={gameLength}
+          building={loading}
+          onPick={(c) => void chooseConcept(c)}
+          onRegenerate={() => void generateConcepts(conceptsSource)}
+          onBack={() => {
+            setConcepts(null);
+            setChosenConcept(null);
+            setConceptsError(null);
+          }}
+        />
+      )}
+      {conceptsError && !concepts && (
+        <div className="feedback-wrong mt-3 font-medium">{conceptsError}</div>
+      )}
+
+      {conceptsLoading && (
+        <div className="mt-6 flex flex-col items-center gap-4 py-10 text-center">
+          <Brain className="h-12 w-12 text-brand-600" />
+          <div>
+            <p className="text-lg font-semibold">Dreaming up game ideas…</p>
+            <p className="text-sm text-ink-400">
+              A few really fun game concepts for your topic — just a few
+              seconds.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {[0, 1, 2].map((i) => (
+              <span
+                key={i}
+                className="brainstorm-dot h-3 w-3 rounded-full bg-brand-500"
+                style={{ animationDelay: `${i * 0.15}s` }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Step 1 result: three incomplete template previews to choose from */}
       {!game && !loading && templates && (
         <div className="mt-4 space-y-4">
@@ -3397,6 +3770,7 @@ export default function BattleArena({
           <div className="mt-3 flex flex-wrap gap-2">
             {(
               [
+                "realm",
                 "trivia",
                 "blitz",
                 ...(hasLieSource ? (["spot-the-lie"] as PlayMode[]) : []),
@@ -4013,6 +4387,51 @@ export default function BattleArena({
             </div>
           )}
 
+          {/* The Realm (Wave 9, item 4): the animated board world for
+              the chosen concept. Same questions, same scoring, same
+              timer and lives as trivia — only the world around them
+              changes: tokens advance a tile per correct answer, and
+              power-up tiles grant real power-ups. Multiplayer
+              (including two-player) plays here turn by turn on the
+              shared device, with one token per player; a lobby's
+              players are the tokens when the game was started from
+              one. */}
+          {playMode === "realm" && question && !overtime && (
+            <ArenaRealm
+              concept={chosenConcept}
+              questions={game.questions}
+              current={current}
+              turn={turn}
+              playerLabels={
+                relayActive && relayRoster
+                  ? relayRoster
+                  : scores.map((_, i) => `Player ${i + 1}`)
+              }
+              scores={scores}
+              correctCounts={playerStats.map((s) => s.correct)}
+              lives={lives}
+              streaks={streaks}
+              powerUps={powerUps}
+              shieldActive={shieldActive}
+              removedOptions={removedOptions}
+              selected={selected}
+              timedOut={timedOut}
+              timeLeft={timeLeft}
+              timedSeconds={timedSeconds}
+              lastAward={lastAward}
+              relayActive={relayActive}
+              relayHandoff={relayHandoff}
+              relayNextName={relayNextName}
+              isLastQuestion={
+                current + 1 >= game.questions.length || lives <= 0
+              }
+              onPick={pick}
+              onNext={nextQuestion}
+              onUsePowerUp={usePowerUp}
+              onAskTutor={openTutorForCurrentMiss}
+            />
+          )}
+
           {playMode === "flashcards" && cards.length > 0 && (
             <div className="mt-4 text-center">
               <button
@@ -4121,7 +4540,7 @@ export default function BattleArena({
         </div>
       )}
 
-      {game && finished && playMode === "trivia" && (
+      {game && finished && (playMode === "trivia" || playMode === "realm") && (
         <div className="arena-pop relative mt-6 overflow-hidden rounded-2xl border border-ink-100 bg-white p-6 text-center shadow-card">
           {showConfetti && (
             <div
@@ -4354,6 +4773,16 @@ export default function BattleArena({
                 misses ({misses.length})
               </button>
             )}
+            {/* Feedback offer (Wave 9, item 4e): the pinned
+                FeedbackModal contract — open, onClose, topic, userId. */}
+            <button
+              type="button"
+              onClick={() => setFeedbackOpen(true)}
+              className="btn-secondary"
+              title="Tell us what you thought of this game"
+            >
+              <MessageSquareHeart className="h-4 w-4" /> How was this game?
+            </button>
             <button type="button" onClick={restart} className="btn-secondary">
               <Play className="h-4 w-4" /> New Game
             </button>
@@ -4545,6 +4974,12 @@ export default function BattleArena({
         onClose={() => setTutorOpen(false)}
         context={tutorContext}
         title="Battle Arena Tutor"
+      />
+      <FeedbackModal
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        topic={game?.title}
+        userId={user?.id ?? null}
       />
     </div>
   );

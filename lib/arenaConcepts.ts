@@ -1,0 +1,284 @@
+/**
+ * Battle Arena redesign (Wave 9, item 4): game CONCEPTS first, then a
+ * full REALM for the chosen concept.
+ *
+ * The old flow generated the full game straight from a topic (or
+ * three template previews). The new front door is:
+ *
+ *   study material → 3–4 fun game CONCEPTS (Kahoot / Blooket spirit:
+ *   competitive, visual, fast) → the user picks one → the AI builds
+ *   the FULL game as that concept → the game plays in the Realm, an
+ *   animated board world where each player's avatar token advances
+ *   one tile per correct answer.
+ *
+ * Everything here is pure — no network, no DB — so the plain node
+ * tests can pin the shape: 3–4 concepts with distinct mechanics,
+ * the concept → full-game prompt mapping, the player-count prompt
+ * values, and the play-mode list (the old modes stay listed).
+ *
+ * HONEST 3-D SCOPING (Dec 6): a real WebGL 3-D world is NOT built
+ * here. The project has no 3-D dependency (no three.js), and a true
+ * 3-D scene is out of scope for this free-tier browser build in one
+ * wave. The Realm is the richest interactive 2-D world feasible
+ * instead: an animated serpentine board, avatar tokens that move
+ * tile by tile as players answer, power-up tiles, live effects, and
+ * the study questions driving every move. Nothing is faked as 3-D.
+ */
+import { z } from "zod";
+
+/** One game concept, generated from the study material. */
+export type ArenaConcept = {
+  /** Short, engaging name, e.g. "Volcano Sprint". */
+  name: string;
+  /** One line: why this game is fun. */
+  pitch: string;
+  /** The core mechanic in a few words — e.g. "race", "capture",
+   *  "tower defence", "duel", "collection". Distinct per concept. */
+  mechanic: string;
+  /** Two or three sentences: how a round plays. */
+  howItPlays: string;
+  /** One line: what the game world looks like. */
+  realmLook: string;
+};
+
+/** How many concepts the generator is asked for (4); 3 is accepted
+ *  when the model can only manage three distinct ones. */
+export const ARENA_CONCEPT_COUNT = 4;
+export const ARENA_CONCEPT_MIN_COUNT = 3;
+
+/** The zod schema the /api/generate-game step=concepts call uses —
+ *  the same generateObjectSafe path as the template and full-game
+ *  steps, through the arena-generation service. */
+export const ArenaConceptSchema = z.object({
+  name: z
+    .string()
+    .describe(
+      "A short, engaging name for this game concept, derived from the supplied topic/notes."
+    ),
+  pitch: z
+    .string()
+    .describe(
+      "One line: why this game is fun — the hook that makes a student pick it."
+    ),
+  mechanic: z
+    .string()
+    .describe(
+      "The core mechanic in a few words — for example race, capture, tower defence, duel, or collection. Each concept must have a DIFFERENT mechanic from the others."
+    ),
+  howItPlays: z
+    .string()
+    .describe(
+      "Two or three sentences: how a round plays — what the players do, how answering questions moves them, and how someone wins."
+    ),
+  realmLook: z
+    .string()
+    .describe(
+      "One line describing what the game world looks like — the board, the setting, the player tokens."
+    ),
+});
+
+export const ArenaConceptsSchema = z.object({
+  concepts: z
+    .array(ArenaConceptSchema)
+    .min(ARENA_CONCEPT_MIN_COUNT)
+    .max(ARENA_CONCEPT_COUNT)
+    .describe(
+      "Three or four DIFFERENT interactive game concepts for the supplied topic, in the spirit of Kahoot and Blooket — competitive, visual, fast. Each concept must have a different mechanic from the others."
+    ),
+});
+
+/**
+ * Validate a generated concept set: 3–4 concepts, each with a
+ * non-empty name, pitch, mechanic and how-it-plays, and DISTINCT
+ * mechanics (case-insensitive) — four concepts that are all "race"
+ * are not four concepts. Returns the cleaned concepts only when
+ * fully valid; a malformed set is never shown to the picker.
+ */
+export function validateConcepts(data: unknown): {
+  concepts: ArenaConcept[] | null;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  const list = (data as { concepts?: unknown } | null)?.concepts;
+  if (!Array.isArray(list)) {
+    return { concepts: null, problems: ["No game concepts were returned."] };
+  }
+  if (
+    list.length < ARENA_CONCEPT_MIN_COUNT ||
+    list.length > ARENA_CONCEPT_COUNT
+  ) {
+    problems.push(
+      `Expected ${ARENA_CONCEPT_MIN_COUNT}–${ARENA_CONCEPT_COUNT} game concepts, got ${list.length}.`
+    );
+  }
+  const mechanics = new Set<string>();
+  const clean: ArenaConcept[] = [];
+  list.forEach((c, i) => {
+    const obj = (c ?? {}) as Record<string, unknown>;
+    const name = typeof obj.name === "string" ? obj.name.trim() : "";
+    const pitch = typeof obj.pitch === "string" ? obj.pitch.trim() : "";
+    const mechanic =
+      typeof obj.mechanic === "string" ? obj.mechanic.trim() : "";
+    const howItPlays =
+      typeof obj.howItPlays === "string" ? obj.howItPlays.trim() : "";
+    const realmLook =
+      typeof obj.realmLook === "string" ? obj.realmLook.trim() : "";
+    if (!name) problems.push(`Concept ${i + 1} has no name.`);
+    if (!pitch) problems.push(`Concept ${i + 1} has no pitch.`);
+    if (!mechanic) problems.push(`Concept ${i + 1} has no mechanic.`);
+    if (!howItPlays)
+      problems.push(`Concept ${i + 1} does not say how it plays.`);
+    const key = mechanic.toLowerCase();
+    if (key) {
+      if (mechanics.has(key)) {
+        problems.push(
+          `Concepts ${i + 1} repeats the "${mechanic}" mechanic — each concept needs its own mechanic.`
+        );
+      }
+      mechanics.add(key);
+    }
+    clean.push({ name, pitch, mechanic, howItPlays, realmLook });
+  });
+  if (problems.length > 0) return { concepts: null, problems };
+  return { concepts: clean, problems: [] };
+}
+
+/**
+ * The instruction the full-game build gets for a chosen concept —
+ * the same shape as the chosen-template instruction in the route:
+ * keep this concept's name, mechanic and style, and build the FULL
+ * game as it. The questions still come strictly from the supplied
+ * material; the concept only decides how the game plays.
+ */
+export function conceptGameInstruction(concept: ArenaConcept): string {
+  return (
+    `The user chose this game concept — build the FULL game as this concept, keeping its name, mechanic, and style: ` +
+    `concept "${concept.name}" (${concept.mechanic}) — ${concept.pitch} ` +
+    `How it plays: ${concept.howItPlays} ` +
+    `The world looks like: ${concept.realmLook || "a game board"}. ` +
+    `Keep the concept's title and mechanic; the questions must still come strictly from the supplied material.`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Player-count prompt (guide → Arena conversion).
+//
+// When a study guide is turned into a Battle Arena game, the Arena
+// asks FIRST how many people are playing — before any generation
+// starts — instead of silently building a 1-player game. The count
+// maps onto the Arena's existing modes: 1 = "1 Player", 2 = "2 Player
+// Local" (shared device), 3–4 = "Multiplayer" (lobby / shared
+// device, up to 4 local players).
+// ---------------------------------------------------------------------------
+
+/** The player counts the prompt offers. */
+export const PLAYER_COUNT_OPTIONS = [1, 2, 3, 4] as const;
+export type PlayerCountOption = (typeof PLAYER_COUNT_OPTIONS)[number];
+
+/** The Arena mode for a chosen player count. */
+export type ArenaPlayerMode = "1 Player" | "2 Player Local" | "Multiplayer";
+
+export function modeForPlayerCount(n: number): ArenaPlayerMode {
+  if (n <= 1) return "1 Player";
+  if (n === 2) return "2 Player Local";
+  return "Multiplayer";
+}
+
+/** The prompt button label for a count. */
+export function playerCountLabel(n: number): string {
+  if (n <= 1) return "Just me";
+  return `${n} players`;
+}
+
+/** Whether the count needs the player-count override (the Arena's
+ *  Multiplayer mode is 4 local players by default — a 3-player game
+ *  keeps Multiplayer but plays with 3). */
+export function playerCountOverrideFor(n: number): number | null {
+  return n === 3 ? 3 : null;
+}
+
+// ---------------------------------------------------------------------------
+// The Realm board.
+//
+// One tile per question, plus a START tile: a player's token sits on
+// the tile matching their correct-answer count (0 = START, N = the
+// last question's tile). Every 5th question's tile is a POWER-UP
+// tile: a correct answer on that question earns the player a
+// power-up (the same mystery-box power-ups the Arena already has:
+// 50/50, Double Points Shield, Freeze). The kind cycles so the
+// board is not the same tile twice in a row.
+// ---------------------------------------------------------------------------
+
+/** A power-up tile appears every Nth question. */
+export const POWER_UP_TILE_EVERY = 5;
+
+export type ArenaPowerUpKind = "freeze" | "fifty" | "shield";
+
+/** The power-up a correct answer on this question (0-based index)
+ *  earns — null when this question's tile is an ordinary tile. */
+export function powerUpTileKind(
+  questionIndex: number
+): ArenaPowerUpKind | null {
+  const tileNumber = Math.floor(questionIndex) + 1;
+  if (tileNumber < 1 || tileNumber % POWER_UP_TILE_EVERY !== 0) return null;
+  const kinds: ArenaPowerUpKind[] = ["fifty", "shield", "freeze"];
+  return kinds[Math.floor(tileNumber / POWER_UP_TILE_EVERY - 1) % kinds.length];
+}
+
+/** Whether this question's tile is a power-up tile. */
+export function isPowerUpTile(questionIndex: number): boolean {
+  return powerUpTileKind(questionIndex) !== null;
+}
+
+/**
+ * Which board tile a player's token sits on: their correct-answer
+ * count, clamped to the board (0 = START, totalQuestions = the
+ * finish tile). A player who has never answered correctly is still
+ * at START — the token never sits on a question they did not earn.
+ */
+export function realmTileForCorrectCount(
+  correct: number,
+  totalQuestions: number
+): number {
+  const total = Math.max(0, Math.floor(totalQuestions));
+  return Math.max(0, Math.min(total, Math.floor(correct)));
+}
+
+// ---------------------------------------------------------------------------
+// Play modes.
+//
+// The Realm is the new front door; the old modes stay reachable from
+// the play-mode toggle row and from the setup screen's direct
+// buttons. This list is the single source the tests pin: the old
+// modes (Standard trivia, Blitz, Marathon lengths are lengths, not
+// modes — the modes are trivia / blitz / flashcards / matching /
+// spot-the-lie) must still be listed alongside the new realm.
+// ---------------------------------------------------------------------------
+
+export const ARENA_PLAY_MODES = [
+  "realm",
+  "trivia",
+  "blitz",
+  "flashcards",
+  "matching",
+  "spot-the-lie",
+] as const;
+export type ArenaPlayMode = (typeof ARENA_PLAY_MODES)[number];
+
+/** The modes that existed before the redesign — all still playable. */
+export const LEGACY_ARENA_PLAY_MODES = [
+  "trivia",
+  "blitz",
+  "flashcards",
+  "matching",
+  "spot-the-lie",
+] as const;
+
+export const ARENA_PLAY_MODE_LABELS: Record<ArenaPlayMode, string> = {
+  realm: "Realm",
+  trivia: "Trivia",
+  blitz: "Blitz",
+  flashcards: "Flashcards",
+  matching: "Matching",
+  "spot-the-lie": "Spot the Lie",
+};

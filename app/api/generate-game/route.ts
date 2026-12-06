@@ -33,6 +33,15 @@ import {
 } from "@/lib/arenaGenerate";
 import { modelLabel } from "@/lib/providers";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+// Game CONCEPTS (Wave 9, item 4): the concept schema + validation live
+// in lib/arenaConcepts.ts (pure, testable) — the route only calls them
+// through the same arena-generation service as the other steps.
+import {
+  ArenaConceptSchema,
+  ArenaConceptsSchema,
+  conceptGameInstruction,
+  validateConcepts,
+} from "@/lib/arenaConcepts";
 // Free-plan enforcement (Dec 5, plans job): server-side usage check
 // before serving, usage recorded only after a game is served.
 import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
@@ -160,6 +169,7 @@ export async function POST(req: NextRequest) {
       topicType,
       step,
       chosenTemplate,
+      chosenConcept,
       educationLevel,
       testTiming,
       studyHours,
@@ -172,6 +182,7 @@ export async function POST(req: NextRequest) {
       topicType?: string;
       step?: string;
       chosenTemplate?: unknown;
+      chosenConcept?: unknown;
       educationLevel?: string;
       testTiming?: string;
       studyHours?: string;
@@ -240,7 +251,7 @@ export async function POST(req: NextRequest) {
     if (!planGate.allowed) return planGate.response;
     const recordArenaUse = async (): Promise<void> => {
       const ctx = planGate.ctx;
-      if (step !== "templates" && ctx.serverEnforced && ctx.user && ctx.sb) {
+      if (step !== "templates" && step !== "concepts" && ctx.serverEnforced && ctx.user && ctx.sb) {
         await recordUsageEvent(ctx.sb, ctx.user.id, "arena");
       }
     };
@@ -295,6 +306,7 @@ export async function POST(req: NextRequest) {
       step: step ?? "full",
       topicText,
       chosenTemplate,
+      chosenConcept,
       educationLevel,
       testTiming,
       studyHours,
@@ -517,6 +529,80 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // ---- Step 1b: game CONCEPTS (Wave 9, item 4) — the new front
+    // door. Four DIFFERENT interactive game concepts in the spirit of
+    // Kahoot / Blooket, generated from the supplied material for the
+    // user to pick from. Concepts are ideas, not a game: no question
+    // count, no sample questions — the full game is built only after
+    // the pick (step=full with chosenConcept). Same service, same
+    // model chain, same cache as the template step; the concepts step
+    // never counts against the arena usage limit.
+    if (step === "concepts") {
+      let lastErr: unknown = null;
+      for (const model of models) {
+        try {
+          const conceptPrompt = `Topic / notes to dream up game concepts from:\n\n${topicText}`;
+          const { object } = await attemptWithService(
+            "arena-generation",
+            serviceTier,
+            model,
+            () =>
+              generateObjectSafe({
+                model,
+                zodSchema: ArenaConceptsSchema,
+                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), and one line on what the game world looks like. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
+                ...(attachImages
+                  ? { messages: buildImageMessage(conceptPrompt, images) }
+                  : { prompt: conceptPrompt }),
+                maxTokens: 1536,
+                maxRetries: 0,
+                abortSignal: AbortSignal.timeout(
+                  Math.min(10000, Math.max(1000, deadlineLeft()))
+                ),
+              }),
+            { isRetryable: isRetryableProviderError }
+          );
+
+          // Distinct mechanics are the point of the step — a set of
+          // four "race" concepts is refused here, not shown.
+          const { concepts, problems } = validateConcepts(object);
+          if (!concepts) {
+            throw new Error(
+              problems[0] ??
+                "The generator did not return distinct game concepts."
+            );
+          }
+          await setCached("arena-generation", serviceTier, cacheKeyInput, { concepts });
+          return NextResponse.json({ concepts });
+        } catch (err) {
+          lastErr = err;
+          console.error("[/api/generate-game concepts] attempt failed:", err);
+          if (!isRetryableProviderError(err)) break;
+        }
+      }
+
+      if (isOverloadedError(lastErr)) {
+        return NextResponse.json(
+          { error: OVERLOADED_MESSAGE },
+          { status: 503 }
+        );
+      }
+      if (classifyGameError(lastErr) === "timeout") {
+        return NextResponse.json(
+          { error: GAME_TIMEOUT_MESSAGE, retryable: true },
+          { status: 503 }
+        );
+      }
+      return NextResponse.json(
+        {
+          error:
+            "The AI couldn't dream up game concepts from this material right now — please try again.",
+          retryable: true,
+        },
+        { status: 500 }
+      );
+    }
+
     // ---- Step 2: full game (from a chosen template, or the old direct way) ----
     // (Models were resolved once above, shared by both steps.)
 
@@ -541,6 +627,17 @@ export async function POST(req: NextRequest) {
         )
         .join("\n");
       templateInstruction = `The user chose this game template — build the FULL game from it, keeping its title, game type, and style: title "${t.title}", game type "${t.gameType}", how it plays: "${t.description}".${sampleText ? `\nSample questions to match in style and difficulty:\n${sampleText}` : ""} Expand it into the full game below; do not switch to a different game type. `;
+    }
+
+    // A chosen CONCEPT (Wave 9, item 4): the user picked one of the
+    // generated concepts, so the full game is built AS that concept —
+    // its name, mechanic and style — on top of the same template
+    // instruction when both are present. An invalid concept object
+    // is ignored (the game builds from the topic alone) rather than
+    // failing the build.
+    const parsedConcept = ArenaConceptSchema.safeParse(chosenConcept);
+    if (parsedConcept.success) {
+      templateInstruction += conceptGameInstruction(parsedConcept.data);
     }
 
     // Build the full game (Dec 5 fix — the Marathon 30 failure):
