@@ -60,13 +60,24 @@ const POLL_MS = 5000;
  * friends only (never strangers, never pending requests), name the
  * group, and chat together. Guides shared here go to the whole group
  * as one message carrying the guide snapshot.
+ *
+ * School-only friending (Dec 6): when `schoolOnly` is set, the
+ * `friends` list the parent passes already contains only same-school
+ * friends, and the create / add guards below refuse any pick outside
+ * that list — a grandfathered cross-school friend can never be
+ * added to a new group. Existing groups and their members are
+ * untouched.
  */
 export default function GroupChats({
   user,
   friends,
+  schoolOnly = false,
 }: {
   user: AppUser;
   friends: FriendEntry[];
+  /** True when the caller is a school account: only same-school
+   *  friends may be picked. */
+  schoolOnly?: boolean;
 }) {
   const [summaries, setSummaries] = useState<GroupChatSummary[]>([]);
   const [senderProfiles, setSenderProfiles] = useState<Record<string, Profile>>({});
@@ -239,6 +250,21 @@ export default function GroupChats({
       setNotice("Pick at least one friend for the group.");
       return;
     }
+    // Defense in depth: the picker only ever offers the friends the
+    // parent passed (same-school only for school accounts), but refuse
+    // any pick outside that list rather than trusting the UI state.
+    if (
+      [...picked].some(
+        (id) => !acceptedFriends.some((f) => f.profile?.user_id === id)
+      )
+    ) {
+      setNotice(
+        schoolOnly
+          ? "Only friends in your school can join a group."
+          : "Only accepted friends can join a group."
+      );
+      return;
+    }
     setCreatingBusy(true);
     const res = await createGroup({
       creatorId: user.id,
@@ -372,6 +398,19 @@ export default function GroupChats({
     if (!openId) return;
     if (addPicked.size === 0) {
       setNotice("Pick at least one friend to add.");
+      return;
+    }
+    // Same guard as group creation: only offered friends may be added.
+    if (
+      [...addPicked].some(
+        (id) => !acceptedFriends.some((f) => f.profile?.user_id === id)
+      )
+    ) {
+      setNotice(
+        schoolOnly
+          ? "Only friends in your school can join a group."
+          : "Only accepted friends can join a group."
+      );
       return;
     }
     setManagingBusy(true);
@@ -849,6 +888,7 @@ export default function GroupChats({
       <p className="mt-1 text-sm text-ink-400">
         Chat with a group of your friends — and share guides with all of
         them at once. Only accepted friends can be in a group.
+        {schoolOnly && " For school accounts, only friends in your school."}
       </p>
       {notice && <p className="feedback-neutral mt-3">{notice}</p>}
 

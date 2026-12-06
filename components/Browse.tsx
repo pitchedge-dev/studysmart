@@ -17,11 +17,10 @@ import {
   listMyFavoriteIds,
   listPublicGuides,
   removeFavorite,
-  sendFriendRequest,
   type AppUser,
   type StudyGuideRow,
 } from "@/lib/supabase";
-import { recordOpenedAuthor } from "@/lib/friends";
+import { recordOpenedAuthor, sendFriendRequestChecked } from "@/lib/friends";
 import { coverImageOf } from "@/lib/coverImage";
 import type { GameData } from "./BattleArena";
 import type { GenerateResult } from "@/app/page";
@@ -241,7 +240,7 @@ export default function Browse({
                   <button
                     type="button"
                     onClick={async () => {
-                      const res = await sendFriendRequest(
+                      const res = await sendFriendRequestChecked(
                         user.id,
                         row.user_id
                       );

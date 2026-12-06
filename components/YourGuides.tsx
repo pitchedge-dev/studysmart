@@ -45,7 +45,6 @@ import {
   listSharedWithMe,
   removeFavorite,
   renameCourseGuides,
-  sendFriendRequest,
   sendGuideToFriend,
   setGuideCourse,
   setGuidePublic,
@@ -56,6 +55,7 @@ import {
   type SharedGuideRow,
   type StudyGuideRow,
 } from "@/lib/supabase";
+import { sendFriendRequestChecked } from "@/lib/friends";
 import { coverImageOf, downscaleToCover } from "@/lib/coverImage";
 import Avatar from "@/components/Avatar";
 import {
@@ -540,7 +540,7 @@ export default function YourGuides({
    *  the other person to accept; this only skips the username hunt. */
   async function addFriendById(id: string, label: string) {
     if (!user || id === user.id) return;
-    const res = await sendFriendRequest(user.id, id);
+    const res = await sendFriendRequestChecked(user.id, id);
     if (res.ok) {
       setSentFriendIds((prev) => new Set(prev).add(id));
       setNotice(`Friend request sent to ${label}.`);

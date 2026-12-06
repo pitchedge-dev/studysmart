@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   Loader2,
@@ -16,15 +16,19 @@ import {
   listMyFavorites,
   listSharedWithMe,
   removeFriend,
-  respondToFriendRequest,
-  sendFriendRequest,
   type AppUser,
   type FriendshipRow,
   type Profile,
 } from "@/lib/supabase";
 import {
+  CROSS_SCHOOL_FRIEND_MESSAGE,
+  filterProfilesToSchoolMembers,
+  filterShareableFriends,
+  listSameSchoolUserIds,
   loadOpenedAuthorIds,
+  respondToFriendRequestChecked,
   searchProfilesByUsername,
+  sendFriendRequestChecked,
 } from "@/lib/friends";
 import Avatar from "@/components/Avatar";
 import GroupChats from "./GroupChats";
@@ -56,8 +60,43 @@ export default function Friends({
   >([]);
   /** User ids a request was just sent to (shows "Request sent"). */
   const [sentIds, setSentIds] = useState<Set<string>>(new Set());
+  /**
+   * School scope (school-only friending, Dec 6): the user ids this
+   * account may friend — the caller plus every approved member of
+   * every school the caller is an approved member of. null = the
+   * caller is an individual account (no approved school), unrestricted.
+   * Loaded once per user; the single-flight ref below means search /
+   * suggestions never run unrestricted while the scope is still
+   * loading — they wait for it instead.
+   */
+  const [schoolScope, setSchoolScope] = useState<{
+    loaded: boolean;
+    sameSchoolIds: Set<string> | null;
+  }>({ loaded: false, sameSchoolIds: null });
+  const schoolScopePromiseRef = useRef<Promise<{
+    loaded: boolean;
+    sameSchoolIds: Set<string> | null;
+  }> | null>(null);
 
-  async function refresh() {
+  async function getSchoolScope(): Promise<{
+    loaded: boolean;
+    sameSchoolIds: Set<string> | null;
+  }> {
+    if (schoolScopePromiseRef.current) return schoolScopePromiseRef.current;
+    const p = (async () => {
+      const ids = await listSameSchoolUserIds(user.id);
+      const scope = { loaded: true, sameSchoolIds: ids };
+      setSchoolScope(scope);
+      return scope;
+    })();
+    schoolScopePromiseRef.current = p;
+    return p;
+  }
+
+  async function refresh(
+    scopeArg?: { loaded: boolean; sameSchoolIds: Set<string> | null }
+  ) {
+    const scope = scopeArg ?? (await getSchoolScope());
     setLoading(true);
     const list = await listFriendships(user.id);
     setRows(list);
@@ -74,9 +113,16 @@ export default function Friends({
           byId[r.requester_id === user.id ? r.addressee_id : r.requester_id] ??
           null,
       }));
-    onFriendsChanged(accepted);
+    // Sharing surfaces (GroupChats picker, YourGuides send-to-friend
+    // dropdown) only ever offer same-school friends to a school
+    // account. Until the scope has loaded, offer nothing — fail
+    // closed, never an unrestricted list. The "Your friends" list
+    // below is NOT filtered: grandfathered friendships stay visible.
+    onFriendsChanged(
+      scope.loaded ? filterShareableFriends(accepted, scope.sameSchoolIds) : []
+    );
     setLoading(false);
-    void loadSuggestions(list);
+    void loadSuggestions(list, scope);
   }
 
   /**
@@ -86,7 +132,10 @@ export default function Friends({
    * never strangers at random. People you already friended (or already
    * have a pending request with) are left out.
    */
-  async function loadSuggestions(list: FriendshipRow[]) {
+  async function loadSuggestions(
+    list: FriendshipRow[],
+    scope: { loaded: boolean; sameSchoolIds: Set<string> | null }
+  ) {
     const known = new Set<string>([user.id]);
     for (const r of list) {
       known.add(r.requester_id);
@@ -115,8 +164,9 @@ export default function Friends({
       return;
     }
     const found = await getProfilesByIds(ids);
+    // School accounts only ever see same-school suggestions.
     setSuggestions(
-      found.map((p) => ({
+      filterProfilesToSchoolMembers(found, scope.sameSchoolIds).map((p) => ({
         profile: p,
         reason: reasonById.get(p.user_id) ?? "",
       }))
@@ -124,7 +174,12 @@ export default function Friends({
   }
 
   useEffect(() => {
-    refresh();
+    schoolScopePromiseRef.current = null;
+    setSchoolScope({ loaded: false, sameSchoolIds: null });
+    void (async () => {
+      const scope = await getSchoolScope();
+      await refresh(scope);
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user.id]);
 
@@ -142,16 +197,31 @@ export default function Friends({
     return profiles[otherId] ?? null;
   }
 
-  /** Accepted friends as FriendEntry rows — what GroupChats picks from. */
-  const acceptedEntries: FriendEntry[] = accepted.map((row) => ({
-    friendshipId: row.id,
-    profile: otherProfile(row),
-  }));
+  /** Accepted friends as FriendEntry rows — what GroupChats picks from.
+   *  School accounts only ever pick same-school friends there (the
+   *  same filter as the send-to-friend dropdown); until the scope has
+   *  loaded, nothing is offered. Grandfathered cross-school friends
+   *  still show in "Your friends" below — they just cannot be added
+   *  to a new group. */
+  const acceptedEntries: FriendEntry[] = (
+    schoolScope.loaded
+      ? filterShareableFriends(
+          accepted.map((row) => ({
+            friendshipId: row.id,
+            profile: otherProfile(row),
+          })),
+          schoolScope.sameSchoolIds
+        )
+      : []
+  );
 
-  /** One-tap add from any result/suggestion row. Requests still need
-   *  the other person to accept — this only makes finding them easy. */
+  /** One-tap add from any result/suggestion row. Goes through
+   *  /api/friends/request, which enforces the school rule
+   *  server-side — a school account cannot request someone outside
+   *  its school even if the name was reached another way. Requests
+   *  still need the other person to accept. */
   async function addFriend(profile: Profile) {
-    const res = await sendFriendRequest(user.id, profile.user_id);
+    const res = await sendFriendRequestChecked(user.id, profile.user_id);
     if (res.ok) {
       setNotice(`Friend request sent to @${profile.username}.`);
       setSentIds((prev) => new Set(prev).add(profile.user_id));
@@ -165,7 +235,8 @@ export default function Friends({
     }
   }
 
-  /** Live partial search: type a few letters, get matching usernames. */
+  /** Live partial search: type a few letters, get matching usernames.
+   *  A school account only ever sees its own school's members. */
   async function runSearch(query: string) {
     const name = query.trim().toLowerCase();
     if (name.length < 2) {
@@ -176,7 +247,13 @@ export default function Friends({
       return;
     }
     setSearching(true);
-    const found = await searchProfilesByUsername(name);
+    const scope = await getSchoolScope();
+    const found = await searchProfilesByUsername(
+      name,
+      [],
+      8,
+      scope.sameSchoolIds ? [...scope.sameSchoolIds] : null
+    );
     setSearching(false);
     setResults(found);
     setSearchMessage(
@@ -220,6 +297,17 @@ export default function Friends({
       setSearchMessage("That is your own account.");
       return;
     }
+    // Exact lookup bypasses the live-search scope filter, so check
+    // the school rule here too — a school account may not request
+    // someone outside its school, even by exact username.
+    const scope = await getSchoolScope();
+    if (
+      scope.sameSchoolIds !== null &&
+      !scope.sameSchoolIds.has(found.user_id)
+    ) {
+      setSearchMessage(CROSS_SCHOOL_FRIEND_MESSAGE);
+      return;
+    }
     setResults([found]);
   }
 
@@ -231,6 +319,12 @@ export default function Friends({
       <p className="mt-1 text-sm text-ink-400">
         Find friends by username — emails are never shown. Only accepted
         friends can receive guides from you.
+        {schoolScope.loaded && schoolScope.sameSchoolIds !== null && (
+          <>
+            {" "}
+            Your school account can only friend people in your school.
+          </>
+        )}
       </p>
       {notice && <p className="feedback-neutral mt-3">{notice}</p>}
 
@@ -389,9 +483,23 @@ export default function Friends({
                   <button
                     type="button"
                     onClick={async () => {
-                      await respondToFriendRequest(row.id, true);
-                      setNotice("Friend request accepted.");
-                      refresh();
+                      // Accept re-checks the school rule server-side:
+                      // a cross-school request can never become a
+                      // friendship. A blocked accept leaves the row
+                      // pending — the recipient can still decline it.
+                      const res = await respondToFriendRequestChecked(
+                        row.id,
+                        true
+                      );
+                      if (res.ok) {
+                        setNotice("Friend request accepted.");
+                        refresh();
+                      } else {
+                        setNotice(
+                          res.message ?? "Could not accept the request."
+                        );
+                        refresh();
+                      }
                     }}
                     className="btn-primary px-3 py-2 text-sm"
                   >
@@ -400,7 +508,15 @@ export default function Friends({
                   <button
                     type="button"
                     onClick={async () => {
-                      await respondToFriendRequest(row.id, false);
+                      const res = await respondToFriendRequestChecked(
+                        row.id,
+                        false
+                      );
+                      if (!res.ok) {
+                        setNotice(
+                          res.message ?? "Could not decline the request."
+                        );
+                      }
                       refresh();
                     }}
                     className="btn-ghost"
@@ -492,7 +608,13 @@ export default function Friends({
       </div>
 
       <div className="mt-6 border-t border-ink-100 pt-5">
-        <GroupChats user={user} friends={acceptedEntries} />
+        <GroupChats
+          user={user}
+          friends={acceptedEntries}
+          schoolOnly={
+            schoolScope.loaded && schoolScope.sameSchoolIds !== null
+          }
+        />
       </div>
     </div>
   );

@@ -36,6 +36,10 @@ import {
   type Profile,
 } from "@/lib/supabase";
 import {
+  filterProfilesToSchoolMembers,
+  listSameSchoolUserIds,
+} from "@/lib/friends";
+import {
   hasEnrichment,
   requestEnrichment,
 } from "@/lib/enrichGuide";
@@ -499,7 +503,11 @@ export default function GuideView({
           r.requester_id === userId ? r.addressee_id : r.requester_id
         );
       const found = await getProfilesByIds([...new Set(ids)]);
-      if (alive) setSendFriends(found);
+      // School-only friending (Wave 9): a school account is only ever
+      // offered same-school friends here; individuals pass through.
+      const sameSchoolIds = await listSameSchoolUserIds(userId);
+      if (alive)
+        setSendFriends(filterProfilesToSchoolMembers(found, sameSchoolIds));
     })();
     return () => {
       alive = false;

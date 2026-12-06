@@ -25,6 +25,7 @@ import {
   type Profile,
   type StudyGuideRow,
 } from "@/lib/supabase";
+import { listSameSchoolUserIds } from "@/lib/friends";
 
 export const MAX_GROUP_NAME_LENGTH = 80;
 export const MAX_MESSAGE_LENGTH = 1000;
@@ -474,6 +475,19 @@ export async function createGroup(args: {
     );
   const memberError = validateNewMembers(args.memberIds, acceptedIds, args.creatorId);
   if (memberError) return { ok: false, message: memberError };
+  // School-only friending (Wave 9): a school account can only add
+  // people in their own school. Individuals (sameSchool === null)
+  // are unaffected. Grandfathered friendships are untouched — this
+  // only gates NEW members.
+  const sameSchoolIds = await listSameSchoolUserIds(args.creatorId);
+  if (sameSchoolIds !== null) {
+    const outside = args.memberIds.filter((id) => !sameSchoolIds.has(id));
+    if (outside.length > 0)
+      return {
+        ok: false,
+        message: "School accounts can only add people in their own school.",
+      };
+  }
   const unique = [...new Set(args.memberIds)];
   const { data: group, error: groupError } = await sb
     .from("group_chats")
@@ -713,6 +727,17 @@ export async function addGroupMembers(args: {
     args.actorId
   );
   if (error) return { ok: false, message: error };
+  // School-only friending (Wave 9): same rule as createGroup — a
+  // school account can only add people in their own school.
+  const sameSchoolIds = await listSameSchoolUserIds(args.actorId);
+  if (sameSchoolIds !== null) {
+    const outside = args.memberIds.filter((id) => !sameSchoolIds.has(id));
+    if (outside.length > 0)
+      return {
+        ok: false,
+        message: "School accounts can only add people in their own school.",
+      };
+  }
   const { error: insertError } = await sb
     .from("group_chat_members")
     .insert(
