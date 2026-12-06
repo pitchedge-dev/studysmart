@@ -171,14 +171,19 @@ check("single-row worst case fits a 1920px viewport with slack", () => {
   const b = TEACHER_PORTAL_NAV_WIDTH_BUDGET;
   // Worst case = Silent Help badge present + Study Mode active.
   const worst = teacherPortalNavSingleRowWorstCasePx();
-  assert.strictEqual(worst, 1795);
+  assert.strictEqual(worst, 1875);
   const available = 1920 - b.containerPadding;
   assert.ok(worst <= available, `worst ${worst} > available ${available}`);
-  assert.ok(available - worst >= 50, `only ${available - worst}px slack at 1920`);
+  // 20px floor, not 50px: the pills take 192px so short school
+  // names render in full (Dec 6 fix — 144px/160px caps truncated
+  // "StudySMART × Test School" and "No periods yet"). The hard
+  // guard above (worst <= available) still fails first on growth.
+  assert.ok(available - worst >= 20, `only ${available - worst}px slack at 1920`);
   // The no-icon tabs must be narrower than the with-icon tabs.
   assert.ok(b.tabsNoIcons < b.tabsWithIcons);
-  // Single-row pills are the compressed versions.
-  assert.ok(b.schoolPillSingleRow < b.schoolPillTwoRow);
+  // Single-row pills are no longer compressed below two-row
+  // (Dec 6 fix — see above).
+  assert.ok(b.schoolPillSingleRow <= b.schoolPillTwoRow);
   assert.ok(b.rightGroupSingleRow < b.rightGroupTwoRow);
 });
 

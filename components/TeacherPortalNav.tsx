@@ -52,7 +52,9 @@ import Avatar from "@/components/Avatar";
  * split at TEACHER_PORTAL_NAV_SINGLE_ROW_MIN_WIDTH (1900px):
  * - < 1900px: TWO ROWS — row 1 is brand + pills + right group,
  *   row 2 (basis-full) is the 5 tabs, centered, icons shown.
- * - >= 1900px: ONE ROW — school pill capped tighter, tab icons
+ * - >= 1900px: ONE ROW — school pill and period switcher cap at
+ *   192px (same as two-row; a tighter cap truncated short names —
+ *   see the Dec 6 fix note on the budget below), tab icons
  *   hidden, "Preview Student View" shortened to "Student View",
  *   tab padding px-2. Nothing is dropped in either mode.
  * The nav never gets overflow-x-auto: the tab dropdowns are
@@ -67,10 +69,18 @@ import Avatar from "@/components/Avatar";
  *   1342 available; row 2 = tabs with icons 847 + Silent Help
  *   badge 36 = 883 of 1342. Both rows have 200px+ slack.
  * - 1920px viewport, single-row mode: brand 274 + school pill
- *   144 + period 160 + tabs without icons 747 + right group 372
- *   (short Student View label) + gaps 32 = 1729 of 1896
+ *   192 + period 192 + tabs without icons 747 + right group 372
+ *   (short Student View label) + gaps 32 = 1809 of 1896
  *   available; worst case (+36 Silent Help badge, +30 active
- *   "End Study Mode (Active)" label) = 1795, still 101px slack.
+ *   "End Study Mode (Active)" label) = 1875, still 21px slack.
+ *   (Dec 6 fix: the pills used to cap at 144px / 160px here,
+ *   which truncated "StudySMART × Test School" and "No periods
+ *   yet" even though the bar had free space. The caps are now
+ *   192px in both modes so short names render in full; longer
+ *   school names still truncate, with the full name in the
+ *   title tooltip. The slack floor in the test is 20px, not
+ *   50px — the hard guard is worst <= available, which still
+ *   fails first on any growth.)
  * - Below xl (1280px) the "Educator Portal" badge hides and the
  *   pills cap tighter, so row 1 still fits at a 1024px viewport
  *   (brand 140 + pill 160 + period 192 + right 372 + gaps 24 =
@@ -266,12 +276,18 @@ export const TEACHER_PORTAL_NAV_WIDTH_BUDGET = {
   leftGroup: 274,
   /** Same, with the badge hidden below xl (1024–1279px). */
   leftGroupNoBadge: 140,
-  /** School pill: truncated harder in single-row mode; compact at lg. */
-  schoolPillSingleRow: 144,
+  /** School pill: 192px in both modes (Dec 6 fix — the 144px
+   *  single-row cap truncated even a short name: "StudySMART ×
+   *  Test School" rendered "StudySMART × Tes…" at 1920px despite
+   *  free space in the bar. Longer names still truncate, with the
+   *  full name in the title tooltip). */
+  schoolPillSingleRow: 192,
   schoolPillTwoRow: 192,
   schoolPillCompact: 160,
-  /** Period switcher: 160px in single-row mode, 192px in two-row. */
-  periodSwitcherSingleRow: 160,
+  /** Period switcher: 192px in both modes (Dec 6 fix — the 160px
+   *  single-row cap truncated "No periods yet" to "No periods …";
+   *  the button holds a clock icon + text + chevron, ~170px). */
+  periodSwitcherSingleRow: 192,
   periodSwitcherTwoRow: 192,
   /** All 5 tabs, labels + chevrons + padding, with / without icons. */
   tabsWithIcons: 847,
@@ -618,9 +634,10 @@ export default function TeacherPortalNav({
             Educator Portal
           </span>
         </a>
-        {/* School pill truncates harder in single-row mode (144px). */}
+        {/* School pill: 192px cap in both modes (Dec 6 fix — a
+            144px cap truncated "StudySMART × Test School"). */}
         <span
-          className="hidden max-w-40 truncate rounded-full border border-ink-200 px-2.5 py-1 text-xs font-bold text-ink-600 dark:border-ink-700 dark:text-ink-300 md:inline-block xl:max-w-48 min-[1900px]:max-w-36"
+          className="hidden max-w-40 truncate rounded-full border border-ink-200 px-2.5 py-1 text-xs font-bold text-ink-600 dark:border-ink-700 dark:text-ink-300 md:inline-block xl:max-w-48 min-[1900px]:max-w-48"
           title={`StudySMART × ${school.name}`}
         >
           StudySMART × {school.name}
@@ -640,7 +657,7 @@ export default function TeacherPortalNav({
                   ? `Current period: ${periodDisplayLabel(selectedPeriod)} — switch class period`
                   : "Switch class period"
             }
-            className="inline-flex max-w-36 items-center gap-1 rounded-lg border border-ink-300 px-2.5 py-2 text-xs font-bold text-ink-700 hover:bg-ink-50 dark:border-ink-600 dark:text-ink-200 dark:hover:bg-ink-800 sm:max-w-48 sm:text-sm min-[1900px]:max-w-40"
+            className="inline-flex max-w-36 items-center gap-1 rounded-lg border border-ink-300 px-2.5 py-2 text-xs font-bold text-ink-700 hover:bg-ink-50 dark:border-ink-600 dark:text-ink-200 dark:hover:bg-ink-800 sm:max-w-48 sm:text-sm min-[1900px]:max-w-48"
           >
             <ClockIcon />
             <span className="truncate">
