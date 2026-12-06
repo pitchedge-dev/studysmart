@@ -14,8 +14,8 @@ import {
 import {
   isDropdownGroup,
   isPlainNavItem,
-  NAV_GROUPS,
   navItemDisplayLabel,
+  visibleNavGroups,
   type AccountSection,
   type ArenaSetup,
   type NavItem,
@@ -68,6 +68,7 @@ export default function SectionNav({
   onGoToAnchor,
   onOpenAccount,
   ageTier,
+  hiddenSections,
 }: {
   section: SectionId;
   goToSection: (next: SectionId) => void;
@@ -92,11 +93,22 @@ export default function SectionNav({
    *  gets simpler words, 9–12 exam terms, 18+ plain academic
    *  labels. Defaults to Middle when the caller does not pass it. */
   ageTier?: AgeTierId;
+  /** Sections the current user must not see at all (Wave 8:
+   *  "tasks" for individual learners — lib/studentPortal.ts).
+   *  Items naming a hidden section are omitted; a group left with
+   *  no items is omitted too. The parent still guards goToSection,
+   *  so a hidden section can never be reached by shortcut or
+   *  palette either. */
+  hiddenSections?: SectionId[];
 }) {
   // Age-tier labels: the tier affects the words on screen, not just
   // AI prompts. A missing key falls back to the canonical label, so
   // a label lookup can never blank a tab.
   const labels = ageLabelsFor(ageTier);
+  // Visible groups after the hidden-section filter above: every
+  // render path and the keyboard focus helper read these, never
+  // NAV_GROUPS directly, so a hidden item can never be focused.
+  const visibleGroups = visibleNavGroups(hiddenSections);
   // Open state is the lib/navDropdown.ts machine: it remembers HOW
   // the menu was opened (hover / click / keyboard), so a click can
   // never close the menu that hover just opened.
@@ -124,7 +136,7 @@ export default function SectionNav({
   }
 
   function focusItem(groupId: string, index: number) {
-    const group = NAV_GROUPS.find((g) => g.id === groupId);
+    const group = visibleGroups.find((g) => g.id === groupId);
     if (!group) return;
     const clamped = Math.max(0, Math.min(group.items.length - 1, index));
     itemRefs.current[`${groupId}:${group.items[clamped].key}`]?.focus();
@@ -194,7 +206,7 @@ export default function SectionNav({
           here — an overflow container would clip the dropdown panels
           below. */}
       <div className="mx-auto flex max-w-5xl items-center gap-1 px-4 py-1.5 sm:px-6">
-        {NAV_GROUPS.map((group) => {
+        {visibleGroups.map((group) => {
           const GroupIcon = group.icon;
           // Single-item groups are a direct button, not a dropdown.
           if (!isDropdownGroup(group)) {

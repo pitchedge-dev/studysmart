@@ -37,10 +37,18 @@ export async function GET(req: NextRequest) {
     .from("outreach_templates")
     .select("step, subject, body")
     .order("step", { ascending: true });
-  if (error || !data || data.length !== 3) {
+  // Wave 8: steps 4 (pilot) + 5 (Stripe welcome) live in the same
+  // table (migration 0040). The drip is still exactly steps 1–3,
+  // so filter to the drip steps before the length check — otherwise
+  // a 5-row table would read as "no saved templates" and block
+  // every drip send.
+  const dripRows = (data ?? []).filter(
+    (r) => typeof r.step === "number" && r.step >= 1 && r.step <= 3
+  );
+  if (error || !data || dripRows.length !== 3) {
     return NextResponse.json({ ok: true, templates: DRIP_TEMPLATES, saved: false });
   }
-  const parsed = validDripTemplates(data);
+  const parsed = validDripTemplates(dripRows);
   return NextResponse.json({
     ok: true,
     templates: parsed ?? DRIP_TEMPLATES,

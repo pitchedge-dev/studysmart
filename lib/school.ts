@@ -24,7 +24,18 @@ export const FOUNDING_SCHOOLS_LIMIT = 10;
 export const PILOT_DAYS = 30;
 export const PILOT_MAX_TEACHERS = 5;
 
-export type SchoolRole = "school_admin" | "teacher" | "student";
+/**
+ * Membership-level school roles. "administration" (the onboarding
+ * name) stays "school_admin" here — see
+ * onboardingRoleToMembershipRole in lib/roleCodes.ts. "tech_department"
+ * is its own membership role (migration 0037 widens the membership
+ * role check to allow it).
+ */
+export type SchoolRole =
+  | "school_admin"
+  | "teacher"
+  | "student"
+  | "tech_department";
 
 export type RegisteredSchool = {
   id: string;
@@ -82,6 +93,16 @@ export type SchoolAccess =
  * when a School Admin approves their account (see lib/schoolSupabase).
  * An unregistered domain → standard Free/Scholar, with manual School
  * Access / Pilot Code entry as the backup path.
+ *
+ * NOTE (Wave 8): this domain-detection routing is UNCHANGED — it
+ * still only routes school_admin/teacher → /school-admin and student
+ * → school-student. The new onboarding roles "administration" and
+ * "tech_department" do NOT route through domain detection; they
+ * route via the role-code onboarding flow (lib/roleCodes.ts
+ * roleRoute: administration → /school-admin/executive,
+ * tech_department → /school-admin/tech), which writes the membership
+ * first. A tech_department member reaching this function still lands
+ * on /school-admin through the teacher/staff branch.
  */
 export function detectSchoolAccess(
   email: string | null | undefined,
@@ -257,6 +278,10 @@ export const SCHOOL_PERMISSIONS = {
   approveTeachers: ["school_admin"],
   manageScheduleFeed: ["school_admin"],
   manageVipCodes: ["school_admin"],
+  viewExecutivePortal: ["school_admin"],
+  manageRoleCodes: ["school_admin"],
+  viewTechPortal: ["school_admin", "tech_department"],
+  manageTechSettings: ["school_admin", "tech_department"],
   viewStudentTracker: ["school_admin", "teacher"],
   createTasks: ["school_admin", "teacher"],
   generateAiMaterial: ["school_admin", "teacher"],

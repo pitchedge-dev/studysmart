@@ -21,7 +21,7 @@
  * (No test runner in package.json; plain node:assert, no network, no DB.)
  */
 import assert from "node:assert";
-import { ALL_NAV_SECTIONS, NAV_GROUPS, navItemDisplayLabel, type SectionId } from "./navGroups";
+import { ALL_NAV_SECTIONS, NAV_GROUPS, navItemDisplayLabel, visibleNavGroups, type SectionId } from "./navGroups";
 import { AGE_LABELS } from "./ageLabels";
 import { AGE_TIERS } from "./ageTier";
 
@@ -249,6 +249,43 @@ check("action items keep their own name in every tier; plain home items take the
     navItemDisplayLabel(studyHub.items[0], AGE_LABELS["early-elementary"].nav),
     "Study Time",
   );
+});
+
+// Wave 8: hidden sections — individual learners never see Tasks.
+check("visibleNavGroups: no filter returns the full nav", () => {
+  assert.strictEqual(visibleNavGroups(), NAV_GROUPS);
+  assert.strictEqual(visibleNavGroups([]), NAV_GROUPS);
+});
+
+check("visibleNavGroups: hiding tasks drops only the My Tasks row", () => {
+  const visible = visibleNavGroups(["tasks"]);
+  const allKeys = visible.flatMap((g) => g.items.map((i) => i.key));
+  assert.ok(!allKeys.includes("my-tasks"));
+  // Everything else survives, groups included (You keeps Progress
+  // + Achievements, so no group is dropped for this filter).
+  assert.strictEqual(visible.length, NAV_GROUPS.length);
+  assert.strictEqual(
+    allKeys.length,
+    NAV_GROUPS.flatMap((g) => g.items).length - 1,
+  );
+});
+
+check("visibleNavGroups: hiding a section never drops href/account items", () => {
+  // "tasks" has no href/account items; hiding every section proves
+  // the rule instead: only section-bound rows go, actions stay.
+  const visible = visibleNavGroups([
+    "generate", "flashcards", "my-guides", "browse", "arena",
+    "homework", "review", "music", "video-hub", "video-studio",
+    "progress", "friends", "achievements", "pricing", "tasks",
+  ]);
+  for (const group of visible) {
+    for (const item of group.items) {
+      assert.ok(
+        item.section === undefined,
+        `section item survived a hide-all filter: ${item.key}`,
+      );
+    }
+  }
 });
 
 console.log(`\n${passed} checks passed`);

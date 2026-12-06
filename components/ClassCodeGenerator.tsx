@@ -1,0 +1,285 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getSupabase } from "@/lib/supabase";
+
+/**
+ * ClassCodeGenerator — the teacher's class codes (Wave 8, Dec 6 2026).
+ *
+ * Mounted in the portal's Schedule & Rosters tab. On mount it loads
+ * the teacher's codes from GET /api/classes/list; when the teacher
+ * has none, it issues an initial code automatically (POST
+ * /api/classes/create { auto: true } → name "CLASS-1") so there is
+ * always one code to write on the board. "+ Create New Class Code"
+ * opens a name input — the teacher names each code themselves
+ * (e.g. ALGEBRA-P2, BIO-HONORS) and the server reports the code
+ * actually issued (a collision appends -2, -3, …).
+ *
+ * All errors are shown inline, honestly — a failed load or create
+ * never silently renders an empty list.
+ */
+
+type ClassCodeRow = {
+  id: string;
+  code: string;
+  name: string;
+  teacherId: string;
+  teacherName: string;
+  studentCount: number;
+  createdAt: string;
+};
+
+async function authedFetch(
+  path: string,
+  init?: RequestInit
+): Promise<{ res: Response; body: Record<string, unknown> }> {
+  const sb = getSupabase();
+  const { data } = (await sb?.auth.getSession()) ?? { data: null };
+  const token = data?.session?.access_token ?? "";
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      ...(init?.headers ?? {}),
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await res.json()) as Record<string, unknown>;
+  } catch {
+    body = {};
+  }
+  return { res, body };
+}
+
+export default function ClassCodeGenerator({
+  schoolId,
+  teacherId,
+  schoolName,
+}: {
+  schoolId: string;
+  teacherId: string;
+  schoolName: string;
+}) {
+  const [codes, setCodes] = useState<ClassCodeRow[]>([]);
+  const [isAdminView, setIsAdminView] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createMsg, setCreateMsg] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  /** The auto-create runs once per mount — the list refresh after
+   *  a create must not trigger a second initial code. */
+  const autoTried = useRef(false);
+
+  const load = useCallback(async () => {
+    setError(null);
+    const { res, body } = await authedFetch("/api/classes/list");
+    if (!res.ok || body.ok !== true) {
+      setLoading(false);
+      setError(
+        typeof body.error === "string"
+          ? body.error
+          : "Couldn't load your class codes."
+      );
+      return { codes: [] as ClassCodeRow[], ok: false };
+    }
+    const list = (body.codes ?? []) as ClassCodeRow[];
+    setCodes(list);
+    setIsAdminView(body.isAdmin === true);
+    setLoading(false);
+    return { codes: list, ok: true };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const { codes: list, ok } = await load();
+      if (!live || !ok) return;
+      // No codes of my own yet → issue the initial one. A
+      // school_admin sees everyone's codes, so the check is
+      // restricted to codes owned by this teacher.
+      const mine = list.filter((c) => c.teacherId === teacherId);
+      if (mine.length === 0 && !autoTried.current) {
+        autoTried.current = true;
+        const { res, body } = await authedFetch("/api/classes/create", {
+          method: "POST",
+          body: JSON.stringify({ auto: true }),
+        });
+        if (res.ok && body.ok === true) {
+          setCreateMsg(
+            `Your first class code is ${(body as { code?: string }).code ?? "CLASS-1"} — write it on the board; students join with it.`
+          );
+          await load();
+        } else if (typeof body.error === "string") {
+          setError(body.error);
+        }
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [load, teacherId]);
+
+  async function createCode() {
+    const name = newName.trim();
+    if (!name) {
+      setCreateError("Give the class code a name — e.g. ALGEBRA-P2.");
+      return;
+    }
+    setCreating(true);
+    setCreateError(null);
+    setCreateMsg(null);
+    const { res, body } = await authedFetch("/api/classes/create", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    setCreating(false);
+    if (!res.ok || body.ok !== true) {
+      setCreateError(
+        typeof body.error === "string" ? body.error : "Couldn't create that class code."
+      );
+      return;
+    }
+    setNewName("");
+    setShowForm(false);
+    setCreateMsg(
+      `Class code ${(body as { code?: string }).code ?? ""} is ready — write it on the board.`
+    );
+    await load();
+  }
+
+  async function copyCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      window.setTimeout(() => setCopiedCode((cur) => (cur === code ? null : cur)), 2000);
+    } catch {
+      setCreateError(`Copy didn't work — the code is ${code}.`);
+    }
+  }
+
+  if (loading) {
+    return (
+      <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+        <h2 className="font-bold text-ink-900 dark:text-white">Class codes</h2>
+        <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">Loading your class codes…</p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+      <h2 className="font-bold text-ink-900 dark:text-white">
+        Class codes — {schoolName}
+      </h2>
+      <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
+        Write a code on the board and students join that class with it. Each code is yours to
+        name — one per period or section, e.g. ALGEBRA-P2, BIO-HONORS.
+        {isAdminView
+          ? " As School Admin you see every teacher's codes for the school."
+          : ""}
+      </p>
+      {error && (
+        <p
+          role="alert"
+          className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 dark:bg-red-950 dark:text-red-200"
+        >
+          {error}
+        </p>
+      )}
+      {codes.length === 0 && !error ? (
+        <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+          No class codes yet. Your first code is created automatically — if it didn&apos;t
+          appear, use the button below.
+        </p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {codes.map((c) => (
+            <li
+              key={c.id}
+              className="flex flex-wrap items-center gap-2 rounded-xl bg-ink-50 px-3 py-2 text-sm dark:bg-ink-900"
+            >
+              <span className="font-bold text-ink-900 dark:text-white">{c.name}</span>
+              <span className="rounded-md bg-white px-2 py-0.5 font-mono font-bold text-indigo-700 dark:bg-ink-800 dark:text-indigo-300">
+                {c.code}
+              </span>
+              <span className="text-ink-500 dark:text-ink-400">
+                {c.studentCount === 1
+                  ? "1 student joined"
+                  : `${c.studentCount} students joined`}
+                {isAdminView ? ` · ${c.teacherName}` : ""}
+              </span>
+              <button
+                type="button"
+                onClick={() => void copyCode(c.code)}
+                className="ml-auto rounded-lg border border-ink-300 px-3 py-1 text-xs font-bold dark:border-ink-600"
+              >
+                {copiedCode === c.code ? "Copied!" : "Copy code"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {createMsg && <p className="mt-2 text-sm font-semibold text-emerald-700">{createMsg}</p>}
+      {showForm ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <input
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void createCode();
+            }}
+            placeholder="Name this class code — e.g. ALGEBRA-P2"
+            aria-label="Name this class code"
+            className="min-w-0 flex-1 rounded-lg border border-ink-300 px-3 py-2 text-sm dark:border-ink-600 dark:bg-ink-900"
+          />
+          <button
+            type="button"
+            disabled={creating || !newName.trim()}
+            onClick={() => void createCode()}
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          >
+            {creating ? "Creating…" : "Create code"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowForm(false);
+              setCreateError(null);
+            }}
+            className="rounded-lg border border-ink-300 px-4 py-2 text-sm font-bold dark:border-ink-600"
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setShowForm(true);
+            setCreateMsg(null);
+          }}
+          className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+        >
+          + Create New Class Code
+        </button>
+      )}
+      {createError && (
+        <p
+          role="alert"
+          className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 dark:bg-red-950 dark:text-red-200"
+        >
+          {createError}
+        </p>
+      )}
+      <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">
+        Codes are join keys, not secrets — anyone who knows a code can join that class.
+      </p>
+    </section>
+  );
+}

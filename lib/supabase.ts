@@ -183,13 +183,14 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
  *  in the app selects exactly these columns, so the main app and
  *  the Educator Portal can never disagree about what a profile
  *  carries — in particular site_version + version_toggle_unlocked
- *  (migration 0035). getMyProfile, getProfileByUsername and
- *  ensureProfile (lib/profileRepair.ts) all read through this
- *  constant. The fallback sets below exist only so a select still
- *  degrades gracefully when a migration has not been applied live
- *  yet. */
+ *  (migration 0035) and onboarding_completed + onboarding_school_id
+ *  + onboarding_school_role (migration 0037, Wave 8). getMyProfile,
+ *  getProfileByUsername and ensureProfile (lib/profileRepair.ts)
+ *  all read through this constant. The fallback sets below exist
+ *  only so a select still degrades gracefully when a migration has
+ *  not been applied live yet. */
 export const PROFILE_COLUMNS =
-  "user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, created_at";
+  "user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, onboarding_completed, onboarding_school_id, onboarding_school_role, created_at";
 
 /** Profile column sets, newest first. A select that names a column
  *  from a migration not yet applied live fails with 42703, so the

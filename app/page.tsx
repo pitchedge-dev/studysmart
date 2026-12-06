@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
@@ -109,6 +109,7 @@ import SchoolStudentPanel from "@/components/SchoolStudentPanel";
 import ExitTicketStudent from "@/components/ExitTicketStudent";
 import StudyModeStudent, { type ActiveStudyMode } from "@/components/StudyModeStudent";
 import {
+  ADMIN_ROUTE_PENDING_KEY,
   consumeAdminRoutePending,
   detectSchoolAccess,
   markAdminRoutePending,
@@ -174,6 +175,12 @@ import {
 import { isLimitError, streamGenerate } from "@/lib/generationStream";
 import { authedFetch } from "@/lib/authedFetch";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
+import { shouldShowOnboarding } from "@/lib/onboarding";
+import {
+  isIndividualLearner,
+  shouldShowTasksForUser,
+} from "@/lib/studentPortal";
+import JoinClassButton from "@/components/JoinClassButton";
 import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
 import {
@@ -423,6 +430,50 @@ export default function Home() {
   const [schoolFeedbackByTask, setSchoolFeedbackByTask] = useState<Record<string, SchoolFeedback[]>>({});
   const [schoolSquads, setSchoolSquads] = useState<StudySquad[]>([]);
 
+  // Student portal gating (Wave 8): the onboarding rewrite splits
+  // accounts into individual learners (Path A) and school students
+  // (Path B). The rule itself lives in lib/studentPortal.ts so the
+  // Hub and /tasks can never disagree — this block only holds the
+  // signals that feed it.
+  // onboardingState — the two onboarding columns from migration
+  // 0037. They are NOT in getMyProfile's PROFILE_COLUMNS, so
+  // refreshAuth reads them directly below (a missing-column error
+  // means the migration is not applied live yet, and the state
+  // stays null — the wizard then shows, which is the safe
+  // direction for a new sign-up).
+  const [onboardingState, setOnboardingState] = useState<{
+    completed: boolean | null;
+    schoolId: string | null;
+  } | null>(null);
+  // Session-only wizard dismissal (Skip, or Done): the wizard never
+  // reappears until the next page load, and onDone also refreshes
+  // the profile so the gate re-evaluates from the stored row.
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  // School detection settlement: the wizard must never mount before
+  // the detection effect has decided this user's route (a School
+  // Admin pending a redirect to /school-admin must never be
+  // intercepted by the wizard). False at the start of every
+  // detection run, true in the run's finally.
+  const [schoolDetectionSettled, setSchoolDetectionSettled] = useState(false);
+  // True only when detection actually decided "/school-admin" for a
+  // pending admin sign-in (the redirect is about to fire).
+  const [adminRouteTaken, setAdminRouteTaken] = useState(false);
+  // Scholar status for the navbar Upgrade button: null until the
+  // own-subscription read resolves (the button stays hidden while
+  // unknown, so a Scholar never sees it flash), false = Free.
+  const [isScholar, setIsScholar] = useState<boolean | null>(null);
+  // The onboarding wizard (Worker B, components/OnboardingWizard):
+  // loaded lazily by a computed specifier so a missing module is a
+  // runtime no-op (caught) rather than a build break while Worker
+  // B's file is still landing in this shared worktree. Once the
+  // file exists, webpack's `@/components/` context includes it and
+  // the wizard mounts for real.
+  const [OnboardingWizard, setOnboardingWizard] = useState<ComponentType<{
+    email: string | null;
+    onDone: () => void;
+    onSkip: () => void;
+  }> | null>(null);
+
   // Welcome popup: show once, the first time the app is opened. The
   // flag lives in localStorage; the popup is reopenable from the header
   // ("How it works") and the command palette ("Show welcome").
@@ -433,6 +484,61 @@ export default function Home() {
   // Account / library state
   const [user, setUser] = useState<AppUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+
+  // The Tasks gate, evaluated from the signals above (see
+  // lib/studentPortal.ts): true only for school users. A matched
+  // school implies an approved membership — the detection effect
+  // auto-joins students — so matchedSchool feeds both the
+  // membership and the legacy domain-match signals.
+  const showTasks = shouldShowTasksForUser({
+    onboardingCompleted: onboardingState?.completed ?? null,
+    onboardingSchoolId: onboardingState?.schoolId ?? null,
+    hasSchoolMembership: matchedSchool !== null,
+    schoolMatched: matchedSchool !== null,
+  });
+  // Ref mirror of showTasks for the goToSection / popstate guards,
+  // which run outside the render that computes it.
+  const showTasksRef = useRef(false);
+  useEffect(() => {
+    showTasksRef.current = showTasks;
+  });
+  // Navbar Upgrade button: signed-in Free individual learners only
+  // (isScholar === false; null while the subscription read is still
+  // resolving). School users and Scholars never see it.
+  const showUpgradeButton =
+    user !== null &&
+    isScholar === false &&
+    isIndividualLearner({
+      onboardingCompleted: onboardingState?.completed ?? null,
+      onboardingSchoolId: onboardingState?.schoolId ?? null,
+      hasSchoolMembership: matchedSchool !== null,
+      schoolMatched: matchedSchool !== null,
+    });
+  // Peek (do NOT consume) the once-per-sign-in admin-route flag:
+  // the detection effect owns consuming it, and the wizard must
+  // stay unmounted while it is set for this user. The try/catch
+  // also covers server rendering, where sessionStorage does not exist.
+  function peekAdminRoutePending(userId: string): boolean {
+    try {
+      return window.sessionStorage.getItem(ADMIN_ROUTE_PENDING_KEY) === userId;
+    } catch {
+      return false;
+    }
+  }
+  // The wizard mounts only when every condition holds: signed in
+  // with a loaded profile, onboarding not completed, school
+  // detection settled for this user, no admin redirect pending or
+  // taken, and not dismissed this session.
+  const showOnboardingWizard =
+    user !== null &&
+    profile !== null &&
+    shouldShowOnboarding({
+      onboarding_completed: onboardingState?.completed ?? null,
+    }) &&
+    schoolDetectionSettled &&
+    !adminRouteTaken &&
+    !onboardingDismissed &&
+    !peekAdminRoutePending(user.id);
   const [authOpen, setAuthOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] =
     useState<"signin" | "signup">("signin");
@@ -887,7 +993,11 @@ export default function Home() {
     { id: "go-arena", label: "Start Battle Arena", group: "Navigate", hint: "G A", run: () => goToSection("arena") },
     { id: "go-homework", label: "Get Homework Help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
     { id: "go-review", label: "Open Review queue", group: "Navigate", hint: "G R", run: () => goToSection("review") },
-    { id: "go-tasks", label: "Open My Tasks", group: "Navigate", hint: "G T", run: () => goToSection("tasks") },
+    // Wave 8: the "Open My Tasks" palette entry exists only for
+    // school users — individuals get no Tasks row at all.
+    ...(showTasks
+      ? [{ id: "go-tasks", label: "Open My Tasks", group: "Navigate", hint: "G T", run: () => goToSection("tasks") }]
+      : []),
     { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
     { id: "go-video-hub", label: "Open Video & Research Hub", group: "Navigate", hint: "G V", run: () => goToSection("video-hub") },
@@ -946,6 +1056,12 @@ export default function Home() {
   // Switching sections never clears the input or the generated guide —
   // all of that state lives here and survives the switch.
   function goToSection(next: Section) {
+    // Wave 8: Tasks does not exist for individual learners — a
+    // stale nav entry, shortcut, or palette action naming it is a
+    // no-op instead of landing on a section that renders nothing.
+    // (The desktop SectionNav row is hidden via the hiddenSections
+    // prop; the mobile menu below filters it out.)
+    if (next === "tasks" && !showTasksRef.current) return;
     if (next !== section && typeof window !== "undefined") {
       // Tag the entry being left with its section (the initial load
       // has no state) and push one for the new section, so the
@@ -975,6 +1091,9 @@ export default function Home() {
         typeof s === "string" &&
         (ALL_NAV_SECTIONS as readonly string[]).includes(s)
       ) {
+        // Wave 8: a Back-button entry for Tasks is ignored when
+        // Tasks is hidden for this user.
+        if (s === "tasks" && !showTasksRef.current) return;
         setSection(s as Section);
         setMenuOpen(false);
         window.scrollTo({ top: 0 });
@@ -1084,6 +1203,7 @@ export default function Home() {
     if (!sb) {
       setUser(null);
       setProfile(null);
+      setOnboardingState(null);
       return;
     }
     const { data } = await sb.auth.getSession();
@@ -1097,6 +1217,34 @@ export default function Home() {
     setProfile(
       sessionUser ? await ensureProfile(sb, sessionUser) : null
     );
+    // Onboarding state (Wave 8): read the two migration-0037
+    // columns directly — getMyProfile's PROFILE_COLUMNS does not
+    // select them, so the wizard gate and the Tasks gate would
+    // otherwise never see them. A failed select (columns not
+    // applied live yet) leaves the state null: the wizard treats
+    // that as "not completed" and shows, and the Tasks gate falls
+    // back to the school-domain match.
+    if (!sessionUser) {
+      setOnboardingState(null);
+      return;
+    }
+    const { data: ob, error: obError } = await sb
+      .from("profiles")
+      .select("onboarding_completed, onboarding_school_id")
+      .eq("user_id", sessionUser.id)
+      .maybeSingle();
+    if (obError || !ob) {
+      setOnboardingState(null);
+      return;
+    }
+    const obRow = ob as {
+      onboarding_completed?: boolean | null;
+      onboarding_school_id?: string | null;
+    };
+    setOnboardingState({
+      completed: obRow.onboarding_completed ?? null,
+      schoolId: obRow.onboarding_school_id ?? null,
+    });
   }
 
   useEffect(() => {
@@ -1120,6 +1268,79 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Onboarding wizard loader (Wave 8): resolve Worker B's
+  // components/OnboardingWizard lazily, once. The specifier is
+  // built at runtime so a not-yet-landed module rejects the import
+  // instead of breaking the build — caught below, the wizard
+  // simply stays unmounted until the file exists and the app
+  // rebuilds. The `// @ts-expect-error` is NOT used: a template
+  // import expression types as Promise<any>, so tsc passes with
+  // or without the file present.
+  useEffect(() => {
+    let cancelled = false;
+    void import(`@/components/${"OnboardingWizard"}`)
+      .then((m) => {
+        if (!cancelled && m?.default) {
+          setOnboardingWizard(
+            () =>
+              m.default as ComponentType<{
+                email: string | null;
+                onDone: () => void;
+                onSkip: () => void;
+              }>,
+          );
+        }
+      })
+      .catch(() => {
+        // OnboardingWizard hasn't landed yet — nothing mounts.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Scholar status for the navbar Upgrade button (Wave 8): the
+  // page previously never knew the plan client-side — the Account
+  // modal always shows the upgrade button and the limit banners
+  // only appear after a 429. This reads the signed-in user's OWN
+  // subscriptions row, the same source lib/planServer.ts resolves
+  // from server-side (migration 0027 RLS: users read their own
+  // row; an active/trialing Scholar row wins). No row, or any
+  // error, means Free — never a wrong "Scholar".
+  useEffect(() => {
+    if (!user?.id) {
+      setIsScholar(null);
+      return;
+    }
+    const userId = user.id;
+    let cancelled = false;
+    void (async () => {
+      const sb = getSupabase();
+      if (!sb) {
+        if (!cancelled) setIsScholar(false);
+        return;
+      }
+      const { data, error } = await sb
+        .from("subscriptions")
+        .select("plan, status")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (cancelled) return;
+      if (error || !data) {
+        setIsScholar(false);
+        return;
+      }
+      const row = data as { plan?: string; status?: string };
+      setIsScholar(
+        row.plan === "scholar" &&
+          (row.status === "active" || row.status === "trialing"),
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
   // School Plan detection (Batch 2 integration point, Dec 5 wiring):
   // POST /api/school/detect is the source of truth — the server does
   // the multi-domain lookup with the caller's token and returns the
@@ -1137,6 +1358,11 @@ export default function Home() {
   // a registered school domain join automatically, approved at once.
   useEffect(() => {
     let cancelled = false;
+    // Wave 8: a new detection run re-opens the onboarding question
+    // — the wizard stays unmounted until this run settles and the
+    // admin decision below is known.
+    setSchoolDetectionSettled(false);
+    setAdminRouteTaken(false);
     const clearSchool = () => {
       if (cancelled) return;
       setMatchedSchool(null);
@@ -1194,6 +1420,9 @@ export default function Home() {
         if (api.route === "/school-admin") {
           clearSchool();
           if (routePending) {
+            // Wave 8: the admin redirect is about to fire — the
+            // onboarding wizard must never mount for this user.
+            setAdminRouteTaken(true);
             router.push("/school-admin");
           }
           return;
@@ -1235,7 +1464,17 @@ export default function Home() {
         return;
       }
       await loadStudentSchool(school, user.id);
-    })();
+    })()
+      .catch(() => {
+        // The fallback path above already degrades to clearSchool /
+        // the client-side lookup; a throw here only means detection
+        // never settled the school — the finally below still runs.
+      })
+      .finally(() => {
+        // Wave 8: detection has decided this user's route, whatever
+        // it was — the wizard gate may now evaluate.
+        if (!cancelled) setSchoolDetectionSettled(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -2467,6 +2706,20 @@ export default function Home() {
               </span>
             </span>
           </button>
+          {/* School branding (Wave 8): a small "StudySMART × {School}"
+              badge next to the logo, only when the signed-in user
+              matched a school — the name comes from the already-loaded
+              matched school object, never hardcoded. Hidden for
+              individuals and Scholars. */}
+          {matchedSchool && (
+            <span
+              className="hidden items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 ring-1 ring-inset ring-indigo-100 sm:inline-flex"
+              title={`School Plan — ${matchedSchool.name}`}
+            >
+              <GraduationCap className="h-3.5 w-3.5" aria-hidden />
+              StudySMART × {matchedSchool.name}
+            </span>
+          )}
 
           <div className="ml-auto flex items-center gap-2">
             <div className="hidden sm:block">
@@ -2531,6 +2784,18 @@ export default function Home() {
                   </span>
                 )}
             </button>
+            {/* Upgrade to Scholar (Wave 8): prominent navbar CTA,
+                Free individual learners only — school users and
+                Scholars never see it. The button is the shared
+                ScholarCheckoutButton (real Stripe Checkout). */}
+            {showUpgradeButton && (
+              <span className="hidden sm:inline-flex">
+                <ScholarCheckoutButton
+                  label="Upgrade to Scholar"
+                  className="btn-primary btn-sm"
+                />
+              </span>
+            )}
             {!user && (
               <button
                 type="button"
@@ -2570,6 +2835,7 @@ export default function Home() {
           onGoToAnchor={goToAnchor}
           onOpenAccount={openAccountTo}
           ageTier={effectiveAgeTier}
+          hiddenSections={showTasks ? undefined : ["tasks"]}
         />
 
         {menuOpen && (
@@ -2606,6 +2872,10 @@ export default function Home() {
                   </p>
                 )}
                 {group.items.map((item, index) => {
+                  // Wave 8: the mobile menu is rendered here in the
+                  // Hub, so "My Tasks" is filtered out for
+                  // individuals — as if it does not exist.
+                  if (!showTasks && item.key === "my-tasks") return null;
                   const Icon = item.icon;
                   // Subheading run: a small-caps heading above the
                   // first item of each run sharing a subheading
@@ -2774,25 +3044,34 @@ export default function Home() {
       {/* My Tasks — the "From Your Teachers" feed as its own
           section (Dec 5 fix, live test 2026-12-05): the same panel
           as the Study Hub top, reachable from More → My Tasks,
-          G then T, the command palette, and /tasks. A student whose
-          email domain matches no registered school gets the honest
-          empty state, not a silent blank page. */}
-      {section === "tasks" && (
+          G then T, the command palette, and /tasks.
+          Wave 8: the whole section renders ONLY for school users
+          (lib/studentPortal.ts — showTasks). For individuals it
+          does not exist at all: no section, no link, no empty
+          state. The Join Class button sits above the task list so
+          students can join a teacher's class from here. */}
+      {section === "tasks" && showTasks && (
         <div className="mt-6 space-y-4">
           {matchedSchool ? (
             <>
               <SchoolBranding school={matchedSchool} />
+              <JoinClassButton />
               {schoolStudentPanel}
             </>
           ) : (
-            <div className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-700 dark:bg-ink-800">
-              <h3 className="font-bold text-ink-900 dark:text-white">My Tasks</h3>
-              <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
-                No school tasks here yet. Tasks from your teachers show up here once you sign in
-                with your school email address — your school needs to be registered with
-                StudySMART first. Your own study guides and practice are in the Study Hub.
-              </p>
-            </div>
+            <>
+              <div className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-700 dark:bg-ink-800">
+                <h3 className="font-bold text-ink-900 dark:text-white">My Tasks</h3>
+                <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+                  Your school is connected, but your tasks haven&apos;t
+                  loaded yet — your school email domain needs to match a
+                  registered school for assigned work to appear here. You
+                  can already join your classes below with the Class Code
+                  your teacher gave you.
+                </p>
+              </div>
+              <JoinClassButton />
+            </>
           )}
         </div>
       )}
@@ -4782,6 +5061,25 @@ export default function Home() {
         style={style}
         onStyleChange={setStyle}
       />
+
+      {/* Onboarding wizard (Wave 8, Worker B's component — loaded
+          lazily above, so this renders nothing until the file has
+          landed). Mounts only when showOnboardingWizard holds:
+          signed in, profile loaded, onboarding not completed, school
+          detection settled, no admin redirect pending or taken, and
+          not dismissed this session. onDone refreshes the profile so
+          the gate re-evaluates from the stored row; onSkip hides it
+          for this session only. */}
+      {showOnboardingWizard && OnboardingWizard !== null && (
+        <OnboardingWizard
+          email={user?.email ?? null}
+          onDone={() => {
+            setOnboardingDismissed(true);
+            void refreshAuth();
+          }}
+          onSkip={() => setOnboardingDismissed(true)}
+        />
+      )}
 
       {/* "Generating" popup: shown only while a guide is being built
           (loading) and not hidden. Hiding never cancels the request —

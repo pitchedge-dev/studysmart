@@ -1,0 +1,412 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Loader2, X } from "lucide-react";
+import { authedFetch } from "@/lib/authedFetch";
+import {
+  roleRoute,
+  type OnboardingRole,
+} from "@/lib/roleCodes";
+
+/**
+ * Onboarding wizard (Wave 8, Dec 6 2026) — Step 2 of the
+ * sign-up/onboarding rewrite. Step 1 is the auth screen
+ * (components/AuthModal.tsx). This wizard shows for a signed-in
+ * account whose profile has onboarding_completed=false (migration
+ * 0037 defaults new profiles to false) — Worker C mounts it behind
+ * that gate in app/page.tsx.
+ *
+ * Flow:
+ *   "Are you part of a school?" — No → individual learner (Free
+ *   plan); Yes → pick 1 of 4 roles → enter the school's role code
+ *   (verified server-side) → success screen → portal.
+ *
+ * A low-key "Skip for now" link sits on every step: existing
+ * accounts and the test accounts must never be trapped, and a new
+ * user who skips can finish onboarding later. New users still land
+ * on Step 2 first.
+ *
+ * No school names and no codes are invented here: the school name
+ * on the success screen comes from the server's verify response,
+ * and the code examples under the input are format illustrations
+ * only (e.g. MENLO-TEACHER-4821). Every API failure shows the
+ * server's reason inline — never a crash, never a fake success.
+ */
+
+type Step = "ask" | "individual" | "roles" | "code" | "success";
+
+const ROLES: {
+  id: OnboardingRole;
+  label: string;
+  description: string;
+}[] = [
+  {
+    id: "student",
+    label: "Student",
+    description: "Study guides, Homework Helper, and Battle Arena for your classes.",
+  },
+  {
+    id: "teacher",
+    label: "Teacher",
+    description: "Run your classroom — assignments, Study Mode, and your students' progress.",
+  },
+  {
+    id: "administration",
+    label: "Administration",
+    description: "School-wide analytics and account management for your school.",
+  },
+  {
+    id: "tech_department",
+    label: "Tech Department",
+    description: "Feature toggles, filters, tab-lock rules, and devices for your school.",
+  },
+];
+
+/** Format illustration per role, shown under the code input so the
+ *  user knows what a code looks like. These are examples, not real
+ *  codes — the school gives each user their own code. */
+const CODE_EXAMPLES: Record<OnboardingRole, string> = {
+  student: "MENLO-STUDENT-7392",
+  teacher: "MENLO-TEACHER-4821",
+  administration: "MENLO-ADMIN-1234",
+  tech_department: "MENLO-TECH-1234",
+};
+
+const ROLE_LABELS: Record<OnboardingRole, string> = {
+  student: "Student",
+  teacher: "Teacher",
+  administration: "Administration",
+  tech_department: "Tech Department",
+};
+
+type VerifyResult =
+  | {
+      ok: true;
+      schoolId: string | null;
+      schoolName: string | null;
+      ownerBypass?: boolean;
+    }
+  | { ok: false; reason: string };
+
+async function postJson(
+  url: string,
+  body: Record<string, unknown>,
+  authed: boolean
+): Promise<Record<string, unknown>> {
+  const run = authed ? authedFetch : fetch;
+  const res = await run(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  try {
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return { ok: false, reason: "Something went wrong — try again in a moment." };
+  }
+}
+
+export default function OnboardingWizard({
+  email,
+  onDone,
+  onSkip,
+}: {
+  email: string | null;
+  onDone: () => void;
+  onSkip: () => void;
+}) {
+  const router = useRouter();
+  const [step, setStep] = useState<Step>("ask");
+  const [role, setRole] = useState<OnboardingRole | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [schoolName, setSchoolName] = useState<string | null>(null);
+  const [ownerBypass, setOwnerBypass] = useState(false);
+
+  async function handleIndividualConfirm() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await postJson(
+        "/api/onboarding/complete",
+        { individual: true },
+        true
+      );
+      if (res.ok === true) {
+        onDone();
+        return;
+      }
+      setMessage(
+        typeof res.reason === "string"
+          ? res.reason
+          : "Couldn't save that — try again in a moment."
+      );
+    } catch {
+      setMessage("Couldn't reach the server — check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVerifyCode() {
+    if (!role || busy) return;
+    if (!code.trim()) {
+      setMessage("Enter your school's code first.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const verify = (await postJson(
+        "/api/onboarding/verify-role-code",
+        { code: code.trim(), role },
+        false
+      )) as unknown as VerifyResult;
+      if (verify.ok !== true) {
+        // Failed code: show the server's reason verbatim and stay
+        // on the code screen — the user can retype and retry.
+        setMessage(
+          verify.reason || "That code isn't recognised — check it and try again."
+        );
+        return;
+      }
+      setSchoolName(verify.schoolName);
+      setOwnerBypass(verify.ownerBypass === true);
+      // The code checked out — now record the onboarding result on
+      // the profile. Only on success does the wizard move on.
+      const complete = await postJson(
+        "/api/onboarding/complete",
+        {
+          schoolId: verify.schoolId,
+          role,
+          ...(verify.ownerBypass === true
+            ? { ownerBypass: true }
+            : {}),
+        },
+        true
+      );
+      if (complete.ok !== true) {
+        setMessage(
+          typeof complete.reason === "string"
+            ? complete.reason
+            : "Couldn't save that — try again in a moment."
+        );
+        return;
+      }
+      setStep("success");
+    } catch {
+      setMessage("Couldn't reach the server — check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleEnterPortal() {
+    if (!role) return;
+    // The wizard is done — land in the portal for this role, then
+    // tell the parent to unmount the wizard.
+    router.push(roleRoute(role));
+    onDone();
+  }
+
+  const roleLabel = role ? ROLE_LABELS[role] : "";
+  // The code hint names the role word the school's code carries
+  // (STUDENT / TEACHER / ADMIN / TECH — lib/roleCodes.ts).
+  const codeHint = role
+    ? `Codes look like ${CODE_EXAMPLES[role]} — your school gives you the code.`
+    : "";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-900/50 p-4 backdrop-blur-sm sm:items-center">
+      <div className="card my-auto max-h-[90dvh] w-full max-w-md overflow-y-auto p-6 shadow-lift animate-pop">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-extrabold tracking-tight">
+            Finish setting up your account
+          </h2>
+          <button
+            type="button"
+            onClick={onSkip}
+            aria-label="Skip onboarding for now"
+            className="rounded-full p-2 text-ink-400 hover:bg-ink-100"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        {email && (
+          <p className="mt-1 text-xs text-ink-400">Signed in as {email}</p>
+        )}
+
+        {step === "ask" && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm font-bold">Are you part of a school?</p>
+            <p className="text-sm leading-relaxed text-ink-600">
+              If your school uses StudySMART, pick Yes and enter the code
+              your school gave you — it unlocks your school portal. If
+              not, pick No and learn on your own.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setMessage(null);
+                  setStep("individual");
+                }}
+                className="btn-secondary justify-center py-3 text-base"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMessage(null);
+                  setStep("roles");
+                }}
+                className="btn-primary justify-center py-3 text-base"
+              >
+                Yes
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === "individual" && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm font-bold">
+              You&apos;re set up as an individual learner
+            </p>
+            <p className="text-sm leading-relaxed text-ink-600">
+              Free plan: 2 study guides a week, 4 Homework Helper problems,
+              10 Battle Arena games. Upgrade to Scholar anytime for
+              unlimited access.
+            </p>
+            <button
+              type="button"
+              onClick={handleIndividualConfirm}
+              disabled={busy}
+              className="btn-primary w-full justify-center"
+            >
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              Start learning
+            </button>
+            {message && <p className="feedback-neutral">{message}</p>}
+          </div>
+        )}
+
+        {step === "roles" && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm font-bold">What&apos;s your role at your school?</p>
+            <div className="space-y-2">
+              {ROLES.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => {
+                    setRole(r.id);
+                    setCode("");
+                    setMessage(null);
+                    setStep("code");
+                  }}
+                  className="w-full rounded-xl border border-ink-200 p-3 text-left transition hover:border-brand-400 hover:bg-brand-50"
+                >
+                  <span className="block text-sm font-bold">{r.label}</span>
+                  <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">
+                    {r.description}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setStep("ask")}
+              className="text-xs font-semibold text-ink-500 underline"
+            >
+              ← Back
+            </button>
+          </div>
+        )}
+
+        {step === "code" && role && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm font-bold">
+              Enter your school&apos;s {roleLabel} code
+            </p>
+            <p className="text-sm leading-relaxed text-ink-600">
+              {codeHint}
+            </p>
+            <div>
+              <label className="text-sm font-bold" htmlFor="onboarding-code">
+                {roleLabel} code
+              </label>
+              <input
+                id="onboarding-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder={CODE_EXAMPLES[role]}
+                autoCapitalize="characters"
+                autoComplete="off"
+                className="input mt-1 uppercase"
+              />
+              <p className="mt-1 text-xs text-ink-400">
+                Codes are case-insensitive — your school gives you the code.
+              </p>
+            </div>
+            {message && <p className="feedback-neutral">{message}</p>}
+            <button
+              type="button"
+              onClick={handleVerifyCode}
+              disabled={busy || !code.trim()}
+              className="btn-primary w-full justify-center"
+            >
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              Check my code
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCode("");
+                setMessage(null);
+                setStep("roles");
+              }}
+              className="text-xs font-semibold text-ink-500 underline"
+            >
+              ← Pick a different role
+            </button>
+          </div>
+        )}
+
+        {step === "success" && role && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm font-bold">You&apos;re in!</p>
+            <p className="text-sm leading-relaxed text-ink-600">
+              {ownerBypass
+                ? `Owner access unlocked — you're set up as ${roleLabel}.`
+                : `You're set up as ${roleLabel} at ${schoolName ?? "your school"}.`}
+            </p>
+            <button
+              type="button"
+              onClick={handleEnterPortal}
+              className="btn-primary w-full justify-center"
+            >
+              Enter your portal
+            </button>
+          </div>
+        )}
+
+        {/* Skip is on every step — nobody is ever trapped in
+            onboarding. Skipping leaves onboarding incomplete, so the
+            wizard shows again next sign-in until it is finished. */}
+        {step !== "success" && (
+          <button
+            type="button"
+            onClick={onSkip}
+            className="mt-4 w-full text-center text-xs font-semibold text-ink-400 underline"
+          >
+            Skip for now
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -422,6 +422,187 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// Role-code emails — pilot activation + Stripe license welcome
+// (Wave 8 Step 4, Dec 6 2026).
+//
+// When a school activates its 30-day pilot or buys a school license,
+// it must receive all four of its school's custom access codes,
+// labelled exactly:
+//   Your School's Administration Code: {{AdminCode}}
+//   Your School's Tech Department Code: {{TechCode}}
+//   Your School's Teacher Code: {{TeacherCode}}
+//   Your School's Student Code: {{StudentCode}}
+// Codes are the shared format from lib/roleCodes.ts:
+// {PREFIX}-{ROLE}-{4 digits}, ROLE = STUDENT / TEACHER / ADMIN /
+// TECH (e.g. MENLO-STUDENT-7392), generated on pilot/subscription
+// activation and stored in school_role_codes (migration 0037).
+//
+// These two templates are STORED, not sent — nothing sends them
+// today:
+//   - The pilot-activation email has no sender wired yet:
+//     POST /api/outreach/pilot-activated only marks the tracker row
+//     (campaign_status = pilot_activated, drip finished); it sends
+//     no email (verified Dec 6). To send it, a sender must load the
+//     school's four codes from school_role_codes, render this
+//     template with roleCodes + the partner link, and call
+//     sendOutreachEmail (lib/outreachMail.ts) — which needs
+//     RESEND_API_KEY + OUTREACH_FROM_EMAIL set in Vercel (not set
+//     today) and the demo video URL (OUTREACH_DEMO_VIDEO_URL, not
+//     set; the template uses {{DemoVideoLine}}, so no video line
+//     renders until the video exists).
+//   - The Stripe welcome email has no sender wired yet either: the
+//     webhook (app/api/checkout/webhook → lib/checkout.ts) grants
+//     the plan and registers the school on
+//     checkout.session.completed but sends no email (verified
+//     Dec 6). To send it, the webhook handler (or a follow-up step
+//     after checkout.session.completed) must fetch the four codes,
+//     build {{PlanSummary}} from the Stripe price — e.g.
+//     "$299/month — Founding Schools rate lock" — render this
+//     template, and send it via sendOutreachEmail; same mail env
+//     vars needed.
+//   - Drip sends stay blocked as before: nothing goes out until the
+//     founder's demo email is saved AND OUTREACH_DEMO_VIDEO_URL is
+//     set AND the user clicks Start Campaign.
+// The DRIP_TEMPLATES steps 1–3 above are deliberately UNCHANGED:
+// the cold-pitch drip goes out BEFORE a school has role codes
+// (codes are generated on activation), so the codes must never
+// appear in the drip.
+//
+// MECHANISM (one, pinned by lib/outreach.test.ts): each template
+// body is built by calling roleCodesBlock() with the four tag
+// placeholders as values, so the four label lines are defined in
+// exactly one place. renderDripTemplate substitutes the tags when
+// all four codes are supplied. When ANY code is missing, the whole
+// 4-code block is omitted: the renderer strips every line starting
+// with one of the four labels (a partial block would mislead a
+// school into thinking a role has no code), and a bare tag outside
+// the block renders as "".
+// ---------------------------------------------------------------------------
+
+/** The four shared role codes for one school (lib/roleCodes.ts). */
+export type RoleCodes = {
+  admin?: string;
+  tech?: string;
+  teacher?: string;
+  student?: string;
+};
+
+/** The exact label prefixes of the four role-code lines, in order:
+ * Administration, Tech Department, Teacher, Student. */
+export const ROLE_CODE_BLOCK_LABELS = [
+  "Your School's Administration Code:",
+  "Your School's Tech Department Code:",
+  "Your School's Teacher Code:",
+  "Your School's Student Code:",
+] as const;
+
+/**
+ * The four labelled role-code lines, joined with newlines — or ""
+ * when ANY of the four codes is missing/blank (all-or-nothing: a
+ * partial block would mislead a school into thinking a role has no
+ * code). Callers pass real codes; the two templates below pass the
+ * {{AdminCode}} / {{TechCode}} / {{TeacherCode}} / {{StudentCode}}
+ * tag placeholders, so the labels live in exactly one place.
+ */
+export function roleCodesBlock(codes: RoleCodes): string {
+  const admin = codes.admin?.trim() || "";
+  const tech = codes.tech?.trim() || "";
+  const teacher = codes.teacher?.trim() || "";
+  const student = codes.student?.trim() || "";
+  if (!admin || !tech || !teacher || !student) return "";
+  return [
+    `${ROLE_CODE_BLOCK_LABELS[0]} ${admin}`,
+    `${ROLE_CODE_BLOCK_LABELS[1]} ${tech}`,
+    `${ROLE_CODE_BLOCK_LABELS[2]} ${teacher}`,
+    `${ROLE_CODE_BLOCK_LABELS[3]} ${student}`,
+  ].join("\n");
+}
+
+/** A role-code email: subject + body (no drip step — these are
+ * one-off activation / purchase emails, not drip steps 1–3). */
+export type RoleCodesEmailTemplate = {
+  subject: string;
+  body: string;
+};
+
+/**
+ * The email a school receives when its 30-day pilot activates.
+ * Congratulates the school by name, states the 30-day pilot for up
+ * to 5 teachers, links the partner page, explains each role uses
+ * its own code, then the 4-code block. The video line uses
+ * {{DemoVideoLine}}: Email 1 inlines {{DemoVideoURL}} because the
+ * drip engine holds step-1 sends until the video exists, so that
+ * line is never rendered empty in a real send — but this email has
+ * no sender/hold yet, so the whole line is omitted until the video
+ * exists instead of rendering a dangling "Demo Video:" label.
+ * Stored in outreach_templates as step 4 (migration 0040).
+ */
+export const PILOT_ACTIVATION_EMAIL_TEMPLATE: RoleCodesEmailTemplate = {
+  subject: "Your StudySMART pilot is live — access codes for {{SchoolName}}",
+  body: [
+    "Hi {{FirstName}},",
+    "",
+    "Great news — your school's 30-day pilot of StudySMART is now active. Up to 5 teachers can try the full school version free for 30 days.",
+    "",
+    "Everyone at {{SchoolName}} signs in with their own role code. Each role has a different code, so please share each code only with the people in that role:",
+    "",
+    roleCodesBlock({
+      admin: "{{AdminCode}}",
+      tech: "{{TechCode}}",
+      teacher: "{{TeacherCode}}",
+      student: "{{StudentCode}}",
+    }),
+    "",
+    "Activate and manage your pilot here: {{SchoolsPartnerURL}}",
+    "{{DemoVideoLine}}",
+    "",
+    "Thanks for trying StudySMART — I would love to hear how your teachers get on.",
+    "",
+    "Best,",
+    "Aarav Khanna",
+    "Founder of StudySMART",
+  ].join("\n"),
+};
+
+/**
+ * The email a school receives when its license purchase completes
+ * (Stripe checkout.session.completed). Same 4-code block with the
+ * exact labels. The plan is stated only via {{PlanSummary}}, which
+ * the caller builds from the Stripe price (e.g. "$299/month —
+ * Founding Schools rate lock") — never a hardcoded price claim in
+ * this template. Stored in outreach_templates as step 5
+ * (migration 0040).
+ */
+export const STRIPE_WELCOME_EMAIL_TEMPLATE: RoleCodesEmailTemplate = {
+  subject: "Welcome to StudySMART — access codes for {{SchoolName}}",
+  body: [
+    "Hi {{FirstName}},",
+    "",
+    "Thank you — {{SchoolName}}'s StudySMART school license is now active.",
+    "",
+    "Your plan: {{PlanSummary}}",
+    "",
+    "Everyone at {{SchoolName}} signs in with their own role code. Each role has a different code, so please share each code only with the people in that role:",
+    "",
+    roleCodesBlock({
+      admin: "{{AdminCode}}",
+      tech: "{{TechCode}}",
+      teacher: "{{TeacherCode}}",
+      student: "{{StudentCode}}",
+    }),
+    "",
+    "Manage your school's access here: {{SchoolsPartnerURL}}",
+    "{{DemoVideoLine}}",
+    "",
+    "Thanks for choosing StudySMART.",
+    "",
+    "Best,",
+    "Aarav Khanna",
+    "Founder of StudySMART",
+  ].join("\n"),
+};
+
 export type DripRenderContext = {
   name: string;
   contact_email: string;
@@ -429,6 +610,12 @@ export type DripRenderContext = {
   first_name?: string;
   role?: string;
   vip_code?: string;
+  /** The school's four shared role codes (Wave 8 Step 4). */
+  roleCodes?: RoleCodes;
+  /** Plan summary for the Stripe welcome email, built by the caller
+   * from the Stripe price — e.g. "$299/month — Founding Schools
+   * rate lock". Never hardcoded in the template. */
+  planSummary?: string;
 };
 
 /**
@@ -443,9 +630,20 @@ export type DripRenderContext = {
  * {{PartnerLink}}), plus the legacy {{school}} / {{name}} tags the
  * old templates used. Unknown tags are left untouched so a typo is
  * visible, never silently swallowed.
+ *
+ * Role-code tags (Wave 8 Step 4): {{AdminCode}} {{TechCode}}
+ * {{TeacherCode}} {{StudentCode}} (from context.roleCodes) and
+ * {{PlanSummary}} (from context.planSummary). RULE — never render a
+ * fake or partial code block: when ANY of the four role codes is
+ * missing/blank, the whole 4-code block is omitted — every line
+ * starting with one of the four "Your School's … Code:" labels is
+ * stripped from the rendered output. A bare role-code tag outside
+ * the block renders as "" (it should not happen in our templates).
+ * When the plan summary is missing, the "Your plan:" line is
+ * likewise omitted rather than rendered dangling.
  */
 export function renderDripTemplate(
-  template: DripTemplate,
+  template: DripTemplate | RoleCodesEmailTemplate,
   school: DripRenderContext,
   opts?: { demoVideoUrl?: string; partnerLink?: string }
 ): { subject: string; body: string } {
@@ -460,8 +658,47 @@ export function renderDripTemplate(
     ? `Watch our ~4.5-minute teacher walkthrough here: ${video}`
     : "";
   const partner = opts?.partnerLink ?? partnerLink();
+  // The four shared role codes (Wave 8 Step 4). All-or-nothing:
+  // the block renders only when every code is present.
+  const codes = {
+    admin: school.roleCodes?.admin?.trim() || "",
+    tech: school.roleCodes?.tech?.trim() || "",
+    teacher: school.roleCodes?.teacher?.trim() || "",
+    student: school.roleCodes?.student?.trim() || "",
+  };
+  const codesComplete =
+    codes.admin !== "" &&
+    codes.tech !== "" &&
+    codes.teacher !== "" &&
+    codes.student !== "";
+  const planSummary = school.planSummary?.trim() || "";
+  const stripIncompleteLines = (text: string): string => {
+    let out = text;
+    if (!codesComplete) {
+      out = out
+        .split("\n")
+        .filter(
+          (line) =>
+            !ROLE_CODE_BLOCK_LABELS.some((label) =>
+              line.trimStart().startsWith(label)
+            )
+        )
+        .join("\n");
+    }
+    if (!planSummary) {
+      out = out
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("Your plan:"))
+        .join("\n");
+    }
+    // Stripping lines can leave runs of blank lines behind; collapse
+    // them back to a single blank line, but only when something was
+    // actually stripped, so untouched templates render byte-identical.
+    if (out !== text) out = out.replace(/\n{3,}/g, "\n\n");
+    return out;
+  };
   const replace = (text: string): string =>
-    text
+    stripIncompleteLines(text)
       .split("{{SchoolName}}")
       .join(school.name)
       .split("{{ContactName}}")
@@ -472,6 +709,16 @@ export function renderDripTemplate(
       .join(school.role?.trim() || "")
       .split("{{VIPCode}}")
       .join(school.vip_code?.trim() || "")
+      .split("{{AdminCode}}")
+      .join(codes.admin)
+      .split("{{TechCode}}")
+      .join(codes.tech)
+      .split("{{TeacherCode}}")
+      .join(codes.teacher)
+      .split("{{StudentCode}}")
+      .join(codes.student)
+      .split("{{PlanSummary}}")
+      .join(planSummary)
       .split("{{DemoVideoLine}}")
       .join(demoLine)
       .split("{{DemoVideo}}")

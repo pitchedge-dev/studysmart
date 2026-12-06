@@ -19,6 +19,11 @@ import {
   type SiteVersion,
 } from "@/lib/accessCodes";
 import {
+  OAUTH_PROVIDERS,
+  isOAuthProviderEnabled,
+  type OAuthProvider,
+} from "@/lib/authProviders";
+import {
   getProfileByUsername,
   getSupabase,
   isSupabaseConfigured,
@@ -121,6 +126,14 @@ export default function AuthModal({
   const [versionMessage, setVersionMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // OAuth sign-in (Wave 8): Google / Apple / Microsoft via Supabase
+  // Auth. A provider's button is live only when its
+  // NEXT_PUBLIC_OAUTH_*_ENABLED flag is "true" — the flag means a
+  // parent/admin already enabled that provider in the Supabase
+  // dashboard; until then the button is visibly disabled and says
+  // "not connected yet". See lib/authProviders.ts.
+  const [oauthBusy, setOAuthBusy] = useState<OAuthProvider | null>(null);
+  const [oauthMessage, setOAuthMessage] = useState<string | null>(null);
 
   // Deep-link targets in the signed-in "Your Account" view, for
   // initialAccountSection (nav "You" items). "account" needs no
@@ -136,6 +149,8 @@ export default function AuthModal({
     if (open) {
       setMode(initialMode);
       setMessage(null);
+      setOAuthMessage(null);
+      setOAuthBusy(null);
       setTierMessage(null);
       setAvatarMessage(null);
       setVersionCode("");
@@ -351,6 +366,43 @@ export default function AuthModal({
     if (target) window.location.assign(target);
   }
 
+  // OAuth sign-in (Wave 8): only ever called for a provider whose
+  // flag is on (the button is disabled otherwise). signInWithOAuth
+  // hands off to the provider's own sign-in page; Supabase redirects
+  // back to the site origin afterwards. If the provider turns out
+  // not to be enabled in the Supabase dashboard after all, say so
+  // honestly and stay on email sign-in — never proceed as if the
+  // sign-in worked.
+  async function handleOAuthSignIn(provider: OAuthProvider) {
+    if (!sb || !configured || oauthBusy) return;
+    if (!isOAuthProviderEnabled(provider)) return;
+    setOAuthBusy(provider);
+    setOAuthMessage(null);
+    const { error } = await sb.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: window.location.origin },
+    });
+    setOAuthBusy(null);
+    if (error) {
+      const m = error.message.toLowerCase();
+      if (
+        m.includes("not enabled") ||
+        m.includes("unsupported provider") ||
+        m.includes("provider disabled")
+      ) {
+        setOAuthMessage(
+          "That sign-in isn't connected yet — use email sign-in for now."
+        );
+      } else {
+        setOAuthMessage(friendlyAuthError(error.message));
+      }
+      return;
+    }
+    // Success hands off to the provider (or back to the app via the
+    // redirect) — nothing more to do here; the auth listener in
+    // app/page.tsx picks up the session when it returns.
+  }
+
   async function handleSubmit() {
     if (!sb || !configured) return;
     setMessage(null);
@@ -439,6 +491,11 @@ export default function AuthModal({
             setMessage(
               "Account created and you are signed in — your profile will finish setting up when you sign in again."
             );
+          // No redirect is added after a successful sign-up: a new
+          // profile defaults to onboarding_completed=false
+          // (migration 0037), so the onboarding gate in app/page.tsx
+          // shows the wizard next — that is Step 2 of the
+          // sign-up/onboarding rewrite (Wave 8).
           } else {
             setMessage(
               "Account created — you are signed in. Welcome to StudySMART!"
@@ -759,6 +816,7 @@ export default function AuthModal({
                   onClick={() => {
                     setMode(m);
                     setMessage(null);
+                    setOAuthMessage(null);
                   }}
                   className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition ${
                     mode === m
@@ -769,6 +827,45 @@ export default function AuthModal({
                   {m === "signin" ? "Sign in" : "Sign up"}
                 </button>
               ))}
+            </div>
+            {/* OAuth sign-in (Wave 8): Google / Apple / Microsoft via
+                Supabase Auth, above the email/password form in both
+                modes. A provider whose flag is off renders visibly
+                disabled with "not connected yet" — it never pretends
+                to sign in. Email sign-in below always works. */}
+            <div className="space-y-2">
+              {OAUTH_PROVIDERS.map((p) => {
+                const enabled = isOAuthProviderEnabled(p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => void handleOAuthSignIn(p.id)}
+                    disabled={!enabled || busy || oauthBusy !== null}
+                    className="btn-secondary w-full justify-center"
+                  >
+                    {oauthBusy === p.id && (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    )}
+                    {enabled ? p.label : `${p.label} — not connected yet`}
+                  </button>
+                );
+              })}
+              {OAUTH_PROVIDERS.some((p) => !isOAuthProviderEnabled(p.id)) && (
+                <p className="text-xs leading-relaxed text-ink-400">
+                  Google / Apple / Microsoft sign-in needs to be connected
+                  in Supabase first — ask a parent or admin to set it up.
+                  Email sign-in works now.
+                </p>
+              )}
+              {oauthMessage && (
+                <p className="feedback-neutral">{oauthMessage}</p>
+              )}
+            </div>
+            <div className="flex items-center gap-3 text-xs font-semibold text-ink-400">
+              <span className="h-px flex-1 bg-ink-100" />
+              or use email
+              <span className="h-px flex-1 bg-ink-100" />
             </div>
             {mode === "signup" && (
               <>

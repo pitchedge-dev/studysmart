@@ -14,9 +14,11 @@ import {
   LogOut,
   Menu,
   Settings,
+  ShieldCheck,
   Sparkles,
   User,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 import type { RegisteredSchool } from "@/lib/school";
@@ -43,6 +45,15 @@ import Avatar from "@/components/Avatar";
  *
  * /schools-partner and /admin/outreach are NOT part of /school-admin
  * and are deliberately not linked from this bar.
+ *
+ * Executive / Tech (Wave 8): the /school-admin/executive and
+ * /school-admin/tech routes are NOT center tabs — the width budget
+ * pinned by lib/teacherPortalNav.test.ts leaves no room for two
+ * more tabs at 1920px, and NAV_TABS must stay exactly 5. They live
+ * as role-gated links in the avatar menu (and the mobile slide-out):
+ * Executive for school_admin, Tech for school_admin + tech_department.
+ * The standalone routes mount this nav with activeHref set, which
+ * suppresses the section highlight (no tab matches those routes).
  *
  * LAYOUT FIX (Wave 7, Dec 6): the bar used to cap its content at
  * max-w-7xl (1280px) while the content needs ~1800px, so at a
@@ -383,8 +394,10 @@ export default function TeacherPortalNav({
   displayName,
   avatarChoice,
   isAdmin,
+  isTech,
   roleLabel,
   activeSection,
+  activeHref,
   onNavigate,
   periods,
   selectedPeriodId,
@@ -403,8 +416,14 @@ export default function TeacherPortalNav({
   displayName: string | null;
   avatarChoice: string | null;
   isAdmin: boolean;
+  /** True when the signed-in member's role is tech_department —
+   *  shows the Tech portal link (school_admin sees it too). */
+  isTech?: boolean;
   roleLabel: string;
   activeSection: PortalSectionId;
+  /** When set (the Executive/Tech standalone routes), no section
+   *  tab is highlighted — neither route is a portal section. */
+  activeHref?: string | null;
   onNavigate: (section: PortalSectionId) => void;
   /** Real imported schedule periods (listSchedulePeriods). */
   periods: SchedulePeriodRow[];
@@ -515,6 +534,8 @@ export default function TeacherPortalNav({
 
   const selectedPeriod = periods.find((p) => p.id === selectedPeriodId) ?? null;
   const visibleTabs = NAV_TABS.filter((t) => !t.adminOnly || isAdmin);
+  /** Standalone routes (Executive/Tech) highlight no section tab. */
+  const highlightSection: PortalSectionId | null = activeHref ? null : activeSection;
 
   const goTo = (section: PortalSectionId) => {
     closeMenus();
@@ -739,7 +760,7 @@ export default function TeacherPortalNav({
           aria-label="Teacher portal"
         >
           {visibleTabs.map((tab) => {
-            const isActive = activeSection === tab.section;
+            const isActive = highlightSection === tab.section;
             const tabBadge = tab.badge === "silent-help" ? unreadHelp : null;
             const icon =
               tab.id === "classroom" ? (
@@ -800,7 +821,7 @@ export default function TeacherPortalNav({
                         key={item.label}
                         {...tabLink(item.section)}
                         className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm font-semibold hover:bg-ink-50 dark:hover:bg-ink-900 ${
-                          activeSection === item.section
+                          highlightSection === item.section
                             ? "text-indigo-700 dark:text-indigo-300"
                             : "text-ink-700 dark:text-ink-200"
                         }`}
@@ -861,6 +882,25 @@ export default function TeacherPortalNav({
                 >
                   <CalendarDays className="h-4 w-4" /> Schedule import &amp; feed
                 </a>
+                {/* Executive / Tech portals (Wave 8): role-gated links,
+                    not center tabs — the pinned width budget leaves no
+                    room for two more tabs (see the file header). */}
+                {isAdmin && (
+                  <a
+                    href="/school-admin/executive"
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-ink-50 dark:hover:bg-ink-900"
+                  >
+                    <ShieldCheck className="h-4 w-4" /> Executive portal
+                  </a>
+                )}
+                {(isAdmin || isTech) && (
+                  <a
+                    href="/school-admin/tech"
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-ink-50 dark:hover:bg-ink-900"
+                  >
+                    <Wrench className="h-4 w-4" /> Tech portal
+                  </a>
+                )}
                 <a
                   href="/"
                   className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-ink-50 dark:hover:bg-ink-900"
@@ -971,7 +1011,7 @@ export default function TeacherPortalNav({
                   <a
                     {...tabLink(tab.section)}
                     className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm font-extrabold ${
-                      activeSection === tab.section
+                      highlightSection === tab.section
                         ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
                         : "text-ink-900 dark:text-white"
                     }`}
@@ -984,7 +1024,7 @@ export default function TeacherPortalNav({
                       key={item.label}
                       {...tabLink(item.section)}
                       className={`ml-4 flex items-center justify-between rounded-lg px-3 py-1.5 text-sm font-semibold ${
-                        activeSection === item.section
+                        highlightSection === item.section
                           ? "text-indigo-700 dark:text-indigo-300"
                           : "text-ink-600 dark:text-ink-300"
                       }`}
@@ -996,6 +1036,27 @@ export default function TeacherPortalNav({
                 </div>
               ))}
             </nav>
+
+            {/* Executive / Tech portals (Wave 8) — same role gating
+                as the avatar menu above. */}
+            {(isAdmin || isTech) && (
+              <div className="border-t border-ink-100 px-2 py-2 dark:border-ink-700">
+                {isAdmin && (
+                  <a
+                    href="/school-admin/executive"
+                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-extrabold text-ink-900 dark:text-white"
+                  >
+                    <ShieldCheck className="h-4 w-4" /> Executive portal
+                  </a>
+                )}
+                <a
+                  href="/school-admin/tech"
+                  className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-extrabold text-ink-900 dark:text-white"
+                >
+                  <Wrench className="h-4 w-4" /> Tech portal
+                </a>
+              </div>
+            )}
 
             <div className="space-y-2 border-t border-ink-100 px-4 py-3 dark:border-ink-700">
               {studyModeButton}

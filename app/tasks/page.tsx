@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getSupabase } from "@/lib/supabase";
+import { shouldShowTasksForUser } from "@/lib/studentPortal";
+import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import {
   askTeacher,
   joinSchool,
@@ -35,6 +37,16 @@ import SchoolBranding from "@/components/SchoolBranding";
  * out visitor, or a student whose email matches no registered
  * school, gets an honest message — never a silent blank page and
  * never invented tasks.
+ *
+ * Wave 8: the same lib/studentPortal.ts gate the Hub uses decides
+ * what a signed-in user without a school match sees. An individual
+ * learner (onboarding completed, no school) gets the honest
+ * "Tasks is for school accounts" page with a link back to the Hub
+ * and an Upgrade to Scholar button — Tasks is not theirs to use.
+ * A student who onboarded with a school but whose email domain
+ * does not match it yet gets a different honest message instead:
+ * their school is connected, but assigned work cannot load until
+ * the domain matches.
  */
 export default function TasksPage() {
   const [state, setState] = useState<
@@ -55,6 +67,14 @@ export default function TasksPage() {
   const [feedbackByTask, setFeedbackByTask] = useState<Record<string, SchoolFeedback[]>>({});
   const [squads, setSquads] = useState<StudySquad[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // Wave 8: the onboarding columns (migration 0037) feed the Tasks
+  // gate below. getMyProfile does not select them, so they are read
+  // directly here; null when the select fails (migration not
+  // applied live yet) — the gate then falls back to "no school".
+  const [onboardingState, setOnboardingState] = useState<{
+    completed: boolean | null;
+    schoolId: string | null;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,6 +91,23 @@ export default function TasksPage() {
         return;
       }
       const token = data.session?.access_token ?? null;
+      // Wave 8: read the onboarding columns for the Tasks gate (see
+      // the state comment above).
+      const { data: ob } = await sb
+        .from("profiles")
+        .select("onboarding_completed, onboarding_school_id")
+        .eq("user_id", sessionUser.id)
+        .maybeSingle();
+      if (!cancelled) {
+        const obRow = (ob as {
+          onboarding_completed?: boolean | null;
+          onboarding_school_id?: string | null;
+        } | null) ?? null;
+        setOnboardingState({
+          completed: obRow?.onboarding_completed ?? null,
+          schoolId: obRow?.onboarding_school_id ?? null,
+        });
+      }
       let api: SchoolDetectResult;
       try {
         const res = await fetch("/api/school/detect", {
@@ -129,6 +166,18 @@ export default function TasksPage() {
   const userId = state.kind === "ready" ? state.userId : null;
   const school = state.kind === "ready" ? state.school : null;
 
+  // Wave 8: in the no-school branch the detect result already said
+  // "no match", so schoolMatched / hasSchoolMembership are false by
+  // construction — the shared gate turns on the onboarding school
+  // id alone. True here means "a school student whose email domain
+  // does not match yet", false means "an individual learner".
+  const showTasksNoSchool = shouldShowTasksForUser({
+    onboardingCompleted: onboardingState?.completed ?? null,
+    onboardingSchoolId: onboardingState?.schoolId ?? null,
+    hasSchoolMembership: false,
+    schoolMatched: false,
+  });
+
   return (
     <div className="mx-auto min-h-screen max-w-5xl px-4 pb-24 sm:px-6">
       <header className="pt-6">
@@ -165,11 +214,28 @@ export default function TasksPage() {
         )}
         {state.kind === "no-school" && (
           <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
-            <p className="text-sm text-ink-600 dark:text-ink-300">
-              No school tasks here yet. Tasks from your teachers show up once you sign in with
-              your school email address — your school needs to be registered with StudySMART
-              first. Your own study guides and practice are in the Study Hub.
-            </p>
+            {showTasksNoSchool ? (
+              <p className="text-sm text-ink-600 dark:text-ink-300">
+                Your school is connected, but your tasks haven&apos;t loaded
+                yet — your school email domain needs to match a registered
+                school for assigned work to appear here. Your own study
+                guides and practice are in the Study Hub.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm text-ink-600 dark:text-ink-300">
+                  Tasks is for school accounts — your classes live here once
+                  your school connects StudySMART. Your own study guides and
+                  practice are in the Study Hub.
+                </p>
+                <div className="mt-3 flex flex-wrap items-start gap-2">
+                  <Link href="/" className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white">
+                    Back to Study Hub
+                  </Link>
+                  <ScholarCheckoutButton label="Upgrade to Scholar" />
+                </div>
+              </>
+            )}
           </div>
         )}
         {state.kind === "school-admin" && (

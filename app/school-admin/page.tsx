@@ -68,6 +68,7 @@ import { buildGradebookCsv, trackerRowsToGradebookRows } from "@/lib/gradebook";
 import { getSupabase, listMyGuides, getMyProfile, type AppUser, type Profile, type StudyGuideRow } from "@/lib/supabase";
 import { applyStyle, getStyle, type StyleId } from "@/lib/style";
 import TeacherPortalNav, { type PortalSectionId } from "@/components/TeacherPortalNav";
+import ClassCodeGenerator from "@/components/ClassCodeGenerator";
 import AuthModal from "@/components/AuthModal";
 import SchoolPilotRedeem from "@/components/SchoolPilotRedeem";
 import FoundingSchoolsBanner from "@/components/FoundingSchoolsBanner";
@@ -388,7 +389,10 @@ export default function SchoolAdminPage() {
         displayName={profile?.display_name ?? null}
         avatarChoice={profile?.avatar_choice ?? null}
         isAdmin={isAdmin}
-        roleLabel={isAdmin ? "School Admin" : "Teacher"}
+        isTech={role === "tech_department"}
+        roleLabel={
+          isAdmin ? "School Admin" : role === "tech_department" ? "Tech Department" : "Teacher"
+        }
         activeSection={section}
         onNavigate={handleNavigate}
         periods={periods}
@@ -973,6 +977,16 @@ function ScheduleSection({
           ))
         )}
       </section>
+
+      {/* Class codes (Wave 8): the teacher's join codes live with the
+          rosters — one per period/section, named by the teacher.
+          The generator issues the initial CLASS-1 code itself when
+          the teacher has none yet. */}
+      <ClassCodeGenerator
+        schoolId={school.id}
+        teacherId={userId}
+        schoolName={school.name}
+      />
     </div>
   );
 }

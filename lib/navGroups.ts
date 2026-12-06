@@ -171,6 +171,28 @@ export function isPlainNavItem(item: NavItem): boolean {
 }
 
 /**
+ * The nav groups a user may see (Wave 8): sections listed in
+ * `hiddenSections` are omitted entirely — e.g. "tasks" for
+ * individual learners, who have no Tasks section
+ * (lib/studentPortal.ts). Items without a section (href /
+ * account-only actions) are never hidden by this; a group left
+ * with no items is dropped. SectionNav renders these, never
+ * NAV_GROUPS directly, when a filter is active.
+ */
+export function visibleNavGroups(
+  hiddenSections?: SectionId[],
+): NavGroup[] {
+  const hidden = new Set<SectionId>(hiddenSections ?? []);
+  if (hidden.size === 0) return NAV_GROUPS;
+  return NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter(
+      (item) => item.section === undefined || !hidden.has(item.section),
+    ),
+  })).filter((group) => group.items.length > 0);
+}
+
+/**
  * The label a nav row shows. The age-tier label is the SECTION's
  * name, so it applies only to the one plain item that IS that
  * section's home entry (e.g. "Study Hub" for section generate —

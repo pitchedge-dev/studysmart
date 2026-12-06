@@ -114,7 +114,14 @@ export async function loadSavedTemplates(
     .select("step, subject, body")
     .order("step", { ascending: true });
   if (error || !data) return { templates: null, saved: false };
-  const parsed = validDripTemplates(data);
+  // Wave 8: steps 4 (pilot) + 5 (Stripe welcome) live in the same
+  // table (migration 0040). The drip is still exactly steps 1–3 —
+  // filter to them before validating, or a 5-row table would read
+  // as "no saved templates" and block every drip send.
+  const dripRows = data.filter(
+    (r) => typeof r.step === "number" && r.step >= 1 && r.step <= 3
+  );
+  const parsed = validDripTemplates(dripRows);
   if (!parsed) return { templates: null, saved: false };
   return { templates: parsed, saved: true };
 }

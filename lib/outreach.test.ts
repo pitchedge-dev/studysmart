@@ -9,10 +9,14 @@
  *  file is compiled standalone.)
  */
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   CAMPAIGN_STATUS_LABELS,
   DRIP_TEMPLATES,
   OUTREACH_STAGES,
+  PILOT_ACTIVATION_EMAIL_TEMPLATE,
+  STRIPE_WELCOME_EMAIL_TEMPLATE,
   campaignStatusAfterStep,
   campaignStatusFromValue,
   canSendDripStep,
@@ -26,6 +30,7 @@ import {
   parseOutreachCsv,
   regionForState,
   renderDripTemplate,
+  roleCodesBlock,
   validDripTemplates,
   validateOutreachSchoolInput,
   type OutreachSchool,
@@ -614,5 +619,231 @@ assert.equal(canSendDripStep({ campaign_status: "queued", drip_step: 0 }, 1), tr
 assert.equal(canSendDripStep({ campaign_status: "queued", drip_step: 0 }, 2), false);
 assert.equal(canSendDripStep({ campaign_status: "ready_template", drip_step: 0 }, 1), true);
 assert.equal(canSendDripStep({ campaign_status: "day9_sent", drip_step: 3 }, 3), false);
+
+// ---------------------------------------------------------------------------
+// Wave 8 Step 4 — role-code emails (Dec 6): the four school codes in
+// the pilot-activation and Stripe-welcome emails.
+// ---------------------------------------------------------------------------
+
+// roleCodesBlock: all four codes → the four exact label lines, in
+// order; ANY code missing/blank → "" (all-or-nothing).
+const sampleCodes = {
+  admin: "MENLO-ADMIN-1234",
+  tech: "MENLO-TECH-5678",
+  teacher: "MENLO-TEACHER-9012",
+  student: "MENLO-STUDENT-7392",
+};
+assert.equal(
+  roleCodesBlock(sampleCodes),
+  `Your School's Administration Code: MENLO-ADMIN-1234
+Your School's Tech Department Code: MENLO-TECH-5678
+Your School's Teacher Code: MENLO-TEACHER-9012
+Your School's Student Code: MENLO-STUDENT-7392`
+);
+assert.equal(roleCodesBlock({}), "");
+assert.equal(roleCodesBlock({ admin: "MENLO-ADMIN-1234" }), "");
+assert.equal(roleCodesBlock({ ...sampleCodes, admin: "" }), "");
+assert.equal(roleCodesBlock({ ...sampleCodes, tech: "   " }), "");
+assert.equal(roleCodesBlock({ ...sampleCodes, teacher: undefined }), "");
+assert.equal(roleCodesBlock({ ...sampleCodes, student: "" }), "");
+
+// Both new templates contain the four EXACT label lines (with tags).
+const ROLE_CODE_LABEL_LINES = [
+  "Your School's Administration Code: {{AdminCode}}",
+  "Your School's Tech Department Code: {{TechCode}}",
+  "Your School's Teacher Code: {{TeacherCode}}",
+  "Your School's Student Code: {{StudentCode}}",
+];
+for (const line of ROLE_CODE_LABEL_LINES) {
+  assert.ok(PILOT_ACTIVATION_EMAIL_TEMPLATE.body.includes(line), `pilot template must contain "${line}"`);
+  assert.ok(STRIPE_WELCOME_EMAIL_TEMPLATE.body.includes(line), `stripe template must contain "${line}"`);
+}
+// Neither template hardcodes a price: the plan comes from the caller
+// via {{PlanSummary}} only.
+assert.ok(STRIPE_WELCOME_EMAIL_TEMPLATE.body.includes("Your plan: {{PlanSummary}}"));
+assert.ok(!STRIPE_WELCOME_EMAIL_TEMPLATE.body.includes("$299"));
+assert.ok(!STRIPE_WELCOME_EMAIL_TEMPLATE.body.includes("$2,999"));
+assert.ok(!PILOT_ACTIVATION_EMAIL_TEMPLATE.body.includes("{{VIPCode}}"));
+
+// Rendering with all four codes: every tag substitutes, zero
+// unreplaced tags, full bodies verbatim.
+const roleCodesSample = {
+  name: "Menlo School",
+  contact_email: "jane@menloschool.org",
+  contact_name: "Jane Smith",
+  first_name: "Jane",
+  roleCodes: sampleCodes,
+};
+const roleCodesOpts = {
+  demoVideoUrl: "https://example.com/demo-video",
+  partnerLink: "https://example.com/schools-partner",
+};
+const pilotRendered = renderDripTemplate(PILOT_ACTIVATION_EMAIL_TEMPLATE, roleCodesSample, roleCodesOpts);
+assert.equal(
+  pilotRendered.subject,
+  "Your StudySMART pilot is live — access codes for Menlo School"
+);
+assert.ok(!/\{\{[^}]+\}\}/.test(pilotRendered.subject), "pilot subject must have no unreplaced tags");
+assert.ok(!/\{\{[^}]+\}\}/.test(pilotRendered.body), "pilot body must have no unreplaced tags");
+assert.equal(
+  pilotRendered.body,
+  `Hi Jane,
+
+Great news — your school's 30-day pilot of StudySMART is now active. Up to 5 teachers can try the full school version free for 30 days.
+
+Everyone at Menlo School signs in with their own role code. Each role has a different code, so please share each code only with the people in that role:
+
+Your School's Administration Code: MENLO-ADMIN-1234
+Your School's Tech Department Code: MENLO-TECH-5678
+Your School's Teacher Code: MENLO-TEACHER-9012
+Your School's Student Code: MENLO-STUDENT-7392
+
+Activate and manage your pilot here: https://example.com/schools-partner
+Watch our ~4.5-minute teacher walkthrough here: https://example.com/demo-video
+
+Thanks for trying StudySMART — I would love to hear how your teachers get on.
+
+Best,
+Aarav Khanna
+Founder of StudySMART`
+);
+
+const stripeRendered = renderDripTemplate(
+  STRIPE_WELCOME_EMAIL_TEMPLATE,
+  { ...roleCodesSample, planSummary: "$299/month — Founding Schools rate lock" },
+  roleCodesOpts
+);
+assert.equal(
+  stripeRendered.subject,
+  "Welcome to StudySMART — access codes for Menlo School"
+);
+assert.ok(!/\{\{[^}]+\}\}/.test(stripeRendered.subject), "stripe subject must have no unreplaced tags");
+assert.ok(!/\{\{[^}]+\}\}/.test(stripeRendered.body), "stripe body must have no unreplaced tags");
+assert.equal(
+  stripeRendered.body,
+  `Hi Jane,
+
+Thank you — Menlo School's StudySMART school license is now active.
+
+Your plan: $299/month — Founding Schools rate lock
+
+Everyone at Menlo School signs in with their own role code. Each role has a different code, so please share each code only with the people in that role:
+
+Your School's Administration Code: MENLO-ADMIN-1234
+Your School's Tech Department Code: MENLO-TECH-5678
+Your School's Teacher Code: MENLO-TEACHER-9012
+Your School's Student Code: MENLO-STUDENT-7392
+
+Manage your school's access here: https://example.com/schools-partner
+Watch our ~4.5-minute teacher walkthrough here: https://example.com/demo-video
+
+Thanks for choosing StudySMART.
+
+Best,
+Aarav Khanna
+Founder of StudySMART`
+);
+
+// Missing ANY code → the whole 4-code block is omitted (no partial
+// block, no dangling label, no unreplaced tag). The rest of the
+// email still renders.
+const partialRendered = renderDripTemplate(
+  PILOT_ACTIVATION_EMAIL_TEMPLATE,
+  {
+    ...roleCodesSample,
+    roleCodes: { ...sampleCodes, student: "" },
+  },
+  roleCodesOpts
+);
+assert.ok(!/\{\{[^}]+\}\}/.test(partialRendered.body), "partial-code body must have no unreplaced tags");
+for (const line of ROLE_CODE_LABEL_LINES) {
+  assert.ok(!partialRendered.body.includes(line.split(":")[0]), `partial-code body must omit "${line}"`);
+}
+assert.ok(!partialRendered.body.includes("MENLO-ADMIN-1234"));
+assert.ok(partialRendered.body.includes("Activate and manage your pilot here: https://example.com/schools-partner"));
+assert.ok(partialRendered.body.includes("30-day pilot of StudySMART is now active"));
+
+// No codes at all → same omission, and no demo-video line when the
+// video URL is absent ({{DemoVideoLine}} renders as nothing).
+const noCodesRendered = renderDripTemplate(
+  PILOT_ACTIVATION_EMAIL_TEMPLATE,
+  { name: "Menlo School", contact_email: "jane@menloschool.org", first_name: "Jane" },
+  { demoVideoUrl: "", partnerLink: "https://example.com/schools-partner" }
+);
+assert.ok(!noCodesRendered.body.includes("Your School's Administration Code:"));
+assert.ok(!noCodesRendered.body.includes("Watch our"));
+assert.ok(!/\{\{[^}]+\}\}/.test(noCodesRendered.body));
+
+// A bare role-code tag outside the block renders as "" (never left
+// as template syntax, never a fake code).
+const bareTagRendered = renderDripTemplate(
+  { subject: "Code: {{AdminCode}}", body: "x {{TechCode}} y {{StudentCode}}" },
+  { name: "Menlo School", contact_email: "jane@menloschool.org" }
+);
+assert.equal(bareTagRendered.subject, "Code: ");
+assert.equal(bareTagRendered.body, "x  y ");
+
+// No plan summary → the "Your plan:" line is omitted, not dangling.
+const noPlanRendered = renderDripTemplate(STRIPE_WELCOME_EMAIL_TEMPLATE, roleCodesSample, roleCodesOpts);
+assert.ok(!noPlanRendered.body.includes("Your plan:"));
+assert.ok(noPlanRendered.body.includes("Your School's Administration Code: MENLO-ADMIN-1234"));
+
+// Migration 0040 bodies byte-match the code template bodies: read
+// the .sql file, strip its -- comment lines, then extract the four
+// single-quoted literals in order (subject 4, body 4, subject 5,
+// body 5), unescaping '' → '. There are no other quoted literals
+// in the file, so exactly four must be found.
+function extractSqlStringLiterals(sql: string): string[] {
+  const withoutComments = sql
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("--"))
+    .join("\n");
+  const literals: string[] = [];
+  let i = 0;
+  while (i < withoutComments.length) {
+    if (withoutComments[i] !== "'") {
+      i++;
+      continue;
+    }
+    let value = "";
+    i++;
+    while (i < withoutComments.length) {
+      const ch = withoutComments[i];
+      if (ch === "'") {
+        if (withoutComments[i + 1] === "'") {
+          value += "'";
+          i += 2;
+          continue;
+        }
+        i++;
+        break;
+      }
+      value += ch;
+      i++;
+    }
+    literals.push(value);
+  }
+  return literals;
+}
+const migration0040 = readFileSync(
+  join(process.cwd(), "supabase/migrations/0040_outreach_role_code_templates.sql"),
+  "utf8"
+);
+const migrationLiterals = extractSqlStringLiterals(migration0040);
+assert.equal(migrationLiterals.length, 4, "migration 0040 must hold exactly 4 string literals (2 subjects + 2 bodies)");
+assert.equal(migrationLiterals[0], PILOT_ACTIVATION_EMAIL_TEMPLATE.subject);
+assert.equal(migrationLiterals[1], PILOT_ACTIVATION_EMAIL_TEMPLATE.body);
+assert.equal(migrationLiterals[2], STRIPE_WELCOME_EMAIL_TEMPLATE.subject);
+assert.equal(migrationLiterals[3], STRIPE_WELCOME_EMAIL_TEMPLATE.body);
+
+// DRIP_TEMPLATES steps 1–3 are UNCHANGED (founder-supplied verbatim):
+// pin at least one anchor per step so a future edit breaks loudly.
+assert.equal(DRIP_TEMPLATES[0].subject, "Built by an 8th grader: The only study subscription {{SchoolName}} will ever need");
+assert.ok(DRIP_TEMPLATES[0].body.includes("Your School's 30-Day VIP Pilot Code: {{VIPCode}}"));
+assert.ok(DRIP_TEMPLATES[0].body.includes("Full Walkthrough Demo Video: {{DemoVideoURL}}"));
+assert.ok(DRIP_TEMPLATES[1].body.includes("Just floating this back up to the top of your inbox"));
+assert.ok(DRIP_TEMPLATES[1].body.includes("I’d genuinely love for a few teachers at {{SchoolName}}"));
+assert.ok(DRIP_TEMPLATES[2].body.includes("I’ll keep this super brief so I don’t crowd your inbox—this will be my last note!"));
+assert.ok(DRIP_TEMPLATES[2].body.includes("($149.50/mo each) for unlimited building-wide access."));
 
 console.log("lib/outreach.test.ts: all assertions passed");
