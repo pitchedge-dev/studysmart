@@ -150,6 +150,7 @@ import {
   type ArenaExportSource,
 } from "@/lib/arenaExport";
 import type { GivenResource } from "@/lib/guideSchema";
+import { citationCoverage, conceptSourceRef } from "@/lib/sourceGrounding";
 import PreTest from "@/components/PreTest";
 import WhyWrongList, { type WhyWrongEntryLike } from "@/components/WhyWrongList";
 import ProgressDashboard from "@/components/ProgressDashboard";
@@ -2106,6 +2107,24 @@ export default function Home() {
 
   const modules = result?.modules ?? [];
 
+  /** Inline source chips (Wave 6): the same citation coverage
+   *  GuideView computes for /guide/[id] — the inline Study Hub view
+   *  renders its own concept cards, so without this the chips could
+   *  never appear here (Wave 4 live failure: the Water Cycle guide's
+   *  Sources section proved givenResources arrived, yet no card
+   *  showed a chip — the ternary only existed in GuideView). The
+   *  StudyModule concept type does not carry sourceRef, so it is
+   *  read through a cast, exactly as GuideView does. */
+  const inlineCoverage = citationCoverage({
+    modules: modules.map((m) => ({
+      concepts: m.concepts.map((c) => ({
+        title: c.title,
+        sourceRef: (c as { sourceRef?: string }).sourceRef,
+      })),
+    })),
+    givenResources: result?.givenResources ?? [],
+  });
+
   /** Honest thin-guide label (see lib/studyTime.ts thinGuideNote):
    *  null when the guide meets its session's depth floor. */
   const thinNote = result
@@ -3778,6 +3797,13 @@ export default function Home() {
                       {mod.concepts.map((concept) => {
                         cardIndex += 1;
                         const thisCard = cardIndex;
+                        /** Inline fact-to-source link (Wave 6): the
+                         *  exact file this concept was taken from, from
+                         *  its own sourceRef — null when it carries
+                         *  none. Same ternary as GuideView's cards. */
+                        const sourceRef = conceptSourceRef(
+                          concept as { sourceRef?: string }
+                        );
                         return (
                           <article
                             key={`${mod.moduleNumber}-${concept.title}`}
@@ -3799,6 +3825,34 @@ export default function Home() {
                             <h3 className="mt-3 text-lg font-extrabold tracking-tight text-ink-900">
                               {concept.title}
                             </h3>
+                            {/* Inline source link (Wave 6): a cited
+                                concept shows the exact file it was taken
+                                from (full name on hover, visible name on
+                                tap); an uncited concept in a guide made
+                                with uploads is flagged inline. Guides
+                                made from typed notes only show neither
+                                chip. Same markup as GuideView — the
+                                inline view renders its own cards, so
+                                the chips have to live here too. */}
+                            {sourceRef ? (
+                              <p className="mt-1.5">
+                                <span
+                                  title={`Taken from ${sourceRef}`}
+                                  className="inline-block max-w-full truncate rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 ring-1 ring-inset ring-sky-100"
+                                >
+                                  Source: {sourceRef}
+                                </span>
+                              </p>
+                            ) : inlineCoverage.hasUploadedSources ? (
+                              <p className="mt-1.5">
+                                <span
+                                  title="This concept isn't traced to an uploaded file — check it against your notes"
+                                  className="inline-block rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-100"
+                                >
+                                  Not traced to a file
+                                </span>
+                              </p>
+                            ) : null}
                             {concept.translation && (
                               <p className="mt-1 text-base font-semibold text-brand-700">
                                 {concept.translation}
