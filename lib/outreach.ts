@@ -238,12 +238,17 @@ export type OutreachSchoolInput = {
 };
 
 // ---------------------------------------------------------------------------
-// Drip — 3 steps. Templates are editable in the dashboard; these are the
-// starting defaults, written for a real school contact, with {{school}}
-// and {{name}} placeholders filled from the tracker row at send time.
-// Step order matters: step 1 is the intro, step 2 the follow-up, step 3
-// the last touch. A school moves one step per send; drip_step in the
-// table is the NEXT step to send (0 = nothing sent yet).
+// Drip — 3 steps. Step 1 is the founder's exact Email 1 (Dec 5);
+// steps 2 and 3 are the founder's exact Email 2 (Day 4 bump) and
+// Email 3 (Day 9 final follow-up), saved word-for-word Dec 5, 2026
+// (Wave 6). These code defaults mirror the rows in
+// outreach_templates (migrations 0033 + 0036); the dashboard
+// template editor can change the stored rows, and the send engine
+// uses the STORED wording, never these defaults, until the founder
+// saves their own. Step order matters: step 1 is the intro, step 2
+// the follow-up, step 3 the last touch. A school moves one step per
+// send; drip_step in the table is the NEXT step to send (0 = nothing
+// sent yet).
 // ---------------------------------------------------------------------------
 
 export type DripTemplate = {
@@ -366,32 +371,53 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
   },
   {
     step: 2,
-    subject: "Re: StudySMART for {{SchoolName}} — free 30-day pilot for your students",
+    // The founder's exact Email 2 (Day 4 bump, Dec 5, 2026) — saved
+    // word-for-word. Do not reword: the dashboard template editor
+    // and migration 0036 carry this same text, and the test renders
+    // it for a sample contact. Note the curly apostrophe in "I’d"
+    // and the em-dash in "30 days—including".
+    subject: "Re: Built by an 8th grader: The only study subscription {{SchoolName}} will ever need",
     body: [
-      "Hi {{ContactName}},",
+      "Hi {{FirstName}},",
       "",
-      "Just bumping this up in case it got buried in a busy week — your pilot code {{VIPCode}} is still open for a free 30-day pilot for up to 5 teachers at {{SchoolName}}, no card needed: {{PartnerLink}}",
+      "Just floating this back up to the top of your inbox in case it got buried during a busy school week!",
       "",
-      "Happy to send a one-page overview if that's easier than a call.",
+      "As an 8th grader building StudySMART, I’d genuinely love for a few teachers at {{SchoolName}} to test it out completely free for 30 days—including our anti-cheat \"Activate Study Mode\" tab-lock, the drag-and-drop Assignment Builder, and Music Studio.",
       "",
-      "Thanks,",
-      "Aarav",
+      "Whenever you have 2 minutes, you can watch the full walkthrough video here: {{DemoVideoURL}}",
+      "",
+      "Or activate your school's free 30-day pilot right away at {{SchoolsPartnerURL}} using code: {{VIPCode}}",
+      "",
+      "Let me know what you think!",
+      "",
+      "Best,",
+      "Aarav Khanna",
+      "Founder of StudySMART",
     ].join("\n"),
   },
   {
     step: 3,
-    subject: "Closing the loop — StudySMART pilot for {{SchoolName}}",
+    // The founder's exact Email 3 (Day 9 final follow-up, Dec 5,
+    // 2026) — saved word-for-word. Do not reword: the dashboard
+    // template editor and migration 0036 carry this same text, and
+    // the test renders it for a sample contact. Note the curly
+    // apostrophes in "I’ll" / "don’t" and the em-dash in
+    // "inbox—this".
+    subject: "Re: Built by an 8th grader: The only study subscription {{SchoolName}} will ever need",
     body: [
-      "Hi {{ContactName}},",
+      "Hi {{FirstName}},",
       "",
-      "Last note from me on this — I don't want to clutter your inbox.",
+      "I’ll keep this super brief so I don’t crowd your inbox—this will be my last note!",
       "",
-      "One thing worth knowing: Academic Deans and Band/Choir Directors can split our $299/month ($2,999/year) Founding School license — $149.50/month each — and the first 10 Founding Schools lock that rate in permanently before it goes to $499/month.",
+      "One quick thing I forgot to mention: because StudySMART replaces separate tools for core academics (math, science, languages, essays) AND performing arts (band, orchestra, and choir in Music Studio), your Academic Dean and Performing Arts Chair can split the $299/month Founding Schools rate ($149.50/mo each) for unlimited building-wide access.",
       "",
-      "Your pilot code {{VIPCode}} stays open if you ever want to try StudySMART free for 30 days: {{PartnerLink}}",
+      "Your free 30-day pilot code ({{VIPCode}}) is still active whenever a few teachers at {{SchoolName}} want to give it a test run: {{SchoolsPartnerURL}}",
       "",
-      "Thanks for your time,",
-      "Aarav",
+      "Thanks again for everything you do for your students!",
+      "",
+      "Sincerely,",
+      "Aarav Khanna",
+      "8th Grader & Founder, StudySMART",
     ].join("\n"),
   },
 ];
@@ -469,6 +495,37 @@ export function nextDripStep(dripStep: number): 1 | 2 | 3 | null {
   if (dripStep === 1) return 2;
   if (dripStep === 2) return 3;
   return null;
+}
+
+/**
+ * Auto-stop guard (Dec 5, Wave 6) — the ONE rule that decides
+ * whether a drip step may go out to a row, used both when the due
+ * list is built AND re-checked fresh immediately before each send
+ * (the drip route re-reads the row, because a reply or a VIP
+ * redemption marked after the due list was built must still stop
+ * the send). A step may send only when:
+ * - the campaign is not terminal for the row (replied /
+ *   pilot_activated / paid), AND
+ * - no reply / pilot activation is stamped on the row even if the
+ *   status somehow lags (belt and braces — the /replied and
+ *   /pilot-activated endpoints set status + stamp together), AND
+ * - the row is actually due that step (drip_step is the NEXT step
+ *   to send: 0 → step 1, 1 → step 2, 2 → step 3).
+ * A replied / activated contact therefore never gets step 2 or 3 —
+ * the remaining follow-ups are cancelled, not just the current one.
+ */
+export function canSendDripStep(
+  row: {
+    campaign_status: CampaignStatus;
+    drip_step: number;
+    replied_at?: string | null;
+    pilot_activated_at?: string | null;
+  },
+  step: 1 | 2 | 3
+): boolean {
+  if (isCampaignTerminal(row.campaign_status)) return false;
+  if (row.replied_at || row.pilot_activated_at) return false;
+  return nextDripStep(row.drip_step) === step;
 }
 
 /**

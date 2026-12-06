@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   campaignStatusAfterStep,
+  canSendDripStep,
   demoVideoUrl,
   DRIP_TEMPLATES,
   isCampaignTerminal,
@@ -8,6 +9,7 @@ import {
   partnerLink,
   renderDripTemplate,
   validDripTemplates,
+  type CampaignStatus,
   type DripTemplate,
   type OutreachSchool,
 } from "@/lib/outreach";
@@ -72,7 +74,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * blocklist (email or domain) or flagged do_not_contact; its email
  * already has a 'sent' log row for that step (dedup even if the
  * tracker row was edited); the campaign is terminal for it (replied
- * / pilot activated / paid). drip_step advances ONLY after a real
+ * / pilot activated / paid). The terminal check is ALSO re-run
+ * fresh immediately before each send (Wave 6): a reply or VIP
+ * redemption marked after the run's draft list was built still
+ * stops that send, and the remaining follow-ups stay cancelled.
+ * drip_step advances ONLY after a real
  * provider response with a message ID. With no mail provider
  * configured the route returns the drafts as QUEUED and sends
  * nothing — never a fake send.
@@ -213,10 +219,13 @@ async function dueDrafts(
     }
   }
   for (const row of schools) {
-    if (isCampaignTerminal(row.campaign_status)) continue;
     if (isBlocked(row, blocklist)) continue;
     const step = nextDripStep(row.drip_step);
-    if (step === null) continue;
+    // Auto-stop guard (shared rule — see canSendDripStep): a
+    // replied / pilot-activated / paid row never gets a draft, and
+    // a stamped reply / activation stops the send even if the
+    // status somehow lags.
+    if (step === null || !canSendDripStep(row, step)) continue;
     if (!row.next_send_at) continue; // slot not assigned yet; next run assigns it
     const at = new Date(row.next_send_at).getTime();
     if (Number.isNaN(at) || at > now.getTime()) continue;
@@ -334,12 +343,60 @@ async function executeSend(
   const sent: { schoolId: string; schoolName: string; to: string; step: number; messageId: string }[] = [];
   const failed: { schoolId: string; schoolName: string; to: string; step: number; error: string }[] = [];
   const queued: { schoolId: string; schoolName: string; to: string; step: number }[] = [];
+  const stopped: { schoolId: string; schoolName: string; to: string; step: number; reason: string }[] = [];
   for (const draft of drafts) {
     if (remaining <= 0) {
       queued.push({ schoolId: draft.schoolId, schoolName: draft.schoolName, to: draft.to, step: draft.step });
       continue;
     }
     const row = draft.row;
+    // AUTO-STOP RE-CHECK (Dec 5, Wave 6) — the draft list above
+    // was built from a snapshot taken at run start. A reply (POST
+    // /api/outreach/replied) or a VIP redemption (POST
+    // /api/outreach/pilot-activated) marked AFTER that snapshot
+    // must still stop this send, so the row is re-read fresh right
+    // here, immediately before sending. If the row is now terminal
+    // (replied / pilot_activated / paid), has a stamped reply /
+    // activation, or is no longer due this step, the send is
+    // SKIPPED: nothing is sent, nothing is logged as sent, and the
+    // drip does not advance — the remaining follow-ups stay
+    // cancelled (the marking endpoints already set drip_step = 3
+    // and next_send_at = null). If the fresh read itself fails, the
+    // send is skipped too: never send on a stale read — the draft
+    // stays due and the next run tries again.
+    const { data: freshRowData } = await sb
+      .from("outreach_schools")
+      .select("campaign_status, drip_step, replied_at, pilot_activated_at")
+      .eq("id", row.id)
+      .maybeSingle();
+    const freshRow = freshRowData as {
+      campaign_status?: CampaignStatus;
+      drip_step?: number;
+      replied_at?: string | null;
+      pilot_activated_at?: string | null;
+    } | null;
+    if (
+      !freshRow ||
+      !canSendDripStep(
+        {
+          campaign_status: freshRow.campaign_status ?? row.campaign_status,
+          drip_step: typeof freshRow.drip_step === "number" ? freshRow.drip_step : row.drip_step,
+          replied_at: freshRow.replied_at ?? row.replied_at,
+          pilot_activated_at: freshRow.pilot_activated_at ?? row.pilot_activated_at,
+        },
+        draft.step
+      )
+    ) {
+      stopped.push({
+        schoolId: draft.schoolId,
+        schoolName: draft.schoolName,
+        to: draft.to,
+        step: draft.step,
+        reason:
+          "Contact replied or activated their pilot after this run's draft list was built — follow-up stopped, nothing sent.",
+      });
+      continue;
+    }
     const threadId = row.thread_message_id ?? undefined;
     const result = await sendOutreachEmail({
       to: draft.to,
@@ -409,9 +466,11 @@ async function executeSend(
     sent: sent.length,
     failed: failed.length,
     queued: queued.length,
+    stopped: stopped.length,
     sentList: sent,
     failedList: failed,
     queuedList: queued,
+    stoppedList: stopped,
     dailyCap: cap,
     sentToday: sentToday + sent.length,
     ...(videoBlock ?? {}),

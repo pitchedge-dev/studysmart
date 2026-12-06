@@ -15,6 +15,7 @@ import {
   OUTREACH_STAGES,
   campaignStatusAfterStep,
   campaignStatusFromValue,
+  canSendDripStep,
   isCampaignStatus,
   isCampaignTerminal,
   isDripDue,
@@ -501,5 +502,117 @@ assert.equal(
   ]),
   null
 );
+
+// ---------------------------------------------------------------------------
+// Steps 2 and 3 are the founder's exact Email 2 (Day 4 bump) and
+// Email 3 (Day 9 final follow-up), Dec 5, Wave 6: saved word-for-word
+// in DRIP_TEMPLATES and migration 0036. Rendered here for a sample
+// Menlo School contact (first name Test, VIP code MENLO-VIP30) —
+// zero unreplaced tags, every line verbatim, including the curly
+// apostrophes (I’d, don’t, I’ll) and the em-dashes.
+// ---------------------------------------------------------------------------
+const menloSample = {
+  name: "Menlo School",
+  contact_email: "test@menloschool.org",
+  contact_name: "Test Person",
+  first_name: "Test",
+  vip_code: "MENLO-VIP30",
+};
+const menloSampleOpts = {
+  demoVideoUrl: "https://example.com/demo-video",
+  partnerLink: "https://example.com/schools-partner",
+};
+const email23Subject =
+  "Re: Built by an 8th grader: The only study subscription {{SchoolName}} will ever need";
+assert.equal(DRIP_TEMPLATES[1].subject, email23Subject);
+assert.equal(DRIP_TEMPLATES[2].subject, email23Subject);
+
+const menloStep2 = renderDripTemplate(DRIP_TEMPLATES[1], menloSample, menloSampleOpts);
+assert.equal(
+  menloStep2.subject,
+  "Re: Built by an 8th grader: The only study subscription Menlo School will ever need"
+);
+assert.ok(!/\{\{[^}]+\}\}/.test(menloStep2.subject), "step-2 subject must have no unreplaced tags");
+assert.ok(!/\{\{[^}]+\}\}/.test(menloStep2.body), "step-2 body must have no unreplaced tags");
+assert.equal(
+  menloStep2.body,
+  `Hi Test,
+
+Just floating this back up to the top of your inbox in case it got buried during a busy school week!
+
+As an 8th grader building StudySMART, I’d genuinely love for a few teachers at Menlo School to test it out completely free for 30 days—including our anti-cheat "Activate Study Mode" tab-lock, the drag-and-drop Assignment Builder, and Music Studio.
+
+Whenever you have 2 minutes, you can watch the full walkthrough video here: https://example.com/demo-video
+
+Or activate your school's free 30-day pilot right away at https://example.com/schools-partner using code: MENLO-VIP30
+
+Let me know what you think!
+
+Best,
+Aarav Khanna
+Founder of StudySMART`
+);
+assert.ok(menloStep2.body.includes("I’d genuinely love for a few teachers at Menlo School"));
+assert.ok(menloStep2.body.includes("30 days—including our anti-cheat"));
+assert.ok(menloStep2.body.includes("using code: MENLO-VIP30"));
+
+const menloStep3 = renderDripTemplate(DRIP_TEMPLATES[2], menloSample, menloSampleOpts);
+assert.equal(
+  menloStep3.subject,
+  "Re: Built by an 8th grader: The only study subscription Menlo School will ever need"
+);
+assert.ok(!/\{\{[^}]+\}\}/.test(menloStep3.subject), "step-3 subject must have no unreplaced tags");
+assert.ok(!/\{\{[^}]+\}\}/.test(menloStep3.body), "step-3 body must have no unreplaced tags");
+assert.equal(
+  menloStep3.body,
+  `Hi Test,
+
+I’ll keep this super brief so I don’t crowd your inbox—this will be my last note!
+
+One quick thing I forgot to mention: because StudySMART replaces separate tools for core academics (math, science, languages, essays) AND performing arts (band, orchestra, and choir in Music Studio), your Academic Dean and Performing Arts Chair can split the $299/month Founding Schools rate ($149.50/mo each) for unlimited building-wide access.
+
+Your free 30-day pilot code (MENLO-VIP30) is still active whenever a few teachers at Menlo School want to give it a test run: https://example.com/schools-partner
+
+Thanks again for everything you do for your students!
+
+Sincerely,
+Aarav Khanna
+8th Grader & Founder, StudySMART`
+);
+assert.ok(menloStep3.body.includes("I’ll keep this super brief so I don’t crowd your inbox—this will be my last note!"));
+assert.ok(menloStep3.body.includes("($149.50/mo each) for unlimited building-wide access."));
+assert.ok(menloStep3.body.includes("Your free 30-day pilot code (MENLO-VIP30) is still active"));
+
+// Auto-stop guard (Wave 6): a replied / pilot-activated / paid
+// contact NEVER gets step 2 or 3 — the remaining follow-ups are
+// cancelled, not just the current one. The drip route applies this
+// same rule twice: when the due list is built, and re-checked fresh
+// immediately before each send (so a reply / redemption marked
+// mid-run still stops the send).
+assert.equal(canSendDripStep({ campaign_status: "replied", drip_step: 1 }, 2), false);
+assert.equal(canSendDripStep({ campaign_status: "replied", drip_step: 1 }, 3), false);
+assert.equal(canSendDripStep({ campaign_status: "replied", drip_step: 2 }, 3), false);
+assert.equal(canSendDripStep({ campaign_status: "pilot_activated", drip_step: 1 }, 2), false);
+assert.equal(canSendDripStep({ campaign_status: "pilot_activated", drip_step: 2 }, 3), false);
+assert.equal(canSendDripStep({ campaign_status: "paid", drip_step: 1 }, 2), false);
+// A stamped reply / activation stops the send even if the status
+// somehow lags behind it.
+assert.equal(
+  canSendDripStep({ campaign_status: "email1_sent", drip_step: 1, replied_at: "2026-12-05T12:00:00Z" }, 2),
+  false
+);
+assert.equal(
+  canSendDripStep({ campaign_status: "email1_sent", drip_step: 1, pilot_activated_at: "2026-12-05T12:00:00Z" }, 2),
+  false
+);
+// Mid-drip contacts get exactly their next step — nothing else.
+assert.equal(canSendDripStep({ campaign_status: "email1_sent", drip_step: 1 }, 2), true);
+assert.equal(canSendDripStep({ campaign_status: "email1_sent", drip_step: 1 }, 3), false);
+assert.equal(canSendDripStep({ campaign_status: "day4_sent", drip_step: 2 }, 3), true);
+assert.equal(canSendDripStep({ campaign_status: "day4_sent", drip_step: 2 }, 2), false);
+assert.equal(canSendDripStep({ campaign_status: "queued", drip_step: 0 }, 1), true);
+assert.equal(canSendDripStep({ campaign_status: "queued", drip_step: 0 }, 2), false);
+assert.equal(canSendDripStep({ campaign_status: "ready_template", drip_step: 0 }, 1), true);
+assert.equal(canSendDripStep({ campaign_status: "day9_sent", drip_step: 3 }, 3), false);
 
 console.log("lib/outreach.test.ts: all assertions passed");
