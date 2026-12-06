@@ -21,6 +21,7 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 import { computeReadiness, revealNextHint, type HintLadderState } from "@/lib/readiness";
+import { brainDumpConceptsForGuide } from "@/lib/brainDump";
 import { BrainDump } from "./GuideSlots";
 import { ageLabelsFor } from "@/lib/ageLabels";
 import { daysUntilTest, extractKeyTerms, guideContextText, isNightBeforeMode } from "@/lib/guideExtras";
@@ -150,13 +151,10 @@ export default function GuideExtras({
   const modules = result.modules ?? [];
   // Concepts for the Brain Dump AI check (Dec 5, Wave 2): title +
   // definition from the guide itself, so the grade is measured
-  // against the student's own guide and nothing invented.
-  const brainDumpConcepts = modules.flatMap((m) =>
-    (m.concepts ?? []).map((c) => ({
-      title: c.title,
-      definition: c.formulaOrDefinition?.trim() ? c.formulaOrDefinition : undefined,
-    }))
-  );
+  // against the student's own guide and nothing invented. Shared
+  // helper with GuideSlots (Dec 5, Wave 4): falls back to the
+  // guide's key-concepts list when its modules carry none.
+  const brainDumpConcepts = brainDumpConceptsForGuide(result);
   const quiz = result.quiz ?? [];
   const terms = useMemo(
     () => extractKeyTerms(result.keyTerms, result.studyGuide),

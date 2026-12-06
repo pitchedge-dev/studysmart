@@ -3466,12 +3466,22 @@ export default function Home() {
               {/* In-guide slots (Dec 5, job 5 — guide-path symmetry):
                   reading themes, pin-to-top, Commute Cram, confidence
                   pulse check, 60-second brain dump — the same slots
-                  the saved-guide route shows. The guideKey matches
-                  the one GuideExtras uses on this page, so Brain
-                  Dumps written here feed its readiness meter. */}
+                  the saved-guide route shows. The guideKey is the
+                  stable per-guide identity (guide:<id> when saved,
+                  content hash otherwise — the same key PreTest and
+                  the saved-guide page use), NOT title::length: the
+                  length key changed between the inline view and
+                  /guide/[id], so Brain Dumps saved here were
+                  invisible after a reload (Dec 5, Wave 4). */}
               <GuideSlots
                 result={result}
-                guideKey={`${result.guideTitle}::${result.studyGuide.length}`}
+                guideKey={
+                  currentGuideId ??
+                  localGuideKey(
+                    result.guideTitle ?? "Study guide",
+                    result.studyGuide
+                  )
+                }
                 studyModeLocks={activeStudyMode?.locks}
               />
 
@@ -4054,7 +4064,13 @@ export default function Home() {
                   Brain-Saver — all from this guide's real progress. */}
               <GuideExtras
                 result={result}
-                guideKey={`${result.guideTitle}::${result.studyGuide.length}`}
+                guideKey={
+                  currentGuideId ??
+                  localGuideKey(
+                    result.guideTitle ?? "Study guide",
+                    result.studyGuide
+                  )
+                }
                 answeredTotal={practiceProgress.answered + checkpointProgress.answered + answeredCount}
                 correctTotal={practiceProgress.correct + checkpointProgress.correct + correctCount}
                 totalQuestions={totalPracticeProblems + totalCheckpointQuestions + quiz.length}

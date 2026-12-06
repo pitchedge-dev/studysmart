@@ -18,6 +18,7 @@ import type { AgeTierId } from "@/lib/ageTier";
 import { getSupabase } from "@/lib/supabase";
 import { recordStudentMetric } from "@/lib/schoolSupabase";
 import {
+  brainDumpConceptsForGuide,
   latestBrainDumpGrade,
   loadBrainDumpGrades,
   saveBrainDumpGrade,
@@ -293,29 +294,61 @@ export function BrainDump({
     return () => window.clearTimeout(id);
   }, [running, secondsLeft]);
 
-  useEffect(() => {
-    if (!dumpDone || savedThisRun) return;
-    const text = dumpTextRef.current.trim();
-    if (!text) return;
-    setSavedThisRun(true);
-    setDumps((prev) => {
-      const next = [...prev, text];
-      try {
-        window.localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Storage unavailable — the dump just won't persist.
-      }
-      return next;
-    });
+  /** Append one dump to this guide's stored list and return the new
+   *  list. The write is synchronous — NOT inside a setDumps updater,
+   *  which React runs later — so the "studysmart:brain-dump-saved"
+   *  event dispatched right after it is read by the other BrainDump
+   *  mount (and the readiness meter) from storage that already has
+   *  the new dump. The old updater form wrote after the event fired,
+   *  so the sibling mount re-read the stale list and its grade
+   *  button / readiness count stayed behind until a remount. */
+  function appendDumpToStorage(text: string): string[] {
+    let prev: string[] = [];
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+      if (Array.isArray(parsed))
+        prev = parsed.filter((d): d is string => typeof d === "string");
+    } catch {
+      // Unreadable storage — start fresh; the setItem below will
+      // most likely fail too, and the dump just won't persist.
+    }
+    const next = [...prev, text];
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // Storage unavailable — the dump just won't persist.
+    }
+    return next;
+  }
+
+  function announceDumpSaved(count: number) {
     try {
       window.dispatchEvent(
         new CustomEvent("studysmart:brain-dump-saved", {
-          detail: { guideKey, count: dumps.length + 1 },
+          detail: { guideKey, count },
         })
       );
     } catch {
       // Event dispatch never blocks the dump.
     }
+  }
+
+  /** Save one dump's text (already known non-empty by the caller):
+   *  to storage, to this mount's list, and announced to the other
+   *  mount. Returns the new list. */
+  function saveDumpText(text: string): string[] {
+    const next = appendDumpToStorage(text.trim());
+    setDumps(next);
+    announceDumpSaved(next.length);
+    return next;
+  }
+
+  useEffect(() => {
+    if (!dumpDone || savedThisRun) return;
+    const text = dumpTextRef.current.trim();
+    if (!text) return;
+    setSavedThisRun(true);
+    saveDumpText(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dumpDone, savedThisRun, storageKey]);
 
@@ -335,24 +368,7 @@ export function BrainDump({
     setDumpDone(true);
     setRunning(false);
     setSecondsLeft(0);
-    setDumps((prev) => {
-      const next = [...prev, text];
-      try {
-        window.localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Storage unavailable — the dump just won't persist.
-      }
-      return next;
-    });
-    try {
-      window.dispatchEvent(
-        new CustomEvent("studysmart:brain-dump-saved", {
-          detail: { guideKey, count: dumps.length + 1 },
-        })
-      );
-    } catch {
-      // Event dispatch never blocks the dump.
-    }
+    saveDumpText(text);
   }
 
   const wordCount = dumpText.trim().split(/\s+/).filter(Boolean).length;
@@ -448,6 +464,16 @@ export function BrainDump({
             </p>
           )}
         </div>
+      )}
+
+      {/* No concepts at all for this guide: the button stays hidden
+          (never a fake grade) — but say why in plain words instead of
+          silently showing nothing. */}
+      {dumps.length > 0 && usableConcepts.length === 0 && (
+        <p className="mt-3 text-sm font-medium text-ink-600">
+          Your dump is saved. This guide has no key concepts listed, so the AI check isn&apos;t available for it —
+          compare your dump against the guide above instead.
+        </p>
       )}
 
       {gradeError && (
@@ -552,13 +578,12 @@ export default function GuideSlots({
 
   // Concepts for the Brain Dump AI check (Dec 5, Wave 2): title +
   // definition from the guide itself, so the grade is measured
-  // against the student's own guide and nothing invented.
-  const brainDumpConcepts: BrainDumpConcept[] = (result.modules ?? []).flatMap((m) =>
-    (m.concepts ?? []).map((c) => ({
-      title: c.title,
-      definition: c.formulaOrDefinition?.trim() ? c.formulaOrDefinition : undefined,
-    }))
-  );
+  // against the student's own guide and nothing invented. Falls back
+  // to the guide's key-concepts list when its modules carry none
+  // (Dec 5, Wave 4: a stored guide with no module concepts still
+  // renders its "Key concepts" chips, and the check must not
+  // silently vanish on it).
+  const brainDumpConcepts: BrainDumpConcept[] = brainDumpConceptsForGuide(result);
 
   // Load per-guide state (pinned concepts, confidence) once.
   useEffect(() => {

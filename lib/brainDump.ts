@@ -43,6 +43,60 @@ export function brainDumpStorageKeyFor(userId: string | null): string {
 
 export const MAX_BRAIN_DUMP_ENTRIES = 50;
 
+/**
+ * The key concepts a Brain Dump AI check grades against, for one guide.
+ *
+ * Module concepts first — title + definition from the guide's own
+ * modules, so the grade is measured against the student's own guide
+ * and nothing invented. A guide whose stored JSON carries no module
+ * concepts at all (an older save, a shared/imported copy, a
+ * Builder-Bot edit that dropped modules) still renders a
+ * complete-looking guide — its "Key concepts" chips come from
+ * result.keyConcepts, a separate field — so falling back to that
+ * list keeps the check available instead of silently hiding the
+ * button on a guide the student can see has concepts. Title-only
+ * concepts grade fine: the route accepts concepts without a
+ * definition. Empty when the guide genuinely has no concepts
+ * anywhere — then the UI must say so in plain words, never invent
+ * a grade and never silently show nothing.
+ */
+export type BrainDumpGuideLike = {
+  modules?: Array<{
+    concepts?: Array<{ title?: string; formulaOrDefinition?: string }>;
+  }>;
+  keyConcepts?: string[];
+};
+
+export function brainDumpConceptsForGuide(
+  guide: BrainDumpGuideLike | null | undefined
+): Array<{ title: string; definition?: string }> {
+  if (!guide) return [];
+  const fromModules = (guide.modules ?? [])
+    .flatMap((m) => (m.concepts ?? []).map((c) => ({
+      title: typeof c?.title === "string" ? c.title.trim() : "",
+      definition:
+        typeof c?.formulaOrDefinition === "string" &&
+        c.formulaOrDefinition.trim()
+          ? c.formulaOrDefinition.trim()
+          : undefined,
+    })))
+    .filter((c) => c.title.length > 0);
+  if (fromModules.length > 0) return fromModules.slice(0, 12);
+  const seen = new Set<string>();
+  const fromKeyConcepts: Array<{ title: string }> = [];
+  for (const raw of guide.keyConcepts ?? []) {
+    if (typeof raw !== "string") continue;
+    const title = raw.trim();
+    if (!title) continue;
+    const key = title.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    fromKeyConcepts.push({ title });
+    if (fromKeyConcepts.length >= 12) break;
+  }
+  return fromKeyConcepts;
+}
+
 /** Valid graded entry: a guide, an integer score in 0–100, a time. */
 export function isBrainDumpGradeEntry(value: unknown): value is BrainDumpGradeEntry {
   if (typeof value !== "object" || value === null) return false;
