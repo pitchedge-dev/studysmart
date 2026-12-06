@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown } from "lucide-react";
 import {
   CLOSED_DROPDOWN,
@@ -14,6 +14,9 @@ import {
 import {
   isDropdownGroup,
   NAV_GROUPS,
+  type AccountSection,
+  type ArenaSetup,
+  type NavItem,
   type SectionId,
 } from "@/lib/navGroups";
 import { ageLabelsFor } from "@/lib/ageLabels";
@@ -21,15 +24,24 @@ import type { AgeTierId } from "@/lib/ageTier";
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
 
 /**
- * Desktop section navigation (lg+): a few MAIN headings with dropdown
- * submenus instead of the old nine-item flat row. Groups with one item
- * (Play, Friends) render as a plain button — a one-item dropdown would
- * be silly. Groups with several items (Learn, You) render as a
- * dropdown: click or tap the heading to open (hover on desktop opens
- * it too), click an item to go there, and it closes on selection,
- * outside click, Escape, or Tab away. Keyboard: ArrowDown on a
- * heading opens the menu and focuses the first item; ArrowUp/Down
- * move between items; Escape closes and returns focus to the heading.
+ * Desktop section navigation (lg+): the groups in lib/navGroups.ts
+ * render as a row of headings — single-item groups (Friends) are a
+ * plain button, multi-item groups (Study Hub, Learn, Homework Help,
+ * Play, Teacher, You) are dropdowns. Dropdown panels group their
+ * items under small-caps subheading rows. Items come in six kinds,
+ * each with one target: a plain section item navigates, a
+ * homeworkTool item opens Homework Help with that sub-tool
+ * preselected, an arenaSetup item opens Battle Arena with that
+ * setup, an anchor item lands on a section then scrolls to an
+ * element id on it, an href item is a real route, and an
+ * accountSection item opens the Account modal to that section.
+ * Click or tap a heading to open (hover on desktop opens it too),
+ * click an item to go there, and it closes on selection, outside
+ * click, Escape, or Tab away. Keyboard: ArrowDown on a heading
+ * opens the menu and focuses the first item; ArrowUp/Down move
+ * between items (subheading rows are skipped — they are not
+ * focusable, and href rows take part like any other row); Escape
+ * closes and returns focus to the heading.
  *
  * Open state is a small machine (lib/navDropdown.ts), not a bare
  * string: it remembers HOW the menu was opened. Before the fix,
@@ -50,6 +62,9 @@ export default function SectionNav({
   goToSection,
   dueCount,
   onHomeworkTool,
+  onArenaSetup,
+  onGoToAnchor,
+  onOpenAccount,
   ageTier,
 }: {
   section: SectionId;
@@ -59,6 +74,18 @@ export default function SectionNav({
    *  Homework Help with that tool preselected (the parent also
    *  navigates to the "homework" section). */
   onHomeworkTool?: (tool: HomeworkToolId) => void;
+  /** When a Play dropdown item names a Battle Arena setup, open
+   *  Battle Arena with that setup preselected. Without it, the
+   *  arena opens plain. */
+  onArenaSetup?: (setup: ArenaSetup) => void;
+  /** When an item names an anchor on a section, land on the
+   *  section then scroll to that element id. Without it, the
+   *  section opens plain. */
+  onGoToAnchor?: (section: SectionId, anchor: string) => void;
+  /** When a You dropdown item names an Account modal section,
+   *  open the modal to that section. Without it, the item only
+   *  closes the dropdown. */
+  onOpenAccount?: (section: AccountSection) => void;
   /** Age/grade tier for the nav labels (lib/ageLabels.ts) — K–2
    *  gets simpler words, 9–12 exam terms, 18+ plain academic
    *  labels. Defaults to Middle when the caller does not pass it. */
@@ -75,7 +102,7 @@ export default function SectionNav({
   const openGroup = dropdown.openGroup;
   const navRef = useRef<HTMLElement | null>(null);
   const headingRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const itemRefs = useRef<Record<string, HTMLElement | null>>({});
 
   // Close on outside click.
   useEffect(() => {
@@ -98,7 +125,80 @@ export default function SectionNav({
     const group = NAV_GROUPS.find((g) => g.id === groupId);
     if (!group) return;
     const clamped = Math.max(0, Math.min(group.items.length - 1, index));
-    itemRefs.current[`${groupId}:${group.items[clamped].id}`]?.focus();
+    itemRefs.current[`${groupId}:${group.items[clamped].key}`]?.focus();
+  }
+
+  /** A plain section item is a section of its own — only these can
+   *  be the current page. Sub-tool / setup / anchor / href /
+   *  account items are actions that open a section (or the modal)
+   *  in a specific state, not pages of their own. */
+  function isPlainSectionItem(item: NavItem): boolean {
+    return (
+      item.section !== undefined &&
+      item.homeworkTool === undefined &&
+      item.arenaSetup === undefined &&
+      item.anchor === undefined &&
+      item.href === undefined &&
+      item.accountSection === undefined
+    );
+  }
+
+  /** Tier-adapted label for plain section items. Homework sub-tool
+   *  items keep their tool name, and "Ask a question" keeps its
+   *  action wording — neither is a section label. */
+  function itemLabel(item: NavItem): string {
+    if (item.homeworkTool || item.label === "Ask a question")
+      return item.label;
+    return item.section ? (labels.nav[item.section] ?? item.label) : item.label;
+  }
+
+  /** One click path for every item kind (dropdown rows and direct
+   *  buttons share it). href rows are <a> elements, so they never
+   *  reach here — the link follows itself after closing the menu. */
+  function activateItem(item: NavItem) {
+    setDropdown(CLOSED_DROPDOWN);
+    if (item.accountSection !== undefined) {
+      onOpenAccount?.(item.accountSection);
+      return;
+    }
+    if (item.arenaSetup !== undefined) {
+      if (onArenaSetup) onArenaSetup(item.arenaSetup);
+      else goToSection("arena");
+      return;
+    }
+    if (item.anchor !== undefined && item.section !== undefined) {
+      if (onGoToAnchor) onGoToAnchor(item.section, item.anchor);
+      else goToSection(item.section);
+      return;
+    }
+    if (item.homeworkTool) onHomeworkTool?.(item.homeworkTool);
+    if (item.section !== undefined) goToSection(item.section);
+  }
+
+  /** ArrowUp/Down move between item rows — subheading rows are
+   *  never focusable, so they are skipped by construction (the
+   *  index runs over items, not rendered rows). */
+  function handleItemKeyDown(
+    e: KeyboardEvent<HTMLElement>,
+    groupId: string,
+    index: number,
+  ) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      focusItem(groupId, index + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (index === 0) {
+        closeAndRefocusHeading(groupId);
+      } else {
+        focusItem(groupId, index - 1);
+      }
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeAndRefocusHeading(groupId);
+    } else if (e.key === "Tab") {
+      setDropdown(CLOSED_DROPDOWN);
+    }
   }
 
   return (
@@ -117,35 +217,48 @@ export default function SectionNav({
           if (!isDropdownGroup(group)) {
             const item = group.items[0];
             const Icon = item.icon;
+            const isCurrent =
+              isPlainSectionItem(item) && section === item.section;
+            const className = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-2.5 text-sm font-semibold transition ${
+              isCurrent
+                ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100"
+                : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
+            }`;
+            if (item.href !== undefined) {
+              return (
+                <a
+                  key={group.id}
+                  href={item.href}
+                  className={className}
+                >
+                  <Icon className="h-4 w-4" /> {itemLabel(item)}
+                </a>
+              );
+            }
             return (
               <button
                 key={group.id}
                 type="button"
-                onClick={() => goToSection(item.id)}
-                aria-current={section === item.id ? "page" : undefined}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-2.5 text-sm font-semibold transition ${
-                  section === item.id
-                    ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100"
-                    : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
-                }`}
+                onClick={() => activateItem(item)}
+                aria-current={isCurrent ? "page" : undefined}
+                className={className}
               >
-                <Icon className="h-4 w-4" /> {labels.nav[item.id] ?? item.label}
+                <Icon className="h-4 w-4" /> {itemLabel(item)}
               </button>
             );
           }
 
           const isOpen = openGroup === group.id;
-          // Dropdown heading label, tier-adapted: Homework Help and
-          // More are the only multi-item groups.
+          // Dropdown heading label, tier-adapted: Homework Help is
+          // the only multi-item group whose heading is a section
+          // label; every other group keeps its own label.
           const groupLabel =
-            group.id === "homework"
-              ? labels.nav.homework
-              : group.id === "more"
-                ? labels.nav.more
-                : group.label;
-          const groupActive = group.items.some((i) => i.id === section);
+            group.id === "homework" ? labels.nav.homework : group.label;
+          const groupActive = group.items.some(
+            (i) => i.section !== undefined && i.section === section,
+          );
           const groupDue =
-            group.items.some((i) => i.id === "review") && dueCount > 0;
+            group.items.some((i) => i.section === "review") && dueCount > 0;
           return (
             <div
               key={group.id}
@@ -208,72 +321,82 @@ export default function SectionNav({
                     className="overflow-hidden rounded-2xl border border-ink-100 bg-white py-1.5 shadow-lg"
                   >
                     {group.items.map((item, index) => {
-                    const Icon = item.icon;
-                    // Tier-adapted label for plain section items.
-                    // Homework sub-tool items keep their tool name,
-                    // and "Ask a question" keeps its action wording —
-                    // neither is a section label.
-                    const itemLabel =
-                      item.homeworkTool || item.label === "Ask a question"
-                        ? item.label
-                        : (labels.nav[item.id] ?? item.label);
-                    return (
-                      <button
-                        key={item.id}
-                        ref={(el) => {
-                          itemRefs.current[`${group.id}:${item.id}`] = el;
-                        }}
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setDropdown(CLOSED_DROPDOWN);
-                          if (item.homeworkTool) onHomeworkTool?.(item.homeworkTool);
-                          goToSection(item.id);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "ArrowDown") {
-                            e.preventDefault();
-                            focusItem(group.id, index + 1);
-                          } else if (e.key === "ArrowUp") {
-                            e.preventDefault();
-                            if (index === 0) {
-                              closeAndRefocusHeading(group.id);
-                            } else {
-                              focusItem(group.id, index - 1);
-                            }
-                          } else if (e.key === "Escape") {
-                            e.preventDefault();
-                            closeAndRefocusHeading(group.id);
-                          } else if (e.key === "Tab") {
-                            setDropdown(CLOSED_DROPDOWN);
-                          }
-                        }}
-                        aria-current={
-                          // A sub-tool item is an action that opens a
-                          // tool inside Homework Help, not a section of
-                          // its own — only plain section items can be
-                          // the current page.
-                          item.homeworkTool
-                            ? undefined
-                            : section === item.id
-                              ? "page"
-                              : undefined
-                        }
-                        className={`flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm font-semibold transition ${
-                          section === item.id
-                            ? "bg-brand-50 text-brand-700"
-                            : "text-ink-600 hover:bg-ink-100/70"
-                        }`}
-                      >
-                        <Icon className="h-4 w-4" /> {itemLabel}
-                        {item.id === "review" && dueCount > 0 && (
-                          <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                            {dueCount}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                      const Icon = item.icon;
+                      const label = itemLabel(item);
+                      const isCurrent =
+                        isPlainSectionItem(item) && section === item.section;
+                      // Subheading run: a small-caps heading above
+                      // the first item of each run of items sharing
+                      // a subheading (items without one get none).
+                      // Non-clickable, not a menuitem, never
+                      // focusable — keyboard navigation indexes
+                      // items, so these rows are skipped.
+                      const prevSubheading =
+                        index > 0
+                          ? group.items[index - 1].subheading
+                          : undefined;
+                      const showSubheading =
+                        item.subheading !== undefined &&
+                        item.subheading !== prevSubheading;
+                      const rowClassName = `flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm font-semibold transition ${
+                        isCurrent
+                          ? "bg-brand-50 text-brand-700"
+                          : "text-ink-600 hover:bg-ink-100/70"
+                      }`;
+                      const setRowRef = (el: HTMLElement | null) => {
+                        itemRefs.current[`${group.id}:${item.key}`] = el;
+                      };
+                      return (
+                        <Fragment key={item.key}>
+                          {showSubheading && (
+                            <p
+                              className={`px-3 text-[11px] font-extrabold uppercase tracking-wider text-ink-400 ${
+                                index > 0 ? "mt-2" : ""
+                              }`}
+                            >
+                              {item.subheading}
+                            </p>
+                          )}
+                          {item.href !== undefined ? (
+                            <a
+                              href={item.href}
+                              role="menuitem"
+                              ref={setRowRef}
+                              onClick={() =>
+                                setDropdown(CLOSED_DROPDOWN)
+                              }
+                              onKeyDown={(e) =>
+                                handleItemKeyDown(e, group.id, index)
+                              }
+                              className={rowClassName}
+                            >
+                              <Icon className="h-4 w-4" /> {label}
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              ref={setRowRef}
+                              onClick={() => activateItem(item)}
+                              onKeyDown={(e) =>
+                                handleItemKeyDown(e, group.id, index)
+                              }
+                              aria-current={
+                                isCurrent ? "page" : undefined
+                              }
+                              className={rowClassName}
+                            >
+                              <Icon className="h-4 w-4" /> {label}
+                              {item.section === "review" && dueCount > 0 && (
+                                <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                                  {dueCount}
+                                </span>
+                              )}
+                            </button>
+                          )}
+                        </Fragment>
+                      );
+                    })}
                   </div>
                 </div>
               )}

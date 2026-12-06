@@ -181,6 +181,19 @@ export default function SchoolAdminPage() {
     load();
   }, [load]);
 
+  /** Nav deep-link (Wave 5): ?tab=<section> opens the portal on
+   *  that tab (e.g. /school-admin?tab=tracker). Mount-only — state
+   *  is not written back to the URL and history is untouched.
+   *  window.location in an effect (not useSearchParams, which
+   *  would need a Suspense boundary); an invalid value is ignored
+   *  and the default "schedule" tab stands. */
+  useEffect(() => {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (tab && SECTIONS.some((s) => s.id === tab)) {
+      setSection(tab as SectionId);
+    }
+  }, []);
+
   /** Sign out from the portal header — the same mechanism as the
    *  home page account modal (supabase signOut), then back to the
    *  Hub. Safety net for the Dec 5 admin-redirect fix: an admin is

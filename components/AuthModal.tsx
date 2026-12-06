@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, LogOut, Mail, ShieldCheck, User, X } from "lucide-react";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
+import type { AccountSection } from "@/lib/navGroups";
 import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
   getProfileByUsername,
@@ -56,6 +57,7 @@ export default function AuthModal({
   style,
   onStyleChange,
   initialMode = "signin",
+  initialAccountSection,
 }: {
   open: boolean;
   onClose: () => void;
@@ -69,6 +71,13 @@ export default function AuthModal({
    * "signup"; the header "Sign in" button opens it on "signin".
    */
   initialMode?: "signin" | "signup";
+  /**
+   * Which signed-in account block to land on (nav "You" deep-link).
+   * "account" opens at the top; the others scroll that block into
+   * view ("ai-health" also expands the collapsed health details).
+   * Signed-out view: ignored.
+   */
+  initialAccountSection?: AccountSection;
 }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
@@ -88,6 +97,14 @@ export default function AuthModal({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  // Deep-link targets in the signed-in "Your Account" view, for
+  // initialAccountSection (nav "You" items). "account" needs no
+  // ref — it opens at the top.
+  const avatarBlockRef = useRef<HTMLDivElement | null>(null);
+  const planBlockRef = useRef<HTMLDivElement | null>(null);
+  const aiHealthRef = useRef<HTMLDetailsElement | null>(null);
+  const gradeBlockRef = useRef<HTMLDivElement | null>(null);
+
   // Every open starts on the tab the caller asked for, and clears any
   // leftover message from a previous open.
   useEffect(() => {
@@ -98,8 +115,29 @@ export default function AuthModal({
       setAvatarMessage(null);
       setAgeTier(ageTierById(profile?.age_tier).id);
       setAvatarChoice(profile?.avatar_choice ?? null);
+      // Account deep-link (signed-in view only): scroll the asked
+      // block into view, expanding the collapsed AI health details
+      // when that is the target. Reopening without the prop scrolls
+      // nowhere — the modal opens at the top as before.
+      if (user && initialAccountSection) {
+        const target =
+          initialAccountSection === "avatar"
+            ? avatarBlockRef.current
+            : initialAccountSection === "plan"
+              ? planBlockRef.current
+              : initialAccountSection === "ai-health"
+                ? aiHealthRef.current
+                : initialAccountSection === "grade"
+                  ? gradeBlockRef.current
+                  : null;
+        if (initialAccountSection === "ai-health" && aiHealthRef.current) {
+          aiHealthRef.current.open = true;
+        }
+        target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
-  }, [open, initialMode, profile?.age_tier, profile?.avatar_choice]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialMode, initialAccountSection, profile?.age_tier, profile?.avatar_choice]);
 
   if (!open) return null;
 
@@ -328,7 +366,7 @@ export default function AuthModal({
                 shows next to your name for friends, in group chats,
                 and in Battle Arena. No photo upload. Tapping a choice
                 saves it right away. */}
-            <div>
+            <div id="account-avatar" ref={avatarBlockRef}>
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
                 Your avatar
               </p>
@@ -389,7 +427,7 @@ export default function AuthModal({
                 subscribers manage or cancel from Stripe's Customer
                 Billing Portal. Both buttons report honestly when
                 checkout / the portal isn't connected yet. */}
-            <div>
+            <div id="account-plan" ref={planBlockRef}>
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
                 Plan &amp; billing
               </p>
@@ -408,7 +446,11 @@ export default function AuthModal({
                 so the health view lives here in the signed-in
                 account panel, collapsed by default — the 48-row
                 table would dominate the max-w-md modal. */}
-            <details className="rounded-xl border border-ink-200 p-3">
+            <details
+              id="account-ai-health"
+              ref={aiHealthRef}
+              className="rounded-xl border border-ink-200 p-3"
+            >
               <summary className="cursor-pointer text-sm font-bold">
                 AI services health
               </summary>
@@ -419,7 +461,7 @@ export default function AuthModal({
             {/* Age & grade level (Batch 4, B8): editable here any time.
                 School Plan accounts may also have it auto-detected from
                 the school's grade range — a manual choice here wins. */}
-            <div>
+            <div id="account-grade" ref={gradeBlockRef}>
               <label className="text-sm font-bold" htmlFor="auth-age-tier">
                 Your grade level
               </label>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
@@ -58,8 +58,11 @@ import {
   ALL_NAV_SECTIONS,
   isDropdownGroup,
   NAV_GROUPS,
+  type AccountSection,
+  type ArenaSetup,
   type SectionId,
 } from "@/lib/navGroups";
+import { ageLabelsFor } from "@/lib/ageLabels";
 import {
   hasEnrichment,
   requestEnrichment,
@@ -442,6 +445,15 @@ export default function Home() {
     setAuthInitialMode("signup");
     setAuthOpen(true);
   }
+  // Account modal deep-link (Wave 5, nav "You" items): which
+  // signed-in account block the modal lands on. Cleared when the
+  // modal closes, so reopening without a nav item opens at the top.
+  const [authAccountSection, setAuthAccountSection] =
+    useState<AccountSection | null>(null);
+  function openAccountTo(s: AccountSection) {
+    setAuthAccountSection(s);
+    setAuthOpen(true);
+  }
   const [friends, setFriends] = useState<FriendEntry[]>([]);
   const [savedGame, setSavedGame] = useState<{
     game: GameData;
@@ -510,6 +522,9 @@ export default function Home() {
           matchedSchool.gradeRangeMax ?? null
         )
       : "middle");
+  // Age-tier nav labels (lib/ageLabels.ts) — the mobile menu's
+  // Homework Help heading is tier-adapted, like the desktop bar.
+  const labels = ageLabelsFor(effectiveAgeTier);
   const achievements = useAchievements(user?.id ?? null, achievementStats);
   const [darkMode, setDarkMode] = useState(false);
   const [celebration, setCelebration] = useState<string | null>(null);
@@ -982,6 +997,51 @@ export default function Home() {
     }));
     goToSection("homework");
   }
+
+  /** Battle Arena nav deep-link (Wave 5): open Battle Arena with a
+   *  specific setup preselected (e.g. Boss Battle, 60-Second Blitz).
+   *  The nonce lets the same setup be re-requested twice in a row. */
+  const [arenaSetupRequest, setArenaSetupRequest] = useState<{
+    setup: ArenaSetup;
+    nonce: number;
+  } | null>(null);
+  function goToArenaSetup(setup: ArenaSetup) {
+    setArenaSetupRequest((prev) => ({
+      setup,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+    goToSection("arena");
+  }
+
+  /** Study Hub / Play anchor deep-link (Wave 5): land on a section
+   *  then scroll to an element on it (e.g. the Focus Timer on the
+   *  hub). The effect below scrolls once the section has rendered;
+   *  the nonce lets the same anchor be re-requested twice in a row,
+   *  including when already on the section — goToSection is a
+   *  history no-op then, but the effect still fires. */
+  const [pendingAnchor, setPendingAnchor] = useState<{
+    anchor: string;
+    nonce: number;
+  } | null>(null);
+  function goToAnchor(section: SectionId, anchor: string) {
+    setPendingAnchor((prev) => ({
+      anchor,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+    goToSection(section);
+  }
+  useEffect(() => {
+    if (!pendingAnchor) return;
+    const t = setTimeout(() => {
+      document
+        .getElementById(pendingAnchor.anchor)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      // Consumed: clear it so a later plain visit to the same
+      // section does not re-scroll to the old anchor.
+      setPendingAnchor(null);
+    }, 150);
+    return () => clearTimeout(t);
+  }, [pendingAnchor, section]);
 
   /** Activate Study Mode (Batch 4, B6): the teacher's live session
    *  for this student's school, or null. The StudyModeStudent banner
@@ -2473,6 +2533,9 @@ export default function Home() {
           goToSection={goToSection}
           dueCount={dueCount}
           onHomeworkTool={goToHomeworkTool}
+          onArenaSetup={goToArenaSetup}
+          onGoToAnchor={goToAnchor}
+          onOpenAccount={openAccountTo}
           ageTier={effectiveAgeTier}
         />
 
@@ -2494,8 +2557,9 @@ export default function Home() {
               </button>
             )}
             {/* Same grouping as the desktop bar — the main heading
-                above its sub-items; single-item groups are just the
-                button, with no heading. */}
+                above its sub-items, with small-caps subheading rows
+                inside dropdown groups; single-item groups are just
+                the button, with no heading. */}
             {NAV_GROUPS.map((group) => (
               <div
                 key={group.id}
@@ -2503,34 +2567,95 @@ export default function Home() {
               >
                 {isDropdownGroup(group) && (
                   <p className="px-3 text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
-                    {group.label}
+                    {group.id === "homework"
+                      ? labels.nav.homework
+                      : group.label}
                   </p>
                 )}
-                {group.items.map(({ id, label, icon: Icon, homeworkTool }) => (
-                  <button
-                    // Homework Help items share the "homework" section
-                    // id — the label (or tool) makes the key unique.
-                    key={homeworkTool ? `homework:${homeworkTool}` : id}
-                    type="button"
-                    onClick={() => {
-                      if (homeworkTool) goToHomeworkTool(homeworkTool);
-                      else goToSection(id);
-                    }}
-                    aria-current={section === id ? "page" : undefined}
-                    className={`mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold transition ${
-                      section === id
-                        ? "bg-brand-50 text-brand-700"
-                        : "text-ink-600 hover:bg-ink-100/70"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" /> {label}
-                    {id === "review" && dueCount > 0 && (
-                      <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                        {dueCount}
-                      </span>
-                    )}
-                  </button>
-                ))}
+                {group.items.map((item, index) => {
+                  const Icon = item.icon;
+                  // Subheading run: a small-caps heading above the
+                  // first item of each run sharing a subheading
+                  // (same as the desktop dropdowns).
+                  const prevSubheading =
+                    index > 0
+                      ? group.items[index - 1].subheading
+                      : undefined;
+                  const showSubheading =
+                    item.subheading !== undefined &&
+                    item.subheading !== prevSubheading;
+                  // Plain section items can be the current page;
+                  // sub-tool / setup / anchor / href / account items
+                  // are actions, not pages of their own.
+                  const isPlainSection =
+                    item.section !== undefined &&
+                    item.homeworkTool === undefined &&
+                    item.arenaSetup === undefined &&
+                    item.anchor === undefined &&
+                    item.href === undefined &&
+                    item.accountSection === undefined;
+                  const isCurrent = isPlainSection && section === item.section;
+                  const rowClassName = `mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold transition ${
+                    isCurrent
+                      ? "bg-brand-50 text-brand-700"
+                      : "text-ink-600 hover:bg-ink-100/70"
+                  }`;
+                  const onSelect = () => {
+                    setMenuOpen(false);
+                    if (item.accountSection !== undefined) {
+                      openAccountTo(item.accountSection);
+                    } else if (item.arenaSetup !== undefined) {
+                      goToArenaSetup(item.arenaSetup);
+                    } else if (
+                      item.anchor !== undefined &&
+                      item.section !== undefined
+                    ) {
+                      goToAnchor(item.section, item.anchor);
+                    } else {
+                      if (item.homeworkTool)
+                        goToHomeworkTool(item.homeworkTool);
+                      if (item.section !== undefined)
+                        goToSection(item.section);
+                    }
+                  };
+                  return (
+                    <Fragment key={item.key}>
+                      {showSubheading && (
+                        <p
+                          className={`px-3 text-[11px] font-extrabold uppercase tracking-wider text-ink-400 ${
+                            index > 0 ? "mt-2" : ""
+                          }`}
+                        >
+                          {item.subheading}
+                        </p>
+                      )}
+                      {item.href !== undefined ? (
+                        <a
+                          href={item.href}
+                          onClick={() => setMenuOpen(false)}
+                          aria-current={isCurrent ? "page" : undefined}
+                          className={rowClassName}
+                        >
+                          <Icon className="h-4 w-4" /> {item.label}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={onSelect}
+                          aria-current={isCurrent ? "page" : undefined}
+                          className={rowClassName}
+                        >
+                          <Icon className="h-4 w-4" /> {item.label}
+                          {item.section === "review" && dueCount > 0 && (
+                            <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
+                              {dueCount}
+                            </span>
+                          )}
+                        </button>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </div>
             ))}
             <button
@@ -2805,25 +2930,31 @@ export default function Home() {
               </ul>
             </div>
           )}
-          <FocusTimer
-            completedSessions={activity.totalFocusSessions}
-            onFocusComplete={(tabLocked) => {
-              activity.recordFocusSession(tabLocked);
-              setCelebration(
-                tabLocked
-                  ? "Focus session done — +50 XP (Tab-Lock!)"
-                  : "Focus session done — +25 XP",
-              );
-            }}
-          />
+          <div id="focus-timer">
+            <FocusTimer
+              completedSessions={activity.totalFocusSessions}
+              onFocusComplete={(tabLocked) => {
+                activity.recordFocusSession(tabLocked);
+                setCelebration(
+                  tabLocked
+                    ? "Focus session done — +50 XP (Tab-Lock!)"
+                    : "Focus session done — +25 XP",
+                );
+              }}
+            />
+          </div>
           {/* Panic Mode on the hub itself (Dec 5 fix) — the bright red
               "Test Starts in 15 Mins!" button, ranking the top 20% of
               your most recent guide's concepts, plus the 3-minute
               rapid-fire check. With no saved guide yet it still shows
               and says to generate one first. */}
-          <PanicMode facts={hubPanicFacts} />
+          <div id="panic-mode">
+            <PanicMode facts={hubPanicFacts} />
+          </div>
           {/* Study Buddy Daily Check-In Pact (Batch 4, B1) */}
-          <StudyBuddyPact />
+          <div id="study-buddy">
+            <StudyBuddyPact />
+          </div>
           {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
               (item 3) — on the Study Hub, next to the focus timer. */}
           <MascotWidget
@@ -2832,11 +2963,13 @@ export default function Home() {
             lastStudyDate={lastStudyDate}
             todayKey={todayKey()}
           />
-          <SyllabusScanner
-            onPlanFromDate={(d) => {
-              setTestDate(d);
-            }}
-          />
+          <div id="syllabus-scanner">
+            <SyllabusScanner
+              onPlanFromDate={(d) => {
+                setTestDate(d);
+              }}
+            />
+          </div>
         </div>
       )}
 
@@ -4297,6 +4430,8 @@ export default function Home() {
             user={user}
             initialGame={savedGame?.game}
             initialGameKey={savedGame?.key}
+            initialSetup={arenaSetupRequest?.setup}
+            initialSetupKey={arenaSetupRequest?.nonce}
             onAnswer={activity.recordQuestion}
             onReviewMisses={handleArenaMisses}
             onGameFinished={(correct, answered) => {
@@ -4508,9 +4643,15 @@ export default function Home() {
               reviews here on the Hub daily. No push notification;
               the queue below is the drip. */}
           <BrainSaverDrip userId={user?.id ?? null} onOpenReview={() => goToSection("review")} />
-          <LabSimulator />
-          <MegaMerge userId={user?.id ?? null} />
-          <BookmarkletPanel />
+          <div id="lab-simulator">
+            <LabSimulator />
+          </div>
+          <div id="mega-merge">
+            <MegaMerge userId={user?.id ?? null} />
+          </div>
+          <div id="bookmarklet">
+            <BookmarkletPanel />
+          </div>
         </div>
       )}
 
@@ -4561,8 +4702,12 @@ export default function Home() {
 
       <AuthModal
         open={authOpen}
-        onClose={() => setAuthOpen(false)}
+        onClose={() => {
+          setAuthOpen(false);
+          setAuthAccountSection(null);
+        }}
         initialMode={authInitialMode}
+        initialAccountSection={authAccountSection ?? undefined}
         user={user}
         profile={profile}
         onAuthChanged={refreshAuth}

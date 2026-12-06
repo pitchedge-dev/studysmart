@@ -695,11 +695,21 @@ export default function MusicStudioExtras({
 }) {
   return (
     <div className="space-y-4">
-      <TunerBar tempoBpm={tempoBpm} />
-      <SightReadingChallenge instrument={instrument} />
-      <WarmupBuilder notes={notes} tempoBpm={tempoBpm} />
-      <TrickyLoop notes={notes} tempoBpm={tempoBpm} />
-      <Accompaniment notes={notes} tempoBpm={tempoBpm} part={part} />
+      <div id="music-tuner">
+        <TunerBar tempoBpm={tempoBpm} />
+      </div>
+      <div id="music-sight-reading">
+        <SightReadingChallenge instrument={instrument} />
+      </div>
+      <div id="music-warmup">
+        <WarmupBuilder notes={notes} tempoBpm={tempoBpm} />
+      </div>
+      <div id="music-tricky-loop">
+        <TrickyLoop notes={notes} tempoBpm={tempoBpm} />
+      </div>
+      <div id="music-duet">
+        <Accompaniment notes={notes} tempoBpm={tempoBpm} part={part} />
+      </div>
     </div>
   );
 }

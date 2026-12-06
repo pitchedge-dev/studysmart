@@ -34,6 +34,7 @@ import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
 import { resolveBlitzPlayMode } from "@/lib/blitz";
+import type { ArenaSetup } from "@/lib/navGroups";
 import { authedFetch } from "@/lib/authedFetch";
 import {
   ageTierForEducationLevel,
@@ -261,6 +262,13 @@ export default function BattleArena({
   user,
   initialGame,
   initialGameKey,
+  /** Nav deep-link setup (Wave 5): pre-configures the Arena from a
+   *  nav entry (e.g. Boss Battle, 60-Second Blitz). Applied by the
+   *  effect below when initialSetupKey changes — only while no game
+   *  is on screen. */
+  initialSetup,
+  /** Change this to re-apply initialSetup. */
+  initialSetupKey,
   /** Called for every answered trivia question (drives XP + streak). */
   onAnswer,
   /** Called with the game's missed questions when the player asks to
@@ -278,6 +286,10 @@ export default function BattleArena({
   initialGame?: GameData | null;
   /** Change this to re-load initialGame. */
   initialGameKey?: number;
+  /** Nav deep-link setup (Wave 5) — see ArenaSetup above. */
+  initialSetup?: ArenaSetup;
+  /** Change this to re-apply initialSetup. */
+  initialSetupKey?: number;
   onAnswer?: (correct: boolean) => void;
   onReviewMisses?: (
     misses: Array<{
@@ -321,6 +333,10 @@ export default function BattleArena({
    *  straight in the Blitz round. A ref, not state — it has to
    *  survive the template-pick step without re-rendering. */
   const blitzAfterGenerateRef = useRef(false);
+  /** Set only when Blitz was armed by a nav deep-link (initialSetup)
+   *  — drives the one-line "Blitz armed" note in the setup area.
+   *  Never set by the normal "60-Second Blitz" button path. */
+  const [blitzArmedViaDeepLink, setBlitzArmedViaDeepLink] = useState(false);
   /** Spot the Lie setup launch (Wave 2): mirrors the Blitz launch
    *  above — set when the student taps "Spot the Lie" on the setup
    *  screen, read once when the generated game lands, so the game
@@ -781,6 +797,34 @@ export default function BattleArena({
     setTemplatesError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialGameKey]);
+
+  // Nav deep-link setup (Wave 5): a nav entry passes initialSetup +
+  // initialSetupKey to open the Arena pre-configured (e.g. Boss
+  // Battle, 60-Second Blitz). Applied ONLY while no game is on
+  // screen — a mid-game deep-link is ignored, never disrupting
+  // play. The setters batch, so the mode-gated checkboxes
+  // (Bounty/Relay in Multiplayer, Boss in 1 Player) render
+  // correctly on the next paint. Blitz is a ref, not state:
+  // setting it arms the next generateFullGame call (read once
+  // when the generated game lands), exactly like tapping the
+  // "60-Second Blitz" button.
+  useEffect(() => {
+    if (!initialSetup || initialSetupKey === undefined) return;
+    if (game !== null) return; // mid-game deep-link: ignore it
+    const setup = initialSetup;
+    if (setup.gameLength !== undefined) setGameLength(setup.gameLength);
+    if (setup.mode !== undefined) setMode(setup.mode);
+    if (setup.bounty !== undefined) setBountyMode(setup.bounty);
+    if (setup.relay !== undefined) setRelayEnabled(setup.relay);
+    if (setup.boss !== undefined) setBossEnabled(setup.boss);
+    if (setup.bossDifficulty !== undefined) setBossDifficulty(setup.bossDifficulty);
+    if (setup.tournament) setShowTournament(true);
+    if (setup.blitz !== undefined) {
+      blitzAfterGenerateRef.current = setup.blitz;
+      setBlitzArmedViaDeepLink(setup.blitz);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSetupKey]);
 
   // Guide → Arena export from the standalone guide page (/guide/[id]):
   // that page has no "open game" callback, so it stores the export in
@@ -2735,6 +2779,11 @@ export default function BattleArena({
               <LayoutTemplate className="h-4 w-4" /> Browse game ideas
             </button>
           </div>
+          {blitzArmedViaDeepLink && (
+            <p className="mt-1.5 text-xs text-ink-400">
+              60-Second Blitz armed — generate a game to play it.
+            </p>
+          )}
           <div>
             <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
               Game length
@@ -3021,7 +3070,7 @@ export default function BattleArena({
               <TournamentBracket />
             </div>
           )}
-          <div className="mt-3">
+          <div id="weekend-cup" className="mt-3">
             <WeekendCup mySchoolId={mySchoolId} />
           </div>
           {(error || templatesError) && (

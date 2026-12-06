@@ -1,18 +1,23 @@
 /**
- * Logic tests for lib/navGroups.ts + the "My Tasks" section wiring
- * (Dec 5 fix, live test 2026-12-05): the student Tasks view existed
- * only at the top of the Hub's generate section — no nav entry, no
- * palette action, no /tasks route — so an assigned task was
- * invisible to students anywhere else. These tests pin the nav half
- * of the fix: "tasks" is a real section id, listed once in the More
- * group, present in ALL_NAV_SECTIONS (so history Back/Forward and
- * the popstate guard accept it), and labelled in every age tier.
- * Run: npx tsc -p /tmp/navgroups-tsconfig.json \
- *        && NODE_PATH="$PWD/node_modules" node /tmp/navgroups-test/navGroups.test.js
- * (The temp tsconfig extends the project tsconfig so the @/ alias in
- *  lib/navGroups.ts resolves; NODE_PATH is needed because the
- *  compiled output lives in /tmp and lib/navGroups.ts imports
- *  lucide-react from the app's node_modules.)
+ * Logic tests for lib/navGroups.ts — the Dec 5 nav rework (Wave 5):
+ * seven top-level groups with subheadings, every new feature from
+ * the day integrated (Study Hub tools, Co-Op Relay / Blitz /
+ * Multiplayer / Bounty / Boss / Tournament arena setups, Music
+ * Studio deep-links, Teacher /school-admin deep-links, Account
+ * modal sections). These tests pin the data contract the renderers
+ * (components/SectionNav.tsx, app/page.tsx hamburger) and the
+ * deep-link props (BattleArena, MusicStudioExtras, /school-admin
+ * ?tab=) code against:
+ *   - every section id has exactly one PLAIN home item;
+ *   - every item has exactly one target (section XOR href XOR
+ *     accountSection), and payloads only ride on the right section;
+ *   - keys unique, subheadings well-formed and contiguous;
+ *   - hrefs, arena setups, anchors and account sections valid.
+ * The old "tasks in the More group" pin is gone with the More group —
+ * "tasks" is now a plain item under You → Progress. The age-tier
+ * label check is kept: section labels are unchanged, so every
+ * section id still has a non-empty nav label in every tier.
+ * Run: npx tsx --test lib/navGroups.test.ts
  * (No test runner in package.json; plain node:assert, no network, no DB.)
  */
 import assert from "node:assert";
@@ -26,26 +31,145 @@ function check(name: string, fn: () => void) {
   catch (e) { console.error(`FAIL - ${name}\n  ${(e as Error).message}`); process.exitCode = 1; }
 }
 
-check("tasks is a section id in ALL_NAV_SECTIONS", () => {
-  assert.ok(
-    (ALL_NAV_SECTIONS as readonly string[]).includes("tasks"),
-    "tasks missing from ALL_NAV_SECTIONS"
+const ALL_SECTIONS: SectionId[] = [
+  // Nav order (first appearance in NAV_GROUPS), NOT the SectionId
+  // declaration order — ALL_NAV_SECTIONS derives from nav order.
+  "generate", "my-guides", "browse", "flashcards", "review",
+  "video-hub", "homework", "arena", "music", "video-studio",
+  "friends", "progress", "achievements", "tasks", "pricing",
+];
+
+const ALL_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+const isPlain = (i: (typeof ALL_ITEMS)[number]) =>
+  i.section !== undefined &&
+  i.homeworkTool === undefined &&
+  i.arenaSetup === undefined &&
+  i.anchor === undefined &&
+  i.href === undefined &&
+  i.accountSection === undefined;
+
+check("seven top-level groups in the spec order", () => {
+  assert.deepStrictEqual(
+    NAV_GROUPS.map((g) => g.id),
+    ["study-hub", "learn", "homework", "play", "friends", "teacher", "you"],
   );
 });
 
-check("My Tasks lives once, in the More group", () => {
-  const more = NAV_GROUPS.find((g) => g.id === "more");
-  assert.ok(more, "More group missing");
-  const tasksItems = more.items.filter((i) => i.id === "tasks");
-  assert.strictEqual(tasksItems.length, 1, "tasks must appear exactly once in More");
-  assert.strictEqual(tasksItems[0].label, "My Tasks");
-  // No other group lists it — one home for the section.
+check("every section id appears exactly once as a PLAIN item", () => {
+  for (const id of ALL_SECTIONS) {
+    const homes = ALL_ITEMS.filter((i) => isPlain(i) && i.section === id);
+    assert.strictEqual(homes.length, 1, `${id} must have exactly one plain home, found ${homes.length}`);
+  }
+  // And no plain item points at a section outside the 15.
+  for (const i of ALL_ITEMS.filter(isPlain)) {
+    assert.ok(ALL_SECTIONS.includes(i.section as SectionId), `plain item ${i.key} has unknown section ${i.section}`);
+  }
+});
+
+check("ALL_NAV_SECTIONS is every section id once, in nav order", () => {
+  assert.deepStrictEqual(ALL_NAV_SECTIONS, ALL_SECTIONS);
+});
+
+check("every item has exactly one target: section XOR href XOR accountSection", () => {
+  for (const i of ALL_ITEMS) {
+    const targets = [i.section, i.href, i.accountSection].filter((t) => t !== undefined).length;
+    assert.strictEqual(targets, 1, `${i.key} must have exactly one target, has ${targets}`);
+  }
+});
+
+check("payloads only ride on their section", () => {
+  for (const i of ALL_ITEMS) {
+    if (i.homeworkTool !== undefined) {
+      assert.strictEqual(i.section, "homework", `${i.key}: homeworkTool requires section "homework"`);
+    }
+    if (i.arenaSetup !== undefined) {
+      assert.strictEqual(i.section, "arena", `${i.key}: arenaSetup requires section "arena"`);
+    }
+    if (i.anchor !== undefined) {
+      assert.ok(i.section !== undefined, `${i.key}: anchor requires a section`);
+    }
+  }
+});
+
+check("all keys unique across the whole nav", () => {
+  const keys = ALL_ITEMS.map((i) => i.key);
+  assert.strictEqual(new Set(keys).size, keys.length, "duplicate nav keys");
+  for (const k of keys) assert.ok(k.trim().length > 0, "empty nav key");
+});
+
+check("subheadings non-empty, contiguous per group; only the first item may lack one", () => {
   for (const g of NAV_GROUPS) {
-    if (g.id === "more") continue;
-    assert.ok(
-      !g.items.some((i) => i.id === "tasks"),
-      `tasks also listed in group ${g.id}`
-    );
+    const seen = new Set<string>();
+    let last: string | undefined;
+    g.items.forEach((item, idx) => {
+      if (idx === 0) {
+        if (item.subheading !== undefined) {
+          assert.ok(item.subheading.trim().length > 0, `${g.id}: empty subheading on ${item.key}`);
+        }
+      } else {
+        assert.ok(
+          item.subheading !== undefined && item.subheading.trim().length > 0,
+          `${g.id}: item ${item.key} (position ${idx}) must have a subheading`,
+        );
+      }
+      if (item.subheading !== undefined) {
+        if (seen.has(item.subheading) && last !== item.subheading) {
+          assert.fail(`${g.id}: subheading "${item.subheading}" is not contiguous`);
+        }
+        seen.add(item.subheading);
+        last = item.subheading;
+      }
+    });
+  }
+});
+
+check("href values are only /school-admin, /schools, or /school-admin?tab=<valid tab>", () => {
+  const validTabs = new Set([
+    "schedule", "tracker", "ai", "tasks", "lounge", "plan",
+    "teaching", "alerts", "class-tools", "assignment-builder",
+  ]);
+  for (const i of ALL_ITEMS) {
+    if (i.href === undefined) continue;
+    if (i.href === "/school-admin" || i.href === "/schools") continue;
+    const m = /^\/school-admin\?tab=([a-z-]+)$/.exec(i.href);
+    assert.ok(m, `${i.key}: invalid href ${i.href}`);
+    assert.ok(validTabs.has(m[1]), `${i.key}: unknown school-admin tab ${m[1]}`);
+  }
+});
+
+check("arenaSetup values are valid", () => {
+  const modes = new Set(["1 Player", "2 Player Local", "Multiplayer"]);
+  const difficulties = new Set(["easy", "medium", "hard"]);
+  for (const i of ALL_ITEMS) {
+    const s = i.arenaSetup;
+    if (s === undefined) continue;
+    if (s.mode !== undefined) assert.ok(modes.has(s.mode), `${i.key}: bad arena mode ${s.mode}`);
+    if (s.gameLength !== undefined) {
+      assert.ok([10, 20, 30].includes(s.gameLength), `${i.key}: bad gameLength ${s.gameLength}`);
+    }
+    if (s.bossDifficulty !== undefined) {
+      assert.ok(difficulties.has(s.bossDifficulty), `${i.key}: bad bossDifficulty ${s.bossDifficulty}`);
+    }
+  }
+});
+
+check("music anchors only on section music; hub anchors only on section generate", () => {
+  for (const i of ALL_ITEMS) {
+    if (i.anchor === undefined) continue;
+    if (i.anchor.startsWith("music-")) {
+      assert.strictEqual(i.section, "music", `${i.key}: music anchor on section ${i.section}`);
+    } else {
+      assert.strictEqual(i.section, "generate", `${i.key}: hub anchor on section ${i.section}`);
+    }
+  }
+});
+
+check("accountSection values are only account | avatar | plan | ai-health | grade", () => {
+  const valid = new Set(["account", "avatar", "plan", "ai-health", "grade"]);
+  for (const i of ALL_ITEMS) {
+    if (i.accountSection !== undefined) {
+      assert.ok(valid.has(i.accountSection), `${i.key}: bad accountSection ${i.accountSection}`);
+    }
   }
 });
 
@@ -63,6 +187,23 @@ check("every section id has a non-empty nav label in every tier", () => {
     }
   }
   assert.strictEqual(AGE_LABELS["middle"].nav.tasks, "My Tasks");
+});
+
+check("My Tasks lives once, under You → Progress", () => {
+  const you = NAV_GROUPS.find((g) => g.id === "you");
+  assert.ok(you, "You group missing");
+  const tasksItems = you.items.filter((i) => i.section === "tasks");
+  assert.strictEqual(tasksItems.length, 1, "tasks must appear exactly once in You");
+  assert.strictEqual(tasksItems[0].label, "My Tasks");
+  assert.strictEqual(tasksItems[0].subheading, "Progress");
+  // No other group lists it — one home for the section.
+  for (const g of NAV_GROUPS) {
+    if (g.id === "you") continue;
+    assert.ok(
+      !g.items.some((i) => i.section === "tasks"),
+      `tasks also listed in group ${g.id}`
+    );
+  }
 });
 
 console.log(`\n${passed} checks passed`);
