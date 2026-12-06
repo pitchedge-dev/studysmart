@@ -7,11 +7,10 @@ import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
 import type { AccountSection } from "@/lib/navGroups";
 import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
-  readStoredSiteVersion,
-  readStoredToggleUnlocked,
+  resolveEffectiveSiteVersion,
+  resolveEffectiveToggleUnlocked,
   resolveEnteredCode,
-  resolveSiteVersion,
-  routeForVersion,
+  routeAfterVersionSwitch,
   SITE_VERSION_DESCRIPTIONS,
   SITE_VERSION_LABELS,
   SITE_VERSIONS,
@@ -144,18 +143,16 @@ export default function AuthModal({
       setVersionMessage(null);
       setAgeTier(ageTierById(profile?.age_tier).id);
       setAvatarChoice(profile?.avatar_choice ?? null);
-      // Site version (Wave 6): the profile wins when migration 0035
-      // is applied; otherwise the per-device fallback from the last
-      // switch on this device. Never default a teacher to student
-      // silently — the stored value is what the switcher shows.
-      setCurrentVersion(
-        profile?.site_version
-          ? resolveSiteVersion(profile.site_version)
-          : (readStoredSiteVersion() ?? "student"),
-      );
-      setToggleUnlocked(
-        profile?.version_toggle_unlocked ?? readStoredToggleUnlocked(),
-      );
+      // Site version (Wave 6, shared read path since Wave 7): the
+      // profile wins when migration 0035 is applied; otherwise the
+      // per-device fallback from the last switch on this device.
+      // resolveEffectiveSiteVersion / resolveEffectiveToggleUnlocked
+      // (lib/accessCodes.ts) implement that rule once for both
+      // surfaces — never read profile-or-storage inline here.
+      // Never default a teacher to student silently — the stored
+      // value is what the switcher shows.
+      setCurrentVersion(resolveEffectiveSiteVersion(profile));
+      setToggleUnlocked(resolveEffectiveToggleUnlocked(profile));
       // Account deep-link (signed-in view only): scroll the asked
       // block into view, expanding the collapsed AI health details
       // when that is the target. Reopening without the prop scrolls
@@ -237,19 +234,28 @@ export default function AuthModal({
     }
   }
 
-  // Site version (Wave 6): persist the choice on the account and,
-  // when it changes to teacher, take the user to the Educator
-  // Portal; student / free live on this page, so no navigation.
-  // Until migration 0035 is applied live the write reports
-  // needsMigration and the choice is kept on this device only —
-  // the switch still works, it just does not follow the account.
+  // Site version (Wave 6): persist the choice on the account and
+  // always navigate to that version's home (Wave 7) — Teacher to
+  // the Educator Portal, Student / Free to the main app — from
+  // either surface. Staying put when already on the target route
+  // is a no-op, not a reload. Until migration 0035 is applied live
+  // the write reports needsMigration and the choice is kept on this
+  // device only — the switch still works, it just does not follow
+  // the account. The localStorage mirror is ALSO written when the
+  // DB save succeeds, so the device fallback stays accurate; the
+  // DB columns remain the source of truth (the profile wins on
+  // read).
   async function persistSiteVersion(
     version: SiteVersion,
     unlocked: boolean,
   ): Promise<"saved" | "device-only" | "failed"> {
     if (!user) return "failed";
     const res = await updateProfileSiteVersion(user.id, version, unlocked);
-    if (res.ok) return "saved";
+    if (res.ok) {
+      storeSiteVersionLocally(version);
+      if (unlocked) storeToggleUnlockedLocally();
+      return "saved";
+    }
     if (res.needsMigration) {
       storeSiteVersionLocally(version);
       if (unlocked) storeToggleUnlockedLocally();
@@ -277,9 +283,13 @@ export default function AuthModal({
         `Switched to ${SITE_VERSION_LABELS[version]} — saved on this device only until a quick database update is applied.`,
       );
     }
-    if (version === "teacher") {
-      window.location.assign(routeForVersion("teacher"));
-    }
+    // Always land on the version's home, from either surface; a
+    // same-route switch (student <-> free on "/") stays put.
+    const target = routeAfterVersionSwitch(
+      window.location.pathname,
+      version,
+    );
+    if (target) window.location.assign(target);
   }
 
   // Site version code entry (Wave 6): one input for all four codes.
@@ -332,9 +342,13 @@ export default function AuthModal({
         : `Switched to ${SITE_VERSION_LABELS[entered.version]}.`,
     );
     onAuthChanged();
-    if (entered.version === "teacher") {
-      window.location.assign(routeForVersion("teacher"));
-    }
+    // Always land on the version's home, from either surface; a
+    // same-route switch (student <-> free on "/") stays put.
+    const target = routeAfterVersionSwitch(
+      window.location.pathname,
+      entered.version,
+    );
+    if (target) window.location.assign(target);
   }
 
   async function handleSubmit() {

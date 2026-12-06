@@ -26,6 +26,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AppUser, Profile } from "@/lib/supabase";
+import { PROFILE_COLUMNS, PROFILE_SELECTS } from "./supabase";
 
 /** Usernames are 3–20 letters, numbers, or underscores (AuthModal rule). */
 export const MIN_USERNAME_LENGTH = 3;
@@ -188,46 +189,97 @@ export async function ensureProfileWithDeps(
   return null;
 }
 
-/** The real store, wired to the Supabase client. */
+/** The real store, wired to the Supabase client. Reads and writes
+ *  through the ONE shared column set (PROFILE_COLUMNS, Wave 7) —
+ *  the same set the Educator Portal reads via getMyProfile — so
+ *  the main app's profile carries site_version /
+ *  version_toggle_unlocked (and age_tier / avatar_choice) instead
+ *  of the old narrow "user_id, username, display_name, created_at"
+ *  select, which left those fields undefined on the main app and
+ *  hid the version-toggle unlock there. When a migration has not
+ *  been applied live yet (42703 / missing-column message) the load
+ *  and the insert retry with the older column sets instead of
+ *  stranding the account. */
 export async function ensureProfile(
   sb: SupabaseClient,
   user: AppUser
 ): Promise<Profile | null> {
-  const columns = "user_id, username, display_name, created_at";
   return ensureProfileWithDeps(
     {
       loadProfile: async (userId) => {
-        const { data } = await sb
-          .from("profiles")
-          .select(columns)
-          .eq("user_id", userId)
-          .maybeSingle();
-        return (data as Profile | null) ?? null;
+        for (const columns of PROFILE_SELECTS) {
+          const { data, error } = await sb
+            .from("profiles")
+            .select(columns)
+            .eq("user_id", userId)
+            .maybeSingle();
+          if (!error) return (data as Profile | null) ?? null;
+          const missingColumn =
+            error.code === "42703" ||
+            /age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(
+              error.message ?? ""
+            );
+          if (!missingColumn) return null;
+        }
+        return null;
       },
       insertProfile: async (row) => {
-        const { data, error } = await sb
-          .from("profiles")
-          .insert(row)
-          .select(columns)
-          .single();
-        if (!error) {
-          return { ok: true, profile: (data as Profile | null) ?? null };
-        }
-        // age_tier is migration 0020: until it is applied live, retry
-        // the repair insert without it instead of stranding the account.
-        if (/age_tier/i.test(error.message ?? "")) {
-          const { age_tier: _dropped, ...withoutTier } = row;
-          const retry = await sb
+        // Keep the row type exact (not a rest-destructured union):
+        // the Supabase builder infers the returned row from the
+        // inserted row's type, and a union here mistypes `.single()`.
+        let currentRow: {
+          id: string;
+          user_id: string;
+          username: string;
+          display_name: string;
+          age_tier?: string;
+        } = row;
+        // Keep the column set literal-typed (not `string`): the
+        // Supabase builder infers the returned row from it, and a
+        // plain `string` mistypes `.single()`'s data.
+        let columns: (typeof PROFILE_SELECTS)[number] = PROFILE_COLUMNS;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const { data, error } = await sb
             .from("profiles")
-            .insert(withoutTier)
+            .insert(currentRow)
             .select(columns)
             .single();
-          if (!retry.error) {
-            return { ok: true, profile: (retry.data as Profile | null) ?? null };
+          if (!error) {
+            // Cast via unknown: the type-level select parser cannot
+            // parse the 8-column shared set (it handled the old
+            // 4-column list), so `data` is a ParserError type here.
+            // At runtime the select is just a PostgREST string and
+            // returns the row — the portal already selects this same
+            // set via getMyProfile.
+            return { ok: true, profile: (data as unknown as Profile | null) ?? null };
           }
-          return { ok: false, code: retry.error.code, message: retry.error.message };
+          const missingColumn =
+            error.code === "42703" ||
+            /age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(
+              error.message ?? ""
+            );
+          if (!missingColumn) {
+            return { ok: false, code: error.code, message: error.message };
+          }
+          // age_tier is migration 0020: until it is applied live,
+          // retry the repair insert without it instead of stranding
+          // the account.
+          if (/age_tier/i.test(error.message ?? "") && "age_tier" in currentRow) {
+            const { age_tier: _dropped, ...withoutTier } = currentRow;
+            currentRow = withoutTier;
+            continue;
+          }
+          // Otherwise the select names the missing column — retry
+          // with the oldest set, which only names pre-migration
+          // columns.
+          const oldest = PROFILE_SELECTS[PROFILE_SELECTS.length - 1];
+          if (columns !== oldest) {
+            columns = oldest;
+            continue;
+          }
+          return { ok: false, code: error.code, message: error.message };
         }
-        return { ok: false, code: error.code, message: error.message };
+        return { ok: false };
       },
     },
     user

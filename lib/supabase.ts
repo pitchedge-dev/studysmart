@@ -158,7 +158,7 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
   if (!sb) return null;
   const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, created_at")
+    .select(PROFILE_COLUMNS)
     .eq("user_id", userId)
     .maybeSingle();
   if (!error) return (data as Profile | null) ?? null;
@@ -179,11 +179,23 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
   return null;
 }
 
+/** The ONE shared profile column set (Wave 7): every profile read
+ *  in the app selects exactly these columns, so the main app and
+ *  the Educator Portal can never disagree about what a profile
+ *  carries — in particular site_version + version_toggle_unlocked
+ *  (migration 0035). getMyProfile, getProfileByUsername and
+ *  ensureProfile (lib/profileRepair.ts) all read through this
+ *  constant. The fallback sets below exist only so a select still
+ *  degrades gracefully when a migration has not been applied live
+ *  yet. */
+export const PROFILE_COLUMNS =
+  "user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, created_at";
+
 /** Profile column sets, newest first. A select that names a column
  *  from a migration not yet applied live fails with 42703, so the
  *  helpers below retry with the older sets instead of failing. */
-const PROFILE_SELECTS = [
-  "user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, created_at",
+export const PROFILE_SELECTS = [
+  PROFILE_COLUMNS,
   "user_id, username, display_name, age_tier, created_at",
   "user_id, username, display_name, created_at",
 ] as const;
@@ -304,7 +316,7 @@ export async function getProfileByUsername(
   if (!sb) return null;
   const { data, error } = await sb
     .from("profiles")
-    .select("user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, created_at")
+    .select(PROFILE_COLUMNS)
     .eq("username", username.trim().toLowerCase())
     .maybeSingle();
   if (!error) return (data as Profile | null) ?? null;

@@ -152,6 +152,25 @@ export function routeForVersion(version: SiteVersion): string {
   return version === "teacher" ? "/school-admin" : "/";
 }
 
+/**
+ * Where a version switch lands from the current page, or null when
+ * already on the target version's home (Wave 7). Switching must
+ * ALWAYS navigate to the target version's home — the old code only
+ * navigated to teacher, so switching back to Student from the
+ * portal changed the modal text and left the user on /school-admin.
+ * Student <-> free is a same-route state change (both "/"), so it
+ * returns null and only the stored version changes. Any other
+ * current path (a guide page, a deep link) also navigates to the
+ * version's home.
+ */
+export function routeAfterVersionSwitch(
+  currentPathname: string,
+  targetVersion: SiteVersion,
+): string | null {
+  const target = routeForVersion(targetVersion);
+  return currentPathname === target ? null : target;
+}
+
 // ---------------------------------------------------------------------------
 // Device fallback storage (migration 0035 not applied yet)
 // ---------------------------------------------------------------------------
@@ -220,4 +239,43 @@ export function storeToggleUnlockedLocally(): void {
   } catch {
     // Same as above: the switcher still works for this session.
   }
+}
+
+// ---------------------------------------------------------------------------
+// Effective reads — one path for both surfaces (Wave 7)
+// ---------------------------------------------------------------------------
+//
+// The profile columns (migration 0035) are the source of truth; the
+// per-device localStorage mirror is only a fallback for a profile
+// that does not carry the columns yet (migration unapplied, or a
+// read that selected a narrower set). Both surfaces — the main app
+// and the Educator Portal mount the same AuthModal — must call these
+// helpers, never read profile-or-storage inline, so the two surfaces
+// can never disagree again about the version or the unlock.
+
+/** Minimal shape the helpers need: a profile row, or null. A profile
+ *  that lacks the version columns entirely (a narrow select) behaves
+ *  exactly like a missing profile — the device fallback applies. */
+export type ProfileVersionFields = {
+  site_version?: SiteVersion | string | null;
+  version_toggle_unlocked?: boolean | null;
+} | null | undefined;
+
+/** The version this account uses: the profile wins; otherwise the
+ *  version stored on this device; otherwise student. */
+export function resolveEffectiveSiteVersion(
+  profile: ProfileVersionFields,
+): SiteVersion {
+  if (profile?.site_version) {
+    return resolveSiteVersion(profile.site_version);
+  }
+  return readStoredSiteVersion() ?? "student";
+}
+
+/** Whether the version switcher is unlocked for this account: the
+ *  profile wins; otherwise the unlock stored on this device. */
+export function resolveEffectiveToggleUnlocked(
+  profile: ProfileVersionFields,
+): boolean {
+  return profile?.version_toggle_unlocked ?? readStoredToggleUnlocked();
 }

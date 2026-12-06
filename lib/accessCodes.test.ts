@@ -19,14 +19,20 @@ import {
   ACCESS_CODE_STUDENT,
   ACCESS_CODE_TEACHER,
   SITE_VERSIONS,
+  SITE_VERSION_STORAGE_KEY,
+  VERSION_TOGGLE_UNLOCKED_STORAGE_KEY,
   VERSION_TOGGLE_UNLOCK_CODE,
   constantTimeEqual,
   isSiteVersion,
   isToggleUnlockCode,
+  resolveEffectiveSiteVersion,
+  resolveEffectiveToggleUnlocked,
   resolveEnteredCode,
   resolveSiteVersion,
+  routeAfterVersionSwitch,
   routeForVersion,
   versionForAccessCode,
+  type SiteVersion,
 } from "./accessCodes";
 
 // ---------------------------------------------------------------------------
@@ -175,5 +181,134 @@ for (const from of SITE_VERSIONS) {
 assert.equal(routeForVersion("teacher"), "/school-admin");
 assert.equal(routeForVersion("student"), "/");
 assert.equal(routeForVersion("free"), "/");
+
+// ---------------------------------------------------------------------------
+// routeAfterVersionSwitch — all 9 transitions (Wave 7, bug (a))
+// ---------------------------------------------------------------------------
+//
+// Switching version ALWAYS navigates to that version's home — the
+// old code only navigated to teacher, so switching back to Student
+// from the portal changed the modal text and left the user on
+// /school-admin. Null exactly when already on the target route
+// (student <-> free is a same-route state change on "/").
+
+const NAV_CASES: Array<{
+  from: string;
+  to: SiteVersion;
+  expect: string | null;
+}> = [
+  { from: "/", to: "student", expect: null },
+  { from: "/", to: "free", expect: null },
+  { from: "/", to: "teacher", expect: "/school-admin" },
+  { from: "/school-admin", to: "teacher", expect: null },
+  { from: "/school-admin", to: "student", expect: "/" },
+  { from: "/school-admin", to: "free", expect: "/" },
+  { from: "/guide/x", to: "student", expect: "/" },
+  { from: "/guide/x", to: "free", expect: "/" },
+  { from: "/guide/x", to: "teacher", expect: "/school-admin" },
+];
+assert.equal(NAV_CASES.length, 9, "3 paths x 3 versions");
+for (const c of NAV_CASES) {
+  assert.equal(
+    routeAfterVersionSwitch(c.from, c.to),
+    c.expect,
+    `${c.from} -> ${c.to}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Effective reads — one path for both surfaces (Wave 7, bug (b))
+// ---------------------------------------------------------------------------
+//
+// A profile WITH the version columns wins over localStorage; a
+// profile WITHOUT the columns (a narrow select, or no profile at
+// all) falls back to localStorage. Node has no window, so the device
+// store is stubbed on globalThis for these assertions only.
+
+function fakeStorage(initial: Record<string, string> = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    clear: () => {
+      map.clear();
+    },
+  };
+}
+
+const globalWithWindow = globalThis as { window?: unknown };
+globalWithWindow.window = {
+  localStorage: fakeStorage({
+    [SITE_VERSION_STORAGE_KEY]: "student",
+    [VERSION_TOGGLE_UNLOCKED_STORAGE_KEY]: "1",
+  }),
+};
+
+// Profile carries the columns: it wins, even when localStorage says
+// something else.
+assert.equal(
+  resolveEffectiveSiteVersion({
+    site_version: "teacher",
+    version_toggle_unlocked: true,
+  }),
+  "teacher",
+  "profile version wins over stored version",
+);
+assert.equal(
+  resolveEffectiveToggleUnlocked({
+    site_version: "teacher",
+    version_toggle_unlocked: true,
+  }),
+  true,
+);
+// Profile says locked while the device says unlocked: the profile
+// still wins — a stale device mirror must never re-unlock.
+assert.equal(
+  resolveEffectiveToggleUnlocked({
+    site_version: "student",
+    version_toggle_unlocked: false,
+  }),
+  false,
+  "profile locked wins over stored unlock",
+);
+
+// Profile WITHOUT the columns (the old narrow select): the device
+// fallback applies.
+assert.equal(
+  resolveEffectiveSiteVersion({}),
+  "student",
+  "column-less profile falls back to stored version",
+);
+assert.equal(
+  resolveEffectiveToggleUnlocked({}),
+  true,
+  "column-less profile falls back to stored unlock",
+);
+assert.equal(resolveEffectiveSiteVersion(null), "student");
+assert.equal(resolveEffectiveToggleUnlocked(null), true);
+
+// No profile and an empty device store: student, locked.
+globalWithWindow.window = { localStorage: fakeStorage() };
+assert.equal(resolveEffectiveSiteVersion(null), "student");
+assert.equal(resolveEffectiveToggleUnlocked(null), false);
+assert.equal(resolveEffectiveSiteVersion(undefined), "student");
+
+// An invalid stored profile value never strands the user on a
+// version that does not exist.
+globalWithWindow.window = {
+  localStorage: fakeStorage({ [SITE_VERSION_STORAGE_KEY]: "free" }),
+};
+assert.equal(
+  resolveEffectiveSiteVersion({ site_version: "principal" }),
+  "student",
+  "invalid profile version resolves to student, not the fallback",
+);
+
+delete globalWithWindow.window;
 
 console.log("accessCodes: all assertions passed");
