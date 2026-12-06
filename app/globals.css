@@ -634,3 +634,36 @@ body {
   word-spacing: 0.08em;
   line-height: 1.9;
 }
+
+/* ---------- Mobile slide-out nav scrolling (Wave 9, Item 2) ----------
+   .nav-drawer-overlay + .nav-drawer-scroll are the scrollable-drawer
+   pair for phone slide-out menus (TeacherPortalNav; the main-app
+   mobile menu in app/page.tsx can reuse them too). */
+@layer utilities {
+  /* Full-viewport overlay for a slide-out drawer. `fixed inset-0`
+     sizes against the *layout* viewport, which on phone Safari can
+     run underneath the browser chrome — 100dvh tracks the visible
+     viewport instead, so the drawer's bottom never sits under the
+     Safari toolbar. 100vh is the fallback for browsers without dvh. */
+  .nav-drawer-overlay {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  /* The scroll container of a slide-out nav drawer. Momentum
+     scrolling on iOS (-webkit-overflow-scrolling), overscroll
+     containment so flinging the drawer never scrolls the page
+     behind it, and safe-area padding so no item hides under the
+     notch / home indicator. The drawer must be the scroll container
+     itself (not a child), and nothing inside it may be position:
+     fixed — a fixed footer/header inside the drawer would be
+     clipped by the scroll, so footers stay in flow. */
+  .nav-drawer-scroll {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}

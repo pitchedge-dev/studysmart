@@ -110,6 +110,18 @@ import Avatar from "@/components/Avatar";
  * - Every tab item links to a screen that really exists in the
  *   portal; where the named feature has no screen of its own, the
  *   item links to the closest real screen (see NAV_TABS notes).
+ *
+ * MOBILE DRAWER SCROLL (Wave 9, Item 2, Dec 6): the phone slide-out
+ * used to render INSIDE this <header>, whose backdrop-blur makes the
+ * header a containing block for fixed-position descendants — so the
+ * `fixed inset-0` overlay pinned to the header's box (~one bar tall),
+ * not the viewport, and the drawer could never show or scroll its
+ * full list. The overlay now renders as a sibling of the header (a
+ * fragment root), so `fixed` pins to the viewport, and the drawer
+ * scrolls with .nav-drawer-scroll (app/globals.css): overflow-y auto
+ * + -webkit-overflow-scrolling touch + overscroll-behavior contain +
+ * safe-area insets, sized to 100dvh (.nav-drawer-overlay) so phone
+ * Safari's collapsing chrome never cuts the bottom items off.
  */
 
 export type PortalSectionId =
@@ -623,6 +635,7 @@ export default function TeacherPortalNav({
   );
 
   return (
+    <>
     <header className="sticky top-0 z-50 border-b border-ink-200 bg-white/95 shadow-sm backdrop-blur dark:border-ink-700 dark:bg-ink-900/95">
       {/* No max-w cap (Wave 7): the bar uses the full viewport width.
           flex-wrap + the nav's basis-full below 1900px gives the
@@ -933,17 +946,26 @@ export default function TeacherPortalNav({
           onClick={closeMenus}
         />
       )}
+    </header>
 
-      {/* Mobile / tablet slide-out menu. */}
+      {/* Mobile / tablet slide-out menu. Rendered OUTSIDE the <header>
+          above (see the file header): the header's backdrop-blur
+          makes it a containing block for fixed-position descendants,
+          so a `fixed inset-0` overlay inside it would pin to the
+          header's box instead of the viewport. As a sibling of the
+          header it pins to the viewport; .nav-drawer-overlay sizes
+          it to the visible viewport (100dvh) on phone Safari, and
+          .nav-drawer-scroll makes the drawer itself the momentum
+          scroll container (app/globals.css). */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-[60] lg:hidden">
+        <div className="nav-drawer-overlay fixed inset-x-0 top-0 z-[60] lg:hidden">
           <button
             type="button"
             aria-label="Close menu"
             className="absolute inset-0 bg-black/40"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="absolute inset-y-0 left-0 flex w-80 max-w-[85vw] flex-col overflow-y-auto bg-white shadow-xl dark:bg-ink-900">
+          <div className="nav-drawer-scroll absolute inset-y-0 left-0 flex w-80 max-w-[85vw] flex-col bg-white shadow-xl dark:bg-ink-900">
             <div className="flex items-center justify-between border-b border-ink-100 px-4 py-3 dark:border-ink-700">
               <span className="text-sm font-extrabold text-ink-900 dark:text-white">
                 StudySMART × {school.name}
@@ -1096,7 +1118,7 @@ export default function TeacherPortalNav({
           </div>
         </div>
       )}
-    </header>
+    </>
   );
 }
 
