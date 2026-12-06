@@ -21,7 +21,7 @@
  * (No test runner in package.json; plain node:assert, no network, no DB.)
  */
 import assert from "node:assert";
-import { ALL_NAV_SECTIONS, NAV_GROUPS, type SectionId } from "./navGroups";
+import { ALL_NAV_SECTIONS, NAV_GROUPS, navItemDisplayLabel, type SectionId } from "./navGroups";
 import { AGE_LABELS } from "./ageLabels";
 import { AGE_TIERS } from "./ageTier";
 
@@ -204,6 +204,51 @@ check("My Tasks lives once, under You → Progress", () => {
       `tasks also listed in group ${g.id}`
     );
   }
+});
+
+check("display labels are unique inside each group, in every tier (Dec 5 live bug)", () => {
+  // Live re-test Dec 5 21:00 EST: every Study Hub row read "Study
+  // Hub" and every Battle Arena row read "Battle Arena" — the
+  // desktop renderer showed the section's name for anchor and
+  // arena-setup items, so entries were indistinguishable until
+  // clicked. A group's rows must never repeat a display label.
+  for (const tier of AGE_TIERS) {
+    const nav = AGE_LABELS[tier.id].nav;
+    for (const g of NAV_GROUPS) {
+      const shown = g.items.map((i) => navItemDisplayLabel(i, nav));
+      const dupes = shown.filter((l, idx) => shown.indexOf(l) !== idx);
+      assert.deepStrictEqual(dupes, [], `${tier.id} / ${g.id}: duplicate display labels ${JSON.stringify(dupes)}`);
+    }
+  }
+});
+
+check("action items keep their own name in every tier; plain home items take the tier label", () => {
+  for (const tier of AGE_TIERS) {
+    const nav = AGE_LABELS[tier.id].nav;
+    for (const i of ALL_ITEMS) {
+      const shown = navItemDisplayLabel(i, nav);
+      if (isPlain(i)) {
+        assert.strictEqual(shown, nav[i.section as SectionId], `${tier.id} / ${i.key}: plain home must show the tier label`);
+      } else {
+        assert.strictEqual(shown, i.label, `${tier.id} / ${i.key}: action item must keep its own name, got "${shown}"`);
+      }
+    }
+  }
+  // Spot checks on the exact rows the live test caught.
+  const middle = AGE_LABELS["middle"].nav;
+  const studyHub = NAV_GROUPS.find((g) => g.id === "study-hub")!;
+  assert.strictEqual(navItemDisplayLabel(studyHub.items[1], middle), "Study Buddy");
+  assert.strictEqual(navItemDisplayLabel(studyHub.items[2], middle), "Focus Timer");
+  const play = NAV_GROUPS.find((g) => g.id === "play")!;
+  assert.strictEqual(navItemDisplayLabel(play.items[1], middle), "Co-Op Relay");
+  assert.strictEqual(navItemDisplayLabel(play.items[7], middle), "Music Studio");
+  assert.strictEqual(navItemDisplayLabel(play.items[8], middle), "Smart Tuner");
+  // And the tier label still applies to the home entries.
+  assert.strictEqual(navItemDisplayLabel(studyHub.items[0], middle), "Study Hub");
+  assert.strictEqual(
+    navItemDisplayLabel(studyHub.items[0], AGE_LABELS["early-elementary"].nav),
+    "Study Time",
+  );
 });
 
 console.log(`\n${passed} checks passed`);

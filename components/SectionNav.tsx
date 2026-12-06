@@ -13,7 +13,9 @@ import {
 } from "@/lib/navDropdown";
 import {
   isDropdownGroup,
+  isPlainNavItem,
   NAV_GROUPS,
+  navItemDisplayLabel,
   type AccountSection,
   type ArenaSetup,
   type NavItem,
@@ -128,29 +130,10 @@ export default function SectionNav({
     itemRefs.current[`${groupId}:${group.items[clamped].key}`]?.focus();
   }
 
-  /** A plain section item is a section of its own — only these can
-   *  be the current page. Sub-tool / setup / anchor / href /
-   *  account items are actions that open a section (or the modal)
-   *  in a specific state, not pages of their own. */
-  function isPlainSectionItem(item: NavItem): boolean {
-    return (
-      item.section !== undefined &&
-      item.homeworkTool === undefined &&
-      item.arenaSetup === undefined &&
-      item.anchor === undefined &&
-      item.href === undefined &&
-      item.accountSection === undefined
-    );
-  }
-
-  /** Tier-adapted label for plain section items. Homework sub-tool
-   *  items keep their tool name, and "Ask a question" keeps its
-   *  action wording — neither is a section label. */
-  function itemLabel(item: NavItem): string {
-    if (item.homeworkTool || item.label === "Ask a question")
-      return item.label;
-    return item.section ? (labels.nav[item.section] ?? item.label) : item.label;
-  }
+  // Display labels come from lib/navGroups.ts: the tier label is
+  // the section's name, so only the plain home entry gets it —
+  // action items (anchor / arena setup / sub-tool / href /
+  // account) keep their own names.
 
   /** One click path for every item kind (dropdown rows and direct
    *  buttons share it). href rows are <a> elements, so they never
@@ -218,7 +201,7 @@ export default function SectionNav({
             const item = group.items[0];
             const Icon = item.icon;
             const isCurrent =
-              isPlainSectionItem(item) && section === item.section;
+              isPlainNavItem(item) && section === item.section;
             const className = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-2.5 text-sm font-semibold transition ${
               isCurrent
                 ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100"
@@ -231,7 +214,7 @@ export default function SectionNav({
                   href={item.href}
                   className={className}
                 >
-                  <Icon className="h-4 w-4" /> {itemLabel(item)}
+                  <Icon className="h-4 w-4" /> {navItemDisplayLabel(item, labels.nav)}
                 </a>
               );
             }
@@ -243,7 +226,7 @@ export default function SectionNav({
                 aria-current={isCurrent ? "page" : undefined}
                 className={className}
               >
-                <Icon className="h-4 w-4" /> {itemLabel(item)}
+                <Icon className="h-4 w-4" /> {navItemDisplayLabel(item, labels.nav)}
               </button>
             );
           }
@@ -322,9 +305,9 @@ export default function SectionNav({
                   >
                     {group.items.map((item, index) => {
                       const Icon = item.icon;
-                      const label = itemLabel(item);
+                      const label = navItemDisplayLabel(item, labels.nav);
                       const isCurrent =
-                        isPlainSectionItem(item) && section === item.section;
+                        isPlainNavItem(item) && section === item.section;
                       // Subheading run: a small-caps heading above
                       // the first item of each run of items sharing
                       // a subheading (items without one get none).

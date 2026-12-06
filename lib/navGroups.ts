@@ -50,6 +50,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
+import type { NavLabels } from "./ageLabels";
 
 /**
  * Nav bar (Dec 5 nav rework, Wave 5): the nav is data-driven —
@@ -149,6 +150,40 @@ export type NavGroup = {
   icon: LucideIcon;
   items: NavItem[];
 };
+
+/**
+ * A plain item is a section of its own — only these can be the
+ * current page. Anchor / arena-setup / homework-tool / href /
+ * account items are actions that open a section (or the modal)
+ * in a specific state, not pages of their own. (Same rule the
+ * renderers use for the current-page highlight; kept here so the
+ * label rule and the highlight rule can't drift apart.)
+ */
+export function isPlainNavItem(item: NavItem): boolean {
+  return (
+    item.section !== undefined &&
+    item.homeworkTool === undefined &&
+    item.arenaSetup === undefined &&
+    item.anchor === undefined &&
+    item.href === undefined &&
+    item.accountSection === undefined
+  );
+}
+
+/**
+ * The label a nav row shows. The age-tier label is the SECTION's
+ * name, so it applies only to the one plain item that IS that
+ * section's home entry (e.g. "Study Hub" for section generate —
+ * "Study Time" for K–2). Every action item keeps its own name:
+ * before this fix the anchor and arena items all rendered their
+ * section's name, so every Study Hub row read "Study Hub" and
+ * every Battle Arena row read "Battle Arena" (live re-test,
+ * Dec 5 21:00 EST).
+ */
+export function navItemDisplayLabel(item: NavItem, nav: NavLabels): string {
+  if (!isPlainNavItem(item)) return item.label;
+  return item.section ? (nav[item.section] ?? item.label) : item.label;
+}
 
 export const NAV_GROUPS: NavGroup[] = [
   {
