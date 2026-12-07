@@ -46,11 +46,25 @@ export type { OnboardingRole } from "./roleCodes";
  * done. A profile that lacks the column entirely (migration 0037
  * not applied yet) reads as not completed, so the wizard still
  * shows rather than silently skipping onboarding.
+ *
+ * Wave 12 Fix 7: `opts.hasSchoolMembership` — an account with an
+ * approved school membership is already set up, even when the
+ * onboarding_completed column was never written (legacy and
+ * pre-wizard accounts, e.g. the test accounts). Such an account
+ * must not be nagged with "Finish setting up your account" on
+ * every home visit. The home page passes matchedSchool !== null
+ * (a matched school implies an approved membership — see
+ * shouldShowTasksForUser) plus the approved-membership flag the
+ * detection effect reads from the /school-admin route. This only
+ * suppresses the prompt: it never writes onboarding_completed and
+ * never creates a membership.
  */
 export function shouldShowOnboarding(
-  profile: { onboarding_completed?: boolean | null } | null | undefined
+  profile: { onboarding_completed?: boolean | null } | null | undefined,
+  opts?: { hasSchoolMembership?: boolean },
 ): boolean {
   if (!profile) return false;
+  if (opts?.hasSchoolMembership === true) return false;
   return profile.onboarding_completed !== true;
 }
 

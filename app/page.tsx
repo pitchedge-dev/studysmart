@@ -643,18 +643,37 @@ export default function Home() {
   // The wizard mounts only when every condition holds: signed in
   // with a loaded profile, onboarding not completed, school
   // detection settled for this user, no admin redirect pending or
-  // taken, and not dismissed this session.
+  // taken, and not dismissed this session. Wave 12 Fix 7: an
+  // approved school membership also hides it — a member is already
+  // set up, even when onboarding_completed was never written
+  // (legacy / pre-wizard accounts were nagged on every home visit).
+  // Students count via matchedSchool; teachers/admins via the
+  // approved-membership flag the detection effect records.
   const showOnboardingWizard =
     user !== null &&
     profile !== null &&
-    shouldShowOnboarding({
-      onboarding_completed: onboardingState?.completed ?? null,
-    }) &&
+    shouldShowOnboarding(
+      {
+        onboarding_completed: onboardingState?.completed ?? null,
+      },
+      {
+        hasSchoolMembership:
+          matchedSchool !== null || hasApprovedMembership,
+      },
+    ) &&
     schoolDetectionSettled &&
     !adminRouteTaken &&
     !onboardingDismissed &&
     !peekAdminRoutePending(user.id);
   const [authOpen, setAuthOpen] = useState(false);
+  // Wave 12 Fix 4: the role a signed-out /?role=<role> deep link
+  // preselected (validated by roleFromQueryParam — only the four
+  // real roles ever land here). Shown in the make-an-account modal
+  // and handed to the wizard as initialRole, so the wizard jumps
+  // to that role's code step after sign-up. Cleared when the wizard
+  // is done or skipped — a reload never re-opens the modal, because
+  // the ?role= param is stripped from the URL when the modal opens.
+  const [trialRole, setTrialRole] = useState<OnboardingRole | null>(null);
   const [authInitialMode, setAuthInitialMode] =
     useState<"signin" | "signup">("signin");
   // Open the account modal on a specific tab — "Sign in" for existing
@@ -1562,6 +1581,9 @@ export default function Home() {
     // — the wizard stays unmounted until this run settles and the
     // admin decision below is known.
     setSchoolDetectionSettled(false);
+    // Wave 12 Fix 7: the approved-membership flag is re-derived
+    // every run, never carried across users or runs.
+    setHasApprovedMembership(false);
     setAdminRouteTaken(false);
     const clearSchool = () => {
       if (cancelled) return;

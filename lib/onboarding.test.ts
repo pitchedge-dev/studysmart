@@ -55,6 +55,57 @@ assert.equal(
 );
 
 // ---------------------------------------------------------------------------
+// shouldShowOnboarding with an approved school membership (Wave 12
+// Fix 7): a member is already set up, even when
+// onboarding_completed was never written (legacy / pre-wizard
+// accounts). The prompt must stay quiet — this only suppresses
+// the prompt, it never completes onboarding for them.
+// ---------------------------------------------------------------------------
+
+// A member with onboarding_completed=false: no wizard.
+assert.equal(
+  shouldShowOnboarding(
+    { onboarding_completed: false },
+    { hasSchoolMembership: true },
+  ),
+  false,
+  "approved member + incomplete onboarding → no wizard",
+);
+
+// A member whose column is missing entirely: still no wizard.
+assert.equal(
+  shouldShowOnboarding({}, { hasSchoolMembership: true }),
+  false,
+  "approved member + missing column → no wizard",
+);
+
+// No membership: the old rule stands — incomplete onboarding
+// still shows the wizard.
+assert.equal(
+  shouldShowOnboarding(
+    { onboarding_completed: false },
+    { hasSchoolMembership: false },
+  ),
+  true,
+  "non-member + incomplete onboarding → wizard shows",
+);
+assert.equal(
+  shouldShowOnboarding({ onboarding_completed: false }),
+  true,
+  "no membership signal + incomplete onboarding → wizard shows",
+);
+
+// Completed onboarding never shows, member or not.
+assert.equal(
+  shouldShowOnboarding(
+    { onboarding_completed: true },
+    { hasSchoolMembership: true },
+  ),
+  false,
+  "completed onboarding + member → no wizard",
+);
+
+// ---------------------------------------------------------------------------
 // onboardingRouteFor — one portal route per role
 // ---------------------------------------------------------------------------
 
