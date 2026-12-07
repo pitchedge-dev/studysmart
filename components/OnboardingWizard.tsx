@@ -306,8 +306,56 @@ export default function OnboardingWizard({
           ...(verify.ownerBypass === true
             ? { ownerBypass: true }
             : {}),
+          // Wave 12: the just-verified code rides along so
+          // /complete can create the membership row for roles
+          // that cannot self-insert (admin/tech) — it re-verifies
+          // the code in-request before writing anything.
+          code: code.trim(),
         }
       );
+      // Wave 12 Fix 1: the verified code is what creates the
+      // membership — join the school now, with the user's own
+      // session, AFTER code verification (never before, never by
+      // domain detection). RLS lets the user insert their own
+      // student/approved or teacher/pending row; administration
+      // and tech_department cannot self-insert, so those roles
+      // get no row here (see schoolJoinForVerifiedRole — the
+      // onboarding server route owns them). Exactly one row:
+      // joinSchool upserts on (school_id, user_id), so a retry
+      // can never duplicate it. A failed join never traps the
+      // user — the code verified, so the portal opens and the
+      // success screen says the roster part failed, honestly.
+      const join = schoolJoinForVerifiedRole(role, verify.schoolId);
+      // The server may already have created the row in /complete
+      // (it re-verifies the code in-request) — then there is
+      // nothing left to join. Otherwise join client-side now.
+      // (A device-mirror save has no answer yet; the home retry
+      // re-sends the code and creates it then.)
+      const serverCreated =
+        complete.saved === "server"
+          ? complete.membershipCreated
+          : undefined;
+      if (join && serverCreated !== true) {
+        const sb = getSupabase();
+        const session = (await sb?.auth.getSession())?.data.session ?? null;
+        const joined =
+          session?.user &&
+          (await joinSchool(
+            join.schoolId,
+            session.user.id,
+            join.role,
+            session.access_token
+          ));
+        if (!joined) setJoinFailed(true);
+      } else if (
+        // Administration / tech_department have no client-side join
+        // (RLS forbids self-insert) — the server was asked to
+        // create the row in /complete, so its answer decides the
+        // honest note.
+        serverCreated === false
+      ) {
+        setJoinFailed(true);
+      }
       setSavedLocallyOnly(complete.saved === "device");
       setStep("success");
     } catch {

@@ -250,6 +250,10 @@ export type OnboardingLocalChoice =
       schoolId: string | null;
       role: OnboardingRole;
       ownerBypass?: boolean;
+      /** Carried so a later retry of the server save (home page
+       *  refreshAuth) can still create the membership row — the
+       *  code is what proves the user belongs to the school. */
+      code?: string;
     };
 
 /** The storage surface the mirror helpers need — Storage in the
@@ -311,6 +315,7 @@ export function readOnboardingChoiceLocally(
       schoolId?: unknown;
       role?: unknown;
       ownerBypass?: unknown;
+      code?: unknown;
     };
     if (
       parsed !== null &&
@@ -323,6 +328,12 @@ export function readOnboardingChoiceLocally(
         role: school.role,
         ...(school.ownerBypass === true
           ? { ownerBypass: true as const }
+          : {}),
+        // The verified code rides along so a later retry of the
+        // server save can still create the membership row — a
+        // non-string code is dropped, never trusted.
+        ...(typeof school.code === "string" && school.code.trim() !== ""
+          ? { code: school.code }
           : {}),
       };
     }
@@ -352,6 +363,11 @@ export type OnboardingCompleteBody =
       schoolId: string | null;
       role: OnboardingRole;
       ownerBypass?: boolean;
+      /** The school code just verified (Wave 12): /complete
+       *  re-verifies it in-request and creates the membership row
+       *  for roles that cannot self-insert (admin/tech). Never
+       *  required — a body without it simply creates no row. */
+      code?: string;
     };
 
 /** A device-saved choice, converted back into a /complete body
@@ -366,11 +382,14 @@ export function localChoiceToCompleteBody(
     ...(choice.ownerBypass === true
       ? { ownerBypass: true as const }
       : {}),
+    ...(typeof choice.code === "string" && choice.code !== ""
+      ? { code: choice.code }
+      : {}),
   };
 }
 
 export type OnboardingSaveResult =
-  | { saved: "server" }
+  | { saved: "server"; membershipCreated?: boolean }
   | { saved: "device"; reason: string };
 
 /**
@@ -386,7 +405,7 @@ export type OnboardingSaveResult =
 export async function saveOnboardingChoice(
   post: (
     body: OnboardingCompleteBody
-  ) => Promise<{ ok: boolean; reason?: string }>,
+  ) => Promise<{ ok: boolean; reason?: string; membershipCreated?: boolean }>,
   storage: OnboardingChoiceStorage | null,
   choice: OnboardingCompleteBody
 ): Promise<OnboardingSaveResult> {
@@ -399,12 +418,20 @@ export async function saveOnboardingChoice(
           ...(choice.ownerBypass === true
             ? { ownerBypass: true as const }
             : {}),
+          ...(typeof choice.code === "string" && choice.code !== ""
+            ? { code: choice.code }
+            : {}),
         };
   try {
     const res = await post(choice);
     if (res.ok) {
       clearOnboardingChoiceLocally(storage);
-      return { saved: "server" };
+      return {
+        saved: "server",
+        ...(typeof res.membershipCreated === "boolean"
+          ? { membershipCreated: res.membershipCreated }
+          : {}),
+      };
     }
     saveOnboardingChoiceLocally(storage, local);
     return {
