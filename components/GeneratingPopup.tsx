@@ -22,9 +22,11 @@ import type { GenerationProgressState } from "@/lib/generationProgress";
  *   is the truth, not a bug. A fast success jumps the bar to 100%
  *   in the last second. The `progress` prop carries the % and the
  *   label; this component renders exactly what it is given.
- * - The API now streams which provider is being tried, so the bar's
- *   label MAY name the provider in plain words ("Gemini",
- *   "Pollinations") — never a model id, never a credential.
+ * - The API now streams which step Guide AI is on, so the bar's
+ *   label names OUR service ("Guide AI") and what it is doing —
+ *   never an external provider name, never a model id, never a
+ *   credential. Provider names live only in server logs and lib/ai
+ *   internals (see lib/generationProgress.ts).
  * - The popup covers the core generation (loading === true). When the
  *   core guide lands the popup closes and the guide appears; the
  *   finishing sections keep arriving in the background with their own
@@ -48,9 +50,9 @@ export interface GeneratingStageMeta {
 export const GENERATING_STAGES: readonly GeneratingStageMeta[] = [
   {
     id: "providers",
-    title: "Trying AI providers",
+    title: "Guide AI is building your guide",
     description:
-      "We send your topic to the AI and try several providers one by one until one answers.",
+      "Guide AI builds your guide from scratch, working through its own backup services until one answers.",
   },
   {
     id: "checking",
@@ -73,7 +75,7 @@ export const GENERATING_APOLOGY =
 
 /** Plain-words explanation of the whole process behind the wait. */
 export const GENERATING_PROCESS =
-  "Every guide is made fresh by AI the moment you ask — nothing here is premade. We send your topic to the AI, then try several AI providers one by one until one answers. Then we check the guide — its structure, practice questions and worked examples — and fix anything thin or cut off. Finally we add the objectives, cheat sheet, real-world uses, FAQ and final review.";
+  "Every guide is made fresh by AI the moment you ask — nothing here is premade. Guide AI builds it, working through its own backup services until one answers. Then we check the guide — its structure, practice questions and worked examples — and fix anything thin or cut off. Finally we add the objectives, cheat sheet, real-world uses, FAQ and final review.";
 
 export type GeneratingStageStatus = "done" | "active" | "upcoming";
 
@@ -214,7 +216,8 @@ export default function GeneratingPopup({
               events (see lib/generationProgress.ts). The width is
               exactly progress.percent; nothing here is time-based.
               A slow first attempt honestly sits at 0% with the label
-              naming that attempt; a fast success jumps to 100%. */}
+              naming what Guide AI is doing; a fast success jumps to
+              100%. */}
           <div className="mt-5">
             <div className="flex items-baseline justify-between gap-2">
               <p className="text-sm font-bold text-ink-900">

@@ -249,7 +249,7 @@ export default async function SchoolsPartnerPage() {
             <tbody>
               <tr>
                 <td style={tableCell}>
-                  <strong>ChatGPT / Gemini</strong> — homework-cheating risk
+                  <strong>Generic AI chatbots</strong> — homework-cheating risk
                 </td>
                 <td style={tableCell}>
                   Hint-Only AI Tutor &amp; Activate Study Mode — hints, never

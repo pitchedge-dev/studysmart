@@ -264,3 +264,61 @@ export function resetHealth(): void {
   stats.clear();
   modelStats.clear();
 }
+
+// ---------------------------------------------------------------------------
+// Public payload (what GET /api/ai/health returns)
+// ---------------------------------------------------------------------------
+
+/** A tier's health without the per-backup model list. */
+export type PublicTierHealth = Omit<TierHealth, "models">;
+/** A service's health without per-backup model lists. */
+export type PublicServiceHealth = Omit<ServiceHealth, "tiers"> & {
+  tiers: { easy: PublicTierHealth; complex: PublicTierHealth };
+};
+/** One fallback-chain row without the model list. */
+export type PublicChainRow = {
+  serviceId: string;
+  tier: ServiceTier;
+  depth: number;
+  distinctProviders: number;
+};
+
+/**
+ * The health payload a student reads must name OUR services and
+ * their chain depth — never an external provider/model. Per-backup
+ * model labels ("google/gemini-3.8-flash") stay in the internal
+ * snapshot (health.ts) and server logs; the endpoint strips them
+ * before responding. Counts (calls, failures, cooled-down
+ * providers, chain depth, distinct providers) are unaffected —
+ * the panel loses nothing it renders.
+ */
+export function publicHealthSnapshot(
+  services: ServiceHealth[]
+): PublicServiceHealth[] {
+  const stripTier = (t: TierHealth): PublicTierHealth => {
+    const { models: _models, ...rest } = t;
+    return rest;
+  };
+  return services.map((s) => ({
+    ...s,
+    tiers: { easy: stripTier(s.tiers.easy), complex: stripTier(s.tiers.complex) },
+  }));
+}
+
+/** Chain rows without the model list (depth + distinct providers only). */
+export function publicChainReport(
+  chains: Array<{
+    serviceId: string;
+    tier: ServiceTier;
+    depth: number;
+    distinctProviders: number;
+    models: string[];
+  }>
+): PublicChainRow[] {
+  return chains.map((c) => ({
+    serviceId: c.serviceId,
+    tier: c.tier,
+    depth: c.depth,
+    distinctProviders: c.distinctProviders,
+  }));
+}

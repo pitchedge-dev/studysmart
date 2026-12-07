@@ -87,7 +87,7 @@ export class ServiceError extends Error {
     queuedForRetry: boolean = false
   ) {
     super(
-      `The ${serviceId} (${tier}) service could not answer right now after ${attempts.length} attempt(s). Please try again.`
+      `The ${getService(serviceId).name} service could not answer right now after ${attempts.length} attempt(s). Please try again.`
     );
     this.name = "ServiceError";
     this.serviceId = serviceId;
@@ -339,14 +339,43 @@ export type RunServiceOptions<T> = {
 
 export type RunServiceResult<T> = {
   result: T;
-  /** Model label that served it, or "cache" on a cache hit. */
+  /** Service display name that served it ("Guide AI"), or "cache" on a cache hit. */
   model: string;
   cached: boolean;
+  /** True when this request shared an identical request already in
+   *  flight instead of spending its own provider call (see the
+   *  in-flight dedup in runService). */
+  deduped: boolean;
   attempts: number;
   tier: ServiceTier;
   /** Why the dispatcher picked this tier (or "explicit tier"). */
   dispatcherReason: string;
 };
+
+/**
+ * Strip provider/model labels from attempt records before they
+ * leave the server in an API error body. The records stay intact
+ * in server logs (console.error at the call site); the client gets
+ * the failure kind, timing and retry advice — never a vendor name.
+ * Used by /api/chat, /api/music-part and /api/video-summary, the
+ * three routes that return `debug.attempts` to the client.
+ */
+export function stripModelLabels<T extends { model?: unknown }>(
+  attempts: T[]
+): Array<Omit<T, "model">> {
+  return attempts.map((a) => {
+    const copy = { ...a };
+    delete copy.model;
+    return copy;
+  });
+}
+
+/**
+ * In-flight requests by cache key (see the dedup in runService).
+ * Module-level, like the queue/breaker state: entries live only
+ * while a request is running and are deleted in a finally block.
+ */
+const inflightByKey = new Map<string, Promise<RunServiceResult<unknown>>>();
 
 /**
  * Full service execution: dispatcher picks Easy/Complex → cache →
@@ -391,6 +420,7 @@ export async function runService<T>(
         result: lookup.value as T,
         model: "cache",
         cached: true,
+        deduped: false,
         attempts: 0,
         tier,
         dispatcherReason,
@@ -405,7 +435,8 @@ export async function runService<T>(
   // an identical request that was answered before never reaches
   // the providers at all, and a request that fails everywhere is
   // queued for retry below instead of faked.
-  return withServiceQueue(serviceId, tier, async () => {
+  const execute = (): Promise<RunServiceResult<T>> =>
+    withServiceQueue(serviceId, tier, async () => {
     const resolved = opts.models
       ? {
           models: opts.models,
@@ -445,8 +476,12 @@ export async function runService<T>(
         }
         return {
           result,
-          model: label,
+          // The result names the SERVICE that served it, never the
+          // provider/model that happened to answer. The provider
+          // label stays in health/breaker records and server logs.
+          model: service.name,
           cached: false,
+          deduped: false,
           attempts: attempts.length + 1,
           tier,
           dispatcherReason,
@@ -470,7 +505,44 @@ export async function runService<T>(
       attempts: attempts.length,
     });
     throw new ServiceError(serviceId, tier, attempts, lastError, true);
-  });
+    });
+
+  // 3. In-flight dedup (prompt dedup for SCALE): the cache in step
+  // 1 only helps requests that arrive AFTER an identical one
+  // finished. When 600 students generate the same unit guide at
+  // once, the identical requests arrive TOGETHER — without dedup
+  // they all miss the cache and all spend a provider call. So an
+  // identical request that is already running is shared instead:
+  // the waiter gets the first request's result (marked deduped)
+  // and no second provider call happens. The key is the cache key
+  // (service + normalized prompt hash), so dedup only ever applies
+  // to cacheable requests — prompts with private content (a name,
+  // email, school) never dedup and never cache, exactly as in
+  // step 1. If the first request fails, the waiter does NOT
+  // inherit the failure: it falls through and runs its own
+  // attempt, so one failure never poisons the whole burst.
+  if (!cacheKey) return execute();
+  const inFlight = inflightByKey.get(cacheKey);
+  if (inFlight) {
+    try {
+      const shared = (await inFlight) as RunServiceResult<T>;
+      return { ...shared, deduped: true };
+    } catch {
+      // First request failed — run our own attempt below.
+    }
+  }
+  const promise = execute();
+  inflightByKey.set(
+    cacheKey,
+    promise as Promise<RunServiceResult<unknown>>
+  );
+  try {
+    return await promise;
+  } finally {
+    if (inflightByKey.get(cacheKey) === promise) {
+      inflightByKey.delete(cacheKey);
+    }
+  }
 }
 
 /**

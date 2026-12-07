@@ -189,7 +189,10 @@ async function main() {
   });
   assert.equal(served.result, "served by backup 4");
   assert.equal(served.attempts, 5);
-  assert.equal(served.model, "google/gemini-3.5-flash-lite");
+  // The result names the SERVICE that served it ("Step Checker AI"),
+  // never the provider/model that happened to answer — provider
+  // labels stay in health/breaker records and server logs only.
+  assert.equal(served.model, "Step Checker AI");
   assert.equal(served.cached, false);
 
   // 7. All 5 failing with no cache hit: honest error, request queued

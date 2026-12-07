@@ -14,6 +14,7 @@ import {
   attemptWithService,
   serviceErrorResponse,
   serviceModels,
+  stripModelLabels,
 } from "@/lib/ai/run";
 import {
   CHAT_TOTAL_BUDGET_MS,
@@ -387,10 +388,15 @@ export async function POST(req: NextRequest) {
         .map((a) => `${a.model} ${a.kind}${a.status ? ` ${a.status}` : ""} ${a.ms}ms`)
         .join(" | ")}`
     );
+    // The error body carries retry advice + the attempt record for
+    // debugging — with provider/model labels stripped (see
+    // stripModelLabels): the student sees failure kinds and timing,
+    // never a vendor name. The full labels stay in the server log
+    // above.
     const failureBody = {
       retryable: summary.retryable,
       retryAfterMs: summary.retryAfterMs,
-      debug: { attempts },
+      debug: { attempts: stripModelLabels(attempts) },
     };
 
     if (isOverloadedError(lastErr)) {

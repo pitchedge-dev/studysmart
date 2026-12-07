@@ -1715,14 +1715,73 @@ export function isTimeoutError(err: unknown): boolean {
   );
 }
 
+/**
+ * Returned to the client when no AI service can serve a request
+ * (no usable model resolved). Deliberately names NO external
+ * provider: a student reading this must see StudySMART's own
+ * service, not a shopping list of vendors. The ops detail lives in
+ * the comment below, not in the string.
+ *
+ * OPS: the chain needs at least one of these keys in the
+ * environment — Google AI Studio, Groq, OpenRouter, Cerebras,
+ * NVIDIA NIM, Cohere, Cloudflare, Novita, SiliconFlow, Hugging
+ * Face, Zhipu, Qwen/DashScope, AI21, Upstage, MiniMax, Sarvam, or
+ * a GitHub token. Pollinations (no key) is always in the chain as
+ * a safety net, so this message only ever fires when even that
+ * path failed to resolve.
+ */
 export const MISSING_KEY_MESSAGE =
-  "No AI provider key is configured. Add a free key (Google AI Studio, Groq, OpenRouter, Cerebras, NVIDIA NIM, Cohere, Cloudflare, Novita, SiliconFlow, Hugging Face, Zhipu, Qwen/DashScope, AI21, Upstage, MiniMax, Sarvam, or a GitHub token) to the environment to generate content — Pollinations (no key) is always in the chain as a safety net.";
+  "StudySMART's AI services aren't available right now — please try again later.";
 
 export const OVERLOADED_MESSAGE =
-  "All AI providers are busy / out of free calls right now — try again later";
+  "StudySMART's AI services are busy right now — try again in a few seconds.";
+
+/** External provider names, for scrubbing out of error text that
+ *  may reach a student. A provider's own error message can name
+ *  itself ("Gemini API error…", "cohere/command-a…"); the student
+ *  sees only "the AI service". Kept in sync with the provider
+ *  pool in this file — add a name here when a provider is added. */
+const PROVIDER_NAME_SCRUB = new RegExp(
+  "\\b(" +
+    [
+      "gemini",
+      "pollinations",
+      "cohere",
+      "sarvam",
+      "groq",
+      "openrouter",
+      "github models",
+      "github",
+      "nvidia",
+      "sambanova",
+      "cerebras",
+      "deepseek",
+      "hugging face",
+      "huggingface",
+      "moonshot",
+      "zhipu",
+      "qwen",
+      "dashscope",
+      "siliconflow",
+      "aiml",
+      "upstage",
+      "minimax",
+      "novita",
+      "cloudflare",
+      "ai21",
+      "openai",
+    ].join("|") +
+    ")\\b",
+  "gi"
+);
+
+/** "provider/model-id" tokens in error text ("google/gemini-3.8-flash"). */
+const PROVIDER_MODEL_TOKEN = /\b(?:google|groq|pollinations|cohere|sarvam|github|openrouter|nvidia|sambanova|cerebras|deepseek|huggingface|moonshot|zhipu|dashscope|siliconflow|aiml|upstage|minimax|novita|cloudflare|ai21)\/[\w.:-]+/gi;
 
 /** Safe one-line error detail for API responses: the provider's message,
- *  truncated, with anything resembling an API key stripped out. */
+ *  truncated, with anything resembling an API key stripped out — and
+ *  with external provider names scrubbed, so a raw provider error
+ *  can never leak a vendor name into text a student reads. */
 export function safeErrorDetail(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   return msg
@@ -1736,5 +1795,7 @@ export function safeErrorDetail(err: unknown): string {
     .replace(/hf_[0-9A-Za-z]{10,}/g, "[key]")
     .replace(/sk-[0-9A-Za-z]{10,}/g, "[key]")
     .replace(/\b[0-9a-f]{40}\b/g, "[key]")
+    .replace(PROVIDER_MODEL_TOKEN, "the AI service")
+    .replace(PROVIDER_NAME_SCRUB, "the AI service")
     .slice(0, 300);
 }

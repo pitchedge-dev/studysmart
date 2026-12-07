@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { healthSnapshot } from "@/lib/ai/health";
+import {
+  healthSnapshot,
+  publicChainReport,
+  publicHealthSnapshot,
+} from "@/lib/ai/health";
 import { serviceNames } from "@/lib/ai/services";
 import { serviceQueue } from "@/lib/ai/queue";
 import { memoryCacheSize, supabaseCacheStatus } from "@/lib/ai/cache";
@@ -18,12 +22,15 @@ import { getSupabase } from "@/lib/supabase";
  * providers, per-backup model health, real fallback-chain depth,
  * and the failed-request retry queue.
  *
- * No auth: the payload is counters and model names only — no user
- * data, no keys, no prompt text. Health is tracked per serverless
- * instance (the response says so); the shared cache status is
- * reported separately. The snapshot is also written best-effort to
- * the ai_health table when migration 0026 is applied — a failure
- * there never fails this response.
+ * No auth: the payload is counters and service names only — no user
+ * data, no keys, no prompt text, and no external provider/model
+ * names (per-backup model labels are stripped by
+ * publicHealthSnapshot / publicChainReport in lib/ai/health.ts —
+ * the panel renders depth and counts, never model names). Health
+ * is tracked per serverless instance (the response says so); the
+ * shared cache status is reported separately. The snapshot is also
+ * written best-effort to the ai_health table when migration 0026
+ * is applied — a failure there never fails this response.
  */
 export async function GET() {
   const names = serviceNames();
@@ -32,10 +39,10 @@ export async function GET() {
     queueDepths[`${id}:easy`] = serviceQueue.depth(`${id}:easy`);
     queueDepths[`${id}:complex`] = serviceQueue.depth(`${id}:complex`);
   }
-  const services = healthSnapshot(names, queueDepths);
+  const services = publicHealthSnapshot(healthSnapshot(names, queueDepths));
   const body = {
     services,
-    chains: chainReport(),
+    chains: publicChainReport(chainReport()),
     retryQueue: {
       total: retryQueueTotal(),
       dropped: retryQueueDropped(),

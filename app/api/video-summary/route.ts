@@ -13,6 +13,7 @@ import {
   attemptWithService,
   serviceErrorResponse,
   serviceModels,
+  stripModelLabels,
 } from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { moderateText, tierGuidance } from "@/lib/ageTier";
@@ -308,9 +309,14 @@ export async function POST(req: NextRequest) {
         )
         .join(" | ")}`
     );
+    // The error body carries retry advice + the attempt record for
+    // debugging — with provider/model labels stripped (see
+    // stripModelLabels): the student sees failure kinds and timing,
+    // never a vendor name. The full labels stay in the server log
+    // above.
     const failureBody = {
       retryable: !allTimeouts && elapsedMs < TOTAL_BUDGET_MS * 0.9,
-      debug: { attempts },
+      debug: { attempts: stripModelLabels(attempts) },
     };
 
     if (isOverloadedError(lastErr)) {

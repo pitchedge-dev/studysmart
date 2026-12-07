@@ -12,7 +12,9 @@ import {
   attemptWithService,
   serviceErrorResponse,
   serviceModels,
+  stripModelLabels,
 } from "@/lib/ai/run";
+import { getService } from "@/lib/ai/services";
 import {
   CHAT_TOTAL_BUDGET_MS,
   chatAttemptCapMs,
@@ -233,7 +235,10 @@ export async function POST(req: NextRequest) {
             { status: 422 }
           );
         }
-        return NextResponse.json({ notes, model: label });
+        // The success response names the SERVICE that served it
+        // ("Music AI"), never the provider/model that answered —
+        // no client reads a model label here.
+        return NextResponse.json({ notes, service: getService("music").name });
       } catch (err) {
         lastErr = err;
         const classified = classifyChatError(err, label);
@@ -261,10 +266,15 @@ export async function POST(req: NextRequest) {
         .map((a) => `${a.model} ${a.kind}${a.status ? ` ${a.status}` : ""} ${a.ms}ms`)
         .join(" | ")}`
     );
+    // The error body carries retry advice + the attempt record for
+    // debugging — with provider/model labels stripped (see
+    // stripModelLabels): the student sees failure kinds and timing,
+    // never a vendor name. The full labels stay in the server log
+    // above.
     const failureBody = {
       retryable: summary.retryable,
       retryAfterMs: summary.retryAfterMs,
-      debug: { attempts },
+      debug: { attempts: stripModelLabels(attempts) },
     };
     if (isOverloadedError(lastErr)) {
       return NextResponse.json(

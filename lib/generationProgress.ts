@@ -36,30 +36,34 @@
  *   - FAST SUCCESS (4s preview, 11s live): attempt 1 succeeds, so
  *     the bar jumps 0 → 80 → 85 → 100 in the last second. It is
  *     never stuck at a low % — a fast run finishes fast.
- *   - SLOW HANG (Gemini silent for ~25s on attempt 1): no event
- *     arrives, so the bar stays at 0% with the label "Trying Gemini
- *     (attempt 1 of 6)…". That looks stuck, and it IS the truth:
- *     nothing has completed yet. Fake-advancing it would lie about
- *     work that has not happened. The elapsed counter and the
- *     spinner keep moving so the popup does not look dead; the BAR
- *     does not move until a real step completes.
+ *   - SLOW HANG (a provider silent for ~25s on attempt 1): no event
+ *     arrives, so the bar stays at 0% with the label "Guide AI is
+ *     building your guide (attempt 1 of 6)…". That looks stuck, and
+ *     it IS the truth: nothing has completed yet. Fake-advancing it
+ *     would lie about work that has not happened. The elapsed
+ *     counter and the spinner keep moving so the popup does not
+ *     look dead; the BAR does not move until a real step completes.
  * Percent is also MONOTONIC: the reducer never lets it decrease,
  * even if events arrive out of order.
  *
  * WHAT THE BAR CANNOT KNOW (do not paper over these):
  *   - How long the CURRENT attempt will take. A provider can hang
  *     for its full 25s cap, or answer in 2s. The bar shows which
- *     attempt is running and how many providers are left — never a
+ *     attempt is running and how many tries are left — never a
  *     countdown or an ETA.
  *   - Anything about /api/enrich. The finishing sections run in the
  *     background AFTER the core guide lands (see lib/enrichGuide.ts)
  *     and keep their own inline status in the guide view. This bar
  *     covers the /api/generate stream only; when it hits 100% the
  *     core guide is ready and the popup closes, exactly as before.
- *   - Provider internals. The label names the PROVIDER being tried
- *     ("Gemini", "Pollinations") — plain words, from
- *     providerDisplayName — never a model id, a key, or any
- *     credential.
+ *   - External providers. The label names OUR service (Guide AI)
+ *     and what it is doing — never an external provider name
+ *     (Gemini, Pollinations, Cohere, Sarvam, Groq, …). The events
+ *     still carry a `model` field with the internal provider/model
+ *     key for server logs and debugging — that field is transport,
+ *     never rendered text, and the reducer below never reads it for
+ *     a label. Provider names live only in server logs and lib/ai
+ *     internals, never in anything a student reads.
  */
 
 import type { ReadableStreamDefaultController } from "stream/web";
@@ -130,13 +134,13 @@ export type GenerationProgressEvent =
 export interface GenerationProgressState {
   /** 0–100. Advances only on a real event, never on elapsed time. */
   percent: number;
-  /** Current step, e.g. "Trying Gemini (attempt 1 of 6)…". */
+  /** Current step, e.g. "Guide AI is building your guide (attempt 1 of 6)…". */
   label: string;
   /** One supporting sentence for the current step. */
   detail: string;
   /** Current attempt index (0 = no attempt started yet). */
   attempt: number;
-  /** Models in the resolved chain (0 = not yet known). */
+  /** Tries in the resolved chain (0 = not yet known). */
   totalAttempts: number;
   /** True once a done or error event arrived. */
   done: boolean;
@@ -157,42 +161,15 @@ export const TOPUP_DONE_PERCENT = 98;
 /** Bar position when the guide is ready. */
 export const DONE_PERCENT = 100;
 
-/** Friendly provider name for a "provider/model-id" label. Unknown
- *  providers fall back to a capitalised provider key, never the raw
- *  model id and never a credential — these are public identifiers. */
-const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
-  google: "Gemini",
-  groq: "Groq",
-  pollinations: "Pollinations",
-  cohere: "Cohere",
-  github: "GitHub Models",
-  nvidia: "NVIDIA",
-  openrouter: "OpenRouter",
-  zhipu: "Zhipu",
-  dashscope: "Qwen",
-  siliconflow: "SiliconFlow",
-  huggingface: "Hugging Face",
-  cloudflare: "Cloudflare",
-  cerebras: "Cerebras",
-  ai21: "AI21",
-  upstage: "Upstage",
-  minimax: "MiniMax",
-  sarvam: "Sarvam",
-  novita: "Novita",
-  moonshot: "Moonshot",
-  aiml: "AIML",
-  sambanova: "SambaNova",
-  deepseek: "DeepSeek",
-};
-
-export function providerDisplayName(modelLabel: string): string {
-  const provider = modelLabel.split("/")[0] ?? "";
-  if (!provider) return "an AI provider";
-  return (
-    PROVIDER_DISPLAY_NAMES[provider] ??
-    provider.charAt(0).toUpperCase() + provider.slice(1)
-  );
-}
+/** The StudySMART service whose work the popup narrates. Guide
+ *  generation is the only flow that streams progress, so its
+ *  service name is the default; pass another service's name when a
+ *  future flow streams its own progress. The label NEVER names an
+ *  external provider — the work is presented as our own AI service,
+ *  which is what it is: our routing, prompts, tiers, fallback
+ *  chains and caching around hosted providers (see lib/ai).
+ *  Provider names live only in server logs and lib/ai internals. */
+export const PROGRESS_SERVICE_NAME = "Guide AI";
 
 /** State before the first server event: the request is in flight,
  *  nothing has completed, the bar is honestly at 0. */
@@ -215,10 +192,17 @@ function plural(n: number, singular: string, pluralForm?: string): string {
  * Pure event → state mapping. Percent never decreases, even for
  * out-of-order events. No time input anywhere in this function —
  * that is the whole point: elapsed time cannot move the bar.
+ *
+ * `serviceName` is the StudySMART service doing the work (default
+ * Guide AI). The event's `model` field (an internal provider/model
+ * key) is deliberately never read here: no label or detail may
+ * contain an external provider name. Pinned by
+ * lib/ai/presentation.test.ts.
  */
 export function applyProgressEvent(
   prev: GenerationProgressState,
-  event: GenerationProgressEvent
+  event: GenerationProgressEvent,
+  serviceName: string = PROGRESS_SERVICE_NAME
 ): GenerationProgressState {
   // Monotonic guard: a late or out-of-order event never pulls the
   // bar backwards.
@@ -227,7 +211,6 @@ export function applyProgressEvent(
 
   switch (event.type) {
     case "attempt-start": {
-      const name = providerDisplayName(event.model);
       const percent = Math.floor(
         ((event.attempt - 1) / event.totalAttempts) * CHAIN_PERCENT
       );
@@ -235,19 +218,18 @@ export function applyProgressEvent(
         percent: atLeast(percent),
         label:
           event.shape === "simplified"
-            ? `Trying ${name} again with a shorter guide (attempt ${event.attempt} of ${event.totalAttempts})…`
-            : `Trying ${name} (attempt ${event.attempt} of ${event.totalAttempts})…`,
+            ? `${serviceName} is building a shorter guide (attempt ${event.attempt} of ${event.totalAttempts})…`
+            : `${serviceName} is building your guide (attempt ${event.attempt} of ${event.totalAttempts})…`,
         detail:
           event.attempt <= 1
             ? "Sending your topic and waiting for the first reply."
-            : `${event.attempt - 1} ${plural(event.attempt - 1, "provider")} couldn't answer — trying the next one.`,
+            : `${event.attempt - 1} ${plural(event.attempt - 1, "try", "tries")} didn't answer — trying the next one.`,
         attempt: event.attempt,
         totalAttempts: event.totalAttempts,
         done: false,
       };
     }
     case "attempt-failed": {
-      const name = providerDisplayName(event.model);
       const percent = Math.floor(
         (event.attempt / event.totalAttempts) * CHAIN_PERCENT
       );
@@ -259,13 +241,13 @@ export function applyProgressEvent(
             : "couldn't answer";
       return {
         percent: atLeast(percent),
-        label: `${name} ${reasonText} — trying the next provider…`,
+        label: `${serviceName}'s last try ${reasonText} — trying the next one…`,
         detail:
           event.reason === "timeout"
             ? "It didn't answer in time, so we move on — your guide is not lost."
             : event.reason === "overloaded"
-              ? "It was too busy right now, so we move on to the next provider."
-              : "It couldn't answer, so we move on to the next provider.",
+              ? "It was too busy right now, so we move on to the next try."
+              : "It couldn't answer, so we move on to the next try.",
         attempt: event.attempt,
         totalAttempts: event.totalAttempts,
         done: false,
@@ -279,7 +261,7 @@ export function applyProgressEvent(
           : "Got your guide — checking it now…",
         detail: event.salvaged
           ? "The reply was cut off mid-sentence, so we repaired the ending from what already arrived."
-          : "One provider answered — now we check the guide before showing it.",
+          : "One try answered — now we check the guide before showing it.",
         attempt: event.attempt,
         totalAttempts: event.totalAttempts,
         done: false,
@@ -289,18 +271,17 @@ export function applyProgressEvent(
       return {
         ...prev,
         percent: atLeast(CHECKING_PERCENT),
-        label: "Checking your guide…",
+        label: `${serviceName} is checking your guide…`,
         detail:
           "Structure, practice questions and worked examples — making sure they're solid.",
         done: false,
       };
     }
     case "repair-start": {
-      const name = providerDisplayName(event.model);
       return {
         ...prev,
         percent: atLeast(REPAIR_START_PERCENT),
-        label: `Your guide came back thin — rebuilding it with ${name}…`,
+        label: `Your guide came back thin — ${serviceName} is rebuilding it…`,
         detail:
           "A fuller guide is worth one more try before we show you anything.",
         done: false,
@@ -320,11 +301,10 @@ export function applyProgressEvent(
       };
     }
     case "topup-start": {
-      const name = providerDisplayName(event.model);
       return {
         ...prev,
         percent: atLeast(TOPUP_START_PERCENT),
-        label: `Adding more practice questions with ${name}…`,
+        label: `${serviceName} is adding more practice questions…`,
         detail:
           "Your guide came back with fewer than 20 questions, so we are writing the missing ones from the same material.",
         done: false,
