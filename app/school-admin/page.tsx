@@ -462,6 +462,7 @@ export default function SchoolAdminPage() {
             school={school}
             userId={userId}
             token={token}
+            membership={membership}
             setNotice={setNotice}
             selectedPeriodId={selectedPeriodId}
             onSelectPeriod={handleSelectPeriod}
@@ -741,6 +742,7 @@ function ScheduleSection({
   school,
   userId,
   token,
+  membership,
   setNotice,
   selectedPeriodId,
   onSelectPeriod,
@@ -748,6 +750,10 @@ function ScheduleSection({
   school: RegisteredSchool;
   userId: string;
   token: string | null;
+  /** The portal's own membership row (getMySchoolMembership for
+   *  this school) — the same source as the pill and the roster.
+   *  The class-codes panel reads it, never a re-derived lookup. */
+  membership: SchoolMembership | null;
   setNotice: (s: string) => void;
   /** Period selected in the top nav's switcher (Wave 6) — the
    *  section shows that period's detail; null = first period. */
@@ -981,12 +987,39 @@ function ScheduleSection({
       {/* Class codes (Wave 8): the teacher's join codes live with the
           rosters — one per period/section, named by the teacher.
           The generator issues the initial CLASS-1 code itself when
-          the teacher has none yet. */}
-      <ClassCodeGenerator
-        schoolId={school.id}
-        teacherId={userId}
-        schoolName={school.name}
-      />
+          the teacher has none yet.
+          Wave 12 Fix 8: the panel reads the SAME membership source
+          as the pill and the roster — the portal's own membership
+          row (getMySchoolMembership for this school). It used to
+          mount unconditionally and let /api/classes/list re-derive
+          the school from the user's latest APPROVED membership, a
+          different source: the pill could show Test School while
+          the panel said "You don't belong to a school yet". The
+          generator only mounts when this row says the user is an
+          approved member of THIS school; otherwise the panel
+          states the truth from that same row (waiting for
+          approval, or no school yet) — it can no longer contradict
+          the roster sitting above it. */}
+      {membership !== null &&
+      membership.school_id === school.id &&
+      membership.status === "approved" ? (
+        <ClassCodeGenerator
+          schoolId={school.id}
+          teacherId={userId}
+          schoolName={school.name}
+        />
+      ) : (
+        <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+          <h2 className="font-bold text-ink-900 dark:text-white">
+            Class codes — {school.name}
+          </h2>
+          <p className="mt-2 text-sm text-ink-600 dark:text-ink-300">
+            {membership?.status === "pending"
+              ? "Your teacher request is waiting for a School Admin to approve it — class codes open once you're approved."
+              : "You don't belong to a school yet — join your school first."}
+          </p>
+        </section>
+      )}
     </div>
   );
 }
