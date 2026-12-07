@@ -890,6 +890,13 @@ export default function Home() {
   // background /api/enrich result can tell whether the student has
   // already generated a newer guide (and drop its own result then).
   const enrichmentTokenRef = useRef(0);
+  // Wave 13 Fix 4 — sign-out counter: clearSignedInClientState
+  // bumps this, so a generate() that was already awaiting its
+  // stream when the user signed out can tell the session ended
+  // mid-flight and must not setResult() the previous user's guide
+  // onto the signed-out view.
+  const signOutCountRef = useRef(0);
+  // Finishing-sections status for the guide on screen: while the
   // Finishing-sections status for the guide on screen: while the
   // background enrichment is running the guide shows a subtle
   // "Adding finishing sections…" line; if every retry fails it shows
@@ -1341,6 +1348,9 @@ export default function Home() {
       setUser(null);
       setProfile(null);
       setOnboardingState(null);
+      // Wave 13 Fix 4 — no client, no session: nothing signed-in
+      // may linger on screen.
+      clearSignedInClientState();
       return;
     }
     const { data } = await sb.auth.getSession();
@@ -1363,6 +1373,12 @@ export default function Home() {
     // back to the school-domain match.
     if (!sessionUser) {
       setOnboardingState(null);
+      // Wave 13 Fix 4 — signed out (or the session expired): the
+      // guide and per-user state go now, not on the next reload.
+      // Runs synchronously inside refreshAuth, before any await
+      // after this point — the AuthModal sign-out path calls this
+      // via onAuthChanged, so it covers that route too.
+      clearSignedInClientState();
       return;
     }
     const readOnboardingRow = async () => {
@@ -1431,6 +1447,99 @@ export default function Home() {
     }
   }
 
+  // Wave 13 Fix 4 — ROOT CAUSE: refreshAuth() cleared user /
+  // profile / onboardingState on sign-out, but the generated guide
+  // lives in `result` (plus its saved id, answers, school data and
+  // friends), and nothing ever cleared those — so after B signed
+  // out, B's Water Cycle guide stayed rendered in the DOM until a
+  // reload (Dec 7 live re-test). This resets every piece of
+  // per-user / per-guide client state synchronously, so the
+  // signed-out view can never show the previous user's guides,
+  // even briefly. It runs in the SIGNED_OUT listener (immediate)
+  // and in refreshAuth's no-session branches (covers the AuthModal
+  // sign-out path, which calls onAuthChanged → refreshAuth).
+  //
+  // Deliberately NOT cleared: the generate form's draft
+  // (inputText / uploadedFiles / images — usable signed out, and
+  // not a guide), device prefs (darkMode / style), and the Wave 11
+  // localStorage onboarding mirror — the mirror is the signed-in
+  // user's fallback for a server save that could not land, and
+  // refreshAuth retries it on their next sign-in; only a completed
+  // onboarding clears it, exactly as before. The activity hook
+  // reloads its own per-user local state when user?.id changes, so
+  // its "continue where you left off" entry needs no help here.
+  // Only ever called after mount (from the auth listener and from
+  // refreshAuth), so the setters it references — including the ones
+  // declared later in this component — are all initialised.
+  function clearSignedInClientState() {
+    // Invalidate any in-flight enrichment / top-up: their staleness
+    // checks compare against enrichmentTokenRef, so a late result
+    // can never land on the signed-out view. The sign-out counter
+    // does the same for a generate() awaiting its stream.
+    enrichmentTokenRef.current += 1;
+    signOutCountRef.current += 1;
+    resultRef.current = null;
+    lastEnrichInputRef.current = null;
+    hubPanicGuideIdRef.current = null;
+    quizShownAtRef.current = null;
+    // The guide itself, and everything that describes it.
+    setResult(null);
+    setSavedGuideId(null);
+    setCurrentGuideId(null);
+    setAnswers({});
+    setQuizSeconds({});
+    setPracticeProgress({ answered: 0, correct: 0 });
+    setCheckpointByModule({});
+    setBestScores({});
+    setCollapsedModules({});
+    setActiveInlineSection("overview");
+    setInlineScrollProgress(0);
+    setShowBackToTop(false);
+    setEnrichmentStatus("idle");
+    setTopUpStatus(null);
+    setSaveNote(null);
+    setError(null);
+    setLimitError(false);
+    setEditOpen(false);
+    setEditInstructions("");
+    setEditLoading(false);
+    // The school / friends data that belongs to the signed-in user.
+    setMatchedSchool(null);
+    setHasApprovedMembership(false);
+    setSchoolTasks([]);
+    setSchoolProgressByTask({});
+    setSchoolFeedbackByTask({});
+    setSchoolSquads([]);
+    setFriends([]);
+    setIsScholar(null);
+    // Per-guide UI that must not survive the session.
+    setSavedGame(null);
+    setTutorOpen(false);
+    setTutorContext(undefined);
+    setTutorTitle(undefined);
+    setTutorPrefill(null);
+    setHomeworkToolRequest(null);
+    setArenaSetupRequest(null);
+    setPendingAnchor(null);
+    setActiveStudyMode(null);
+    setHubPanicFacts([]);
+    setCelebration(null);
+    setDueCount(0);
+    setFeedbackOpen(false);
+    setMenuOpen(false);
+    setWorkspaceOpen(false);
+    setWelcomeOpen(false);
+    // Session-only wizard / routing flags, so the next sign-in in
+    // this tab starts clean (a stale dismissal would hide the
+    // wizard from a different account).
+    setOnboardingDismissed(false);
+    setSchoolDetectionSettled(false);
+    setAdminRouteTaken(false);
+    // Back to the landing view: the generate tab with no guide.
+    setSection("generate");
+    setResultView("guide");
+  }
+
   useEffect(() => {
     refreshAuth();
     const sb = getSupabase();
@@ -1470,6 +1579,11 @@ export default function Home() {
       } else if (event === "SIGNED_OUT") {
         knownUserId = null;
         clearAdminRoutePending(window.sessionStorage);
+        // Wave 13 Fix 4 — clear the previous user's guide and
+        // per-user state SYNCHRONOUSLY, in the event itself, before
+        // refreshAuth's async session read: the guide must vanish
+        // the moment the session ends, not after an await.
+        clearSignedInClientState();
       }
       refreshAuth();
     });
@@ -2409,6 +2523,10 @@ export default function Home() {
   async function generate(notesOverride?: string) {
     const notes = notesOverride ?? combinedNotes;
     if ((!notes && images.length === 0) || loading) return;
+    // Wave 13 Fix 4 — the sign-out count at the start of this run:
+    // if the user signs out while the stream is still awaiting,
+    // the guide below must never land on the signed-out view.
+    const signOutCountAtStart = signOutCountRef.current;
     setError(null);
     setLimitError(false);
     setLoading(true);
@@ -2455,6 +2573,11 @@ export default function Home() {
           }
         },
       })) as GenerateResult;
+      // Wave 13 Fix 4 — the session ended while this generation
+      // was in flight: drop the result instead of showing the
+      // previous user's guide to whoever is looking now. The
+      // finally below still closes the "Generating" popup.
+      if (signOutCountRef.current !== signOutCountAtStart) return;
       // Attach the exact test date (when given) so the guide's
       // day-by-day plan can use the real calendar date instead of a
       // timing bucket. It is client-side metadata, like studyHours.
