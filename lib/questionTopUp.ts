@@ -208,7 +208,14 @@ export type TopUpResult<T> = {
  *     (only when at least 5 questions are still unplaced — a
  *     checkpoint needs at least 5);
  *  4. last resort: extra practice groups on the concept with the
- *     fewest problems so far.
+ *     fewest problems so far — labelled from the titles the guide
+ *     already carries (practice-group concept titles, module
+ *     concept titles, module titles, guide title), so a guide
+ *     whose modules carry no `concepts` array still has a label;
+ *  5. when the guide has no modules at all, the remainder lands
+ *     in the standalone quiz (the only countable list left).
+ * Fresh questions are never silently dropped while the guide is
+ * below the floor: every step above guarantees a place for them.
  * When the caller did not request a quiz (includeQuiz false) the
  * response drops the quiz array, so step 1 is skipped there —
  * questions placed in a dropped array would vanish.
@@ -288,15 +295,62 @@ export function appendTopUpQuestions<T extends CountableGuide>(
   }
 
   // 4. Last resort: extra practice groups on the concept with the
-  // fewest problems so far (round-robin over concepts).
+  // fewest problems so far (round-robin over concepts). The labels
+  // come from every title the guide already carries, in order: the
+  // concept titles its own practice groups already use (they exist
+  // whenever the guide has any practice at all), the module concept
+  // titles, the module titles, and finally the guide title — so a
+  // guide whose modules carry no `concepts` array still has a label
+  // for the extra groups.
+  //
+  // Wave 13 Fix 5 — ROOT CAUSE (Dec 7 live re-test: a Water Cycle
+  // guide generated from an uploaded .txt stopped at 17 questions
+  // with the floor note standing): the labels used to come ONLY
+  // from module concepts. A guide whose quiz is already full (6),
+  // whose practice groups are already full (3 each), and which is
+  // missing fewer than 5 questions has nowhere else to put fresh
+  // questions — a checkpoint needs 5 — so when its modules carried
+  // no concept titles the fresh questions were silently DROPPED
+  // (added 0) even though the model had just returned good ones.
+  // The in-route loop and the client loop both retried the
+  // identical call and hit the same wall, so the guide stalled at
+  // 17. The final-review questions (5, from /api/enrich) count
+  // toward the floor but occupy no placeable slot, which is exactly
+  // how a file-upload guide lands in this shape: full quiz + full
+  // groups + 5 final-review = 17, missing 3, with no room for a
+  // checkpoint. Extra groups now always have a label, so fresh
+  // questions always land somewhere countable.
   const conceptTitles: string[] = [];
+  const pushTitle = (t: unknown) => {
+    if (
+      typeof t === "string" &&
+      t.trim() &&
+      !conceptTitles.includes(t.trim())
+    ) {
+      conceptTitles.push(t.trim());
+    }
+  };
   for (const mod of next.modules ?? []) {
-    for (const c of (mod as { concepts?: Array<{ title?: string }> }).concepts ?? []) {
-      if (typeof c?.title === "string" && c.title.trim()) conceptTitles.push(c.title);
+    for (const g of (mod as { practice?: Array<{ conceptTitle?: string }> })
+      .practice ?? []) {
+      pushTitle(g?.conceptTitle);
     }
   }
-  if (conceptTitles.length > 0 && i < fresh.length) {
-    const firstModule = next.modules![0]!;
+  for (const mod of next.modules ?? []) {
+    for (const c of (mod as { concepts?: Array<{ title?: string }> })
+      .concepts ?? []) {
+      pushTitle(c?.title);
+    }
+  }
+  for (const mod of next.modules ?? []) {
+    pushTitle((mod as { title?: string }).title);
+  }
+  pushTitle((next as { guideTitle?: string }).guideTitle);
+  if (i < fresh.length && next.modules && next.modules.length > 0) {
+    // A module with no title anywhere at all still gets a label:
+    // the questions must land, and "Practice" beats dropping them.
+    if (conceptTitles.length === 0) conceptTitles.push("Practice");
+    const firstModule = next.modules[0]!;
     const practice = ((firstModule as { practice?: unknown }).practice ?? []) as Array<{
       conceptTitle: string;
       problems: Array<Record<string, unknown>>;
@@ -315,6 +369,24 @@ export function appendTopUpQuestions<T extends CountableGuide>(
       if (problems.length === 0) break;
       practice.push({ conceptTitle: title, problems });
       placed.extraGroups += problems.length;
+    }
+  }
+
+  // 5. No modules at all (a pathological guide — the depth floor
+  // requires modules, so this shape should not occur, but a
+  // truncated core pass can produce it): the standalone quiz is the
+  // only countable list left, so the remainder lands there even
+  // past its 6 cap. A module-less guide is already outside the
+  // schema; the 20-question floor matters more than the cap, and
+  // the quiz tab renders an array of any length.
+  if (i < fresh.length && (!next.modules || next.modules.length === 0)) {
+    const quiz = (next.quiz ?? []) as Array<Record<string, unknown>>;
+    next.quiz = quiz;
+    while (i < fresh.length) {
+      const q = take();
+      if (!q) break;
+      quiz.push({ ...q, type: "multiple-choice" });
+      placed.quiz += 1;
     }
   }
 

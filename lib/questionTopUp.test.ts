@@ -307,4 +307,170 @@ assert.strictEqual(resolveBlitzPlayMode(false, 10), "trivia");
 assert.strictEqual(resolveBlitzPlayMode(true, 0), "flashcards");
 assert.strictEqual(resolveBlitzPlayMode(false, 0), "flashcards");
 
+// --- Wave 13 Fix 5: a file-upload guide must reach the floor --------
+// The Dec 7 live re-test shape: a Water Cycle guide generated from
+// an uploaded .txt file stopped at 17 questions — quiz full (6),
+// practice groups full (3 each), final review 5 from /api/enrich,
+// no checkpoint, and modules carrying no `concepts` array. The
+// top-up asked for the missing 3, the model answered, and
+// appendTopUpQuestions dropped all three: the quiz was full, the
+// groups were full, 3 is fewer than the 5 a checkpoint needs, and
+// extra groups needed concept titles that were not there. The
+// in-route loop and the client loop both retried the identical call
+// and hit the same wall, so the guide stalled at 17 with the floor
+// note standing. After the fix the extra groups take their labels
+// from the titles the guide already carries, so fresh questions
+// always land somewhere countable.
+function waterCycleFileGuide() {
+  const practiceQs = (n: number, start: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      question: `Water cycle practice question ${start + i}?`,
+      options: ["Alpha", "Beta", "Gamma", "Delta"],
+      correctAnswer: "Alpha",
+      explanation: `Water cycle explanation ${start + i}.`,
+    }));
+  const quizQs = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      question: `Water cycle quiz question ${i + 1}?`,
+      options: ["Alpha", "Beta", "Gamma", "Delta"],
+      correctAnswer: "Alpha",
+      explanation: `Water cycle quiz explanation ${i + 1}.`,
+    }));
+  const finalReviewQs = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      question: `Water cycle final review question ${i + 1}?`,
+      options: ["Alpha", "Beta", "Gamma", "Delta"],
+      correctAnswer: "Alpha",
+      explanation: `Water cycle final review explanation ${i + 1}.`,
+    }));
+  return {
+    guideTitle: "Water Cycle Study Guide",
+    summary:
+      "How water moves through evaporation, condensation and precipitation.",
+    modules: [
+      {
+        moduleNumber: 1,
+        title: "Evaporation and condensation",
+        concepts: [],
+        practice: [{ conceptTitle: "Evaporation", problems: practiceQs(3, 1) }],
+      },
+      {
+        moduleNumber: 2,
+        title: "Precipitation and collection",
+        concepts: [],
+        practice: [{ conceptTitle: "Precipitation", problems: practiceQs(3, 4) }],
+      },
+    ],
+    quiz: quizQs(6),
+    finalReview: { questions: finalReviewQs(5) },
+    curveballQuestions: [],
+  };
+}
+
+const fileGuide = waterCycleFileGuide();
+assert.deepStrictEqual(countGuideQuestions(fileGuide), {
+  practice: 6,
+  moduleQuiz: 0,
+  quiz: 6,
+  finalReview: 5,
+  curveball: 0,
+  total: 17,
+});
+assert.strictEqual(missingQuestionCount(fileGuide), 3);
+assert.ok(questionFloorNote(fileGuide)!.includes("17 questions"));
+const fileTopped = appendTopUpQuestions(fileGuide, freshQuestions(3), {
+  includeQuiz: true,
+});
+assert.strictEqual(fileTopped.added, 3);
+assert.strictEqual(countGuideQuestions(fileTopped.guide).total, 20);
+assert.strictEqual(questionFloorNote(fileTopped.guide), null);
+// The 3 fresh questions landed in an extra practice group labelled
+// from the guide's own practice-group concept titles — not dropped.
+assert.strictEqual(fileTopped.placed.extraGroups, 3);
+assert.strictEqual(fileTopped.guide.modules[0]!.practice.length, 2);
+assert.strictEqual(
+  fileTopped.guide.modules[0]!.practice[1]!.conceptTitle,
+  "Evaporation"
+);
+// The input guide is never mutated.
+assert.strictEqual(countGuideQuestions(fileGuide).total, 17);
+
+// Modules with titles but no practice groups and no concepts at
+// all: the 5-question checkpoint still lands, and the remainder
+// lands in extra groups labelled from the module title.
+const noPracticeFileGuide = {
+  guideTitle: "Water Cycle Study Guide",
+  summary: "How water moves through evaporation, condensation and precipitation.",
+  modules: [
+    { moduleNumber: 1, title: "Evaporation", concepts: [], practice: [] },
+  ],
+  quiz: Array.from({ length: 6 }, (_, i) => ({
+    question: `Water cycle quiz question ${i + 1}?`,
+    options: ["Alpha", "Beta", "Gamma", "Delta"],
+    correctAnswer: "Alpha",
+    explanation: `Water cycle quiz explanation ${i + 1}.`,
+  })),
+  finalReview: {
+    questions: Array.from({ length: 5 }, (_, i) => ({
+      question: `Water cycle final review question ${i + 1}?`,
+      options: ["Alpha", "Beta", "Gamma", "Delta"],
+      correctAnswer: "Alpha",
+      explanation: `Water cycle final review explanation ${i + 1}.`,
+    })),
+  },
+  curveballQuestions: [],
+};
+assert.strictEqual(countGuideQuestions(noPracticeFileGuide).total, 11);
+const noPracticeTopped = appendTopUpQuestions(noPracticeFileGuide, freshQuestions(9), {
+  includeQuiz: true,
+});
+assert.strictEqual(noPracticeTopped.added, 9);
+assert.strictEqual(countGuideQuestions(noPracticeTopped.guide).total, 20);
+assert.deepStrictEqual(noPracticeTopped.placed, {
+  quiz: 0,
+  practice: 0,
+  checkpoint: 5,
+  extraGroups: 4,
+});
+assert.strictEqual(
+  (
+    noPracticeTopped.guide.modules[0]!.practice[0] as {
+      conceptTitle?: string;
+    }
+  ).conceptTitle,
+  "Evaporation"
+);
+
+// No modules at all (a truncated core pass): the remainder lands in
+// the standalone quiz — the only countable list left — even past its
+// 6 cap, so the floor still holds.
+const noModulesGuide = {
+  guideTitle: "Water Cycle Study Guide",
+  summary: "How water moves through evaporation, condensation and precipitation.",
+  modules: [],
+  quiz: Array.from({ length: 6 }, (_, i) => ({
+    question: `Water cycle quiz question ${i + 1}?`,
+    options: ["Alpha", "Beta", "Gamma", "Delta"],
+    correctAnswer: "Alpha",
+    explanation: `Water cycle quiz explanation ${i + 1}.`,
+  })),
+  finalReview: {
+    questions: Array.from({ length: 5 }, (_, i) => ({
+      question: `Water cycle final review question ${i + 1}?`,
+      options: ["Alpha", "Beta", "Gamma", "Delta"],
+      correctAnswer: "Alpha",
+      explanation: `Water cycle final review explanation ${i + 1}.`,
+    })),
+  },
+  curveballQuestions: [],
+};
+assert.strictEqual(countGuideQuestions(noModulesGuide).total, 11);
+const noModulesTopped = appendTopUpQuestions(noModulesGuide, freshQuestions(9), {
+  includeQuiz: true,
+});
+assert.strictEqual(noModulesTopped.added, 9);
+assert.strictEqual(countGuideQuestions(noModulesTopped.guide).total, 20);
+assert.strictEqual(noModulesTopped.guide.quiz!.length, 15);
+assert.strictEqual(questionFloorNote(noModulesTopped.guide), null);
+
 console.log("questionTopUp.test.ts: all assertions passed");
