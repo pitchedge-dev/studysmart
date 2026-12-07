@@ -186,6 +186,11 @@ export default function OnboardingWizard({
   // the user. The portal still opens: the code verified, which
   // is the real gate.
   const [joinFailed, setJoinFailed] = useState(false);
+  // Wave 13 Fix 1: the server's exact reason the membership row
+  // was not created (from /complete's membershipError) — shown
+  // verbatim on the success screen instead of the generic note,
+  // so the next re-test can pinpoint the cause.
+  const [joinReason, setJoinReason] = useState<string | null>(null);
 
   // Deep link from /schools-partner (?role=teacher … — see
   // onboardingLinkForRole in lib/roleCodes.ts): preselect the role
@@ -223,10 +228,18 @@ export default function OnboardingWizard({
   /** POST a /complete body with the signed-in token, shaped for
    *  saveOnboardingChoice (lib/onboarding.ts). membershipCreated
    *  rides through for the school path (Wave 12): true when the
-   *  server created the membership row for the verified code. */
+   *  server created the membership row for the verified code.
+   *  membershipError rides through too (Wave 13 Fix 1): the exact
+   *  reason the row was not created, shown verbatim on the success
+   *  screen instead of the generic roster note. */
   async function postComplete(
     body: OnboardingCompleteBody
-  ): Promise<{ ok: boolean; reason?: string; membershipCreated?: boolean }> {
+  ): Promise<{
+    ok: boolean;
+    reason?: string;
+    membershipCreated?: boolean;
+    membershipError?: string;
+  }> {
     const res = await postJson("/api/onboarding/complete", body, true);
     return {
       ok: res.ok === true,
@@ -234,6 +247,10 @@ export default function OnboardingWizard({
       membershipCreated:
         typeof res.membershipCreated === "boolean"
           ? res.membershipCreated
+          : undefined,
+      membershipError:
+        typeof res.membershipError === "string" && res.membershipError !== ""
+          ? res.membershipError
           : undefined,
     };
   }
@@ -274,6 +291,7 @@ export default function OnboardingWizard({
     setMessage(null);
     setSavedLocallyOnly(false);
     setJoinFailed(false);
+    setJoinReason(null);
     try {
       const verify = (await postJson(
         "/api/onboarding/verify-role-code",
@@ -351,10 +369,17 @@ export default function OnboardingWizard({
         // Administration / tech_department have no client-side join
         // (RLS forbids self-insert) — the server was asked to
         // create the row in /complete, so its answer decides the
-        // honest note.
+        // honest note. Wave 13 Fix 1: the server's exact reason
+        // rides along (complete.membershipError) and is shown
+        // verbatim instead of the generic note.
         serverCreated === false
       ) {
         setJoinFailed(true);
+        setJoinReason(
+          complete.saved === "server" && complete.membershipError
+            ? complete.membershipError
+            : null
+        );
       }
       setSavedLocallyOnly(complete.saved === "device");
       setStep("success");
@@ -562,8 +587,8 @@ export default function OnboardingWizard({
             )}
             {joinFailed && (
               <p className="feedback-neutral">
-                We couldn&apos;t add you to your school&apos;s roster just yet —
-                your code is verified and your portal is open.
+                {joinReason ??
+                  "We couldn't add you to your school's roster just yet — your code is verified and your portal is open."}
               </p>
             )}
             <button

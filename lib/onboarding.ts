@@ -389,7 +389,14 @@ export function localChoiceToCompleteBody(
 }
 
 export type OnboardingSaveResult =
-  | { saved: "server"; membershipCreated?: boolean }
+  | {
+      saved: "server";
+      membershipCreated?: boolean;
+      /** The exact reason the membership row was not created
+       *  (Wave 13 Fix 1) — the wizard shows it verbatim instead
+       *  of the generic roster note. */
+      membershipError?: string;
+    }
   | { saved: "device"; reason: string };
 
 /**
@@ -405,7 +412,12 @@ export type OnboardingSaveResult =
 export async function saveOnboardingChoice(
   post: (
     body: OnboardingCompleteBody
-  ) => Promise<{ ok: boolean; reason?: string; membershipCreated?: boolean }>,
+  ) => Promise<{
+    ok: boolean;
+    reason?: string;
+    membershipCreated?: boolean;
+    membershipError?: string;
+  }>,
   storage: OnboardingChoiceStorage | null,
   choice: OnboardingCompleteBody
 ): Promise<OnboardingSaveResult> {
@@ -430,6 +442,9 @@ export async function saveOnboardingChoice(
         saved: "server",
         ...(typeof res.membershipCreated === "boolean"
           ? { membershipCreated: res.membershipCreated }
+          : {}),
+        ...(typeof res.membershipError === "string" && res.membershipError !== ""
+          ? { membershipError: res.membershipError }
           : {}),
       };
     }

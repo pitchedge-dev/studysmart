@@ -5,10 +5,13 @@ import {
   getSupabaseWithToken,
   isRlsDenied,
   isRpcFunctionMissing,
-  parseVerifyRoleCodeRpcResult,
 } from "@/lib/supabase";
 import type { OnboardingRole } from "@/lib/roleCodes";
-import { onboardingRoleToMembershipRole } from "@/lib/roleCodes";
+import {
+  createMembershipForVerifiedCode,
+  membershipFailureMessage,
+  type MembershipRpcCaller,
+} from "@/lib/membershipForVerifiedCode";
 import {
   saveOnboardingWithProfileRepair,
   type OnboardingCompleteStore,
@@ -66,7 +69,11 @@ import {
  * with the school-admin flow for anything this route does not
  * cover. A membership failure never fails onboarding — the code
  * verified, which is the real gate — it is reported as
- * membershipCreated: false so the wizard can say so honestly.
+ * membershipCreated: false plus membershipError, the exact reason
+ * (Wave 13 Fix 1: the helper retries with the service-role client
+ * first — migration 0044 — so a grant problem on the
+ * authenticated-client call no longer strands an admin/tech user
+ * with a bare false and no diagnosis).
  *
  * Response: { ok: true } or { ok: false, reason }. Malformed JSON
  * is a 400; a missing/invalid token is a 401; a school that cannot
@@ -155,52 +162,19 @@ async function confirmSchoolExists(
 }
 
 /**
- * Create the school membership row for a code the caller just
- * verified in this same onboarding — best-effort, never fatal.
- * The code is re-verified here (RPC, migration 0042) and must
- * match this school + role; only then is the membership RPC
- * called. Any failure (RPC not live yet, code mismatch, insert
- * error) returns false and the caller still completes onboarding.
+ * Adapt a real SupabaseClient to the minimal { rpc } surface the
+ * membership helper takes (its rpc() returns a builder, not a
+ * plain promise — the await here normalises it). The helper itself
+ * lives in lib/membershipForVerifiedCode.ts so its branches are
+ * unit-testable with fakes.
  */
-async function createMembershipForVerifiedCode(
-  authed: SupabaseClient,
-  schoolId: string,
-  role: OnboardingRole,
-  code: string
-): Promise<boolean> {
-  try {
-    const verify = await authed.rpc("verify_school_role_code", {
-      p_code: code.trim().toUpperCase(),
-    });
-    if (verify.error || !verify.data) return false;
-    const row = parseVerifyRoleCodeRpcResult(verify.data);
-    if (!row || row.schoolId !== schoolId || row.role !== role) {
-      return false;
-    }
-    const created = await authed.rpc(
-      "create_school_membership_for_onboarding",
-      {
-        p_school_id: schoolId,
-        p_role: onboardingRoleToMembershipRole(role),
-      }
-    );
-    if (created.error || created.data !== true) {
-      if (created.error && !isRpcFunctionMissing(created.error)) {
-        console.error(
-          "[onboarding/complete] membership rpc failed:",
-          created.error.message
-        );
-      }
-      return false;
-    }
-    return true;
-  } catch (error) {
-    console.error(
-      "[onboarding/complete] membership creation failed:",
-      error instanceof Error ? error.message : String(error)
-    );
-    return false;
-  }
+function rpcCallerFor(client: SupabaseClient): MembershipRpcCaller {
+  return {
+    rpc: async (fn, args) => {
+      const { data, error } = await client.rpc(fn, args);
+      return { data, error };
+    },
+  };
 }
 
 /**
@@ -436,17 +410,39 @@ export async function POST(req: NextRequest) {
   // student/teacher it is an idempotent backstop to the wizard's
   // client-side join. No code, no school, or the owner path:
   // nothing to create.
+  //
+  // Wave 13 Fix 1: the helper (lib/membershipForVerifiedCode.ts)
+  // tries the signed-in user's own client first and retries with
+  // the service-role client (migration 0044), and names the exact
+  // failure reason when both fail — a bare false is what stranded
+  // the Dec 7 admin with no diagnosis. The reason rides back as
+  // membershipError so the wizard can show it verbatim; the
+  // underlying detail is logged server-side only.
   let membershipCreated: boolean | undefined;
+  let membershipError: string | undefined;
   if (!individual && !ownerBypass && schoolId && code) {
-    membershipCreated = await createMembershipForVerifiedCode(
-      authed,
+    const service = getSupabaseServiceRole();
+    const outcome = await createMembershipForVerifiedCode(
+      rpcCallerFor(authed),
+      service ? rpcCallerFor(service) : null,
+      user.id,
       schoolId,
       role as OnboardingRole,
       code
     );
+    membershipCreated = outcome.created;
+    if (!outcome.created) {
+      membershipError = membershipFailureMessage(outcome.reason);
+      console.error(
+        "[onboarding/complete] membership not created:",
+        outcome.reason,
+        outcome.detail ?? ""
+      );
+    }
   }
   return NextResponse.json({
     ok: true,
     ...(membershipCreated !== undefined ? { membershipCreated } : {}),
+    ...(membershipError ? { membershipError } : {}),
   });
 }
