@@ -148,10 +148,23 @@ async function postJson(
 
 export default function OnboardingWizard({
   email,
+  initialRole,
   onDone,
   onSkip,
 }: {
   email: string | null;
+  /**
+   * Wave 12 Fix 4: the role a signed-out /?role= trial deep link
+   * preselected. The home page strips the ?role= param from the
+   * URL when the make-an-account modal opens (so a reload does
+   * not re-open it), so the wizard cannot re-read it from the URL
+   * — this prop carries it across sign-up instead. When present
+   * it wins over the URL; when absent the URL deep link below
+   * still works (a signed-in visitor landing on /?role=<role>
+   * directly). Never a completion-step change: the role only
+   * picks the starting step.
+   */
+  initialRole?: OnboardingRole;
   onDone: () => void;
   onSkip: () => void;
 }) {
@@ -183,30 +196,45 @@ export default function OnboardingWizard({
   // leaves the wizard on its normal "Are you part of a school?"
   // first step. Read in an effect (not render) so server rendering
   // never touches window.
+  //
+  // Wave 12 Fix 4: the initialRole prop wins over the URL — a
+  // signed-out visitor's ?role= param was stripped when the
+  // make-an-account modal opened, so the prop is the only copy
+  // left by the time the wizard mounts after sign-up.
   const deepLinkApplied = useRef(false);
   useEffect(() => {
     if (deepLinkApplied.current) return;
     deepLinkApplied.current = true;
-    if (typeof window === "undefined") return;
-    const linked = roleFromQueryParam(
-      new URLSearchParams(window.location.search).get("role"),
-    );
+    const linked =
+      initialRole ??
+      (typeof window === "undefined"
+        ? null
+        : roleFromQueryParam(
+            new URLSearchParams(window.location.search).get("role"),
+          ));
     if (!linked) return;
     setRole(linked);
     setCode("");
     setMessage(null);
     setStep("code");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** POST a /complete body with the signed-in token, shaped for
-   *  saveOnboardingChoice (lib/onboarding.ts). */
+   *  saveOnboardingChoice (lib/onboarding.ts). membershipCreated
+   *  rides through for the school path (Wave 12): true when the
+   *  server created the membership row for the verified code. */
   async function postComplete(
     body: OnboardingCompleteBody
-  ): Promise<{ ok: boolean; reason?: string }> {
+  ): Promise<{ ok: boolean; reason?: string; membershipCreated?: boolean }> {
     const res = await postJson("/api/onboarding/complete", body, true);
     return {
       ok: res.ok === true,
       reason: typeof res.reason === "string" ? res.reason : undefined,
+      membershipCreated:
+        typeof res.membershipCreated === "boolean"
+          ? res.membershipCreated
+          : undefined,
     };
   }
 

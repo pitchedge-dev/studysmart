@@ -559,6 +559,9 @@ export default function Home() {
   // the wizard mounts for real.
   const [OnboardingWizard, setOnboardingWizard] = useState<ComponentType<{
     email: string | null;
+    // Wave 12 Fix 4: the role a signed-out /?role= deep link
+    // preselected, so the wizard jumps to that role's code step.
+    initialRole?: OnboardingRole;
     onDone: () => void;
     onSkip: () => void;
   }> | null>(null);
@@ -1474,6 +1477,49 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Wave 12 Fix 4 — /?role=<role> trial deep link from the
+  // schools-partner trial page for a SIGNED-OUT visitor: auto-open
+  // the make-an-account modal with that role preselected. Signed-in
+  // visitors keep the current behaviour (no modal — the wizard's
+  // own ?role= deep link jumps to the code step once it mounts).
+  // The role is validated by roleFromQueryParam (only the four
+  // exact roles count; anything else is ignored, never rendered).
+  // The param is stripped from the URL as the modal opens, so a
+  // reload does not re-open it; the role survives in trialRole
+  // state and reaches the wizard through its initialRole prop.
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb) return;
+    let cancelled = false;
+    void (async () => {
+      const { data } = await sb.auth.getSession();
+      if (cancelled) return;
+      // Signed in already — leave the param for the wizard.
+      if (data.session?.user) return;
+      const linked = roleFromQueryParam(
+        new URLSearchParams(window.location.search).get("role"),
+      );
+      if (!linked) return;
+      setTrialRole(linked);
+      setAuthInitialMode("signup");
+      setAuthOpen(true);
+      try {
+        window.history.replaceState(
+          null,
+          "",
+          urlWithoutQueryParam(window.location.href, "role"),
+        );
+      } catch {
+        // The param stays — worst case a reload re-opens the
+        // modal, never a broken page.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Onboarding wizard loader (Wave 8): resolve Worker B's
   // components/OnboardingWizard lazily, once. The specifier is
   // built at runtime so a not-yet-landed module rejects the import
@@ -1491,6 +1537,7 @@ export default function Home() {
             () =>
               m.default as ComponentType<{
                 email: string | null;
+                initialRole?: OnboardingRole;
                 onDone: () => void;
                 onSkip: () => void;
               }>,
@@ -5429,6 +5476,9 @@ export default function Home() {
         }}
         initialMode={authInitialMode}
         initialAccountSection={authAccountSection ?? undefined}
+        // Wave 12 Fix 4: the role the /?role= trial link
+        // preselected, shown on the sign-up form.
+        initialRole={trialRole ?? undefined}
         user={user}
         profile={profile}
         onAuthChanged={refreshAuth}
@@ -5447,11 +5497,20 @@ export default function Home() {
       {showOnboardingWizard && OnboardingWizard !== null && (
         <OnboardingWizard
           email={user?.email ?? null}
+          // Wave 12 Fix 4: the role the signed-out /?role= deep
+          // link preselected — the wizard jumps to that role's
+          // code step. Cleared here so a later manual sign-up in
+          // the same session does not inherit a stale trial role.
+          initialRole={trialRole ?? undefined}
           onDone={() => {
             setOnboardingDismissed(true);
+            setTrialRole(null);
             void refreshAuth();
           }}
-          onSkip={() => setOnboardingDismissed(true)}
+          onSkip={() => {
+            setOnboardingDismissed(true);
+            setTrialRole(null);
+          }}
         />
       )}
 

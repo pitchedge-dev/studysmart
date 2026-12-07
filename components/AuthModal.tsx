@@ -24,6 +24,10 @@ import {
   type OAuthProvider,
 } from "@/lib/authProviders";
 import {
+  roleCodeLabel,
+  type OnboardingRole,
+} from "@/lib/roleCodes";
+import {
   getProfileByUsername,
   getSupabase,
   isSupabaseConfigured,
@@ -76,6 +80,7 @@ export default function AuthModal({
   onStyleChange,
   initialMode = "signin",
   initialAccountSection,
+  initialRole,
 }: {
   open: boolean;
   onClose: () => void;
@@ -96,6 +101,15 @@ export default function AuthModal({
    * Signed-out view: ignored.
    */
   initialAccountSection?: AccountSection;
+  /**
+   * Wave 12 Fix 4: the role a signed-out /?role=<role> trial deep
+   * link preselected (only ever one of the four real roles — the
+   * home page validates it before passing it in). Shown as a
+   * notice on the sign-up form so the visitor sees their role is
+   * set; after sign-up the wizard jumps to that role's code step.
+   * Display only — it changes nothing about the account created.
+   */
+  initialRole?: OnboardingRole;
 }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
@@ -869,6 +883,19 @@ export default function AuthModal({
             </div>
             {mode === "signup" && (
               <>
+                {/* Wave 12 Fix 4: role preselected by a /?role=
+                    trial deep link — shown so the visitor sees
+                    their role is set. Display only; the account
+                    itself is created the same way, and the wizard
+                    jumps to this role's code step after sign-up. */}
+                {initialRole && (
+                  <p className="rounded-xl border border-ink-100 bg-ink-100/50 px-3 py-2 text-sm leading-relaxed">
+                    You&apos;re signing up as a{" "}
+                    <strong>{roleCodeLabel(initialRole)}</strong> — after
+                    creating your account, you&apos;ll enter the school
+                    code your school was emailed for that role.
+                  </p>
+                )}
                 <div>
                   <label className="text-sm font-bold" htmlFor="auth-username">
                     Username
