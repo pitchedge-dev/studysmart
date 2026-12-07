@@ -7,7 +7,6 @@ import { shouldShowTasksForUser } from "@/lib/studentPortal";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import {
   askTeacher,
-  joinSchool,
   listSchoolTasks,
   listStudySquads,
   listTaskFeedback,
@@ -18,7 +17,7 @@ import {
   type StudySquad,
   type TaskProgress,
 } from "@/lib/schoolSupabase";
-import { needsStudentAutoJoin, type RegisteredSchool, type SchoolDetectResult } from "@/lib/school";
+import { type RegisteredSchool, type SchoolDetectResult } from "@/lib/school";
 import SchoolStudentPanel from "@/components/SchoolStudentPanel";
 import SchoolBranding from "@/components/SchoolBranding";
 
@@ -30,9 +29,12 @@ import SchoolBranding from "@/components/SchoolBranding";
  *
  * Same feed as the Hub's My Tasks section, loaded the same way:
  * POST /api/school/detect is the source of truth for the school
- * match, a first-time student auto-joins (approved at once), then
- * school_tasks + progress + feedback + squads load for that
- * school. Teachers/admins are routed to /school-admin by the
+ * match, then school_tasks + progress + feedback + squads load for
+ * that school — but ONLY when the user already holds a membership
+ * there. Wave 12 Fix 1: this page NEVER auto-joins. A user
+ * without a membership sees the join prompt (the honest
+ * no-school message below), never a silently created membership.
+ * Teachers/admins are routed to /school-admin by the
  * detect result and never see this page's student feed. A signed-
  * out visitor, or a student whose email matches no registered
  * school, gets an honest message — never a silent blank page and
@@ -136,9 +138,15 @@ export default function TasksPage() {
         setState({ kind: "school-admin" });
         return;
       }
-      if (needsStudentAutoJoin(api)) {
-        await joinSchool(api.school.id, sessionUser.id, "student", token);
-        if (cancelled) return;
+      // Wave 12 Fix 1: no auto-join on visit. A domain match
+      // without a membership is not a school account — the user
+      // sees the join prompt (no-school branch), and no
+      // membership row is ever created here. The school path
+      // (verified role code in the onboarding wizard) or an
+      // explicit join is what creates one.
+      if (!api.hasMembership) {
+        setState({ kind: "no-school" });
+        return;
       }
       const school = api.school;
       setState({ kind: "ready", school, userId: sessionUser.id });

@@ -17,6 +17,14 @@
  * learner to Test School). The save + repair helpers below are the
  * other half: the wizard never traps a user when the server cannot
  * save, and /complete repairs a missing profile instead of failing.
+ *
+ * Wave 12 (Dec 7 2026): the domain fall-through is gone — an
+ * incomplete choice now resolves to "waiting-for-choice" (the
+ * effect checks read-only for an existing membership and otherwise
+ * waits for the wizard), and the wizard's school path creates the
+ * membership explicitly after code verification (see
+ * schoolJoinForVerifiedRole). Domain detection never creates a
+ * membership row.
  */
 
 import {
@@ -88,14 +96,23 @@ export type SchoolDetectionSource =
       role: OnboardingRole | null;
     }
   /** Not completed (legacy accounts, users who skipped) or no
-   *  data at all: the pre-Wave-11 domain detection decides,
-   *  exactly as before — A/B/C keep working. */
-  | { kind: "domain"; email: string };
+   *  data at all: Wave 12 — detection WAITS for the wizard
+   *  choice. The home page must not domain-match, auto-join or
+   *  load a school for these users; it checks read-only whether
+   *  they already hold an approved membership (legacy A/B/C keep
+   *  working) and otherwise waits — the wizard is shown next, and
+   *  the choice comes from the user, never from their email
+   *  domain. The old "domain" outcome is gone: domain matching
+   *  is a read-only lookup now, never a join. */
+  | { kind: "waiting-for-choice" };
 
 /** Pure decision: which source does school detection use for this
  *  user? A completed individual choice beats any domain match;
  *  a completed school choice beats the domain match too; anything
- *  else falls through to domain detection. */
+ *  else waits for the wizard choice — a membership is created
+ *  only by the verified-code school path (see
+ *  schoolJoinForVerifiedRole below) or an explicit join, never by
+ *  domain detection at sign-up. */
 export function resolveSchoolDetectionSource(
   input: SchoolDetectionInput
 ): SchoolDetectionSource {
@@ -111,7 +128,54 @@ export function resolveSchoolDetectionSource(
       role: state.role ?? null,
     };
   }
-  return { kind: "domain", email: input.userEmail ?? "" };
+  return { kind: "waiting-for-choice" };
+}
+
+/**
+ * Wave 12 Fix 1: should detection wait for the wizard choice?
+ * True only when onboarding is incomplete (the source is
+ * "waiting-for-choice") AND the user holds no membership yet —
+ * the detection effect must then clear the school and settle so
+ * the wizard can mount, without joining or loading anything. A
+ * user WITH an existing membership never waits: legacy A/B/C
+ * keep loading their school as before.
+ */
+export function shouldWaitForWizardChoice(
+  source: SchoolDetectionSource,
+  hasMembership: boolean
+): boolean {
+  return source.kind === "waiting-for-choice" && !hasMembership;
+}
+
+/**
+ * Wave 12 Fix 1: the membership the wizard creates after a role
+ * code verifies. Returns the single joinSchool call to make —
+ * the school from the verify response, the membership role for
+ * the verified onboarding role — or null when no client-side
+ * join is possible. Only student (approved at once) and teacher
+ * (pending approval) can self-insert under the RLS "Users can
+ * request school membership" policy in migration 0016
+ * (auth.uid() = user_id, student/approved or teacher/pending).
+ * Administration maps to school_admin and tech_department maps
+ * to tech_department, and neither may self-insert under that
+ * policy — migration 0037's note says those memberships are
+ * written by the onboarding server route with the service role,
+ * but /api/onboarding/complete does NOT write them today, so an
+ * administration / tech_department user currently gets NO
+ * membership row from the wizard (portal routing still works
+ * from the onboarding role; the roster gap is a known follow-up
+ * for the server route). A null schoolId (owner bypass) also
+ * joins nothing — there is no school to join.
+ */
+export function schoolJoinForVerifiedRole(
+  role: OnboardingRole,
+  schoolId: string | null
+): { schoolId: string; role: "student" | "teacher" } | null {
+  if (!schoolId) return null;
+  if (role === "student" || role === "teacher") {
+    return { schoolId, role };
+  }
+  return null;
 }
 
 /** Where an onboarded-school user lands. The onboarding role wins

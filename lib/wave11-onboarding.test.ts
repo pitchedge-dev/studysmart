@@ -92,8 +92,10 @@ assert.deepEqual(
   "completed school choice must load the stored school, not the domain match"
 );
 
-// Legacy accounts (A/B/C) and skippers: domain detection, exactly
-// as before.
+// Legacy accounts (A/B/C) and skippers: Wave 12 — detection waits
+// for the wizard choice instead of domain-matching. The effect
+// checks read-only for an existing membership (A/B/C keep their
+// school) and otherwise waits; nothing is ever auto-joined.
 for (const legacy of [
   { completed: null, schoolId: null, role: null },
   { completed: false, schoolId: null, role: null },
@@ -104,8 +106,8 @@ for (const legacy of [
       onboardingState: legacy as never,
       userEmail: "grouptest-a1129@mailinator.com",
     }),
-    { kind: "domain", email: "grouptest-a1129@mailinator.com" },
-    "legacy / incomplete onboarding must keep domain detection"
+    { kind: "waiting-for-choice" },
+    "legacy / incomplete onboarding must wait for the wizard choice"
   );
 }
 

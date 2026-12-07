@@ -110,10 +110,11 @@ import ExitTicketStudent from "@/components/ExitTicketStudent";
 import StudyModeStudent, { type ActiveStudyMode } from "@/components/StudyModeStudent";
 import {
   ADMIN_ROUTE_PENDING_KEY,
+  clearAdminRoutePending,
   consumeAdminRoutePending,
   detectSchoolAccess,
+  isGenuineSignIn,
   markAdminRoutePending,
-  needsStudentAutoJoin,
   type RegisteredSchool,
   type SchoolDetectResult,
 } from "@/lib/school";
@@ -122,7 +123,6 @@ import {
   findSchoolByEmail,
   findSchoolById,
   getMySchoolMembership,
-  joinSchool,
   listSchoolTasks,
   listStudySquads,
   listTaskFeedback,
@@ -194,8 +194,15 @@ import {
   resolveSchoolDetectionSource,
   saveOnboardingChoice,
   shouldShowOnboarding,
+  shouldWaitForWizardChoice,
 } from "@/lib/onboarding";
-import { isOnboardingRole, type OnboardingRole } from "@/lib/roleCodes";
+import { strayMembershipIdsForIndividual } from "@/lib/membershipRepair";
+import {
+  isOnboardingRole,
+  roleFromQueryParam,
+  type OnboardingRole,
+} from "@/lib/roleCodes";
+import { sectionFromQueryParam, urlWithoutQueryParam } from "@/lib/homeDeepLinks";
 import {
   isIndividualLearner,
   shouldShowTasksForUser,
@@ -490,6 +497,15 @@ export default function Home() {
   // this job: it resets on every remount, so every reload bounced
   // the admin away again — Dec 5, Wave 3 fix.)
   const [matchedSchool, setMatchedSchool] = useState<RegisteredSchool | null>(null);
+  // Wave 12 Fix 7: whether the signed-in user holds an APPROVED
+  // school membership. Students get this via matchedSchool above
+  // (a matched school implies an approved membership); teachers
+  // and admins never match a school on the Hub (their route clears
+  // it), so the detection effect records it here from the
+  // /school-admin branch instead. The wizard gate uses it to stay
+  // quiet for existing members. Reset every detection run and
+  // re-derived from the detect result — never carried across users.
+  const [hasApprovedMembership, setHasApprovedMembership] = useState(false);
   const [schoolTasks, setSchoolTasks] = useState<SchoolTask[]>([]);
   const [schoolProgressByTask, setSchoolProgressByTask] = useState<Record<string, TaskProgress | undefined>>({});
   const [schoolFeedbackByTask, setSchoolFeedbackByTask] = useState<Record<string, SchoolFeedback[]>>({});
@@ -560,9 +576,10 @@ export default function Home() {
 
   // The Tasks gate, evaluated from the signals above (see
   // lib/studentPortal.ts): true only for school users. A matched
-  // school implies an approved membership — the detection effect
-  // auto-joins students — so matchedSchool feeds both the
-  // membership and the legacy domain-match signals.
+  // school implies an existing approved membership — the wizard
+  // creates it on the verified-code school path (Wave 12: the
+  // detection effect never auto-joins) — so matchedSchool feeds
+  // both the membership and the legacy domain-match signals.
   const showTasks = shouldShowTasksForUser({
     onboardingCompleted: onboardingState?.completed ?? null,
     onboardingSchoolId: onboardingState?.schoolId ?? null,
@@ -1474,8 +1491,13 @@ export default function Home() {
   // The "already routed" state is a sessionStorage flag set ONLY by
   // the SIGNED_IN branch of the auth listener above and consumed
   // here the first time detection runs (see lib/school.ts:
-  // markAdminRoutePending / consumeAdminRoutePending). Students with
-  // a registered school domain join automatically, approved at once.
+  // markAdminRoutePending / consumeAdminRoutePending). Wave 12
+  // Fix 1: NOBODY joins a school here any more — no auto-join by
+  // email domain, ever. A membership is created only by the
+  // wizard's verified-code school path (components/
+  // OnboardingWizard.tsx) or an explicit join in /school-admin.
+  // Detection is read-only: it checks for an EXISTING membership
+  // and otherwise waits for the wizard choice.
   useEffect(() => {
     let cancelled = false;
     // Wave 11: the onboarding choice is not loaded yet — detection
@@ -1523,6 +1545,38 @@ export default function Home() {
     // (lib/onboarding.ts resolveSchoolDetectionSource) — a
     // completed individual choice never reaches the domain match,
     // and a completed school choice loads THAT school.
+    // Wave 12 Fix 1 (self-heal): an individual-complete account
+    // must hold no school memberships — domain detection used to
+    // create them at sign-up, and Wave 11 only hid the display.
+    // Delete any stray rows with the user's own token (RLS
+    // "School admins remove memberships" permits delete where
+    // auth.uid() = user_id). Best-effort and never blocking: a
+    // failed heal leaves the rows for the next sign-in, and the
+    // home still shows the individual home either way. Only
+    // individual-complete accounts are healed — the helper
+    // returns [] for school accounts and incomplete onboarding.
+    const healStrayMemberships = async (userId: string) => {
+      try {
+        const sb = getSupabase();
+        if (!sb) return;
+        const { data, error } = await sb
+          .from("school_memberships")
+          .select("id, school_id")
+          .eq("user_id", userId);
+        if (error || !data) return;
+        const ids = strayMembershipIdsForIndividual(
+          {
+            completed: onboardingState?.completed ?? null,
+            schoolId: onboardingState?.schoolId ?? null,
+          },
+          data as Array<{ id: string; school_id: string }>
+        );
+        if (cancelled || ids.length === 0) return;
+        await sb.from("school_memberships").delete().in("id", ids);
+      } catch {
+        // Best-effort: see the comment above.
+      }
+    };
     const detectionSource = resolveSchoolDetectionSource({
       onboardingState,
       userEmail: user?.email ?? null,
@@ -1535,6 +1589,9 @@ export default function Home() {
       // stays hidden: onboarding is completed).
       if (detectionSource.kind === "individual") {
         clearSchool();
+        // Wave 12 Fix 1: heal any membership rows domain
+        // detection created for this account before the fix.
+        if (user?.id) void healStrayMemberships(user.id);
         return;
       }
       if (!user?.email) {
@@ -1574,8 +1631,30 @@ export default function Home() {
           clearSchool();
           return;
         }
+        // Wave 12 Fix 1 + Fix 6: onboarding is incomplete and this
+        // user holds no membership yet — wait for the wizard
+        // choice. Do NOT join, do NOT load the school, do NOT show
+        // the school banner: the wizard mounts once this run
+        // settles, and the choice comes from the user, never from
+        // their email domain. A user WITH a membership falls
+        // through to the normal handling below (legacy A/B/C keep
+        // working — the detect call above is read-only).
+        if (shouldWaitForWizardChoice(detectionSource, api.hasMembership)) {
+          clearSchool();
+          return;
+        }
         if (api.route.startsWith("/school-admin")) {
           clearSchool();
+          // Wave 12 Fix 7: teachers/admins never match a school on
+          // the Hub (clearSchool above), so matchedSchool cannot
+          // tell the wizard gate they are already members. Record
+          // the approved membership the detect result already
+          // carries — only an APPROVED row counts; a pending or
+          // rejected membership still gets the setup prompt.
+          // Read-only: this never writes onboarding or membership.
+          if (api.hasMembership && api.membershipStatus === "approved") {
+            setHasApprovedMembership(true);
+          }
           if (routePending) {
             // Wave 8: the admin redirect is about to fire — the
             // onboarding wizard must never mount for this user.
@@ -1590,12 +1669,14 @@ export default function Home() {
           clearSchool();
           return;
         }
-        // Student route: a first-time sign-in with a registered school
-        // domain joins automatically, approved at once.
-        if (needsStudentAutoJoin(api)) {
-          await joinSchool(api.school.id, user.id, "student", token);
-          if (cancelled) return;
-        }
+        // Student route: load the school the user already belongs
+        // to. Wave 12 Fix 1: NO auto-join here any more — the
+        // membership was created by the wizard's verified-code
+        // school path (or an explicit join). A waiting-for-choice
+        // user only reaches this line with an existing membership
+        // (see the gate above); an onboarded-school user verified
+        // a code, so their school loads even if the wizard's join
+        // failed — the row is missing, not the entitlement.
         await loadStudentSchool(api.school, user.id);
         return;
       } catch {
@@ -1649,6 +1730,15 @@ export default function Home() {
       }
       const membership = await getMySchoolMembership(school.id, user.id, token);
       if (cancelled) return;
+      // Wave 12 Fix 1 + Fix 6: the fallback used to load the
+      // school home for any domain match, membership or not —
+      // that showed the school banner to a user who had not
+      // chosen a school. Only an EXISTING membership loads here
+      // now (a waiting user without one waits for the wizard).
+      if (!membership) {
+        clearSchool();
+        return;
+      }
       const access = detectSchoolAccess(user.email, [school], membership?.role ?? null);
       if (!access.matched || access.role !== "student") {
         clearSchool();

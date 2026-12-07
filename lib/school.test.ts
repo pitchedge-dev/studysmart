@@ -17,10 +17,10 @@ import {
   formatUsd,
   hasSchoolPermission,
   isFoundingSlotAvailable,
+  isGenuineSignIn,
   isPilotActive,
   markAdminRoutePending,
   matchSchoolForDomain,
-  needsStudentAutoJoin,
   normalizeVipCode,
   parseVipCode,
   pilotDaysRemaining,
@@ -32,7 +32,6 @@ import {
   vipCodeForSchool,
   type AdminRoutePendingStorage,
   type RegisteredSchool,
-  type SchoolDetectResult,
 } from "./school";
 import {
   detectScheduleFormat,
@@ -164,32 +163,6 @@ check("matchSchoolForDomain: two schools never collide on one domain", () => {
   ];
   assert.strictEqual(matchSchoolForDomain("shared.org", colliding)?.id, "s1");
   assert.strictEqual(matchSchoolForDomain("shared.org", primaryWins)?.id, "s3");
-});
-
-const detectResult = (over: Partial<SchoolDetectResult>): SchoolDetectResult => ({
-  matched: true,
-  school: MENLO,
-  role: "student",
-  membershipStatus: null,
-  hasMembership: false,
-  route: "school-student",
-  ...over,
-});
-
-check("needsStudentAutoJoin: matched student with no membership joins", () => {
-  assert.strictEqual(needsStudentAutoJoin(detectResult({})), true);
-});
-
-check("needsStudentAutoJoin: existing membership, teacher, unmatched never auto-join", () => {
-  assert.strictEqual(needsStudentAutoJoin(detectResult({ hasMembership: true })), false);
-  assert.strictEqual(
-    needsStudentAutoJoin(detectResult({ role: "teacher", route: "/school-admin" })),
-    false
-  );
-  assert.strictEqual(
-    needsStudentAutoJoin(detectResult({ matched: false, school: null, role: null, route: "standard" })),
-    false
-  );
 });
 
 check("role permissions: admin can approve teachers, teacher cannot", () => {

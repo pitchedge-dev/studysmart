@@ -188,16 +188,6 @@ export type SchoolDetectResult = {
     | "standard";
 };
 
-/**
- * True when a matched student with no membership row yet should be
- * auto-joined on sign-in (approved at once, lib/schoolSupabase
- * joinSchool). Teachers are never auto-joined: they request access
- * or redeem a teacher invite code.
- */
-export function needsStudentAutoJoin(result: SchoolDetectResult): boolean {
-  return result.matched && result.role === "student" && !result.hasMembership;
-}
-
 // ---------------------------------------------------------------------------
 // School-admin once-per-sign-in routing flag (Dec 5, Wave 3).
 // ---------------------------------------------------------------------------
@@ -274,6 +264,52 @@ export function consumeAdminRoutePending(
     // without a fresh mark, which is the safe direction.
   }
   return pending === userId;
+}
+
+/**
+ * Drop the pending-route flag without routing. Used when the
+ * session ends (SIGNED_OUT): a flag left over from the previous
+ * sign-in must not survive into the next user's sign-in.
+ */
+export function clearAdminRoutePending(
+  storage: AdminRoutePendingStorage,
+): void {
+  try {
+    storage.removeItem(ADMIN_ROUTE_PENDING_KEY);
+  } catch {
+    // Unwritable storage — the flag simply stays, and consume
+    // still only fires it for the user it was marked for.
+  }
+}
+
+/**
+ * Is this SIGNED_IN a genuine sign-in, or the echo auth-js emits
+ * when it recovers a stored session on client init?
+ *
+ * Wave 12 Fix 3: the installed auth-js (2.119.2) re-emits
+ * SIGNED_IN from _recoverAndRefresh whenever a valid session is
+ * found in storage — every page load and every return to the Hub
+ * — so a bare `event === "SIGNED_IN"` check re-marks the flag on
+ * every load and the admin is bounced to /school-admin again and
+ * again. The listener tracks the user id the client already knows
+ * about (from INITIAL_SESSION, which auth-js sends every new
+ * subscriber after init, before any genuine sign-in can happen):
+ *   - `undefined` (INITIAL_SESSION not seen yet): the event can
+ *     only be the init recovery echo — never genuine, so false.
+ *     Treating it as recovery is the safe direction: a missed
+ *     once-per-sign-in route leaves the admin on the Hub with the
+ *     portal one tap away, while a wrong route is the bug.
+ *   - same user id: a duplicate / recovery echo — false.
+ *   - null (signed out) or a different user id: a genuine sign-in
+ *     (or user switch) — true.
+ * TOKEN_REFRESHED never reaches this helper — it is not a sign-in.
+ */
+export function isGenuineSignIn(
+  eventUserId: string,
+  knownUserId: string | null | undefined,
+): boolean {
+  if (knownUserId === undefined) return false;
+  return knownUserId !== eventUserId;
 }
 
 // ---------------------------------------------------------------------------

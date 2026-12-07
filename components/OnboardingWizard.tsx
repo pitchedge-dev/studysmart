@@ -4,8 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
+import { getSupabase } from "@/lib/supabase";
+import { joinSchool } from "@/lib/schoolSupabase";
 import {
   saveOnboardingChoice,
+  schoolJoinForVerifiedRole,
   type OnboardingCompleteBody,
 } from "@/lib/onboarding";
 import {
@@ -27,6 +30,13 @@ import {
  *   "Are you part of a school?" — No → individual learner (Free
  *   plan); Yes → pick 1 of 4 roles → enter the school's role code
  *   (verified server-side) → success screen → portal.
+ *
+ * Wave 12 (Dec 7 2026): the verified code is also what creates
+ * the school membership — after /complete saves, the wizard
+ * joins the school with the user's own session (student/teacher
+ * only; RLS forbids self-insert for administration /
+ * tech_department). Domain detection never creates a membership,
+ * and the home page never auto-joins.
  *
  * Wave 11 (Dec 6 2026): tapping "No" SAVES the individual choice
  * immediately (POST /api/onboarding/complete { individual: true })
@@ -157,6 +167,12 @@ export default function OnboardingWizard({
   // could not be reached) — the wizard shows the honest sync note
   // instead of claiming the server has it.
   const [savedLocallyOnly, setSavedLocallyOnly] = useState(false);
+  // True when the code verified but the roster join below failed
+  // (network, or the row could not be written) — the success
+  // screen says so honestly instead of claiming the roster has
+  // the user. The portal still opens: the code verified, which
+  // is the real gate.
+  const [joinFailed, setJoinFailed] = useState(false);
 
   // Deep link from /schools-partner (?role=teacher … — see
   // onboardingLinkForRole in lib/roleCodes.ts): preselect the role
@@ -229,6 +245,7 @@ export default function OnboardingWizard({
     setBusy(true);
     setMessage(null);
     setSavedLocallyOnly(false);
+    setJoinFailed(false);
     try {
       const verify = (await postJson(
         "/api/onboarding/verify-role-code",
@@ -466,6 +483,12 @@ export default function OnboardingWizard({
             </p>
             {savedLocallyOnly && (
               <p className="feedback-neutral">{DEVICE_SAVED_NOTE}</p>
+            )}
+            {joinFailed && (
+              <p className="feedback-neutral">
+                We couldn&apos;t add you to your school&apos;s roster just yet —
+                your code is verified and your portal is open.
+              </p>
             )}
             <button
               type="button"
