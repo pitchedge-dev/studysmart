@@ -218,6 +218,57 @@ export function routeForOnboardedSchool(
   return "/school-admin";
 }
 
+/**
+ * Wave 13 Fix 6 — the once-per-sign-in admin route, decided
+ * WITHOUT waiting for /api/school/detect. The Dec 7 follow-up
+ * re-test saw the redirect fire about a minute late (and not at
+ * all before the tester navigated away on three earlier sign-ins):
+ * the redirect waited on the full detection chain — refreshAuth's
+ * sequential reads, then the /api/school/detect server round trip,
+ * which cold-starts on the preview deployment. For a user whose
+ * onboarding already recorded a school + non-student role, the
+ * route is already determined by that role (the detect route
+ * itself falls back to the onboarding role when no membership
+ * exists), so the home page may push as soon as the flag is known
+ * to be pending — no server round trip. Students never route
+ * (they load the school home, not a portal), and a route that is
+ * not pending (a reload, or a return to the Hub) never fires.
+ * The caller still runs detection afterwards for the membership
+ * flags; this only moves the push earlier. Returns null when no
+ * early push should fire.
+ */
+export function earlyAdminRouteForPendingSignIn(
+  onboardingRole: OnboardingRole | null,
+  routePending: boolean
+): "/school-admin" | "/school-admin/executive" | "/school-admin/tech" | null {
+  if (!routePending || !onboardingRole) return null;
+  const route = routeForOnboardedSchool(null, onboardingRole);
+  return route === "school-student" ? null : route;
+}
+
+/**
+ * Wave 13 Fix 6 — the one case the early push must NOT fire for:
+ * an existing membership the school already REJECTED (non-student
+ * role). /api/school/detect returns "standard" for those users,
+ * and the portal page itself tells them the request was declined —
+ * bouncing them there on sign-in would strand them on the decline
+ * screen instead of the Hub. A missing membership, a pending one,
+ * or a student row never blocks the early push (the portal page
+ * explains pending/declined states itself when the user gets
+ * there). A lookup that errored reads as no membership — the push
+ * fails open, and the portal gates access.
+ */
+export function isRejectedNonStudentMembership(
+  membership: { role: SchoolRole | null; status: string | null } | null
+): boolean {
+  if (!membership) return false;
+  return (
+    membership.role !== null &&
+    membership.role !== "student" &&
+    membership.status === "rejected"
+  );
+}
+
 /** The membership-level role for an onboarded-school user: the
  *  approved membership wins when one exists, else the onboarding
  *  role mapped to membership level (administration →

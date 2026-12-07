@@ -187,7 +187,9 @@ import { authedFetch } from "@/lib/authedFetch";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import {
   clearOnboardingChoiceLocally,
+  earlyAdminRouteForPendingSignIn,
   effectiveSchoolRole,
+  isRejectedNonStudentMembership,
   localChoiceToCompleteBody,
   onboardingLocalStorage,
   readOnboardingChoiceLocally,
@@ -1834,6 +1836,47 @@ export default function Home() {
       const sb = getSupabase();
       const session = sb ? (await sb.auth.getSession()).data.session : null;
       const token = session?.access_token ?? null;
+      // Wave 13 Fix 6 — fast path: a user whose onboarding already
+      // recorded a school + non-student role has their portal route
+      // determined already (the detect route itself falls back to
+      // the onboarding role when no membership exists), so push
+      // NOW, before the /api/school/detect round trip — that call
+      // cold-starts on the preview deployment, and the Dec 7
+      // re-test waited about a minute for the redirect (and never
+      // saw it before navigating away on three earlier sign-ins).
+      // Detection still runs below for the membership flags; this
+      // only moves the push earlier. A membership the school
+      // already rejected stays on the Hub (detect returns
+      // "standard" for it) — one direct Supabase read checks that
+      // first, so a rejected teacher/admin is never bounced to the
+      // decline screen on sign-in. A failed lookup reads as no
+      // membership and the push fails open; the portal gates access
+      // itself when the user gets there.
+      if (detectionSource.kind === "onboarded-school" && user?.id) {
+        const earlyRoute = earlyAdminRouteForPendingSignIn(
+          detectionSource.role,
+          peekAdminRoutePending(user.id),
+        );
+        if (earlyRoute) {
+          const existing = await getMySchoolMembership(
+            detectionSource.schoolId,
+            user.id,
+            token,
+          );
+          if (cancelled) return;
+          if (
+            !isRejectedNonStudentMembership(
+              existing
+                ? { role: existing.role, status: existing.status }
+                : null,
+            )
+          ) {
+            consumeAdminRoutePending(window.sessionStorage, user.id);
+            setAdminRouteTaken(true);
+            router.push(earlyRoute);
+          }
+        }
+      }
       // Primary path: server-side detection (multi-domain aware).
       // An onboarded-school user passes the school they joined
       // with, so the server loads that school, not the domain match.
@@ -1917,7 +1960,11 @@ export default function Home() {
         // spent: consume the flag so a later reload can never bounce
         // the admin, then fall through to the client-side fallback
         // (which never routes admins — they stay on the Hub and can
-        // reach the portal from the account menu).
+        // reach the portal from the account menu). The early push
+        // above already fired for onboarded-school admins before
+        // this fetch, so a failed detect cannot lose their redirect;
+        // the flag is left consumed here so a waiting-for-choice
+        // user is not left with the wizard hidden by a stale flag.
         consumeAdminRoutePending(window.sessionStorage, user.id);
       }
       // FALLBACK (client-side detection, pre-Dec-5 behavior): only
