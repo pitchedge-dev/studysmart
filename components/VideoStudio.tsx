@@ -7,6 +7,7 @@ import ExplainerPlayer from "@/components/ExplainerPlayer";
 import { processHomeworkFile } from "@/lib/homeworkUploads";
 import {
   EXPLAINER_STYLES,
+  isConceptScene,
   sceneDurationSeconds,
   totalVideoSeconds,
   type ExplainerScene,
@@ -33,6 +34,11 @@ import {
  * Photos cannot be read into a video — the explainer is built from
  * text — so an image picked here is refused with a plain message
  * rather than silently ignored.
+ * (Wave 11 Job 3): each concept scene is drawn step by step with
+ * a labeled visual, narration uses the browser's most natural
+ * voice (with a picker in the player), and after every concept
+ * there is a small practice problem the student answers before
+ * the next concept begins.
  *
  * Download Video (.webm): MediaRecorder captures the animated
  * canvas. Honest limit, stated in the UI: the download captures the
@@ -139,10 +145,13 @@ export default function VideoStudio({
     }
   }
 
+  /** Flashcards come from the concept scenes only — the practice
+   *  scenes are questions the student answers in the player, not
+   *  cards to flip. */
   function turnIntoFlashcards() {
     if (!scenes) return;
     setFlashcards(
-      scenes.map((s) => ({ front: s.title, back: s.onScreenText || s.narration }))
+      scenes.filter(isConceptScene).map((s) => ({ front: s.title, back: s.onScreenText || s.narration }))
     );
   }
 
@@ -186,7 +195,7 @@ export default function VideoStudio({
     const W = canvas.width;
     const H = canvas.height;
     for (const scene of scenes) {
-      const dur = sceneDurationSeconds(scene.narration) * 1000;
+      const dur = sceneDurationSeconds(scene.narration, scene) * 1000;
       const started = Date.now();
       while (Date.now() - started < dur) {
         const grad = ctx.createLinearGradient(0, 0, W, H);
@@ -326,8 +335,9 @@ export default function VideoStudio({
           )}
           <ExplainerPlayer title={title} scenes={scenes} onWatchComplete={onWatchComplete} />
           <p className="text-xs font-medium text-ink-400">
-            About {Math.round(totalVideoSeconds(scenes))}s · {scenes.length} scenes · Voice: your browser's speech
-            synthesis (live TTS) · Watch to the end to earn XP.
+            About {Math.round(totalVideoSeconds(scenes))}s · {scenes.filter(isConceptScene).length} concepts, each
+            followed by a quick practice question · Voice: your browser's most natural voice (pick another in the
+            player) · Watch to the end to earn XP.
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={turnIntoFlashcards} className="btn-secondary text-xs">

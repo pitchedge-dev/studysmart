@@ -199,9 +199,9 @@ export function buildSnapToSolveSystemPrompt(input: {
 }
 
 const EXPLAINER_STYLE_GUIDANCE: Record<ExplainerStyle, string> = {
-  quick: "A quick 60-second recap: 3 scenes, the essentials only, no worked examples.",
-  "deep-dive": "A deep-dive whiteboard explainer: 5–6 scenes, step by step, with one worked example.",
-  story: "Story-analogy mode: 4–5 scenes that teach the idea through one everyday story analogy, then name the real concept at the end of each scene.",
+  quick: "A quick 60-second recap: 3 concept scenes, the essentials only, no worked examples.",
+  "deep-dive": "A deep-dive whiteboard explainer: 5–6 concept scenes, step by step, with one worked example.",
+  story: "Story-analogy mode: 4–5 concept scenes that teach the idea through one everyday story analogy, then name the real concept at the end of each scene.",
 };
 
 /** The script-writer's system prompt, built from the resolved tier.
@@ -221,7 +221,8 @@ export function buildVideoExplainerSystemPrompt(input: {
   return (
     `You write scripts for short animated explainer videos for a ${input.level} student. ${tierGuidance(input.tierId)} ` +
     `${EXPLAINER_STYLE_GUIDANCE[input.style]} ` +
-    `Every scene has: a short title, narration (spoken aloud, in the vocabulary for this student's age tier, 25–60 words), on-screen text (at most 8 words — the key phrase only), and a visual direction (what the animation shows: simple shapes, arrows, a whiteboard sketch, a character acting it out). ` +
+    `Every concept scene has: kind "concept", a conceptId ("concept-1", "concept-2", … in order), a short title, narration (spoken aloud, in the vocabulary for this student's age tier, 25–60 words), on-screen text (at most 8 words — the key phrase only), and a visual direction (what the animation shows: simple shapes, arrows, a whiteboard sketch, a character acting it out — one clear visual per concept, drawn step by step, never decoration for its own sake). ` +
+    `After EACH concept scene, add one practice scene (kind "practice", the SAME conceptId as the concept right before it): a small question about that same concept only — never about a different concept — with question, exactly 3 options, correctAnswer (one of the options), and a one-sentence explanation of why it is right, all in the vocabulary for this student's age tier. The practice scene's narration reads the question aloud (15 words or fewer). ` +
     `Teach ONLY what is in the topic and notes below — never invent a fact, study, number or example beyond them. If the notes are thin, keep the video short and say so in the first scene's narration. ` +
     `Topic: ${input.topic || "(none — use the notes)"}\nNotes:\n${input.notes || "(no notes supplied — explain the topic at a general level and keep it short)"}`
   );

@@ -15,7 +15,8 @@ import {
   serviceErrorResponse,
   serviceModels,
 } from "@/lib/ai/run";
-import type { ExplainerStyle } from "@/lib/videoExplainer";
+import type { ExplainerScene, ExplainerStyle } from "@/lib/videoExplainer";
+import { ensurePracticeAfterEachConcept } from "@/lib/videoExplainer";
 import { moderateText, type AgeTierId } from "@/lib/ageTier";
 import {
   buildVideoExplainerSystemPrompt,
@@ -43,11 +44,27 @@ const SceneSchema = z.object({
   narration: z.string(),
   onScreenText: z.string(),
   visual: z.string(),
+  /** "concept" teaches one idea; "practice" is the small check
+   *  after it (Wave 11 Job 3). Absent means "concept". */
+  kind: z.enum(["concept", "practice"]).optional(),
+  /** Which concept this scene belongs to ("concept-1", …). A
+   *  practice scene's conceptId must match the concept scene
+   *  right before it. */
+  conceptId: z.string().optional(),
+  /** Practice scenes only: the question, about the concept just
+   *  learned — never about a different concept. */
+  question: z.string().optional(),
+  options: z.array(z.string()).optional(),
+  correctAnswer: z.string().optional(),
+  explanation: z.string().optional(),
+  pauseSeconds: z.number().optional(),
 });
 
 const ExplainerSchema = z.object({
   title: z.string(),
-  scenes: z.array(SceneSchema).min(2).max(8),
+  // Concept scenes plus one practice scene after each — a
+  // deep-dive is 5–6 concepts, so up to 12 scenes in total.
+  scenes: z.array(SceneSchema).min(2).max(12),
 });
 
 export async function POST(req: NextRequest) {
@@ -106,8 +123,12 @@ export async function POST(req: NextRequest) {
     const cacheKeyInput = `style=${chosenStyle} level=${level} ageTier=${tier} topic=${cleanTopic} notes=${cleanNotes}`;
     const cached = await getCached("video-explainer", serviceTier, cacheKeyInput);
     if (cached) {
+      const cachedScenes = ensurePracticeAfterEachConcept(
+        (cached as { title: string; scenes: ExplainerScene[] }).scenes ?? []
+      );
       return NextResponse.json({
         ...(cached as { title: string; scenes: unknown[] }),
+        scenes: cachedScenes,
         style: chosenStyle,
         notesOnly: !cleanNotes,
         cached: true,
@@ -127,7 +148,7 @@ export async function POST(req: NextRequest) {
               zodSchema: ExplainerSchema,
               system,
               messages: [{ role: "user", content: "Write the explainer video script." }],
-              maxTokens: 4096,
+              maxTokens: 6000,
               maxRetries: 0,
               abortSignal: AbortSignal.timeout(25000),
             }),
@@ -136,7 +157,13 @@ export async function POST(req: NextRequest) {
         // Batch 4, B8 — moderation gate on the script before it is
         // returned: a flagged script is refused honestly instead of
         // being shown to the student.
-        if (!moderateText(JSON.stringify(object), tier).ok) {
+        //
+        // Wave 11 Job 3 — practice safety net: guarantee a small
+        // practice problem after EVERY concept scene, tied to that
+        // same concept (a dropped or wrong-concept practice is
+        // repaired from the concept's own words — never invented).
+        const scenes = ensurePracticeAfterEachConcept(object.scenes);
+        if (!moderateText(JSON.stringify({ title: object.title, scenes }), tier).ok) {
           return NextResponse.json(
             { error: "This explainer couldn't be written as asked — please try a different topic or wording." },
             { status: 422 }
@@ -145,12 +172,12 @@ export async function POST(req: NextRequest) {
         const response = {
           title: object.title,
           style: chosenStyle,
-          scenes: object.scenes,
+          scenes,
           notesOnly: !cleanNotes,
         };
         await setCached("video-explainer", serviceTier, cacheKeyInput, {
           title: object.title,
-          scenes: object.scenes,
+          scenes,
         });
         return NextResponse.json(response);
       } catch (err) {

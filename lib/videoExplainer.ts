@@ -9,6 +9,14 @@
  * server key, no audio file). Scene timing is computed from the
  * narration at ~150 words per minute, so captions stay in sync with
  * the voice; a scene never claims a duration its narration cannot fill.
+ * Practice scenes (Wave 11 Job 3) add answer time on top — the video
+ * waits for the student's answer instead of auto-advancing.
+ *
+ * Every concept scene is drawn as a visual, not just a text card:
+ * the narration is split into short steps (visualStepsForScene)
+ * revealed one at a time, and the visual direction picks the
+ * diagram shape (visualKindForScene). Narration is spoken with the
+ * browser's most natural voice — see lib/explainerVoice.ts.
  */
 
 export type ExplainerStyle = "quick" | "deep-dive" | "story";
@@ -19,24 +27,277 @@ export const EXPLAINER_STYLES: Array<{ id: ExplainerStyle; label: string; descri
   { id: "story", label: "Story-Analogy Mode", description: "The idea as a story you can picture." },
 ];
 
+export type ExplainerSceneKind = "concept" | "practice";
+
 export type ExplainerScene = {
   title: string;
   narration: string;
   onScreenText: string;
   visual: string;
+  /** "concept" teaches one idea; "practice" is the small check
+   *  after a concept (Wave 11 Job 3). Absent means "concept" —
+   *  scripts written before practice scenes still play. */
+  kind?: ExplainerSceneKind;
+  /** Which concept this scene belongs to ("concept-1", …). A
+   *  practice scene's conceptId must equal the conceptId of the
+   *  concept scene right before it — that is what ties the
+   *  question to the idea just learned. */
+  conceptId?: string;
+  /** Practice scenes only: the question about the concept just
+   *  learned. When `options` is absent the scene is a recall
+   *  check instead: the student tries to answer in their head,
+   *  then taps to reveal `correctAnswer`. */
+  question?: string;
+  /** Practice scenes only: answer choices (exactly one of them
+   *  is `correctAnswer`). */
+  options?: string[];
+  /** Practice scenes only: the right answer. For a recall check
+   *  this is the key idea the student should have said. */
+  correctAnswer?: string;
+  /** Practice scenes only: one sentence saying why the answer
+   *  is right, in the concept's own words. */
+  explanation?: string;
+  /** Extra silent seconds baked into this scene's duration
+   *  (thinking time). Practice scenes get
+   *  PRACTICE_ANSWER_SECONDS unless the script sets its own. */
+  pauseSeconds?: number;
 };
 
 export const WORDS_PER_MINUTE = 150;
 
-/** Seconds a narration takes to speak at 150 wpm (min 3s, max 45s). */
-export function sceneDurationSeconds(narration: string): number {
+/** Seconds a student gets to answer a practice problem before
+ *  the video moves on — the question is spoken, then the video
+ *  waits for the answer instead of auto-advancing. */
+export const PRACTICE_ANSWER_SECONDS = 20;
+
+/** Seconds a narration takes to speak at 150 wpm (min 3s, max
+ *  45s for a concept scene). A practice scene adds its answer
+ *  time on top (max 60s total), because the student needs time
+ *  to think and answer — the duration math stays honest: the
+ *  total is still the sum of the scenes' spoken + thinking time. */
+export function sceneDurationSeconds(
+  narration: string,
+  scene?: Pick<ExplainerScene, "kind" | "pauseSeconds">
+): number {
   const words = narration.trim().split(/\s+/).filter(Boolean).length;
-  const seconds = (words / WORDS_PER_MINUTE) * 60;
-  return Math.min(45, Math.max(3, Math.ceil(seconds)));
+  const spoken = (words / WORDS_PER_MINUTE) * 60;
+  if (scene?.kind === "practice") {
+    const think = scene.pauseSeconds ?? PRACTICE_ANSWER_SECONDS;
+    return Math.min(60, Math.max(3, Math.ceil(spoken) + think));
+  }
+  return Math.min(45, Math.max(3, Math.ceil(spoken)));
 }
 
 export function totalVideoSeconds(scenes: ExplainerScene[]): number {
-  return scenes.reduce((n, s) => n + sceneDurationSeconds(s.narration), 0);
+  return scenes.reduce((n, s) => n + sceneDurationSeconds(s.narration, s), 0);
+}
+
+/** True when this scene is the practice check after a concept. */
+export function isPracticeScene(scene: ExplainerScene): boolean {
+  return scene.kind === "practice";
+}
+
+/** True when this scene teaches a concept (kind absent counts
+ *  as a concept scene — older scripts have no kind field). */
+export function isConceptScene(scene: ExplainerScene): boolean {
+  return scene.kind !== "practice";
+}
+
+/** The concept scenes of a script, in order. */
+export function conceptScenes(scenes: ExplainerScene[]): ExplainerScene[] {
+  return scenes.filter(isConceptScene);
+}
+
+/** The practice scenes of a script, in order. */
+export function practiceScenes(scenes: ExplainerScene[]): ExplainerScene[] {
+  return scenes.filter(isPracticeScene);
+}
+
+// ---------------------------------------------------------------------------
+// Practice problems — one small check after EVERY concept scene
+// (Wave 11 Job 3, user Dec 6).
+//
+// The route asks the model for a practice scene after each concept
+// scene, but a model reply can drop one, or tie a question to the
+// wrong concept. ensurePracticeAfterEachConcept() is the safety
+// net the route runs on every script (fresh and cached): it
+// assigns concept ids, keeps a practice scene only when it belongs
+// to the concept right before it, and fills any gap with a recall
+// check built ONLY from that concept scene's own words — the
+// question asks for the scene's key idea and the answer IS the
+// scene's on-screen text, so nothing is ever invented.
+// ---------------------------------------------------------------------------
+
+/** Concept id for the nth concept scene (1-based). */
+export function conceptIdFor(n: number): string {
+  return `concept-${n}`;
+}
+
+/**
+ * A recall-check practice scene for a concept, built only from
+ * the concept scene's own words: the question asks for the key
+ * idea, the answer is the scene's on-screen text, and the
+ * explanation restates it. No options — the student answers in
+ * their head and taps to reveal. Never invents a question about
+ * another concept, because there is nothing here but this scene.
+ */
+export function fallbackPracticeForConcept(concept: ExplainerScene): ExplainerScene {
+  const keyIdea = concept.onScreenText || concept.title;
+  return {
+    title: `Quick check: ${concept.title}`,
+    narration: `Quick check. In your own words, what is the key idea of ${concept.title}? Take a moment to answer in your head, then check yourself.`,
+    onScreenText: `Quick check: ${concept.title}`,
+    visual: "A question card with the answer hidden until you try it yourself.",
+    kind: "practice",
+    conceptId: concept.conceptId,
+    question: `In your own words, what is the key idea of ${concept.title}?`,
+    correctAnswer: keyIdea,
+    explanation: `The key idea is: ${keyIdea}.`,
+  };
+}
+
+/**
+ * Guarantee the invariant every player relies on: after every
+ * concept scene there is exactly one practice scene, tied to that
+ * same concept, and no practice scene appears before the first
+ * concept or after a concept it does not belong to.
+ *
+ * - Concept scenes keep their order and get ids (concept-1, …)
+ *   when they have none.
+ * - A practice scene is kept only when its conceptId matches the
+ *   concept right before it (a practice with no id matches by
+ *   position); a mismatched one is replaced by the fallback recall
+ *   check for that concept, so a wrong-concept question can never
+ *   reach the student.
+ * - A missing practice is filled with the fallback recall check.
+ * - Practice scenes before the first concept are dropped.
+ * Returns a new array; the input is never mutated.
+ */
+export function ensurePracticeAfterEachConcept(scenes: ExplainerScene[]): ExplainerScene[] {
+  const out: ExplainerScene[] = [];
+  let conceptCount = 0;
+  let lastConcept: ExplainerScene | null = null;
+  let practicePendingFor: ExplainerScene | null = null;
+
+  const flushPending = () => {
+    if (practicePendingFor) {
+      out.push(fallbackPracticeForConcept(practicePendingFor));
+      practicePendingFor = null;
+    }
+  };
+
+  for (const raw of scenes) {
+    if (isConceptScene(raw)) {
+      flushPending();
+      conceptCount += 1;
+      const concept: ExplainerScene = {
+        ...raw,
+        kind: "concept",
+        conceptId: raw.conceptId || conceptIdFor(conceptCount),
+      };
+      out.push(concept);
+      lastConcept = concept;
+      practicePendingFor = concept;
+    } else {
+      // A practice scene: keep it only if it belongs to the
+      // concept right before it.
+      if (!lastConcept || !practicePendingFor) continue;
+      const matches =
+        !raw.conceptId || raw.conceptId === lastConcept.conceptId;
+      if (matches) {
+        out.push({
+          ...raw,
+          kind: "practice",
+          conceptId: lastConcept.conceptId,
+          question: raw.question || fallbackPracticeForConcept(lastConcept).question,
+          correctAnswer: raw.correctAnswer ?? fallbackPracticeForConcept(lastConcept).correctAnswer,
+        });
+      } else {
+        out.push(fallbackPracticeForConcept(lastConcept));
+      }
+      practicePendingFor = null;
+    }
+  }
+  flushPending();
+  return out;
+}
+
+/**
+ * Check the practice invariant on a finished script. Returns a
+ * list of problems (empty = the script is good): a practice scene
+ * before the first concept, a concept with no practice after it,
+ * or a practice whose conceptId does not match the concept right
+ * before it.
+ */
+export function validatePracticePlacement(scenes: ExplainerScene[]): string[] {
+  const problems: string[] = [];
+  let seenConcept = false;
+  for (let i = 0; i < scenes.length; i += 1) {
+    const s = scenes[i];
+    if (isConceptScene(s)) {
+      seenConcept = true;
+      const next = scenes[i + 1];
+      if (!next || !isPracticeScene(next)) {
+        problems.push(`concept "${s.title}" has no practice scene after it`);
+      } else if (
+        s.conceptId &&
+        next.conceptId &&
+        s.conceptId !== next.conceptId
+      ) {
+        problems.push(
+          `practice after "${s.title}" belongs to "${next.conceptId}", not "${s.conceptId}"`
+        );
+      }
+    } else if (!seenConcept) {
+      problems.push("a practice scene appears before the first concept scene");
+    }
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
+// Visual representations — what the player draws per concept scene
+// (Wave 11 Job 3, user Dec 6).
+//
+// Every concept scene shows something visual, not just narration
+// + a caption: the narration is split into short steps (one idea
+// at a time, revealed in order), and the visual direction picks
+// the diagram shape — a step chain, a cycle, a comparison, a
+// worked formula, or a labeled diagram. All of it is derived
+// from the scene's own words; nothing is invented.
+// ---------------------------------------------------------------------------
+
+export type SceneVisualKind = "steps" | "cycle" | "compare" | "formula" | "diagram";
+
+/**
+ * Which visual shape fits this scene, from its visual direction
+ * (and title as a fallback). Keyword-matched, in priority order:
+ * a cycle beats a plain step list, a comparison beats steps, a
+ * formula/equation gets the worked-example layout.
+ */
+export function visualKindForScene(scene: ExplainerScene): SceneVisualKind {
+  const text = `${scene.visual} ${scene.title}`.toLowerCase();
+  if (/\b(cycle|circular|loop|round|repeat|back to the start)\b/.test(text)) return "cycle";
+  if (/\b(versus|vs\.?|compare|comparison|before and after|two sides|contrast)\b/.test(text)) return "compare";
+  if (/\b(formula|equation|calculation|solve|worked example|plug in)\b/.test(text)) return "formula";
+  if (/\b(diagram|label|map|chart|graph|parts of|anatomy|structure)\b/.test(text)) return "diagram";
+  return "steps";
+}
+
+/**
+ * The scene's narration as short steps — one idea at a time, in
+ * order, at most 3. The player reveals them one by one instead of
+ * showing the whole caption at once, so the student follows the
+ * idea step by step. Sentences are kept whole (never cut
+ * mid-sentence); a one-sentence narration yields one step.
+ */
+export function visualStepsForScene(scene: ExplainerScene): string[] {
+  const sentences = scene.narration
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const steps = sentences.length > 0 ? sentences : [scene.onScreenText || scene.title];
+  return steps.slice(0, 3).map((s) => (s.length > 110 ? `${s.slice(0, 107)}…` : s));
 }
 
 // ---------------------------------------------------------------------------
@@ -65,6 +326,12 @@ export const MINI_VIDEO_MAX_SECONDS = 45;
  * that is already within range comes back unchanged; a video under
  * the minimum is NOT lengthened — there is nothing honest to pad
  * it with, so the UI shows its real (shorter) length.
+ *
+ * Practice scenes (Wave 11 Job 3): the cap drops whole trailing
+ * scenes, so a practice scene is always dropped BEFORE the
+ * concept it belongs to — a capped video can lose a concept's
+ * practice check, but never keeps a practice whose concept was
+ * dropped. The practice invariant still holds on what remains.
  */
 export function capMiniVideoScenes(scenes: ExplainerScene[]): {
   scenes: ExplainerScene[];
@@ -159,7 +426,7 @@ export function dismissMiniVideoAutoOpen(
 export function sceneCaptions(scenes: ExplainerScene[]): Array<{ start: number; end: number; text: string }> {
   let t = 0;
   return scenes.map((s) => {
-    const dur = sceneDurationSeconds(s.narration);
+    const dur = sceneDurationSeconds(s.narration, s);
     const cue = { start: t, end: t + dur, text: s.onScreenText || s.narration };
     t += dur;
     return cue;

@@ -209,3 +209,246 @@ assert.deepStrictEqual(
 );
 
 console.log("videoExplainer.test.ts: all assertions passed");
+
+// ---------------------------------------------------------------------------
+// Practice problems — one small check after EVERY concept scene
+// (Wave 11 Job 3, user Dec 6). A practice scene is tied to its
+// concept by conceptId, never appears before the first concept,
+// and durations still sum correctly (practice = spoken words +
+// answer time).
+// ---------------------------------------------------------------------------
+
+import {
+  conceptScenes,
+  ensurePracticeAfterEachConcept,
+  fallbackPracticeForConcept,
+  isConceptScene,
+  isPracticeScene,
+  PRACTICE_ANSWER_SECONDS,
+  practiceScenes,
+  sceneDurationSeconds,
+  validatePracticePlacement,
+  visualKindForScene,
+  visualStepsForScene,
+} from "./videoExplainer";
+
+function conceptScene(title: string, words = 30): ExplainerScene {
+  return {
+    title,
+    narration: Array(words).fill("word").join(" "),
+    onScreenText: `Key idea of ${title}`,
+    visual: "A simple sketch showing the idea step by step.",
+  };
+}
+
+function practiceFor(conceptId: string): ExplainerScene {
+  return {
+    title: "Quick check",
+    narration: "Quick check. Which one is right?",
+    onScreenText: "Quick check",
+    visual: "A question card.",
+    kind: "practice",
+    conceptId,
+    question: "Which one is right?",
+    options: ["A", "B", "C"],
+    correctAnswer: "B",
+    explanation: "B is right because it is the key idea.",
+  };
+}
+
+// A script with a practice after every concept passes validation.
+const goodScript = ensurePracticeAfterEachConcept([
+  conceptScene("Photosynthesis"),
+  practiceFor("concept-1"),
+  conceptScene("Respiration"),
+  practiceFor("concept-2"),
+]);
+assert.deepStrictEqual(
+  validatePracticePlacement(goodScript),
+  [],
+  "a practice after every concept, tied by conceptId, is valid"
+);
+assert.strictEqual(conceptScenes(goodScript).length, 2, "two concept scenes survive");
+assert.strictEqual(practiceScenes(goodScript).length, 2, "two practice scenes survive");
+// No practice before the first concept.
+assert.strictEqual(
+  isConceptScene(goodScript[0]),
+  true,
+  "the first scene is a concept, never a practice"
+);
+assert.strictEqual(
+  goodScript[1].conceptId,
+  goodScript[0].conceptId,
+  "the practice after a concept carries that concept's id"
+);
+assert.strictEqual(
+  goodScript[3].conceptId,
+  goodScript[2].conceptId,
+  "the second practice carries the second concept's id"
+);
+
+// A script with NO practice scenes gets one after each concept —
+// built only from the concept's own words, never invented.
+const bare = ensurePracticeAfterEachConcept([
+  conceptScene("Photosynthesis"),
+  conceptScene("Respiration"),
+]);
+assert.strictEqual(bare.length, 4, "two concepts become four scenes: concept, practice, concept, practice");
+assert.strictEqual(isPracticeScene(bare[1]), true, "a practice follows the first concept");
+assert.strictEqual(isPracticeScene(bare[3]), true, "a practice follows the second concept");
+assert.deepStrictEqual(
+  validatePracticePlacement(bare),
+  [],
+  "the filled-in script passes validation"
+);
+assert.strictEqual(
+  bare[1].correctAnswer,
+  "Key idea of Photosynthesis",
+  "the fallback practice's answer IS the concept's own on-screen text — nothing invented"
+);
+assert.strictEqual(
+  bare[1].options,
+  undefined,
+  "the fallback is a recall check (no options) — the student answers in their head"
+);
+assert.strictEqual(
+  bare[1].conceptId,
+  bare[0].conceptId,
+  "the fallback practice is tied to its concept"
+);
+
+// A practice tied to the WRONG concept is replaced, never shown.
+const wrongTie = ensurePracticeAfterEachConcept([
+  conceptScene("Photosynthesis"),
+  practiceFor("concept-2"),
+]);
+assert.strictEqual(
+  wrongTie[1].conceptId,
+  wrongTie[0].conceptId,
+  "a wrong-concept practice is replaced by one tied to the concept just taught"
+);
+assert.strictEqual(
+  wrongTie[1].correctAnswer,
+  "Key idea of Photosynthesis",
+  "the replacement asks about the concept just taught, not the other one"
+);
+
+// A practice before the first concept is dropped.
+const leadingPractice = ensurePracticeAfterEachConcept([
+  practiceFor("concept-1"),
+  conceptScene("Photosynthesis"),
+]);
+assert.strictEqual(leadingPractice.length, 2, "a leading practice is dropped, the concept keeps its own practice");
+assert.strictEqual(isConceptScene(leadingPractice[0]), true, "the script still starts with a concept");
+assert.deepStrictEqual(
+  validatePracticePlacement(leadingPractice),
+  [],
+  "the repaired script passes validation"
+);
+
+// The raw validator catches each failure mode on unrepaired input.
+assert.deepStrictEqual(
+  validatePracticePlacement([practiceFor("concept-1"), conceptScene("Photosynthesis")]),
+  [
+    "a practice scene appears before the first concept scene",
+    'concept "Photosynthesis" has no practice scene after it',
+  ],
+  "the validator flags a practice before the first concept (and the concept left without one)"
+);
+assert.deepStrictEqual(
+  validatePracticePlacement([conceptScene("Photosynthesis")]),
+  ['concept "Photosynthesis" has no practice scene after it'],
+  "the validator flags a concept with no practice after it"
+);
+assert.deepStrictEqual(
+  validatePracticePlacement([
+    { ...conceptScene("Photosynthesis"), conceptId: "concept-1" },
+    practiceFor("concept-2"),
+  ]),
+  ['practice after "Photosynthesis" belongs to "concept-2", not "concept-1"'],
+  "the validator flags a practice tied to the wrong concept"
+);
+
+// Durations still sum correctly: a practice scene speaks its
+// question, then adds the answer time.
+const practice = practiceFor("concept-1");
+// 7-word narration ("Quick check. Which one is right?") = 3s spoken + 20s to answer.
+assert.strictEqual(PRACTICE_ANSWER_SECONDS, 20, "a student gets 20 seconds to answer a practice problem");
+assert.strictEqual(
+  sceneDurationSeconds(practice.narration, practice),
+  3 + PRACTICE_ANSWER_SECONDS,
+  "a practice scene lasts its spoken question plus the answer time"
+);
+assert.strictEqual(
+  totalVideoSeconds(goodScript),
+  totalVideoSeconds(conceptScenes(goodScript)) + practiceScenes(goodScript).reduce((n, s) => n + sceneDurationSeconds(s.narration, s), 0),
+  "the total is still the sum of every scene's duration"
+);
+// A concept scene's duration is unchanged by the new second argument.
+assert.strictEqual(
+  sceneDurationSeconds("one two three", { kind: "concept" }),
+  3,
+  "concept scenes keep the old 3s floor"
+);
+
+// The mini-video cap never orphans a practice: dropping from the
+// end removes a practice before its concept.
+const cappedMixed = capMiniVideoScenes(goodScript);
+assert.deepStrictEqual(
+  validatePracticePlacement(cappedMixed.scenes),
+  [],
+  "a capped script still has a practice after every concept it kept"
+);
+
+// ---------------------------------------------------------------------------
+// Visual representations — every concept scene shows a visual, with
+// steps revealed one at a time (Wave 11 Job 3).
+// ---------------------------------------------------------------------------
+
+assert.strictEqual(
+  visualKindForScene({ ...conceptScene("Water cycle"), visual: "A cycle diagram with arrows going round." }),
+  "cycle",
+  "a cycle direction draws a cycle visual"
+);
+assert.strictEqual(
+  visualKindForScene({ ...conceptScene("Fractions"), visual: "A worked example: solve 1/2 + 1/4 on the whiteboard." }),
+  "formula",
+  "a worked example draws the formula layout"
+);
+assert.strictEqual(
+  visualKindForScene({ ...conceptScene("Cats vs dogs"), visual: "Compare the two animals side by side." }),
+  "compare",
+  "a comparison direction draws the compare layout"
+);
+assert.strictEqual(
+  visualKindForScene(conceptScene("Photosynthesis")),
+  "steps",
+  "a plain direction falls back to the step chain"
+);
+
+const threeSentence = {
+  ...conceptScene("Steps"),
+  narration: "First the plant takes in sunlight. Then it splits water. Finally it makes sugar.",
+};
+assert.deepStrictEqual(
+  visualStepsForScene(threeSentence),
+  [
+    "First the plant takes in sunlight.",
+    "Then it splits water.",
+    "Finally it makes sugar.",
+  ],
+  "narration splits into one step per sentence, in order, never cut mid-sentence"
+);
+assert.strictEqual(
+  visualStepsForScene(threeSentence).length <= 3,
+  true,
+  "at most 3 steps — one idea at a time"
+);
+const oneSentence = { ...conceptScene("One"), narration: "Plants make food from sunlight." };
+assert.deepStrictEqual(
+  visualStepsForScene(oneSentence),
+  ["Plants make food from sunlight."],
+  "a one-sentence narration yields one step"
+);
+
+console.log("videoExplainer.test.ts: practice + visual assertions passed");
