@@ -10,7 +10,8 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
+import { ageTierById, moderateText, tierForGradeRange, tierGuidance } from "@/lib/ageTier";
+import { getSupabaseWithToken } from "@/lib/supabase";
 import { createSchoolTask, getMySchoolMembership } from "@/lib/schoolSupabase";
 
 /**
@@ -82,12 +83,39 @@ export async function POST(req: NextRequest) {
       `The task must practise exactly those concepts — nothing else. ` +
       `Give it a clear title, a short description telling students what to do, and 3–10 practice questions. ` +
       `Questions must be answerable from the concepts listed; do not invent facts, dates, or sources.`;
-    // Age tier (Batch 4, B8): the class level, when the teacher's
-    // client sends it — wording instruction + tutor tone. Defaults
-    // to Middle when none is sent.
-    const tier = ageTierById(
-      typeof body?.ageTier === "string" ? body.ageTier : undefined
-    );
+    // Age tier (Batch 4, B8 — Wave 10): the class level, in priority
+    // order — (1) the tier the teacher's client sends, (2) the tier
+    // auto-detected from the school's grade range via
+    // tierForGradeRange (the designed School Plan path — a class's
+    // vocabulary should match its grades, not silently default to
+    // Middle because the client sent nothing), (3) Middle. The
+    // school read degrades gracefully: an unset grade range, a
+    // missing migration, or an RLS denial just falls through to
+    // Middle instead of failing the generation.
+    const bodyTier =
+      typeof body?.ageTier === "string" ? body.ageTier : undefined;
+    let tier = ageTierById(bodyTier);
+    if (!bodyTier) {
+      try {
+        const sb = getSupabaseWithToken(token);
+        const { data: schoolRow } = (await sb
+          ?.from("schools")
+          .select("grade_range_min, grade_range_max")
+          .eq("id", schoolId)
+          .maybeSingle()) ?? {};
+        const row = schoolRow as {
+          grade_range_min?: number | null;
+          grade_range_max?: number | null;
+        } | null;
+        if (row) {
+          tier = ageTierById(
+            tierForGradeRange(row.grade_range_min ?? null, row.grade_range_max ?? null)
+          );
+        }
+      } catch {
+        // Grade range unreadable — keep the Middle default.
+      }
+    }
     const tierNote = tierGuidance(tier.id);
     // Identical material requests are served from the Teacher
     // Material AI's cache — the generated task is still saved as a

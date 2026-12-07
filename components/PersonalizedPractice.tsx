@@ -14,6 +14,9 @@ import {
   XCircle,
 } from "lucide-react";
 import type { ErrorAnswerInput, GuideErrorRecord } from "@/lib/errorTracking";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
+import { resolveClientAgeTier } from "@/lib/clientAgeTier";
 import { masteryLevel } from "@/lib/mastery";
 import {
   clearPractice,
@@ -51,6 +54,7 @@ export default function PersonalizedPractice({
   guideKey,
   guideTitle,
   educationLevel,
+  ageTier,
   weak,
   mastered,
   signedIn,
@@ -65,6 +69,12 @@ export default function PersonalizedPractice({
   guideKey?: string | null;
   guideTitle: string;
   educationLevel: string;
+  /** Student's age/grade tier — the practice questions are worded
+   *  for it. This route has NO server-side profile fallback, so
+   *  the tier MUST travel in the body: when no owner threaded the
+   *  prop, resolveClientAgeTier reads the signed-in profile tier
+   *  (same source as the app's effective tier) at click time. */
+  ageTier?: AgeTierId;
   weak: GuideErrorRecord[];
   mastered: GuideErrorRecord[];
   signedIn: boolean;
@@ -114,12 +124,17 @@ export default function PersonalizedPractice({
     setQuestions(null);
     setAnswers({});
     try {
-      const res = await fetch("/api/personalized-practice", {
+      // No profile fallback on this route — resolve the tier here
+      // (prop first, else the signed-in profile) so the body
+      // always carries one when the student has one.
+      const tier = await resolveClientAgeTier(ageTier);
+      const res = await authedFetch("/api/personalized-practice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           guideTitle,
           educationLevel,
+          ageTier: tier,
           weakConcepts: weak.slice(0, 3).map((w) => ({
             conceptTitle: w.conceptTitle,
             moduleTitle: w.moduleTitle,

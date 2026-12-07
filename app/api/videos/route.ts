@@ -6,7 +6,8 @@ import {
 } from "@/lib/gemini";
 import type { LanguageModel } from "ai";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
+import { AGE_TIERS, ageTierById, moderateText, tierGuidance, type AgeTierId } from "@/lib/ageTier";
+import { getMyProfile, getSupabaseWithToken } from "@/lib/supabase";
 import { withDeadline } from "@/lib/withDeadline";
 import {
   attemptWithService,
@@ -168,6 +169,29 @@ async function searchWithDataApi(
   return videos;
 }
 
+/** System prompt for the video-suggestion calls (Wave 10): the
+ *  student's age tier shapes WHICH videos are suggested — a K–2
+ *  student needs simple, young-learner explainers, a high-school
+ *  student needs precise, curriculum-level ones — not just the
+ *  moderation gate afterwards. The tier guidance carries the
+ *  vocabulary instruction (simple words for the young tiers,
+ *  precise academic language for the older ones). The suggested
+ *  titles are never shown (oEmbed titles are authoritative); the
+ *  guidance steers the choice of video, not its title. */
+function videoSuggestionSystemPrompt(
+  tierId: AgeTierId,
+  khanOnly: boolean
+): string {
+  const channel = khanOnly
+    ? "from the Khan Academy YouTube channel ONLY — videos published by Khan Academy itself, not by any other channel"
+    : "that explain the supplied topic well for a student";
+  return (
+    `You suggest YouTube videos that explain a study topic. Suggest 3 to 6 real, popular YouTube videos ${channel}. ` +
+    `Return ONLY videos you are genuinely confident exist, with their exact 11-character video IDs — never guess an ID, never invent a video, never return a placeholder. If you are not confident about a video, leave it out. Prefer well-known educational channels. ` +
+    `Choose videos whose language and level fit this student: ${tierGuidance(tierId)}`
+  );
+}
+
 /** Path 2 — no key: ask the Video Summary AI (Easy tier, one small
  *  call) for candidate video IDs, then verify every single one with
  *  oEmbed. Anything unverified is dropped — a hallucinated ID can
@@ -201,7 +225,7 @@ async function suggestAndVerify(
             // salvages a truncated response instead of failing the attempt
             // (see lib/safeGenerate.ts).
             zodSchema: CandidateSchema,
-            system: `You suggest YouTube videos that explain a study topic. Suggest 3 to 6 real, popular YouTube videos that explain the supplied topic well for a student. Return ONLY videos you are genuinely confident exist, with their exact 11-character video IDs — never guess an ID, never invent a video, never return a placeholder. If you are not confident about a video, leave it out. Prefer well-known educational channels.`,
+            system: videoSuggestionSystemPrompt(tierId, false),
             prompt: `Topic to find explainer videos for:\n\n${topic}`,
             maxTokens: 512,
             maxRetries: 0,
@@ -310,7 +334,7 @@ async function suggestKhanVideos(
             // lib/strictSchema.ts) and salvages a truncated response
             // instead of failing the attempt (lib/safeGenerate.ts).
             zodSchema: CandidateSchema,
-            system: `You suggest Khan Academy videos that explain a study topic. Suggest 3 to 6 real videos from the Khan Academy YouTube channel ONLY — videos published by Khan Academy itself, not by any other channel. Return ONLY videos you are genuinely confident exist on the Khan Academy channel, with their exact 11-character video IDs — never guess an ID, never invent a video, never return a placeholder. If you are not confident about a Khan Academy video, leave it out.`,
+            system: videoSuggestionSystemPrompt(tierId, true),
             prompt: `Topic to find Khan Academy explainer videos for:\n\n${topic}`,
             maxTokens: 512,
             maxRetries: 0,
@@ -350,6 +374,44 @@ async function suggestKhanVideos(
   return [];
 }
 
+/**
+ * Age tier for this request, in priority order (Wave 10 — same
+ * pattern as /api/teach-back):
+ * 1. a valid tier the client sent in the query — the app sends the
+ *    signed-in student's profile.age_tier;
+ * 2. the signed-in caller's profile tier, read from their Supabase
+ *    access token when the query sent none;
+ * 3. "middle" (the ageTierById default) only when neither is
+ *    available. A missing tier is never an error.
+ */
+function validTierId(value: unknown): AgeTierId | null {
+  return typeof value === "string" && AGE_TIERS.some((t) => t.id === value)
+    ? (value as AgeTierId)
+    : null;
+}
+
+/** Read the caller's profile tier from their Supabase access token
+ *  (same Bearer <redacted> as /api/classes/mine). Null when there is
+ *  no token, the token is not a signed-in user, or the profile has
+ *  no tier — the request then falls back to "middle". Never throws. */
+async function profileAgeTier(req: NextRequest): Promise<string | null> {
+  try {
+    const token =
+      /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1]?.trim() ?? null;
+    if (!token) return null;
+    const sb = getSupabaseWithToken(token);
+    if (!sb) return null;
+    const { data, error } = await sb.auth.getUser(token);
+    const user = !error ? data?.user ?? null : null;
+    if (!user) return null;
+    const profile = await getMyProfile(user.id).catch(() => null);
+    const tier = profile?.age_tier;
+    return typeof tier === "string" && tier.trim() ? tier.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const topic = (req.nextUrl.searchParams.get("topic") ?? "").trim().slice(0, 500);
   const moduleTitles = (req.nextUrl.searchParams.get("modules") ?? "")
@@ -369,11 +431,17 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Age tier (Batch 4, B8) for the suggestion moderation gate —
+  // Age tier (Batch 4, B8; Wave 10) for the suggestion moderation
+  // gate AND the suggestion prompts (videoSuggestionSystemPrompt) —
   // the Data API path is not AI text (YouTube's own results, with
-  // safeSearch=moderate) and is not moderated here. Defaults to
-  // Middle when the client sends none.
-  const tier = ageTierById(req.nextUrl.searchParams.get("ageTier"));
+  // safeSearch=moderate) and is not moderated here. Query first,
+  // then the signed-in caller's profile tier — "middle" only when
+  // neither is available. The profile lookup runs only when the
+  // query sent no valid tier.
+  const tier = ageTierById(
+    validTierId(req.nextUrl.searchParams.get("ageTier")) ??
+      validTierId(await profileAgeTier(req))
+  );
   const cacheKey = `${tier.id}:${topic.toLowerCase()}`;
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) {

@@ -3984,6 +3984,7 @@ export default function Home() {
                   invisible after a reload (Dec 5, Wave 4). */}
               <GuideSlots
                 result={result}
+                ageTier={effectiveAgeTier}
                 guideKey={
                   currentGuideId ??
                   localGuideKey(
@@ -4388,6 +4389,7 @@ export default function Home() {
                           example={mod.reasoningExample}
                           moduleTitle={mod.title}
                           conceptTitle={mod.concepts[0]?.title ?? mod.title}
+                          ageTier={effectiveAgeTier}
                           onAnswer={recordAnswer}
                         />
                       )}
@@ -4426,6 +4428,7 @@ export default function Home() {
                   modules={modules}
                   onAskTutor={openPracticeTutor}
                   onAnswer={recordAnswer}
+                  ageTier={effectiveAgeTier}
                   onProgress={(answered, correct) =>
                     setPracticeProgress({ answered, correct })
                   }
@@ -4440,6 +4443,7 @@ export default function Home() {
                 guideKey={currentGuideId}
                 guideTitle={result.guideTitle ?? "Study guide"}
                 educationLevel={educationLevel}
+                ageTier={effectiveAgeTier}
                 weak={guideErrors.weak}
                 mastered={guideErrors.mastered}
                 signedIn={Boolean(user)}
@@ -4561,6 +4565,7 @@ export default function Home() {
                 <GuideVideos
                   topic={result.guideTitle || "Study guide"}
                   moduleTitles={modules.map((m) => m.title)}
+                  ageTier={effectiveAgeTier}
                   guideKey={`${result.guideTitle}::${result.studyGuide.length}`}
                   onResolved={handleInlineVideosResolved}
                 />
@@ -4838,6 +4843,7 @@ export default function Home() {
             guideTopic={result?.guideTitle}
             guideContent={result ? guideContentForGame : undefined}
             topicType={result?.topicType}
+            ageTier={effectiveAgeTier}
             user={user}
             initialGame={savedGame?.game}
             initialGameKey={savedGame?.key}
@@ -4877,6 +4883,7 @@ export default function Home() {
           <ReviewQueue
             userId={user?.id ?? null}
             educationLevel={educationLevel}
+            ageTier={effectiveAgeTier}
             onActivity={activity.recordQuestion}
             onGenerate={() => goToSection("generate")}
           />
@@ -4997,7 +5004,7 @@ export default function Home() {
           recording and scoring. */}
       {section === "music" && (
         <section className="mt-8 animate-fade-up">
-          <MusicStudio userId={user?.id ?? null} />
+          <MusicStudio userId={user?.id ?? null} ageTier={effectiveAgeTier} />
         </section>
       )}
 
@@ -5008,6 +5015,7 @@ export default function Home() {
         <section className="mt-8 animate-fade-up">
           <VideoResearchHub
             userId={user?.id ?? null}
+            ageTier={effectiveAgeTier}
             onTurnIntoGuide={handleTurnIntoGuide}
           />
         </section>

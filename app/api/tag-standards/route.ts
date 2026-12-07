@@ -6,7 +6,7 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { moderateText, scrubPrompt } from "@/lib/ageTier";
+import { ageTierById, moderateText, scrubPrompt, tierGuidance, type AgeTierId } from "@/lib/ageTier";
 import { getCached, setCached } from "@/lib/ai/cache";
 import { dispatch } from "@/lib/ai/dispatcher";
 import {
@@ -22,7 +22,29 @@ const BodySchema = z.object({
   text: z.string().min(1).max(8000),
   subject: z.string().max(100).optional(),
   state: z.string().max(100).optional(),
+  /** The students' age tier (Batch 4, B8 — Wave 10): standards are
+   *  grade-banded, so the tier tells the tagger which grade band the
+   *  material is for and how plain the descriptions should read.
+   *  Optional — defaults to Middle when the client sends none. */
+  ageTier: z.string().max(50).optional(),
 });
+
+/** System prompt for the tagger (Wave 10): the tier guidance is in
+ *  the prompt, not just the moderation gate — the tagger only
+ *  suggests standards that match this age/grade band, and each
+ *  description is written in language a student at that level can
+ *  read (very simple words for K–2, precise academic language for
+ *  9–12/18+). */
+function tagStandardsSystemPrompt(tierId: AgeTierId): string {
+  return [
+    "You tag school material with curriculum standards.",
+    "Only suggest a standard when the supplied material genuinely teaches or assesses it — never guess a code, and never invent a standard that does not exist.",
+    "Prefer Common Core (CCSS) for maths/ELA and NGSS for science; add the teacher's state standards only when you are sure of the code.",
+    "Each standard: its code (e.g. CCSS.MATH.CONTENT.8.EE.A.1 or NGSS MS-PS1-1), one plain sentence saying what it covers, and the source (Common Core, NGSS, or the state name).",
+    "Return { \"standards\": [{ \"code\", \"description\", \"source\" }] }.",
+    `The material is for students at this level — only suggest standards for this age/grade band, and write each description in language those students can read: ${tierGuidance(tierId)}`,
+  ].join(" ");
+}
 
 const StandardsSchema = z.object({
   standards: z
@@ -55,8 +77,12 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json({ error: "Paste the kit or quiz text to tag." }, { status: 400 });
     }
-    const { text, subject, state } = parsed.data;
+    const { text, subject, state, ageTier } = parsed.data;
     const cleanText = scrubPrompt(text);
+    // Age tier (Batch 4, B8 — Wave 10): the tagger's prompt AND its
+    // moderation gate both run at the students' tier. Was hardcoded
+    // "high" for moderation with no tier in the prompt at all.
+    const tier = ageTierById(ageTier);
     // Teacher material is always Complex per the Brain's rules.
     const serviceTier = dispatch({
       serviceId: "teacher-material",
@@ -67,13 +93,7 @@ export async function POST(req: NextRequest) {
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
-    const system = [
-      "You tag school material with curriculum standards.",
-      "Only suggest a standard when the supplied material genuinely teaches or assesses it — never guess a code, and never invent a standard that does not exist.",
-      "Prefer Common Core (CCSS) for maths/ELA and NGSS for science; add the teacher's state standards only when you are sure of the code.",
-      "Each standard: its code (e.g. CCSS.MATH.CONTENT.8.EE.A.1 or NGSS MS-PS1-1), one plain sentence saying what it covers, and the source (Common Core, NGSS, or the state name).",
-      "Return { \"standards\": [{ \"code\", \"description\", \"source\" }] }.",
-    ].join(" ");
+    const system = tagStandardsSystemPrompt(tier.id);
     const user = [
       subject ? `Subject: ${subject}` : "",
       state ? `State: ${state}` : "",
@@ -84,7 +104,7 @@ export async function POST(req: NextRequest) {
     let lastErr: unknown = null;
     // Identical tagging requests are served from the Teacher AI's
     // cache — no provider call.
-    const cacheKeyInput = `subject=${subject ?? ""} state=${state ?? ""} text=${cleanText}`;
+    const cacheKeyInput = `subject=${subject ?? ""} state=${state ?? ""} ageTier=${tier.id} text=${cleanText}`;
     const cached = await getCached("teacher-material", serviceTier, cacheKeyInput);
     if (cached) {
       return NextResponse.json({ ...(cached as Record<string, unknown>), cached: true });
@@ -109,7 +129,7 @@ export async function POST(req: NextRequest) {
           { isRetryable: isRetryableProviderError }
         );
         const flat = JSON.stringify(object);
-        const check = moderateText(flat, "high");
+        const check = moderateText(flat, tier.id);
         if (!check.ok) {
           return NextResponse.json(
             { error: `That reply was held back: it tripped the content check (${check.reason}).` },

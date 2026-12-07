@@ -164,7 +164,7 @@ function CitationTool() {
 /* ---------------- A7 + A8: Step-by-Step Scratchpad (line-checking) ---------------- */
 type LineVerdict = { line: string; verdict: "ok" | "wrong" | "unchecked"; note: string };
 
-function ScratchpadTool() {
+function ScratchpadTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [problem, setProblem] = useState("");
   const [working, setWorking] = useState("");
   const [lines, setLines] = useState<LineVerdict[] | null>(null);
@@ -181,7 +181,10 @@ function ScratchpadTool() {
       const res = await fetch("/api/check-lines", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ problem: problem.trim() || undefined, lines: ls }),
+        // ageTier (Wave 10): threaded from HomeworkHelp, which gets
+        // the app's effective tier — so the step notes are worded
+        // for this student instead of defaulting to Middle.
+        body: JSON.stringify({ problem: problem.trim() || undefined, lines: ls, ageTier }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not check your working.");
@@ -731,7 +734,7 @@ export default function HomeworkSubTools({
       </div>
       {tool === "mnemonics" && <MnemonicsTool studyGuide={studyGuide} ageTier={ageTier} />}
       {tool === "citation" && <CitationTool />}
-      {tool === "scratchpad" && <ScratchpadTool />}
+      {tool === "scratchpad" && <ScratchpadTool ageTier={ageTier} />}
       {tool === "roast-essay" && <RoastEssayTool ageTier={ageTier} />}
       {tool === "thesis" && <ThesisTool ageTier={ageTier} />}
       {tool === "word-problem" && <WordProblemTool ageTier={ageTier} />}

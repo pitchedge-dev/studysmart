@@ -14,7 +14,11 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
+import { moderateText } from "@/lib/ageTier";
+import {
+  buildBellRingerSystemPrompt,
+  resolveAgeTierId,
+} from "@/lib/wave10-age-tier-c";
 import { logCostRoute } from "@/lib/costRouter";
 
 export const maxDuration = 60;
@@ -67,22 +71,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
     console.log("[/api/bell-ringer] cost route:", logCostRoute("bell-ringer"));
-    // Age tier (Batch 4, B8): wording instruction + tutor tone.
-    // Defaults to Middle when the client sends none.
-    const tier = ageTierById(ageTier);
-    const tierNote = tierGuidance(tier.id);
-    const system =
-      `You write a bell-ringer for ${typeof className === "string" && className.trim() ? className.trim() : "a class"}: 3 quick warmup questions from YESTERDAY'S lesson below. ` +
-      `Each question is multiple-choice (3–4 options, one correct answer) plus one sentence on why it matters. ` +
-      `Every question must come from the lesson summary only — never invent a fact beyond it. If the summary only supports fewer than 3 questions, write fewer and say so in whyItMatters. ` +
-      `${tierNote} ` +
-      `Yesterday's lesson:\n${summary.slice(0, 4000)}`;
+    // Age tier (Batch 4, B8; Wave 10): body first, then the
+    // signed-in caller's profile tier — "middle" only when neither
+    // is available. See lib/wave10-age-tier-c.ts.
+    const tier = await resolveAgeTierId(ageTier, req.headers);
+    const system = buildBellRingerSystemPrompt({
+      className:
+        typeof className === "string" && className.trim()
+          ? className.trim()
+          : "a class",
+      summary,
+      tierId: tier,
+    });
     // Identical bell-ringer requests are served from the Warmup AI's
     // cache — no provider call.
     const cacheKeyInput = JSON.stringify({
       summary: summary.slice(0, 4000),
       className: typeof className === "string" ? className.trim() : "",
-      ageTier: tier.id,
+      ageTier: tier,
     });
     const cached = (await getCached(
       "warmup",
@@ -114,7 +120,7 @@ export async function POST(req: NextRequest) {
         );
         // Moderation gate (same pattern as /api/generate): a flagged
         // bell-ringer is refused honestly, never projected.
-        const check = moderateText(JSON.stringify(object), tier.id);
+        const check = moderateText(JSON.stringify(object), tier);
         if (!check.ok) {
           return NextResponse.json(
             { error: "That bell-ringer was held back: it tripped the age-appropriate content check. Try a different lesson summary." },

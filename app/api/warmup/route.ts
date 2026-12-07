@@ -14,8 +14,11 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
-
+import { moderateText } from "@/lib/ageTier";
+import {
+  buildWarmupSystemPrompt,
+  resolveAgeTierId,
+} from "@/lib/wave10-age-tier-c";
 export const maxDuration = 60;
 
 /**
@@ -73,16 +76,18 @@ export async function POST(req: NextRequest) {
     const conceptText = list
       .map((c) => `- ${c.title}${c.definition ? `: ${c.definition}` : ""}`)
       .join("\n");
-    // Age tier (Batch 4, B8): wording instruction + tutor tone.
-    // Defaults to Middle when the client sends none.
-    const tier = ageTierById(ageTier);
-    const tierNote = tierGuidance(tier.id);
-    const system =
-      `You write a 5-minute exam-day warmup for the guide "${typeof guideTitle === "string" && guideTitle.trim() ? guideTitle : "study guide"}". ` +
-      `Write 5 quick multiple-choice questions (3–4 options each, one correct answer, one-sentence explanation) covering the HIGHEST-YIELD concepts below — the ones most likely to be on the test. ` +
-      `Every question must come from these concepts only; never invent a fact beyond them. Keep each question short — this is a 5-minute warmup, not a full test. ` +
-      `${tierNote} ` +
-      `Concepts:\n${conceptText}`;
+    // Age tier (Batch 4, B8; Wave 10): body first, then the
+    // signed-in caller's profile tier — "middle" only when neither
+    // is available. See lib/wave10-age-tier-c.ts.
+    const tier = await resolveAgeTierId(ageTier, req.headers);
+    const system = buildWarmupSystemPrompt({
+      guideTitle:
+        typeof guideTitle === "string" && guideTitle.trim()
+          ? guideTitle
+          : "study guide",
+      conceptText,
+      tierId: tier,
+    });
     // Identical warmup requests are served from the Warmup AI's
     // cache — no provider call.
     const cacheKeyInput = JSON.stringify({
@@ -91,7 +96,7 @@ export async function POST(req: NextRequest) {
         title: c.title?.trim() ?? "",
         definition: c.definition?.trim() ?? "",
       })),
-      ageTier: tier.id,
+      ageTier: tier,
     });
     const cached = (await getCached(
       "warmup",
@@ -123,7 +128,7 @@ export async function POST(req: NextRequest) {
         );
         // Moderation gate (same pattern as /api/generate): a flagged
         // warmup is refused honestly, never shown.
-        const check = moderateText(JSON.stringify(object), tier.id);
+        const check = moderateText(JSON.stringify(object), tier);
         if (!check.ok) {
           return NextResponse.json(
             { error: "That warmup was held back: it tripped the age-appropriate content check." },

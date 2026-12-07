@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Loader2, TriangleAlert } from "lucide-react";
 import { getSupabase } from "@/lib/supabase";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
 import { syncMyMetricsToSupabase } from "@/lib/schoolSupabase";
 import {
   loadSnapMistakes,
@@ -34,7 +36,17 @@ type Mistake = {
   newProblems: Array<{ question: string; correctAnswer: string; explanation: string }>;
 };
 
-export default function SnapToSolve({ topic }: { topic?: string }) {
+export default function SnapToSolve({
+  topic,
+  ageTier,
+}: {
+  topic?: string;
+  /** Student's age/grade tier — the misconception notes and new
+   *  problems are worded for it. Optional: when absent,
+   *  authedFetch below lets the route read the signed-in profile
+   *  tier instead. */
+  ageTier?: AgeTierId;
+}) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [photo, setPhoto] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,10 +94,14 @@ export default function SnapToSolve({ topic }: { topic?: string }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/snap-to-solve", {
+      // authedFetch (Wave 10): the route reads ageTier from the
+      // body first, then the signed-in profile — so the new problems
+      // are worded for this student even before an owner threads
+      // the prop down. Signed out, a plain fetch and the default.
+      const res = await authedFetch("/api/snap-to-solve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: photo, topic }),
+        body: JSON.stringify({ image: photo, topic, ageTier }),
       });
       const data = (await res.json()) as { mistakes?: Mistake[]; unreadableNote?: string; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't read that photo.");

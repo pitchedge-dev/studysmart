@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { CheckCircle2, Loader2, Timer, XCircle } from "lucide-react";
 import type { GenerateResult } from "@/app/page";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
 
 /**
  * Exam-Day 5-Minute Warmup (Dec 1–3 mega-spec, item 20): 5 quick
@@ -18,7 +20,16 @@ type WarmupQuestion = {
   explanation: string;
 };
 
-export default function ExamWarmup({ result }: { result: GenerateResult }) {
+export default function ExamWarmup({
+  result,
+  ageTier,
+}: {
+  result: GenerateResult;
+  /** Student's age/grade tier — the warmup questions are worded
+   *  for it. Optional: when absent, authedFetch below lets the
+   *  route read the signed-in profile tier instead. */
+  ageTier?: AgeTierId;
+}) {
   const [questions, setQuestions] = useState<WarmupQuestion[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,10 +43,14 @@ export default function ExamWarmup({ result }: { result: GenerateResult }) {
         title: c.title,
         definition: c.formulaOrDefinition,
       }));
-      const res = await fetch("/api/warmup", {
+      // authedFetch (Wave 10): the route reads ageTier from the
+      // body first, then the signed-in profile — so a K–2 student
+      // gets very simple wording even before an owner threads the
+      // prop down. Signed out, a plain fetch and the route default.
+      const res = await authedFetch("/api/warmup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ guideTitle: result.guideTitle, concepts }),
+        body: JSON.stringify({ guideTitle: result.guideTitle, concepts, ageTier }),
       });
       const data = (await res.json()) as { questions?: WarmupQuestion[]; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't build the warmup.");

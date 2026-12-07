@@ -6,6 +6,7 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
+import { ageTierById, tierGuidance, type AgeTierId } from "@/lib/ageTier";
 import { dispatch } from "@/lib/ai/dispatcher";
 import {
   acquireServiceSlot,
@@ -23,6 +24,16 @@ import {
 } from "@/lib/questionTopUp";
 
 export const maxDuration = 60;
+
+/** A body value is a real tier only when it names one of the five
+ *  ids in lib/ageTier.ts. ageTierById silently maps anything else to
+ *  Middle, so this check is what stops an unknown value from
+ *  counting as a tier. */
+function validTierId(value: unknown): AgeTierId | null {
+  if (typeof value !== "string") return null;
+  const tier = ageTierById(value);
+  return tier.id === value ? tier.id : null;
+}
 
 /**
  * Infinite practice (Dec 1–3 mega-spec, item 6): given one practice
@@ -54,11 +65,14 @@ export async function POST(req: NextRequest) {
   let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
-    const { concept, topic, question, existingQuestions } = body as {
+    const { concept, topic, question, existingQuestions, ageTier } = body as {
       concept?: string;
       topic?: string;
       question?: string;
       existingQuestions?: string[];
+      /** Age & grade tier (Wave 10) — the student's own profile tier,
+       *  sent by the client when it has one. */
+      ageTier?: string;
       /** Top-up mode (Dec 5 fix — the 20-question floor must hold on a
        *  fresh generation with no user click): the client sends the
        *  whole guide and this pass appends fresh questions until it
@@ -69,6 +83,19 @@ export async function POST(req: NextRequest) {
       topUp?: boolean;
       guide?: unknown;
     };
+
+    // Age & grade tier (Wave 10): a valid body tier wins, otherwise
+    // Middle. There is NO profile fallback here — both callers
+    // (TargetedPractice, questionTopUpClient) use plain fetch with no
+    // auth token, so the server has no identity to read a profile
+    // with. Until those callers send the tier (client follow-up, not
+    // this job's files), the route honours whatever it is sent and
+    // defaults to Middle. The full tier guidance (promptModifier +
+    // tutor tone) carries the vocabulary instruction: very simple
+    // words and short sentences for K–2 / 3–5, precise academic
+    // language for 9–12 / 18+.
+    const tier = validTierId(ageTier) ?? "middle";
+    const tierNote = tierGuidance(tier);
 
     // The StudySMART Brain routes practice generation by input
     // length: a whole-guide top-up is Complex, a single similar
@@ -120,6 +147,10 @@ export async function POST(req: NextRequest) {
       for (const model of candidates.slice(0, 2)) {
         try {
           const { system, user } = topUpPrompt(guide, missing);
+          // Wave 10: the top-up questions are generated after the core
+          // guide, so they need the same tier wording — otherwise a
+          // K–2 guide gains high-school-worded questions at the end.
+          const tieredSystem = `${system} ${tierNote}`;
           const { object } = await attemptWithService(
             "personalized-practice",
             serviceTier,
@@ -128,7 +159,7 @@ export async function POST(req: NextRequest) {
               generateObjectSafe({
                 model,
                 zodSchema: TopUpQuestionsSchema,
-                system,
+                system: tieredSystem,
                 messages: [{ role: "user", content: user }],
                 maxTokens: 3072,
                 maxRetries: 0,
@@ -166,7 +197,7 @@ export async function POST(req: NextRequest) {
       .filter((q) => typeof q === "string" && q.trim())
       .slice(0, 20);
     const system =
-      `You write one new practice problem that tests the SAME skill as the given question, with different numbers, names, or scenario — a student who can do the original should be able to do this one, and a student who only memorised the original's answer cannot. ` +
+      `You write one new practice problem that tests the SAME skill as the given question, with different numbers, names, or scenario — a student who can do the original should be able to do this one, and a student who only memorised the original's answer cannot. ${tierNote} ` +
       `Topic: ${typeof topic === "string" && topic.trim() ? topic : "the guide's topic"}. ` +
       `Concept: ${typeof concept === "string" && concept.trim() ? concept : "the concept this question belongs to"}. ` +
       `The original question: "${question}". ` +

@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BellRing, FileSpreadsheet, Loader2, Megaphone } from "lucide-react";
 import type { SilentHelpAlert } from "@/app/api/silent-help/route";
+import { AGE_TIERS, type AgeTierId } from "@/lib/ageTier";
+import { resolveClientAgeTier } from "@/lib/clientAgeTier";
 
 /**
  * Teacher Portal tools (Batch 3, items 7, 8, 15) — used by the
@@ -19,13 +21,47 @@ import type { SilentHelpAlert } from "@/app/api/silent-help/route";
  * live yet, the panel says so instead of failing.
  */
 
-export function BellRingerTool() {
+export function BellRingerTool({
+  defaultAgeTier,
+}: {
+  /** The teacher's own profile tier, when the owner has it — only
+   *  the picker's STARTING value, never silent: the teacher sees
+   *  the picker and can change it to the class's grade. When the
+   *  owner did not pass one, the teacher's profile tier is resolved
+   *  the same way (lib/clientAgeTier) on mount. */
+  defaultAgeTier?: AgeTierId;
+} = {}) {
   const [lesson, setLesson] = useState("");
   const [className, setClassName] = useState("");
+  // The CLASS's grade, not the teacher's own tier: a bell-ringer
+  // for 3rd-graders must read like one. The picker below is the
+  // source of truth — it starts at the teacher's tier (or Middle)
+  // and the teacher changes it per class.
+  const [classTier, setClassTier] = useState<AgeTierId>(
+    defaultAgeTier ?? "middle"
+  );
+  const tierTouchedRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [questions, setQuestions] = useState<Array<{ question: string; options: string[]; correctAnswer: string; whyItMatters: string }> | null>(null);
   const [project, setProject] = useState(false);
+
+  // Starting value only: when the owner passed no tier, resolve
+  // the teacher's own profile tier once — but never override a
+  // pick the teacher already made.
+  useEffect(() => {
+    if (defaultAgeTier) return;
+    let cancelled = false;
+    void resolveClientAgeTier().then((tier) => {
+      if (!cancelled && tier && !tierTouchedRef.current) {
+        setClassTier(tier);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function generate() {
     if (!lesson.trim() || busy) return;
@@ -36,7 +72,10 @@ export function BellRingerTool() {
       const res = await fetch("/api/bell-ringer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lessonSummary: lesson.trim(), className: className.trim() || undefined }),
+        // ageTier (Wave 10): the CLASS's tier from the picker above
+        // — the route words the questions for those students, not
+        // for the teacher's own tier and not Middle by default.
+        body: JSON.stringify({ lessonSummary: lesson.trim(), className: className.trim() || undefined, ageTier: classTier }),
       });
       const data = (await res.json()) as { questions?: typeof questions; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't build the bell-ringer.");
@@ -60,6 +99,26 @@ export function BellRingerTool() {
       <label className="mt-3 block">
         <span className="text-sm font-bold text-ink-900">Class (optional)</span>
         <input type="text" value={className} onChange={(e) => setClassName(e.target.value)} placeholder="e.g. Period 2 Biology" className="mt-1 w-full rounded-xl border border-ink-200 px-3 py-2 text-sm font-medium" />
+      </label>
+      <label className="mt-2 block">
+        <span className="text-sm font-bold text-ink-900">Class grade / level</span>
+        <select
+          value={classTier}
+          onChange={(e) => {
+            tierTouchedRef.current = true;
+            setClassTier(e.target.value as AgeTierId);
+          }}
+          className="mt-1 w-full rounded-xl border border-ink-200 px-3 py-2 text-sm font-medium"
+        >
+          {AGE_TIERS.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label} ({t.grades})
+            </option>
+          ))}
+        </select>
+        <span className="mt-1 block text-xs font-medium text-ink-400">
+          The questions are worded for this level — pick the class you are teaching, not your own grade.
+        </span>
       </label>
       <label className="mt-2 block">
         <span className="text-sm font-bold text-ink-900">Yesterday's lesson — short summary</span>

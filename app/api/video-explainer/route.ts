@@ -16,8 +16,11 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import type { ExplainerStyle } from "@/lib/videoExplainer";
-import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
-
+import { moderateText, type AgeTierId } from "@/lib/ageTier";
+import {
+  buildVideoExplainerSystemPrompt,
+  resolveAgeTierId,
+} from "@/lib/wave10-age-tier-c";
 export const maxDuration = 60;
 
 /**
@@ -46,12 +49,6 @@ const ExplainerSchema = z.object({
   title: z.string(),
   scenes: z.array(SceneSchema).min(2).max(8),
 });
-
-const STYLE_GUIDANCE: Record<ExplainerStyle, string> = {
-  quick: "A quick 60-second recap: 3 scenes, the essentials only, no worked examples.",
-  "deep-dive": "A deep-dive whiteboard explainer: 5–6 scenes, step by step, with one worked example.",
-  story: "Story-analogy mode: 4–5 scenes that teach the idea through one everyday story analogy, then name the real concept at the end of each scene.",
-};
 
 export async function POST(req: NextRequest) {
   // Per-section AI service (Dec 5): the Video Explainer AI runs on
@@ -92,15 +89,17 @@ export async function POST(req: NextRequest) {
     const task: CostTaskKind = "video-script";
     console.log("[/api/video-explainer] cost route:", logCostRoute(task));
     const level = typeof educationLevel === "string" && educationLevel.trim() ? educationLevel.trim() : "general";
-    // Age & grade tier (Batch 4, B8): unknown values fall back to
-    // Middle inside ageTierById — never an error.
-    const tier: AgeTierId = ageTierById(ageTier).id;
-    const system =
-      `You write scripts for short animated explainer videos for a ${level} student. ${ageTierById(ageTier).promptModifier} ` +
-      `${STYLE_GUIDANCE[chosenStyle]} ` +
-      `Every scene has: a short title, narration (spoken aloud, plain conversational language, 25–60 words), on-screen text (at most 8 words — the key phrase only), and a visual direction (what the animation shows: simple shapes, arrows, a whiteboard sketch, a character acting it out). ` +
-      `Teach ONLY what is in the topic and notes below — never invent a fact, study, number or example beyond them. If the notes are thin, keep the video short and say so in the first scene's narration. ` +
-      `Topic: ${cleanTopic || "(none — use the notes)"}\nNotes:\n${cleanNotes || "(no notes supplied — explain the topic at a general level and keep it short)"}`;
+    // Age & grade tier (Batch 4, B8; Wave 10): body first, then the
+    // signed-in caller's profile tier — "middle" only when neither
+    // is available. See lib/wave10-age-tier-c.ts.
+    const tier: AgeTierId = await resolveAgeTierId(ageTier, req.headers);
+    const system = buildVideoExplainerSystemPrompt({
+      level,
+      style: chosenStyle,
+      topic: cleanTopic,
+      notes: cleanNotes,
+      tierId: tier,
+    });
     let lastErr: unknown = null;
     // Identical script requests (600 students, same topic) are
     // served from the Video Explainer AI's cache — no provider call.

@@ -3,6 +3,9 @@ import {
   MIN_GUIDE_QUESTIONS,
   missingQuestionCount,
 } from "./questionCount";
+import { authedFetch } from "./authedFetch";
+import type { AgeTierId } from "./ageTier";
+import { resolveClientAgeTier } from "./clientAgeTier";
 
 /**
  * Client-side question top-up (Dec 5 fix — the 20-question floor
@@ -52,10 +55,21 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
   guide: T;
   isStale?: () => boolean;
   onProgress?: (total: number, target: number) => void;
+  /** Student's age/grade tier — the top-up questions are worded
+   *  for it. This route has NO server-side profile fallback, so
+   *  the tier MUST travel in the body: when the caller did not
+   *  thread it, resolveClientAgeTier reads the signed-in profile
+   *  tier (same source as the app's effective tier) once, before
+   *  the loop. */
+  ageTier?: AgeTierId;
 }): Promise<TopUpClientResult<T>> {
   let guide = args.guide;
   let added = 0;
   let attempts = 0;
+  // Resolved once, before the loop — never per attempt, and never
+  // allowed to throw (a failure just means the body omits the tier
+  // and the route serves its default).
+  const tier = await resolveClientAgeTier(args.ageTier);
   for (let attempt = 0; attempt < TOP_UP_CLIENT_MAX_ATTEMPTS; attempt++) {
     if (args.isStale?.()) break;
     const total = countGuideQuestions(
@@ -65,10 +79,10 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
     args.onProgress?.(total, MIN_GUIDE_QUESTIONS);
     attempts += 1;
     try {
-      const res = await fetch("/api/more-practice", {
+      const res = await authedFetch("/api/more-practice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topUp: true, guide }),
+        body: JSON.stringify({ topUp: true, guide, ageTier: tier }),
       });
       const data = (await res.json()) as {
         guide?: T;

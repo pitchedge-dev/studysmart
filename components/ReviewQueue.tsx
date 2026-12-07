@@ -12,6 +12,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { masteryLevel } from "@/lib/mastery";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
+import { resolveClientAgeTier } from "@/lib/clientAgeTier";
 import {
   applyAnswer,
   loadErrors,
@@ -82,11 +85,18 @@ export function interleaveQuestions<T extends { conceptTitle: string }>(
 export default function ReviewQueue({
   userId,
   educationLevel,
+  ageTier,
   onActivity,
   onGenerate,
 }: {
   userId: string | null;
   educationLevel?: string;
+  /** Student's age/grade tier — the review questions are worded
+   *  for it. This route has NO server-side profile fallback, so
+   *  the tier MUST travel in the body: when no owner threaded the
+   *  prop, resolveClientAgeTier reads the signed-in profile tier
+   *  (same source as the app's effective tier) at click time. */
+  ageTier?: AgeTierId;
   /** Called for every answered review question (drives XP + streak). */
   onActivity?: (correct: boolean) => void;
   /** Called by the empty state to send the user to Generate. */
@@ -198,12 +208,17 @@ export default function ReviewQueue({
       const picked = isExpress
         ? [...due].sort((a, b) => b.record.misses - a.record.misses).slice(0, 3)
         : due.slice(0, 3);
-      const res = await fetch("/api/personalized-practice", {
+      // No profile fallback on this route — resolve the tier here
+      // (prop first, else the signed-in profile) so the body
+      // always carries one when the student has one.
+      const tier = await resolveClientAgeTier(ageTier);
+      const res = await authedFetch("/api/personalized-practice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           guideTitle: "Review queue",
           educationLevel: educationLevel ?? "",
+          ageTier: tier,
           weakConcepts: picked.map((d) => ({
             conceptTitle: d.record.conceptTitle,
             moduleTitle: d.record.moduleTitle,

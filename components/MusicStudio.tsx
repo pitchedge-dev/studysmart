@@ -21,6 +21,8 @@ import {
   X,
 } from "lucide-react";
 import { recordActivityNow, XP_PER_SECTION } from "@/lib/activity";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
 import MusicStudioExtras from "@/components/MusicStudioExtras";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import {
@@ -286,12 +288,17 @@ function InstrumentDiagram({
 
 export default function MusicStudio({
   userId = null,
+  ageTier,
 }: {
   /** Signed-in user id, when one exists (same pattern as
    *  ReviewQueue / ProgressDashboard in app/page.tsx). Scores and
    *  XP are stored per account; signed-out play uses the shared
    *  local key, like the rest of the app. */
   userId?: string | null;
+  /** Student's age/grade tier — the fingering hints are worded
+   *  for it. Optional: when absent, authedFetch below lets the
+   *  route read the signed-in profile tier instead. */
+  ageTier?: AgeTierId;
 }) {
   // ---- Stage 1: source material + instrument/part -------------------------
   const [stage, setStage] = useState<Stage>(0);
@@ -548,7 +555,11 @@ export default function MusicStudio({
             ]
           : []),
       ];
-      const res = await fetch("/api/music-part", {
+      // authedFetch (Wave 10): the route reads ageTier from the
+      // body first, then the signed-in profile — so the fingering
+      // hints are worded for this student even before an owner
+      // threads the prop down. Signed out, plain fetch + default.
+      const res = await authedFetch("/api/music-part", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -557,6 +568,7 @@ export default function MusicStudio({
           title: pieceTitle.trim() || "Untitled piece",
           audioUrl: audioUrl.trim() || undefined,
           attachments: bodyAttachments,
+          ageTier,
         }),
       });
       const data = (await res.json()) as {

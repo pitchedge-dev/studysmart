@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { GenerateResult } from "@/app/page";
 import type { AgeTierId } from "@/lib/ageTier";
+import { authedFetch } from "@/lib/authedFetch";
 import { getSupabase } from "@/lib/supabase";
 import { recordStudentMetric } from "@/lib/schoolSupabase";
 import {
@@ -230,7 +231,7 @@ export function BrainDump({
     setGradeResult(null);
     setGrading(true);
     try {
-      const res = await fetch("/api/brain-dump-grade", {
+      const res = await authedFetch("/api/brain-dump-grade", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -556,10 +557,16 @@ export function BrainDump({
 export default function GuideSlots({
   result,
   guideKey,
+  ageTier,
   studyModeLocks,
 }: {
   result: GenerateResult;
   guideKey: string | null;
+  /** Student's age/grade tier — passed to the Brain Dump AI
+   *  check below so the grade is worded for them. Optional:
+   *  when absent, the check's authedFetch lets the route read
+   *  the signed-in profile tier instead. */
+  ageTier?: AgeTierId;
   /** Study Mode (Batch 4, B6): the teacher blocked pinned formulas /
    *  notes — the pin picker and pinned bar are hidden, with a note
    *  saying why. Reading themes stay available. */
@@ -827,9 +834,11 @@ export default function GuideSlots({
       {/* 60-Second Brain Dump — the one shared implementation (see
           BrainDump above): saves feed the readiness meter. The
           guide's concepts are passed so the opt-in AI check can
-          grade the dump against this guide (no ageTier here —
-          the route defaults to Middle). */}
-      <BrainDump guideKey={guideKey} concepts={brainDumpConcepts} guideTitle={result.guideTitle} />
+          grade the dump against this guide, and the student's
+          ageTier so the grade is worded for them (when no owner
+          threaded the prop, the check's authedFetch lets the
+          route read the signed-in profile tier instead). */}
+      <BrainDump guideKey={guideKey} concepts={brainDumpConcepts} ageTier={ageTier} guideTitle={result.guideTitle} />
     </div>
   );
 }

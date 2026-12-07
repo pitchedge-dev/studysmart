@@ -116,8 +116,14 @@ export async function POST(req: NextRequest) {
       typeof educationLevel === "string" && educationLevel.trim()
         ? `Write at the ${educationLevel.trim()} level. `
         : "";
-    // Age tier (Batch 4, B8): wording instruction + tutor tone.
-    // Defaults to Middle when the client sends none.
+    // Age tier (Batch 4, B8; Wave 10 audit): wording instruction +
+    // tutor tone, via tierGuidance() in the prompt below. Defaults
+    // to Middle when the client sends none — and today the client
+    // never sends one (PersonalizedPractice + ReviewQueue post no
+    // ageTier and use plain fetch, so there is no auth token for a
+    // server-side profile read either). Until those callers send
+    // the tier (client follow-up, not this job's files), this route
+    // honours whatever it is sent and otherwise serves Middle.
     const tier = ageTierById(ageTier);
     const tierNote = tierGuidance(tier.id);
     const titleHint =

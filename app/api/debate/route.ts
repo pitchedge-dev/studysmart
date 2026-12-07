@@ -14,7 +14,11 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
+import { moderateText } from "@/lib/ageTier";
+import {
+  buildDebateSystemPrompt,
+  resolveAgeTierId,
+} from "@/lib/wave10-age-tier-c";
 import { logCostRoute } from "@/lib/costRouter";
 
 export const maxDuration = 60;
@@ -79,26 +83,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
     console.log("[/api/debate] cost route:", logCostRoute("debate"));
-    // Age tier (Batch 4, B8): wording instruction + tutor tone.
-    // Defaults to Middle when the client sends none.
-    const tier = ageTierById(ageTier);
-    const tierNote = tierGuidance(tier.id);
+    // Age tier (Batch 4, B8; Wave 10): body first, then the
+    // signed-in caller's profile tier — "middle" only when neither
+    // is available. See lib/wave10-age-tier-c.ts.
+    const tier = await resolveAgeTierId(ageTier, req.headers);
     const transcript = (Array.isArray(history) ? history : [])
       .filter((h) => h && typeof h.text === "string")
       .slice(-8)
       .map((h) => `${h.role === "student" ? "Student" : "AI"}: ${h.text}`)
       .join("\n");
-    const system =
-      `You are a devil's-advocate debate partner for a ${cleanSubject} student. ` +
-      `The student's position is: "${typeof position === "string" && position.trim() ? position.trim() : "not stated yet"}". ` +
-      `Your job: argue the OPPOSITE side, find the weakest point in what the student just said, and challenge it with one sharp question that asks for EVIDENCE from their notes — a date, a quote, a source, a fact. ` +
-      `Be fair but tough, and keep it short: one challenge, one evidence request. Never invent a historical fact or a quote — if you need a fact, ask the student for it. ` +
-      (gradeMe
-        ? ` The student asked to be graded: score their persuasiveness 1–10 from THIS debate only — how well they used evidence, answered challenges, and stayed consistent — and name one thing that was strong and one thing that was missing.`
-        : ` Do not grade yet (grade is null) — just challenge.`) +
-      `\nStudent's notes (the only evidence they may draw on):\n${typeof notes === "string" && notes.trim() ? notes.trim().slice(0, 4000) : "(no notes supplied)"}` +
-      (transcript ? `\n\nDebate so far:\n${transcript}` : "") +
-      `\n${tierNote}`;
+    const system = buildDebateSystemPrompt({
+      subject: cleanSubject,
+      position:
+        typeof position === "string" && position.trim()
+          ? position.trim()
+          : "not stated yet",
+      notes:
+        typeof notes === "string" && notes.trim()
+          ? notes.trim().slice(0, 4000)
+          : "(no notes supplied)",
+      transcript,
+      gradeMe: gradeMe === true,
+      tierId: tier,
+    });
     // An identical debate round (same topic, position, notes,
     // history and grade flag) is served from the Debate AI's
     // cache — no provider call.
@@ -109,7 +116,7 @@ export async function POST(req: NextRequest) {
       notes: typeof notes === "string" ? notes.trim().slice(0, 4000) : "",
       transcript,
       gradeMe: gradeMe === true,
-      ageTier: tier.id,
+      ageTier: tier,
     });
     const cached = (await getCached(
       "debate",
@@ -141,7 +148,7 @@ export async function POST(req: NextRequest) {
         );
         // Moderation gate (same pattern as /api/generate): a flagged
         // challenge is refused honestly, never shown.
-        const check = moderateText(JSON.stringify(object), tier.id);
+        const check = moderateText(JSON.stringify(object), tier);
         if (!check.ok) {
           return NextResponse.json(
             { error: "That challenge was held back: it tripped the age-appropriate content check. Try a different topic." },

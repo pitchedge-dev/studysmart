@@ -6,7 +6,8 @@ import {
 import { diffGuideEdit, isAdditiveRequest, restoreRemovedContent } from "@/lib/builderBot";
 import { sanitizeGuide } from "@/lib/guideQuality";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
+import { AGE_TIERS, ageTierById, moderateText, tierGuidance, type AgeTierId } from "@/lib/ageTier";
+import { getMyProfile, getSupabaseWithToken } from "@/lib/supabase";
 import {
   isOverloadedError,
   isRetryableProviderError,
@@ -25,6 +26,44 @@ import {
 // Vercel Hobby functions are killed after a short default timeout; allow the
 // full 60s so a real edit can finish instead of dying mid-stream.
 export const maxDuration = 60;
+
+/**
+ * Age tier for this request, in priority order (Wave 10 — same
+ * pattern as /api/teach-back):
+ * 1. a valid tier the client sent in the body — the app sends the
+ *    signed-in student's profile.age_tier;
+ * 2. the signed-in caller's profile tier, read from their Supabase
+ *    access token when the body sent none;
+ * 3. "middle" (the ageTierById default) only when neither is
+ *    available. A missing tier is never an error.
+ */
+function validTierId(value: unknown): AgeTierId | null {
+  return typeof value === "string" && AGE_TIERS.some((t) => t.id === value)
+    ? (value as AgeTierId)
+    : null;
+}
+
+/** Read the caller's profile tier from their Supabase access token
+ *  (same Bearer <redacted> as /api/classes/mine). Null when there is
+ *  no token, the token is not a signed-in user, or the profile has
+ *  no tier — the request then falls back to "middle". Never throws. */
+async function profileAgeTier(req: NextRequest): Promise<string | null> {
+  try {
+    const token =
+      /^Bearer\s+(.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1]?.trim() ?? null;
+    if (!token) return null;
+    const sb = getSupabaseWithToken(token);
+    if (!sb) return null;
+    const { data, error } = await sb.auth.getUser(token);
+    const user = !error ? data?.user ?? null : null;
+    if (!user) return null;
+    const profile = await getMyProfile(user.id).catch(() => null);
+    const tier = profile?.age_tier;
+    return typeof tier === "string" && tier.trim() ? tier.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 const MAX_INSTRUCTION_CHARS = 2000;
 const MAX_HISTORY_MESSAGES = 10;
@@ -115,10 +154,15 @@ export async function POST(req: NextRequest) {
     }
 
     const guideJson = JSON.stringify(compactGuide(guide), null, 1);
-    // Age tier (Batch 4, B8): the tier's wording instruction AND its
-    // tutor tone go into the prompt — tutorTone is read here, not
-    // just defined. Defaults to Middle when the client sends none.
-    const tier = ageTierById(ageTier);
+    // Age tier (Batch 4, B8; Wave 10): the tier's wording
+    // instruction AND its tutor tone go into the prompt — tutorTone
+    // is read here, not just defined. Body first, then the
+    // signed-in caller's profile tier — "middle" only when neither
+    // is available. The profile lookup runs only when the body sent
+    // no valid tier.
+    const tier = ageTierById(
+      validTierId(ageTier) ?? validTierId(await profileAgeTier(req))
+    );
     const tierNote = tierGuidance(tier.id);
     const historyText =
       cleanHistory.length > 0

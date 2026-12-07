@@ -6,7 +6,7 @@ import {
   MISSING_KEY_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, scrubPrompt, type AgeTierId } from "@/lib/ageTier";
+import { ageTierById, moderateText, scrubPrompt, tierGuidance, type AgeTierId } from "@/lib/ageTier";
 import { roastEssayRubricBlock } from "@/lib/sourceGrounding";
 import { getCached, setCached } from "@/lib/ai/cache";
 import { dispatch } from "@/lib/ai/dispatcher";
@@ -77,7 +77,11 @@ const KIND_SCHEMAS: Record<string, z.ZodTypeAny> = {
 };
 
 function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId): string {
-  const tierNote = ageTierById(tier).promptModifier;
+  // Wave 10: full tier guidance (promptModifier + tutor tone), not
+  // promptModifier alone — the tone is part of how the tier's
+  // vocabulary lands (very simple words / short sentences for K–2
+  // and 3–5; precise academic language for 9–12 and 18+).
+  const tierNote = tierGuidance(tier);
   const guide = typeof body.guideText === "string" ? body.guideText.slice(0, 6000) : "";
   const guideBlock = guide ? `The guide this comes from:\n${guide}\n\n` : "";
   const base = `${tierNote}\n\nYou help a student learn. Never invent facts beyond the supplied material. `;
@@ -146,7 +150,18 @@ export async function POST(req: NextRequest) {
     if (!schema) {
       return NextResponse.json({ error: "Unknown guide-extra kind." }, { status: 400 });
     }
-    const tier = (typeof body.ageTier === "string" ? body.ageTier : "middle") as AgeTierId;
+    // Wave 10: normalised to a real tier id, so the cache key below
+    // ("ageTier=...") and the moderation gate both use the tier the
+    // prompt actually used — an unknown body value used to ride
+    // through as-is and key a different cache entry for the same
+    // Middle prompt. No profile fallback here: callers use plain
+    // fetch with no auth token, so the server has no identity to
+    // read a profile with — the tier must arrive in the body
+    // (GuideExtras sends the profile tier; HomeworkSubTools sends
+    // it when its caller passes one).
+    const tier = ageTierById(
+      typeof body.ageTier === "string" ? body.ageTier : undefined
+    ).id;
     // Scrub student-supplied prompt text before it goes to the model.
     for (const key of ["guideText", "question", "problem", "code", "text", "essay", "rubric", "variable", "concept", "topic", "scenario", "conclusion", "data", "prompt"]) {
       if (typeof body[key] === "string") body[key] = scrubPrompt(body[key] as string);

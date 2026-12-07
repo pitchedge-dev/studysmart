@@ -3,6 +3,9 @@
 import { useState } from "react";
 import { CheckCircle2, Loader2, Plus, Sparkles, XCircle } from "lucide-react";
 import type { ErrorAnswerInput } from "@/lib/errorTracking";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
+import { resolveClientAgeTier } from "@/lib/clientAgeTier";
 import WhyWrongList, { type WhyWrongEntryLike } from "./WhyWrongList";
 
 export type PracticeProblem = {
@@ -79,12 +82,20 @@ function normalize(value: string) {
 
 export default function TargetedPractice({
   modules,
+  ageTier,
   onAskTutor,
   onProgress,
   onAnswer,
   studyModeLocks,
 }: {
   modules: StudyModule[];
+  /** Student's age/grade tier — the new similar problems are
+   *  worded for it. This route has NO server-side profile
+   *  fallback, so the tier MUST travel in the body: when no owner
+   *  threaded the prop, resolveClientAgeTier reads the signed-in
+   *  profile tier (same source as the app's effective tier) at
+   *  click time. */
+  ageTier?: AgeTierId;
   onAskTutor: (args: {
     question: string;
     picked: string;
@@ -123,7 +134,11 @@ export default function TargetedPractice({
     setMoreBusy((prev) => ({ ...prev, [groupKey]: true }));
     setMoreError((prev) => ({ ...prev, [groupKey]: null }));
     try {
-      const res = await fetch("/api/more-practice", {
+      // No profile fallback on this route — resolve the tier here
+      // (prop first, else the signed-in profile) so the body
+      // always carries one when the student has one.
+      const tier = await resolveClientAgeTier(ageTier);
+      const res = await authedFetch("/api/more-practice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -131,6 +146,7 @@ export default function TargetedPractice({
           topic: moduleTitle,
           question: seed.question,
           existingQuestions: allQuestions,
+          ageTier: tier,
         }),
       });
       const data = (await res.json()) as {

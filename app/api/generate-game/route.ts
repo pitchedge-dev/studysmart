@@ -18,6 +18,7 @@ import {
 } from "@/lib/ai/run";
 import { cleanQuestions, repairQuestion } from "@/lib/arenaQuestions";
 import {
+  ageTierForEducationLevel,
   buildImageMessage,
   classifyGameError,
   deriveCardsFromQuestions,
@@ -32,6 +33,7 @@ import {
   shortfallFor,
 } from "@/lib/arenaGenerate";
 import { modelLabel } from "@/lib/providers";
+import { ageTierById, tierGuidance, type AgeTierId } from "@/lib/ageTier";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 // Game CONCEPTS (Wave 9, item 4): the concept schema + validation live
 // in lib/arenaConcepts.ts (pure, testable) — the route only calls them
@@ -44,7 +46,7 @@ import {
 } from "@/lib/arenaConcepts";
 // Free-plan enforcement (Dec 5, plans job): server-side usage check
 // before serving, usage recorded only after a game is served.
-import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
+import { enforcePlanLimit, recordUsageEvent, type PlanContext } from "@/lib/planServer";
 // Game/template shapes live in lib/routeSchemas.ts (moved there so the
 // strict-schema logic test can import the real definitions — Next.js
 // route files may not export anything but route fields).
@@ -142,6 +144,64 @@ function studyHoursGameGuidance(hours?: string): string {
   }
 }
 
+/** A body/profile value is a real tier only when it names one of the
+ *  five ids in lib/ageTier.ts. ageTierById silently maps anything
+ *  else to Middle, so this check is what stops an unknown value
+ *  from winning over the profile tier below — and what stops a
+ *  stored null from counting as a tier. */
+function validTierId(value: unknown): AgeTierId | null {
+  if (typeof value !== "string") return null;
+  const tier = ageTierById(value);
+  return tier.id === value ? tier.id : null;
+}
+
+/**
+ * Wave 10 — read the signed-in user's age tier from their profile
+ * row (profiles.age_tier, migration 0020). Uses the plan gate's
+ * already-resolved user + token-scoped client, so no second auth
+ * lookup. Null when there is no signed-in user, no tier stored, or
+ * the read fails: the caller then falls back to Middle, exactly as
+ * before. A failed profile read must never fail a game build.
+ */
+async function profileAgeTier(ctx: PlanContext): Promise<AgeTierId | null> {
+  if (!ctx.user || !ctx.sb) return null;
+  try {
+    const { data } = await ctx.sb
+      .from("profiles")
+      .select("age_tier")
+      .eq("user_id", ctx.user.id)
+      .maybeSingle();
+    return validTierId((data as { age_tier?: unknown } | null)?.age_tier);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Wave 10 — the tier for this game. Precedence: an explicitly picked
+ * education level wins — it is the game's declared audience, and
+ * what the Arena UI shows as "Built for". Only a level the form
+ * actually offers counts: an empty pick ("", the form default) must
+ * NOT win, or it would mask the profile tier with
+ * ageTierForEducationLevel("")'s "middle". Then a valid tier in the
+ * body; then the signed-in user's profile tier; otherwise Middle.
+ */
+async function resolveGameAgeTier(args: {
+  bodyTier: unknown;
+  educationLevel?: string;
+  planCtx: PlanContext;
+}): Promise<AgeTierId> {
+  if (
+    typeof args.educationLevel === "string" &&
+    educationGuidance(args.educationLevel) !== ""
+  ) {
+    return ageTierById(ageTierForEducationLevel(args.educationLevel)).id;
+  }
+  return (
+    validTierId(args.bodyTier) ?? (await profileAgeTier(args.planCtx)) ?? "middle"
+  );
+}
+
 export async function POST(req: NextRequest) {
   // Wall-clock deadline for the WHOLE request (Dec 5 fix): Vercel
   // kills this function at 60s, and the old code could burn far
@@ -175,6 +235,7 @@ export async function POST(req: NextRequest) {
       studyHours,
       includeQuiz,
       includeConcepts,
+      ageTier,
     } = body as {
       topicOrNotes?: string;
       playerCount?: number;
@@ -188,6 +249,9 @@ export async function POST(req: NextRequest) {
       studyHours?: string;
       includeQuiz?: boolean;
       includeConcepts?: boolean;
+      /** Age & grade tier (Wave 10) — the player's own profile tier,
+       *  sent by the client when it has one. */
+      ageTier?: string;
     };
 
     // ---- Arena image upload (Batch 4, A1): up to 3 photos /
@@ -256,6 +320,19 @@ export async function POST(req: NextRequest) {
       }
     };
 
+    // Age & grade tier (Wave 10): the game never had one — vocabulary
+    // followed only the per-game education-level pick, and that pick
+    // defaults to empty, so most games were written with no tier
+    // control at all. The full tier guidance (promptModifier + tutor
+    // tone) rides in optionGuidance below, so it reaches all three
+    // prompt sites — templates, concepts, and the full game.
+    const tier = await resolveGameAgeTier({
+      bodyTier: ageTier,
+      educationLevel,
+      planCtx: planGate.ctx,
+    });
+    const tierNote = tierGuidance(tier);
+
     // ---- Arena generation options — the SAME options as the study-guide
     // form (education level, test timing, study time, and the two
     // toggles), passed through by BattleArena. Each one genuinely
@@ -268,6 +345,7 @@ export async function POST(req: NextRequest) {
     const useQuiz = includeQuiz !== false || includeConcepts === false;
     const useConcepts = includeConcepts !== false || includeQuiz === false;
     const optionGuidance = [
+      tierNote,
       educationGuidance(educationLevel),
       testTimingGuidance(testTiming),
       studyHoursGameGuidance(studyHours),
@@ -310,6 +388,7 @@ export async function POST(req: NextRequest) {
       educationLevel,
       testTiming,
       studyHours,
+      ageTier: tier,
       includeQuiz,
       includeConcepts,
       playerCount,

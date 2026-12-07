@@ -26,6 +26,8 @@ import {
 } from "@/lib/schoolSupabase";
 import { DEFAULT_STUDY_MODE_SETTINGS } from "@/lib/studyMode";
 import { authedFetch } from "@/lib/authedFetch";
+import { getMyProfile } from "@/lib/supabase";
+import type { AgeTierId } from "@/lib/ageTier";
 import type { RegisteredSchool } from "@/lib/school";
 import SymbolPalette from "@/components/SymbolPalette";
 import BattleArena, { type GameData } from "@/components/BattleArena";
@@ -114,6 +116,31 @@ export default function AssignmentBuilder({
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [launchNote, setLaunchNote] = useState<string | null>(null);
   const [launchedGame, setLaunchedGame] = useState<{ game: GameData; key: number } | null>(null);
+  /** The teacher's own profile tier (Wave 10): threaded into the
+   *  /api/chat drafting calls and the /api/generate-game top-up
+   *  below, so the drafted questions are worded for the teacher's
+   *  level instead of Middle. (The game itself is for the class —
+   *  the teacher's tier is only the drafting level; the class
+   *  grade picker lives on the bell-ringer, not here.) Loaded once
+   *  per teacher; null while unknown. */
+  const [teacherAgeTier, setTeacherAgeTier] = useState<AgeTierId | null>(null);
+  useEffect(() => {
+    if (!userId) {
+      setTeacherAgeTier(null);
+      return;
+    }
+    let cancelled = false;
+    void getMyProfile(userId)
+      .then((profile) => {
+        if (!cancelled) setTeacherAgeTier(profile?.age_tier ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setTeacherAgeTier(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   /** The field the palette inserts into (last-focused text field). */
   const activeFieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
@@ -258,6 +285,11 @@ export default function AssignmentBuilder({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          // ageTier (Wave 10): the teacher's profile tier — the
+          // route words the drafted question for it instead of
+          // Middle. (authedFetch already lets the route fall back
+          // to the profile; the body makes it explicit.)
+          ageTier: teacherAgeTier ?? undefined,
           messages: [
             {
               role: "user",
@@ -505,6 +537,10 @@ export default function AssignmentBuilder({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            // ageTier (Wave 10): the teacher's profile tier — the
+            // route words the top-up questions for it instead of
+            // Middle when no education level was sent.
+            ageTier: teacherAgeTier ?? undefined,
             topicOrNotes: `${doc.title} (${doc.subject || "general"}). Write ${need} NEW multiple-choice questions for a class game on this topic. Do NOT repeat or rephrase these questions: ${questions.map((q) => q.question).join(" | ") || "none yet"}.`,
             step: "full",
             questionCount: need,
@@ -568,6 +604,7 @@ export default function AssignmentBuilder({
         </div>
         <BattleArena
           guideTopic={title.trim() || "Assignment Game"}
+          ageTier={teacherAgeTier ?? undefined}
           initialGame={launchedGame.game}
           initialGameKey={launchedGame.key}
         />

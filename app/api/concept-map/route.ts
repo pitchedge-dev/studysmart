@@ -14,8 +14,11 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
-
+import { moderateText } from "@/lib/ageTier";
+import {
+  buildConceptMapSystemPrompt,
+  resolveAgeTierId,
+} from "@/lib/wave10-age-tier-c";
 export const maxDuration = 60;
 
 /**
@@ -85,16 +88,18 @@ export async function POST(req: NextRequest) {
     const conceptText = list
       .map((c, i) => `${i + 1}. ${c.title}${c.definition ? ` — ${c.definition}` : ""}`)
       .join("\n");
-    // Age tier (Batch 4, B8): wording instruction + tutor tone.
-    // Defaults to Middle when the client sends none.
-    const tier = ageTierById(ageTier);
-    const tierNote = tierGuidance(tier.id);
-    const system =
-      `You build a concept map from the concepts below (guide: "${typeof guideTitle === "string" && guideTitle.trim() ? guideTitle : "study guide"}"). ` +
-      `Return nodes (one per concept, id = its number as a string, label = the concept title, detail = one short phrase saying what it is) and edges (from/to are node ids; label = the relationship in 1–4 words, e.g. "causes", "is a type of", "needs"). ` +
-      `Use ONLY the concepts listed — never add a concept, and never invent a relationship the concepts do not support. Keep edges to the clearest relationships (at most 20). ` +
-      `${tierNote} ` +
-      `Concepts:\n${conceptText}`;
+    // Age tier (Batch 4, B8; Wave 10): body first, then the
+    // signed-in caller's profile tier — "middle" only when neither
+    // is available. See lib/wave10-age-tier-c.ts.
+    const tier = await resolveAgeTierId(ageTier, req.headers);
+    const system = buildConceptMapSystemPrompt({
+      guideTitle:
+        typeof guideTitle === "string" && guideTitle.trim()
+          ? guideTitle
+          : "study guide",
+      conceptText,
+      tierId: tier,
+    });
     // Identical map requests are served from the Concept Map AI's
     // cache — no provider call.
     const cacheKeyInput = JSON.stringify({
@@ -103,7 +108,7 @@ export async function POST(req: NextRequest) {
         title: c.title?.trim() ?? "",
         definition: c.definition?.trim() ?? "",
       })),
-      ageTier: tier.id,
+      ageTier: tier,
     });
     const cached = (await getCached(
       "concept-map",
@@ -139,7 +144,7 @@ export async function POST(req: NextRequest) {
         const edges = object.edges.filter((e) => ids.has(e.from) && ids.has(e.to) && e.from !== e.to);
         // Moderation gate (same pattern as /api/generate): a flagged
         // map is refused honestly, never shown.
-        const check = moderateText(JSON.stringify({ nodes: object.nodes, edges }), tier.id);
+        const check = moderateText(JSON.stringify({ nodes: object.nodes, edges }), tier);
         if (!check.ok) {
           return NextResponse.json(
             { error: "That concept map was held back: it tripped the age-appropriate content check." },

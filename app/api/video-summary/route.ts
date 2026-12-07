@@ -15,7 +15,11 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
+import { moderateText, tierGuidance } from "@/lib/ageTier";
+import {
+  buildVideoSummaryPrompt,
+  resolveAgeTierId,
+} from "@/lib/wave10-age-tier-c";
 import {
   classifyChatError,
   type ChatAttemptRecord,
@@ -53,53 +57,6 @@ type VideoSummaryBody = {
   ageTier?: unknown;
 };
 
-function buildPrompt(input: {
-  /** Null when the topic must be derived from the transcript
-   *  (transcript-only input — see resolveVideoSummaryTopic). */
-  topic: string | null;
-  educationLevel: string;
-  transcript: string | null;
-  videoTitle: string | null;
-  sourceNote: string;
-}): string {
-  const { topic, educationLevel, transcript, videoTitle, sourceNote } = input;
-  const transcriptBlock =
-    transcript !== null
-      ? `LECTURE TRANSCRIPT (the video's own words — base the summary on this, not on general knowledge):\n\n${transcript}\n\n`
-      : "";
-  const topicLine =
-    topic !== null
-      ? `Summarize a video for a student. Topic: ${topic}.`
-      : `Summarize a video for a student. Topic: derive a short title (under 10 words) from the transcript below — the title must come from what the transcript actually covers, never a generic title.`;
-  const topicFieldLine =
-    topic !== null
-      ? `- topic: the topic, as a short title (use "${topic}" unless the transcript shows a clearly different topic).`
-      : `- topic: the short title you derived from the transcript.`;
-  const chaptersRule =
-    transcript !== null
-      ? `Chapters: ONLY include chapters whose timestamps appear IN THE TRANSCRIPT ABOVE (timestamps look like [MM:SS] or [HH:MM:SS]). Copy each timestamp exactly, converted to seconds. If the transcript has NO timestamps, return chapters: []. Never invent a timestamp.`
-      : `Chapters: return chapters: [] — NO transcript was provided, so no timestamps exist. Never invent timestamps.`;
-  return [
-    topicLine,
-    videoTitle ? `The video is titled "${videoTitle}".` : "",
-    `Education level: ${educationLevel} — write at the right level for this student.`,
-    sourceNote,
-    "",
-    transcriptBlock,
-    `Return a JSON object with exactly these fields:`,
-    topicFieldLine,
-    `- tldr: a summary in EXACTLY 3 sentences — no more, no fewer. Each sentence ends with a period. This is a hard requirement.`,
-    `- ${chaptersRule}`,
-    `- takeaways: 4 to 6 core takeaways, each one clear sentence.`,
-    `- vocabulary: up to 8 key terms from the video/transcript, each with a short definition in the student's own level. [] if there are no real terms.`,
-    `- formulas: ONLY formulas actually stated in the transcript or central to this topic. [] if there are none — never invent a formula.`,
-    ``,
-    `HONESTY RULES: Only use facts from the transcript when one was provided. Do not invent studies, quotes, numbers, URLs, timestamps, or formulas. If something is not in the transcript, say so by leaving the field empty — never fill it with a guess.`,
-  ]
-    .filter((line) => line !== "")
-    .join("\n");
-}
-
 export async function POST(req: NextRequest) {
   // Per-section AI service (Dec 5): Video Summary AI — its own
   // cache, queue and 5-deep chain. The slot is released in the
@@ -120,12 +77,14 @@ export async function POST(req: NextRequest) {
       isEducationLevel(body.educationLevel)
         ? body.educationLevel
         : "";
-    // Age tier (Batch 4, B8): wording instruction + tutor tone.
-    // Defaults to Middle when the client sends none.
-    const tier = ageTierById(
-      typeof body.ageTier === "string" ? body.ageTier : undefined
+    // Age tier (Batch 4, B8; Wave 10): body first, then the
+    // signed-in caller's profile tier — "middle" only when neither
+    // is available. See lib/wave10-age-tier-c.ts.
+    const tier = await resolveAgeTierId(
+      typeof body.ageTier === "string" ? body.ageTier : undefined,
+      req.headers
     );
-    const tierNote = tierGuidance(tier.id);
+    const tierNote = tierGuidance(tier);
 
     if (!videoUrl && !transcript && !topicInput) {
       // An uploaded file alone has no content the server can read:
@@ -238,7 +197,7 @@ export async function POST(req: NextRequest) {
       educationLevel,
       transcript: truncatedTranscript,
       videoTitle,
-      ageTier: tier.id,
+      ageTier: tier,
     });
     const cached = (await getCached(
       "video-summary",
@@ -275,12 +234,13 @@ export async function POST(req: NextRequest) {
               zodSchema: VideoSummarySchema,
               system:
                 `You summarize educational videos for a student. Return ONLY the requested JSON object — no extra text, no markdown. Never invent facts, timestamps, formulas, or sources. ${tierNote}`,
-              prompt: buildPrompt({
+              prompt: buildVideoSummaryPrompt({
                 topic,
                 educationLevel,
                 transcript: truncatedTranscript,
                 videoTitle,
                 sourceNote,
+                tierId: tier,
               }),
               maxTokens: 2048,
               maxRetries: 0,
@@ -298,7 +258,7 @@ export async function POST(req: NextRequest) {
         }
         // Moderation gate (same pattern as /api/generate): a flagged
         // summary is refused honestly, never shown.
-        const check = moderateText(JSON.stringify(summary), tier.id);
+        const check = moderateText(JSON.stringify(summary), tier);
         if (!check.ok) {
           return NextResponse.json(
             { error: "That summary was held back: it tripped the age-appropriate content check. Try a different video." },

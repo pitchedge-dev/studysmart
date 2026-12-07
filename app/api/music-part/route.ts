@@ -33,8 +33,11 @@ import {
   isMusicPart,
   parseMusicPartJson,
 } from "@/lib/musicStudio";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
-
+import { moderateText } from "@/lib/ageTier";
+import {
+  buildMusicPartSystem,
+  resolveAgeTierId,
+} from "@/lib/wave10-age-tier-c";
 export const maxDuration = 60;
 
 const NO_VISION_MUSIC_REPLY =
@@ -165,25 +168,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Age tier (Batch 4, B8) — resolved once, used for the prompt
-    // guidance below and the moderation gate on the reply.
-    const tier = ageTierById(ageTier);
-    const system = [
-      "You break down one part of a piece of music note by note, for a student learning an instrument.",
-      `Instrument: ${instrument}. Part: ${part}. Piece: "${cleanTitle}".`,
-      // Wording instruction + tutor tone for this tier.
-      tierGuidance(tier.id),
-      "Return ONLY a JSON object, no other text, in exactly this shape:",
-      '{"notes": [{"note": "C4", "letter": "C", "durationBeats": 1, "fingeringHint": "Right-hand thumb on middle C"}]}',
-      "Rules:",
-      "- note is scientific pitch notation (letter, optional # or b, octave number, e.g. C4, F#3, Bb4). Every note must be a real, parseable note name.",
-      "- letter is the note's letter name (e.g. C, F sharp, B flat).",
-      "- durationBeats is the length in beats, a positive number (fractions allowed, e.g. 0.5).",
-      "- fingeringHint is one short, practical hint for playing this note on the chosen instrument (which finger, key, string, valve, or position).",
-      "- Break down ONLY the requested part — do not add other parts or instruments.",
-      "- Only include notes supported by the sheet music, the pasted text, or the named piece. If the source does not support a full breakdown, return the notes you can support and no invented ones.",
-      "- Keep the breakdown to at most 64 notes.",
-    ].join("\n");
+    // Age tier (Batch 4, B8; Wave 10) — resolved once, used for
+    // the prompt guidance below and the moderation gate on the
+    // reply. Body first, then the signed-in caller's profile tier —
+    // "middle" only when neither is available.
+    // See lib/wave10-age-tier-c.ts.
+    const tier = await resolveAgeTierId(ageTier, req.headers);
+    const system = buildMusicPartSystem({
+      instrument,
+      part,
+      title: cleanTitle,
+      tierId: tier,
+    });
 
     const userText = `Break down the ${part} part of "${cleanTitle}" for ${instrument}, note by note.${sourceLines.join("")}`;
 
@@ -230,7 +226,7 @@ export async function POST(req: NextRequest) {
         // Moderation gate (same pattern as /api/generate): check the
         // fingering hints before they reach the student. A flagged
         // breakdown is refused honestly, never shown.
-        const check = moderateText(JSON.stringify(notes), tier.id);
+        const check = moderateText(JSON.stringify(notes), tier);
         if (!check.ok) {
           return NextResponse.json(
             { error: "That breakdown was held back: it tripped the age-appropriate content check. Try different notes or lyrics." },

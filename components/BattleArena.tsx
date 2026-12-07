@@ -40,6 +40,7 @@ import { playArenaSound } from "@/lib/arenaSound";
 import { resolveBlitzPlayMode } from "@/lib/blitz";
 import type { ArenaSetup } from "@/lib/navGroups";
 import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
 import {
   ageTierForEducationLevel,
   bountyStealXp,
@@ -284,6 +285,7 @@ export default function BattleArena({
   guideContent,
   topicType,
   user,
+  ageTier,
   initialGame,
   initialGameKey,
   /** Nav deep-link setup (Wave 5): pre-configures the Arena from a
@@ -306,6 +308,12 @@ export default function BattleArena({
   topicType?: string;
   /** Signed-in user: generated games are auto-saved to their account. */
   user?: AppUser | null;
+  /** Player's age/grade tier — threaded into every /api/generate-game
+   *  call. Optional: when absent, the profile tier below is resolved
+   *  from the signed-in user instead. (A picked education level
+   *  still wins server-side — it is the game's declared audience —
+   *  so the tier only fills the gap when no level was picked.) */
+  ageTier?: AgeTierId;
   /** A saved or published game to load (from Your Study Guides / Browse). */
   initialGame?: GameData | null;
   /** Change this to re-load initialGame. */
@@ -434,6 +442,34 @@ export default function BattleArena({
   const [arenaEducation, setArenaEducation] = useState("");
   const [arenaTestTiming, setArenaTestTiming] = useState("");
   const [arenaStudyHours, setArenaStudyHours] = useState("");
+  /** The signed-in player's profile tier (Wave 10): the fallback
+   *  for every /api/generate-game call when the owner threaded no
+   *  ageTier prop — same profile.age_tier the app's effective tier
+   *  reads first. Loaded once per user; null while unknown. */
+  const [profileAgeTier, setProfileAgeTier] = useState<AgeTierId | null>(null);
+  useEffect(() => {
+    if (!user?.id) {
+      setProfileAgeTier(null);
+      return;
+    }
+    let cancelled = false;
+    void getMyProfile(user.id)
+      .then((profile) => {
+        if (!cancelled) setProfileAgeTier(profile?.age_tier ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setProfileAgeTier(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+  /** The tier every generate-game builder call sends: the threaded
+   *  prop first, else the signed-in profile tier. Undefined when
+   *  neither is known — the builders then derive it from the
+   *  picked education level, and the route falls back to the
+   *  profile via the Bearer token. */
+  const arenaAgeTier = ageTier ?? profileAgeTier ?? undefined;
   const [includeQuiz, setIncludeQuiz] = useState(true);
   const [includeConcepts, setIncludeConcepts] = useState(true);
   const [arenaFiles, setArenaFiles] = useState<ArenaUploadedFile[]>([]);
@@ -1138,6 +1174,10 @@ export default function BattleArena({
             source: sourceWithUploads(source.trim()),
             topicType: o.topicType ?? topicType,
             educationLevel: o.educationLevel,
+            // ageTier (Wave 10): the player's profile tier when no
+            // owner threaded one — the builder sends it, and the
+            // route uses it whenever no education level was picked.
+            ageTier: arenaAgeTier,
             testTiming: o.testTiming,
             studyHours: o.studyHours,
             includeQuiz: o.includeQuiz,
@@ -1199,6 +1239,10 @@ export default function BattleArena({
             source: sourceWithUploads(source.trim()),
             topicType: o.topicType ?? topicType,
             educationLevel: o.educationLevel,
+            // ageTier (Wave 10): the player's profile tier when no
+            // owner threaded one — the builder sends it, and the
+            // route uses it whenever no education level was picked.
+            ageTier: arenaAgeTier,
             testTiming: o.testTiming,
             studyHours: o.studyHours,
             includeQuiz: o.includeQuiz,
@@ -1243,6 +1287,10 @@ export default function BattleArena({
         playerCount,
         topicType,
         educationLevel: arenaEducation,
+        // ageTier (Wave 10): the player's profile tier when no
+        // owner threaded one — the builder sends it, and the route
+        // uses it whenever no education level was picked.
+        ageTier: arenaAgeTier,
         testTiming: arenaTestTiming,
         studyHours: arenaStudyHours,
         includeQuiz,
@@ -1431,6 +1479,10 @@ export default function BattleArena({
         playerCount: resolvedPlayers,
         topicType: o.topicType ?? topicType,
         educationLevel: o.educationLevel,
+        // ageTier (Wave 10): the player's profile tier when no
+        // owner threaded one — the builder sends it, and the route
+        // uses it whenever no education level was picked.
+        ageTier: arenaAgeTier,
         testTiming: o.testTiming,
         studyHours: o.studyHours,
         includeQuiz: o.includeQuiz,
@@ -1462,6 +1514,10 @@ export default function BattleArena({
         playerCount,
         topicType,
         educationLevel: arenaEducation,
+        // ageTier (Wave 10): the player's profile tier when no
+        // owner threaded one — the builder sends it, and the route
+        // uses it whenever no education level was picked.
+        ageTier: arenaAgeTier,
         testTiming: arenaTestTiming,
         studyHours: arenaStudyHours,
         includeQuiz,

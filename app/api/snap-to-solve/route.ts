@@ -13,8 +13,11 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { ageTierById, moderateText, tierGuidance } from "@/lib/ageTier";
-
+import { moderateText } from "@/lib/ageTier";
+import {
+  buildSnapToSolveSystemPrompt,
+  resolveAgeTierId,
+} from "@/lib/wave10-age-tier-c";
 export const maxDuration = 60;
 
 /**
@@ -85,16 +88,17 @@ export async function POST(req: NextRequest) {
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
-    // Age tier (Batch 4, B8): wording instruction + tutor tone.
-    // Defaults to Middle when the client sends none.
-    const tier = ageTierById(ageTier);
-    const tierNote = tierGuidance(tier.id);
-    const system =
-      `You look at a photo of a student's graded work (topic: ${typeof topic === "string" && topic.trim() ? topic : "the student's subject"}). ` +
-      `Find the questions that are marked wrong — teacher crosses, circles, corrections, or wrong answers the student can see. ` +
-      `For each mistake (at most 5): questionRef (the question number if visible, otherwise the question text as read), whatWentWrong (what the student wrote and why it is wrong), misconception (the likely misunderstanding behind it), confidence (low/medium/high — low when the handwriting or the mark is hard to read), and exactly 3 NEW practice problems on the same skill (question, correctAnswer, explanation) so the student can re-learn it. ` +
-      `RULES: never invent a question number or answer you cannot see in the photo. If a mark is unclear, say so with low confidence instead of guessing. If NOTHING in the photo is marked wrong, return an empty mistakes list and say so in unreadableNote. Never claim perfect detection. ` +
-      `${tierNote}`;
+    // Age tier (Batch 4, B8; Wave 10): body first, then the
+    // signed-in caller's profile tier — "middle" only when neither
+    // is available. See lib/wave10-age-tier-c.ts.
+    const tier = await resolveAgeTierId(ageTier, req.headers);
+    const system = buildSnapToSolveSystemPrompt({
+      topic:
+        typeof topic === "string" && topic.trim()
+          ? topic
+          : "the student's subject",
+      tierId: tier,
+    });
     let lastErr: unknown = null;
     slot = await acquireServiceSlot("snap-to-solve", serviceTier);
     for (const model of models) {
@@ -125,7 +129,7 @@ export async function POST(req: NextRequest) {
         );
         // Moderation gate (same pattern as /api/generate): a flagged
         // reading is refused honestly, never shown.
-        const check = moderateText(JSON.stringify(object), tier.id);
+        const check = moderateText(JSON.stringify(object), tier);
         if (!check.ok) {
           return NextResponse.json(
             { error: "That reading was held back: it tripped the age-appropriate content check. Try a clearer photo." },

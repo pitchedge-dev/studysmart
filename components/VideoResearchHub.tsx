@@ -15,6 +15,8 @@ import {
   Youtube,
 } from "lucide-react";
 import { recordActivityNow, XP_PER_MASTERY, XP_PER_SECTION } from "@/lib/activity";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
 import type { ResolvedGuideVideos } from "@/lib/guideSources";
 import {
   applyCardMark,
@@ -104,11 +106,17 @@ type DeckState = {
  */
 export default function VideoResearchHub({
   userId,
+  ageTier,
   onTurnIntoGuide,
 }: {
   /** The signed-in user's id (or null signed out) — the same
    *  userId={user?.id ?? null} pattern the other sections use. */
   userId?: string | null;
+  /** Student's age/grade tier — the summary, takeaways and
+   *  vocabulary definitions are worded for it. Optional: when
+   *  absent, authedFetch below lets the route read the signed-in
+   *  profile tier instead. */
+  ageTier?: AgeTierId;
   /** Called with (topic, summary text, education level) when the
    *  student turns the summary into a study guide. The wiring agent
    *  connects this to the existing study-guide generator — the level
@@ -217,7 +225,11 @@ export default function VideoResearchHub({
     setDeck(null);
     setWatchNext(null);
     try {
-      const res = await fetch("/api/video-summary", {
+      // authedFetch (Wave 10): the route reads ageTier from the
+      // body first, then the signed-in profile — so the summary is
+      // worded for this student even before an owner threads the
+      // prop down. Signed out, a plain fetch and the route default.
+      const res = await authedFetch("/api/video-summary", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -226,6 +238,7 @@ export default function VideoResearchHub({
           educationLevel,
           topic: topicInput.trim() || undefined,
           fileName: file?.name,
+          ageTier,
         }),
         signal: AbortSignal.timeout(55000),
       });
@@ -275,7 +288,11 @@ export default function VideoResearchHub({
     let cancelled = false;
     setWatchNextLoading(true);
     const params = new URLSearchParams({ topic: summary.topic });
-    fetch(`/api/videos?${params.toString()}`, {
+    // authedFetch (Wave 10): /api/videos reads the ageTier query
+    // param first, then the signed-in profile — the Bearer token
+    // here is what lets a signed-in student get suggestions
+    // moderated for their tier instead of Middle.
+    authedFetch(`/api/videos?${params.toString()}`, {
       signal: AbortSignal.timeout(20000),
     })
       .then((res) => res.json())

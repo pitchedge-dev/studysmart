@@ -225,6 +225,7 @@ export default function GuideView({
     });
     const topped = await topUpGuideToFloor({
       guide: result as unknown as Record<string, unknown>,
+      ageTier,
       onProgress: (total) => setTopUpStatus({ state: "running", total }),
     });
     if (topped.added > 0) {
@@ -337,6 +338,7 @@ export default function GuideView({
     const fields = await requestEnrichment({
       text: result.studyGuide,
       images: [],
+      ageTier,
     });
     if (!fields) {
       setEnrichmentStatus("failed");
@@ -1394,7 +1396,7 @@ export default function GuideView({
           {/* In-guide slots (Dec 1–3 mega-spec, item 19): reading
               themes, pin-to-top, Commute Cram, confidence pulse check,
               60-second brain dump. */}
-          <GuideSlots result={result} guideKey={guideKey} studyModeLocks={studyModeLocks} />
+          <GuideSlots result={result} guideKey={guideKey} ageTier={ageTier} studyModeLocks={studyModeLocks} />
 
           {/* Objectives */}
           {result.objectives && result.objectives.length > 0 && (
@@ -1665,6 +1667,7 @@ export default function GuideView({
                         example={mod.reasoningExample}
                         moduleTitle={mod.title}
                         conceptTitle={mod.concepts[0]?.title ?? mod.title}
+                        ageTier={ageTier}
                         onAnswer={recordAnswer}
                       />
                     )}
@@ -1787,6 +1790,7 @@ export default function GuideView({
                 modules={modules}
                 onAskTutor={openPracticeTutor}
                 onAnswer={recordAnswer}
+                ageTier={ageTier}
                 onProgress={(answered, correct) => setPracticeProgress({ answered, correct })}
                 studyModeLocks={studyModeLocks}
               />
@@ -1800,6 +1804,7 @@ export default function GuideView({
             guideKey={guideKey}
             guideTitle={result.guideTitle ?? "Study guide"}
             educationLevel={meta?.educationLevel ?? ""}
+            ageTier={ageTier}
             weak={guideErrors.weak}
             mastered={guideErrors.mastered}
             signedIn={Boolean(userId)}
@@ -1839,6 +1844,7 @@ export default function GuideView({
             <GuideVideos
               topic={result.guideTitle ?? "Study guide"}
               moduleTitles={modules.map((m) => m.title)}
+              ageTier={ageTier}
               guideKey={
                 guideKey ??
                 `${result.guideTitle}::${result.studyGuide.length}`
@@ -1945,8 +1951,8 @@ export default function GuideView({
           {/* Concept map / timeline toggle + Snap-to-Solve + Exam-Day
               warmup (Dec 1–3 mega-spec, items 19 + 20). */}
           <ConceptMapView result={result} ageTier={ageTier} />
-          <SnapToSolve topic={result.guideTitle} />
-          <ExamWarmup result={result} />
+          <SnapToSolve topic={result.guideTitle} ageTier={ageTier} />
+          <ExamWarmup result={result} ageTier={ageTier} />
           {/* Batch 3 in-guide tools (Dec 5, job 5 — guide-path
               symmetry): mini-explainers, mind map, autopsy, Battle My
               Mistakes, debate — the same tools the fresh inline guide

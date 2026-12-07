@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import type { ReasoningExample } from "./TargetedPractice";
 import type { ErrorAnswerInput } from "@/lib/errorTracking";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
 import ReasoningCanvas from "./ReasoningCanvas";
 
 export type ReasoningCheck = {
@@ -47,11 +49,16 @@ export default function ShowYourReasoning({
   example,
   moduleTitle,
   conceptTitle,
+  ageTier,
   onAnswer,
 }: {
   example: ReasoningExample;
   moduleTitle: string;
   conceptTitle?: string;
+  /** Student's age/grade tier — the pros/cons/hint are worded for
+   *  it. Optional: when absent, authedFetch below lets the route
+   *  read the signed-in profile tier instead. */
+  ageTier?: AgeTierId;
   /** Fired once per AI check, so the guide can track this user's errors. */
   onAnswer?: (answer: ErrorAnswerInput) => void;
 }) {
@@ -65,7 +72,11 @@ export default function ShowYourReasoning({
     setError(null);
     setChecking(true);
     try {
-      const res = await fetch("/api/check-reasoning", {
+      // authedFetch (Wave 10): the route reads ageTier from the
+      // body first, then the signed-in profile — so the feedback is
+      // worded for this student even before an owner threads the
+      // prop down. Signed out, a plain fetch and the route default.
+      const res = await authedFetch("/api/check-reasoning", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -73,6 +84,7 @@ export default function ShowYourReasoning({
           question: example.question,
           solution: example.solution,
           explanation: example.explanation,
+          ageTier,
         }),
       });
       const data = await res.json();

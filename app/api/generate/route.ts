@@ -35,7 +35,7 @@ export const maxDuration = 60;
 // ---------------------------------------------------------------------------
 
 import { GenerateResultSchema } from "@/lib/guideSchema";
-import { ageTierById, moderateText } from "@/lib/ageTier";
+import { ageTierById, moderateText, tierGuidance, type AgeTierId } from "@/lib/ageTier";
 import {
   depthFloor,
   isValidStudyHours,
@@ -90,7 +90,7 @@ import {
 import { createProgressStream } from "@/lib/generationProgress";
 // Free-plan enforcement (Dec 5, plans job): server-side usage check
 // before serving, usage recorded only after a guide is served.
-import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
+import { enforcePlanLimit, recordUsageEvent, type PlanContext } from "@/lib/planServer";
 // Simplified fallback shape lives in lib/routeSchemas.ts (moved there
 // so the strict-schema logic test can import the real definition —
 // Next.js route files may not export anything but route fields).
@@ -161,6 +161,53 @@ function logError(tag: string, err: unknown) {
   } else {
     console.error(tag, err);
   }
+}
+
+/** A body/profile value is a real tier only when it names one of the
+ *  five ids in lib/ageTier.ts. ageTierById silently maps anything
+ *  else to Middle, so this check is what stops an unknown value
+ *  from winning over the profile tier below — and what stops a
+ *  stored null from counting as a tier. */
+function validTierId(value: unknown): AgeTierId | null {
+  if (typeof value !== "string") return null;
+  const tier = ageTierById(value);
+  return tier.id === value ? tier.id : null;
+}
+
+/**
+ * Wave 10 — read the signed-in user's age tier from their profile
+ * row (profiles.age_tier, migration 0020). Uses the plan gate's
+ * already-resolved user + token-scoped client, so no second auth
+ * lookup. Null when there is no signed-in user, no tier stored, or
+ * the read fails: the caller then falls back to Middle, exactly as
+ * before. A failed profile read must never fail a generation.
+ */
+async function profileAgeTier(ctx: PlanContext): Promise<AgeTierId | null> {
+  if (!ctx.user || !ctx.sb) return null;
+  try {
+    const { data } = await ctx.sb
+      .from("profiles")
+      .select("age_tier")
+      .eq("user_id", ctx.user.id)
+      .maybeSingle();
+    return validTierId((data as { age_tier?: unknown } | null)?.age_tier);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Wave 10 — the tier for this request. A valid tier in the body
+ * wins (the client sends the profile tier as effectiveAgeTier);
+ * otherwise the signed-in user's profile tier; otherwise Middle.
+ * A body tier of "" or "nonsense" no longer silently becomes
+ * Middle while a real profile tier exists.
+ */
+async function resolveRequestAgeTier(
+  bodyTier: unknown,
+  ctx: PlanContext
+): Promise<AgeTierId> {
+  return validTierId(bodyTier) ?? (await profileAgeTier(ctx)) ?? "middle";
 }
 
 /**
@@ -271,6 +318,18 @@ export async function POST(req: NextRequest) {
       }
     };
 
+    // Age & grade tier (Batch 4, B8; Wave 10): shapes wording,
+    // examples, difficulty and tutor tone. Resolved BEFORE the cache
+    // key below, so the key carries the tier actually used — two
+    // students on different tiers never share a cached guide.
+    const tier = await resolveRequestAgeTier(ageTier, planGate.ctx);
+    // Full tier guidance (promptModifier + tutor tone) — the
+    // vocabulary instruction lives in it: very simple words and
+    // short sentences for K–2 / 3–5, precise academic language for
+    // 9–12 / 18+. The old code used promptModifier only, so the
+    // tutor tone never reached the model.
+    const tierNote = tierGuidance(tier);
+
     // Per-section AI service (Dec 5): the Guide AI runs on its own
     // service tier with its own cache, queue and 5-deep fallback
     // chain — a quota failure here never touches another section's
@@ -303,7 +362,7 @@ export async function POST(req: NextRequest) {
       educationLevel: educationLevel ?? "",
       testTiming: testTiming ?? "",
       studyHours: studyHours ?? "",
-      ageTier: ageTier ?? "",
+      ageTier: tier,
     });
 
     const level =
@@ -321,12 +380,6 @@ export async function POST(req: NextRequest) {
     // before; the validated value is echoed back so the app can show
     // "Built for a 2-hour session" on the saved guide.
     const hours = isValidStudyHours(studyHours) ? studyHours : undefined;
-
-    // Age & grade tier (Batch 4, B8): shapes wording, examples,
-    // difficulty and tutor tone. An unknown value falls back to
-    // Middle (ageTierById's default) — never an error.
-    const tier = ageTierById(ageTier);
-    const tierGuidance = tier.promptModifier;
 
     const quizInstruction = includeQuiz
       ? "Also create multiple-choice practice questions (three or four options each) covering the material — at most 6, one per major concept — each with the correct answer and a detailed explanation."
@@ -348,7 +401,7 @@ export async function POST(req: NextRequest) {
     const hasUploadedFiles =
       hasImages || (Array.isArray(files) && (files as unknown[]).length > 0);
 
-    const systemPrompt = `You are StudySMART, an expert study assistant. ${tierGuidance} First classify the material the user supplies below — derive the topic type only from that material (for example quantitative, language, science, measurement, history, or mixed). Never use a hardcoded topic list, and never classify from any other guide. Then choose the format that fits that classified topic, per module: quantitative material uses rule/formula cards with up to three targeted problems per rule; language and vocabulary material uses spotlight cards with translations and categories plus topic-mastery practice; measurement and science material uses a numbered core-ideas list, one show-your-reasoning worked example, and a section checkpoint quiz with an explanation of why each answer works; other topics use a mixed layout of concept cards, core ideas, and targeted practice. Only include the sections that fit the chosen format for each module — do not force a checkpoint, a reasoning example, or core ideas into a module whose format does not use them. When the material is language material, return the language code for that language and include a phonetic pronunciation spelling for each language concept, generated from the supplied material. Generate study material strictly from the material the user supplies below. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Derive EVERY module, concept, example, practice problem, and quiz question strictly from the supplied material. Never reuse a topic from any other guide, never return a premade guide, and never include content that is not in the supplied material. ${quizInstruction} ${conceptsInstruction} ${tailoring} ${questionFloorPrompt()} ${curveballPrompt()} ${sourceGroundingPrompt(hasUploadedFiles)} This guide must be a COMPLETE, self-contained resource on the topic — thorough enough to stand on its own as a mini study site, not a summary. Organise the material into as many modules as the material supports, up to 6 modules, with up to 6 concepts per module, and include at most one checkpoint in the whole guide. Depth floor: cover the topic in at least 3 modules with at least 3 concepts each (9 or more concepts in total) — a single-module guide is never a complete study guide — unless the study-time guidance below sets a lower floor for a short session. Cover the input topic in depth: never drop a topic from the supplied material, and let depth scale with the input — short notes get a focused but complete guide, long notes get full coverage of everything in them. Never pad with unrelated material and never invent content beyond the input. Start the guide with a short summary of two or three sentences, and include a key-terms glossary with short definitions (up to 20 terms). Each module has a title, a one-line intro, a format field naming its chosen layout, concepts in learning order, and targeted practice: one practice group per concept, with two problems per concept. Each concept has a kind (rule, definition, term, formula, verb, or vocabulary item), a short generated label, a title, a formula or definition, a full plain-language explanation of how it works and why it matters (two to four sentences), one worked example, the most common mistake students make with it and how to avoid it, and a short memory tip; vocabulary concepts also carry a translation and a category. Each practice problem has a type (multiple-choice, short-answer, simplify, or reasoning), a question, a correct answer, a step-by-step explanation, and three or four multiple-choice options when the problem suits multiple choice (omit options for short-answer problems). The guide title is the topic of the supplied material followed by "Study Guide". Do NOT include learning objectives, a cheat sheet, real-world applications, a FAQ, or a final review quiz in this pass — those are added later. Keep every field tight so the whole guide fits: short sentences, no repetition, no filler — every sentence earns its place. WORKED EXAMPLES ARE REQUIRED, NOT OPTIONAL: every concept must include a workedExample — a problem that is SOLVED WITH A REAL NUMERIC CALCULATION. The problem must state real numbers from the topic (counts, rates, percentages, doses, concentrations, sizes, or dates), at least one step must show the arithmetic written out (for example '2,000 × 60 = 120,000' or '10% of 500 = 50'), and the answer must be the computed result with its unit. Use quantities FROM THE TOPIC ITSELF — the measurements, rates, scales, temperatures, concentrations, speeds, or dates the topic actually talks about — and always give the unit (km, °C, m/s, %, VEI, years). NEVER use bare small-number arithmetic as the worked example's calculation: never 3+5=8, 7−4=3, or 10−4=6 — sums like that teach the topic nothing, even though they contain numbers. If the topic's own numbers look small, work them WITH their unit and what they measure, so the calculation teaches the topic instead of restating primary-school sums. A time range ('1–2 weeks'), a vague count ('millions of'), or the word 'Calculate' with no numbers in the steps does NOT count — never write 'Calculate ...' unless the steps actually calculate it with real numbers. For topics that look non-numeric, find the quantitative angle in the topic itself (how many, how fast, how much, what percentage, how long between two dates) and work it with real numbers — every real topic has one. A pure vocabulary definition with genuinely no worked case may omit workedExample, and nothing else may. Never write a one-line "Example:" and stop — show the steps. For every multiple-choice problem, write plausible distractors drawn from the common mistakes students make on this topic, and the explanation must say why the correct answer is right AND why EACH wrong option is wrong — fill in one whyWrong entry per wrong option, naming the mistake behind it. Never explain only the correct answer. Never write generic filler sentences such as 'X is important' or 'X is a key concept' — every sentence must teach something specific from the material. Do not repeat the same point in the summary, in the studyGuide Markdown, and in a concept explanation: say each fact ONCE, in the place where it belongs — the summary states it briefly, the studyGuide Markdown gives the readable overview, and the modules carry the detail, with no fact stated twice across those three. If the supplied material is only a topic name, write the guide from your own knowledge of that topic — never write that notes, content, or information is missing, and never return a blank or placeholder item.`;
+    const systemPrompt = `You are StudySMART, an expert study assistant. ${tierNote} First classify the material the user supplies below — derive the topic type only from that material (for example quantitative, language, science, measurement, history, or mixed). Never use a hardcoded topic list, and never classify from any other guide. Then choose the format that fits that classified topic, per module: quantitative material uses rule/formula cards with up to three targeted problems per rule; language and vocabulary material uses spotlight cards with translations and categories plus topic-mastery practice; measurement and science material uses a numbered core-ideas list, one show-your-reasoning worked example, and a section checkpoint quiz with an explanation of why each answer works; other topics use a mixed layout of concept cards, core ideas, and targeted practice. Only include the sections that fit the chosen format for each module — do not force a checkpoint, a reasoning example, or core ideas into a module whose format does not use them. When the material is language material, return the language code for that language and include a phonetic pronunciation spelling for each language concept, generated from the supplied material. Generate study material strictly from the material the user supplies below. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Derive EVERY module, concept, example, practice problem, and quiz question strictly from the supplied material. Never reuse a topic from any other guide, never return a premade guide, and never include content that is not in the supplied material. ${quizInstruction} ${conceptsInstruction} ${tailoring} ${questionFloorPrompt()} ${curveballPrompt()} ${sourceGroundingPrompt(hasUploadedFiles)} This guide must be a COMPLETE, self-contained resource on the topic — thorough enough to stand on its own as a mini study site, not a summary. Organise the material into as many modules as the material supports, up to 6 modules, with up to 6 concepts per module, and include at most one checkpoint in the whole guide. Depth floor: cover the topic in at least 3 modules with at least 3 concepts each (9 or more concepts in total) — a single-module guide is never a complete study guide — unless the study-time guidance below sets a lower floor for a short session. Cover the input topic in depth: never drop a topic from the supplied material, and let depth scale with the input — short notes get a focused but complete guide, long notes get full coverage of everything in them. Never pad with unrelated material and never invent content beyond the input. Start the guide with a short summary of two or three sentences, and include a key-terms glossary with short definitions (up to 20 terms). Each module has a title, a one-line intro, a format field naming its chosen layout, concepts in learning order, and targeted practice: one practice group per concept, with two problems per concept. Each concept has a kind (rule, definition, term, formula, verb, or vocabulary item), a short generated label, a title, a formula or definition, a full plain-language explanation of how it works and why it matters (two to four sentences), one worked example, the most common mistake students make with it and how to avoid it, and a short memory tip; vocabulary concepts also carry a translation and a category. Each practice problem has a type (multiple-choice, short-answer, simplify, or reasoning), a question, a correct answer, a step-by-step explanation, and three or four multiple-choice options when the problem suits multiple choice (omit options for short-answer problems). The guide title is the topic of the supplied material followed by "Study Guide". Do NOT include learning objectives, a cheat sheet, real-world applications, a FAQ, or a final review quiz in this pass — those are added later. Keep every field tight so the whole guide fits: short sentences, no repetition, no filler — every sentence earns its place. WORKED EXAMPLES ARE REQUIRED, NOT OPTIONAL: every concept must include a workedExample — a problem that is SOLVED WITH A REAL NUMERIC CALCULATION. The problem must state real numbers from the topic (counts, rates, percentages, doses, concentrations, sizes, or dates), at least one step must show the arithmetic written out (for example '2,000 × 60 = 120,000' or '10% of 500 = 50'), and the answer must be the computed result with its unit. Use quantities FROM THE TOPIC ITSELF — the measurements, rates, scales, temperatures, concentrations, speeds, or dates the topic actually talks about — and always give the unit (km, °C, m/s, %, VEI, years). NEVER use bare small-number arithmetic as the worked example's calculation: never 3+5=8, 7−4=3, or 10−4=6 — sums like that teach the topic nothing, even though they contain numbers. If the topic's own numbers look small, work them WITH their unit and what they measure, so the calculation teaches the topic instead of restating primary-school sums. A time range ('1–2 weeks'), a vague count ('millions of'), or the word 'Calculate' with no numbers in the steps does NOT count — never write 'Calculate ...' unless the steps actually calculate it with real numbers. For topics that look non-numeric, find the quantitative angle in the topic itself (how many, how fast, how much, what percentage, how long between two dates) and work it with real numbers — every real topic has one. A pure vocabulary definition with genuinely no worked case may omit workedExample, and nothing else may. Never write a one-line "Example:" and stop — show the steps. For every multiple-choice problem, write plausible distractors drawn from the common mistakes students make on this topic, and the explanation must say why the correct answer is right AND why EACH wrong option is wrong — fill in one whyWrong entry per wrong option, naming the mistake behind it. Never explain only the correct answer. Never write generic filler sentences such as 'X is important' or 'X is a key concept' — every sentence must teach something specific from the material. Do not repeat the same point in the summary, in the studyGuide Markdown, and in a concept explanation: say each fact ONCE, in the place where it belongs — the summary states it briefly, the studyGuide Markdown gives the readable overview, and the modules carry the detail, with no fact stated twice across those three. If the supplied material is only a topic name, write the guide from your own knowledge of that topic — never write that notes, content, or information is missing, and never return a blank or placeholder item.`;
 
     const textPart = hasText
       ? `User-supplied material:\n\n${text}`
@@ -840,6 +893,10 @@ export async function POST(req: NextRequest) {
             model: modelLabel(topUpModel),
           });
           const { system, user } = topUpPrompt(topUpGuide, needed);
+          // Wave 10: the top-up questions are generated after the core
+          // guide, so they need the same tier wording — otherwise a
+          // K–2 guide gains high-school-worded questions at the end.
+          const tieredSystem = `${system} ${tierNote}`;
           const { object } = await attemptWithService(
             "guide-generation",
             serviceTier,
@@ -848,7 +905,7 @@ export async function POST(req: NextRequest) {
               generateObjectSafe({
                 model: topUpModel,
                 zodSchema: TopUpQuestionsSchema,
-                system,
+                system: tieredSystem,
                 messages: [{ role: "user", content: user }],
                 maxTokens: 3072,
                 maxRetries: 0,
@@ -951,7 +1008,7 @@ export async function POST(req: NextRequest) {
     // it reaches the student. A flagged guide is refused honestly
     // instead of being saved/shown (the same error event the client
     // already handles for generation failures).
-    const moderation = moderateText(JSON.stringify(doneGuide), tier.id);
+    const moderation = moderateText(JSON.stringify(doneGuide), tier);
     if (!moderation.ok) {
       progress.emit({
         type: "error",

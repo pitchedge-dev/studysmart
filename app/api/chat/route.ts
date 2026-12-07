@@ -29,7 +29,7 @@ import {
 import { ageTierById, moderateText, type AgeTierId } from "@/lib/ageTier";
 // Free-plan enforcement (Dec 5, plans job): server-side usage check
 // before serving, usage recorded only after a reply is served.
-import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
+import { enforcePlanLimit, recordUsageEvent, type PlanContext } from "@/lib/planServer";
 import {
   buildImageNote,
   formatTextAttachments,
@@ -87,6 +87,54 @@ function messagesForModel(
       ],
     } as CoreMessage;
   });
+}
+
+/** A body/profile value is a real tier only when it names one of the
+ *  five ids in lib/ageTier.ts. ageTierById silently maps anything
+ *  else to Middle, so this check is what stops an unknown value
+ *  from winning over the profile tier below — and what stops a
+ *  stored null from counting as a tier. */
+function validTierId(value: unknown): AgeTierId | null {
+  if (typeof value !== "string") return null;
+  const tier = ageTierById(value);
+  return tier.id === value ? tier.id : null;
+}
+
+/**
+ * Wave 10 — read the signed-in user's age tier from their profile
+ * row (profiles.age_tier, migration 0020). Uses the plan gate's
+ * already-resolved user + token-scoped client, so no second auth
+ * lookup. Null when there is no signed-in user, no tier stored, or
+ * the read fails: the caller then falls back to Middle, exactly as
+ * before. A failed profile read must never fail a chat reply.
+ */
+async function profileAgeTier(ctx: PlanContext): Promise<AgeTierId | null> {
+  if (!ctx.user || !ctx.sb) return null;
+  try {
+    const { data } = await ctx.sb
+      .from("profiles")
+      .select("age_tier")
+      .eq("user_id", ctx.user.id)
+      .maybeSingle();
+    return validTierId((data as { age_tier?: unknown } | null)?.age_tier);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Wave 10 — the tier for this request. A valid tier in the body
+ * wins (Homework Help, the Tutor Panel and the guide rewrite all
+ * send the profile tier); otherwise the signed-in user's profile
+ * tier (the Assignment Builder path sends no tier); otherwise
+ * Middle. A body tier of "" or "nonsense" no longer silently
+ * becomes Middle while a real profile tier exists.
+ */
+async function resolveRequestAgeTier(
+  bodyTier: unknown,
+  ctx: PlanContext
+): Promise<AgeTierId> {
+  return validTierId(bodyTier) ?? (await profileAgeTier(ctx)) ?? "middle";
 }
 
 export async function POST(req: NextRequest) {
@@ -184,11 +232,17 @@ export async function POST(req: NextRequest) {
         ? `\n\nAdditional context for this question (for example, the quiz question and the answer the student picked):\n${context}`
         : "";
 
-    // Age & grade tier (Batch 4, B8): unknown values fall back to
-    // Middle inside ageTierById — never an error.
-    const tier: AgeTierId = ageTierById(ageTier).id;
+    // Age & grade tier (Batch 4, B8; Wave 10): a valid body tier
+    // wins; otherwise the signed-in user's profile tier; otherwise
+    // Middle — never an error.
+    const tier: AgeTierId = await resolveRequestAgeTier(ageTier, planGate.ctx);
 
-    const system = buildChatSystemPrompt({
+    // buildChatSystemPrompt (lib/homeworkTutor.ts) carries the tier's
+    // promptModifier but not its tutor tone, and that file is outside
+    // this job — so the tone rides here, completing the tierGuidance()
+    // (promptModifier + tutor tone) in the prompt. The cache key
+    // below is built from this system string, so it stays consistent.
+    const systemBase = buildChatSystemPrompt({
       guideContext,
       extraContext,
       hintMode,
@@ -196,6 +250,7 @@ export async function POST(req: NextRequest) {
       hasAttachments: attachments.length > 0,
       ageTier: tier,
     });
+    const system = `${systemBase} Tutor tone: ${ageTierById(tier).tutorTone}.`;
 
     // Walk the model fallback chain — each model tried at most once.
     // Caps are PER PROVIDER (see lib/chatFallback.ts): one flat cap

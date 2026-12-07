@@ -19,6 +19,7 @@
 import { z } from "zod";
 import type { CoreMessage } from "ai";
 import { normalizeAnswer } from "./arenaQuestions";
+import type { AgeTierId } from "./ageTier";
 
 /** Game lengths the setup screen offers (BattleArena GAME_LENGTHS). */
 export type ArenaGameLength = 10 | 20 | 30;
@@ -60,6 +61,10 @@ export type FullGameRequestInput = {
   playerCount: number;
   topicType?: string;
   educationLevel?: string;
+  /** The player's age tier (Batch 4, B8) — threaded to
+   *  /api/generate-game so the game's vocabulary matches the
+   *  player. When omitted, derived from educationLevel. */
+  ageTier?: AgeTierId;
   testTiming?: string;
   studyHours?: string;
   includeQuiz?: boolean;
@@ -82,6 +87,25 @@ export type FullGameRequestInput = {
 };
 
 /**
+ * Resolve the age tier for a game request (Batch 4, B8 — Wave 10):
+ * an explicit tier wins; otherwise derive it from the education
+ * level the player picked (ageTierForEducationLevel); when neither
+ * is given, return undefined so the key is left out entirely and
+ * the route keeps its "general student" default instead of forcing
+ * Middle on a player who picked no level.
+ */
+function resolveArenaAgeTier(
+  ageTier?: AgeTierId,
+  educationLevel?: string
+): AgeTierId | undefined {
+  if (ageTier) return ageTier;
+  if (educationLevel && educationLevel.trim()) {
+    return ageTierForEducationLevel(educationLevel);
+  }
+  return undefined;
+}
+
+/**
  * The request body for a FULL game (step=full): the exact question
  * count for the chosen length, real questions grounded in the
  * topic — never a template preview. `blitz` is NOT sent to the
@@ -91,6 +115,10 @@ export type FullGameRequestInput = {
 export function buildFullGameRequest(
   input: FullGameRequestInput
 ): Record<string, unknown> {
+  const resolvedAgeTier = resolveArenaAgeTier(
+    input.ageTier,
+    input.educationLevel
+  );
   const body: Record<string, unknown> = {
     topicOrNotes: input.source,
     step: "full",
@@ -98,6 +126,7 @@ export function buildFullGameRequest(
     questionCount: input.gameLength,
     topicType: input.topicType,
     educationLevel: input.educationLevel || undefined,
+    ...(resolvedAgeTier ? { ageTier: resolvedAgeTier } : {}),
     testTiming: input.testTiming || undefined,
     studyHours: input.studyHours || undefined,
     includeQuiz: input.includeQuiz,
@@ -127,6 +156,7 @@ export function buildTemplatesRequest(input: {
   source: string;
   topicType?: string;
   educationLevel?: string;
+  ageTier?: AgeTierId;
   testTiming?: string;
   studyHours?: string;
   includeQuiz?: boolean;
@@ -134,11 +164,16 @@ export function buildTemplatesRequest(input: {
   images?: string[];
   imageThumbs?: string[];
 }): Record<string, unknown> {
+  const resolvedAgeTier = resolveArenaAgeTier(
+    input.ageTier,
+    input.educationLevel
+  );
   return {
     topicOrNotes: input.source,
     step: "templates",
     topicType: input.topicType,
     educationLevel: input.educationLevel || undefined,
+    ...(resolvedAgeTier ? { ageTier: resolvedAgeTier } : {}),
     testTiming: input.testTiming || undefined,
     studyHours: input.studyHours || undefined,
     includeQuiz: input.includeQuiz,
@@ -167,6 +202,7 @@ export function buildConceptsRequest(input: {
   source: string;
   topicType?: string;
   educationLevel?: string;
+  ageTier?: AgeTierId;
   testTiming?: string;
   studyHours?: string;
   includeQuiz?: boolean;
@@ -174,11 +210,16 @@ export function buildConceptsRequest(input: {
   images?: string[];
   imageThumbs?: string[];
 }): Record<string, unknown> {
+  const resolvedAgeTier = resolveArenaAgeTier(
+    input.ageTier,
+    input.educationLevel
+  );
   return {
     topicOrNotes: input.source,
     step: "concepts",
     topicType: input.topicType,
     educationLevel: input.educationLevel || undefined,
+    ...(resolvedAgeTier ? { ageTier: resolvedAgeTier } : {}),
     testTiming: input.testTiming || undefined,
     studyHours: input.studyHours || undefined,
     includeQuiz: input.includeQuiz,
@@ -746,9 +787,12 @@ export function lieRoundSourceText(input: {
 /**
  * Map the Arena setup's education-level label to the guide-extra
  * age-tier id (lib/ageTier.ts). Unknown / empty levels fall back to
- * "middle", the route's own default.
+ * "middle", the route's own default. NOTE: the label "Elementary
+ * School" cannot tell K–2 from 3–5 apart, so it maps to
+ * upper-elementary; a player whose profile tier is early-elementary
+ * should pass ageTier explicitly instead.
  */
-export function ageTierForEducationLevel(level: string): string {
+export function ageTierForEducationLevel(level: string): AgeTierId {
   const v = (level ?? "").toLowerCase();
   if (v.includes("elementary")) return "upper-elementary";
   if (v.includes("middle")) return "middle";

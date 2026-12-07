@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, GraduationCap, Loader2, Play, Search, Youtube } from "lucide-react";
 import type { ResolvedGuideVideos } from "@/lib/guideSources";
+import { authedFetch } from "@/lib/authedFetch";
+import type { AgeTierId } from "@/lib/ageTier";
 
 type Video = {
   videoId: string;
@@ -28,17 +30,23 @@ export default function GuideVideos({
   topic,
   moduleTitles,
   guideKey,
+  ageTier,
   /** Called with the resolved videos (or the fallback search links)
    *  whenever they settle — the guide's Sources section lists the
    *  same videos from this payload, so the two sections never
    *  disagree. Optional; the videos section works unchanged without
    *  it. Kept in a ref so the fetch effect's dependencies stay
-   *  [topic, guideKey]. */
+   *  [topic, guideKey, ageTier]. */
   onResolved,
 }: {
   topic: string;
   moduleTitles: string[];
   guideKey: string;
+  /** Student's age/grade tier — /api/videos reads it from the
+   *  query string (the route's moderation gate + suggestion
+   *  prompts). Optional: when absent, authedFetch below lets the
+   *  route read the signed-in profile tier instead. */
+  ageTier?: AgeTierId;
   onResolved?: (resolved: ResolvedGuideVideos) => void;
 }) {
   const [videos, setVideos] = useState<Video[] | null>(null);
@@ -84,6 +92,11 @@ export default function GuideVideos({
     if (moduleTitles.length > 0) {
       params.set("modules", moduleTitles.join(","));
     }
+    // ageTier (Wave 10): the route reads it from the query string
+    // first, then the signed-in profile (via authedFetch's Bearer
+    // token below) — so suggestions are moderated for this
+    // student's tier instead of Middle.
+    if (ageTier) params.set("ageTier", ageTier);
     // BOUNDED WAIT (live 2026-11-27: this section sat on "Finding
     // videos that explain this…" while the tester looked): a bare
     // fetch() never times out on its own, and the route can take
@@ -91,7 +104,7 @@ export default function GuideVideos({
     // after 20s and the catch below falls back to plain YouTube
     // search links, built client-side. The section always resolves
     // to verified videos or search links within ~20s, never hangs.
-    fetch(`/api/videos?${params.toString()}`, {
+    authedFetch(`/api/videos?${params.toString()}`, {
       signal: AbortSignal.timeout(20000),
     })
       .then((res) => res.json())
@@ -147,9 +160,12 @@ export default function GuideVideos({
     return () => {
       cancelled = true;
     };
-    // Re-fetch when the guide changes (new topic / new guide).
+    // Re-fetch when the guide changes (new topic / new guide) or
+    // the tier settles (the profile loads after mount, so the prop
+    // can arrive as "middle" first and the real tier second — the
+    // second fetch is the one that must carry the real tier).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topic, guideKey]);
+  }, [topic, guideKey, ageTier]);
 
   function videoCard(video: Video) {
     return (
