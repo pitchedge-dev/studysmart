@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FileText, Printer, Share } from "lucide-react";
+import { FileText, KeyRound, Printer, Share } from "lucide-react";
 import { buildWorksheet, WORKSHEET_LENGTHS, type WorksheetLength } from "@/lib/worksheet";
 import type { GenerateResult } from "@/app/page";
 
@@ -46,7 +46,21 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
         return `<div class="q"><p><strong>${q.number}.</strong> ${esc(q.prompt)}</p><p class="src">${esc(q.source)}</p>${lines}${key}</div>`;
       })
       .join("");
-    const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(worksheet.title)}</title><style>body{font-family:system-ui,sans-serif;max-width:700px;margin:32px auto;padding:0 24px;color:#111}h1{font-size:20px}.meta{color:#666;font-size:14px}.q{margin:20px 0;page-break-inside:avoid}.src{color:#888;font-size:12px}.line{border-bottom:1px solid #ccc;height:24px}.key{color:#047857;font-size:14px}</style></head><body><h1>${esc(worksheet.title)}</h1><p class="meta">Name: ______________________ &nbsp; Date: ______________</p>${rows}</body></html>`;
+    // The key as its own section at the end of the printout, so the
+    // printed worksheet matches the on-screen one: per-question
+    // answers inline AND a single key list for marking.
+    const keySection =
+      showAnswerKey && worksheet.questions.some((q) => q.answer)
+        ? `<h2>Answer key</h2>` +
+          worksheet.questions
+            .map((q) =>
+              q.answer
+                ? `<p><strong>${q.number}.</strong> ${esc(q.answer)}${q.explanation ? ` — ${esc(q.explanation)}` : ""}</p>`
+                : `<p><strong>${q.number}.</strong> (no answer in this guide)</p>`
+            )
+            .join("")
+        : "";
+    const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(worksheet.title)}</title><style>body{font-family:system-ui,sans-serif;max-width:700px;margin:32px auto;padding:0 24px;color:#111}h1{font-size:20px}h2{font-size:17px;margin-top:32px}.meta{color:#666;font-size:14px}.q{margin:20px 0;page-break-inside:avoid}.src{color:#888;font-size:12px}.line{border-bottom:1px solid #ccc;height:24px}.key{color:#047857;font-size:14px}</style></head><body><h1>${esc(worksheet.title)}</h1><p class="meta">Name: ______________________ &nbsp; Date: ______________</p>${rows}${keySection}</body></html>`;
     const win = window.open("", "_blank");
     if (!win) return;
     win.document.write(doc);
@@ -135,6 +149,50 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
         ))}
         {showAnswerKey && (
           <p className="text-xs text-ink-400">Answer key shown — uncheck &quot;Show answer key&quot; before handing this out.</p>
+        )}
+      </div>
+
+      {/* Answer key, below the worksheet (Wave 14 Job 4): a big
+          button that shows the key for THIS worksheet — the same
+          questions listed above, in the same order and numbers, with
+          their real answers from the guide. Nothing is invented: a
+          question with no answer in the guide says so instead of
+          getting a made-up one. The toggle above and this button
+          share one state, so either control shows the same key. */}
+      <div className="mt-5 border-t border-ink-100 pt-4 print:hidden">
+        <button
+          type="button"
+          onClick={() => setShowAnswerKey((v) => !v)}
+          aria-expanded={showAnswerKey}
+          className="btn-primary w-full justify-center sm:w-auto"
+        >
+          <KeyRound className="h-4 w-4" />
+          {showAnswerKey ? "Hide answer key" : "Show answer key"}
+        </button>
+        {showAnswerKey && (
+          <div id="worksheet-answer-key" className="mt-4 rounded-xl bg-emerald-50/70 p-4 ring-1 ring-inset ring-emerald-100">
+            <p className="text-base font-bold text-emerald-900">
+              Answer key — {worksheet.title}
+            </p>
+            <p className="mt-0.5 text-xs text-emerald-700">
+              Answers to the {worksheet.questions.length} questions on this worksheet, in order.
+            </p>
+            <ol className="mt-3 space-y-2">
+              {worksheet.questions.map((q) => (
+                <li key={q.number} className="text-sm leading-relaxed text-emerald-900">
+                  <span className="font-bold">{q.number}.</span>{" "}
+                  {q.answer ? (
+                    <>
+                      {q.answer}
+                      {q.explanation ? ` — ${q.explanation}` : ""}
+                    </>
+                  ) : (
+                    <span className="italic text-emerald-700">No answer in this guide.</span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
         )}
       </div>
     </section>

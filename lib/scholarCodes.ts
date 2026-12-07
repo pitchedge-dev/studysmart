@@ -145,6 +145,100 @@ export function classifyScholarRedeemResult(body: {
   return { ok: false, reason, message: SCHOLAR_REDEEM_MESSAGES[reason] };
 }
 
+/**
+ * Issue the buyer's spare Scholar code from the Stripe webhook
+ * (Wave 14 Job 4, Dec 7 2026) — the `issueScholarCode` dep in
+ * lib/checkout.ts, wired in app/api/checkout/webhook/route.ts.
+ *
+ * One code per paid Scholar subscription, idempotent: when a code
+ * already exists for the subscription it is returned as already
+ * issued (a duplicate webhook delivery, or the success-page
+ * backstop GET /api/scholar-code having run first, never makes a
+ * second code). The code VALUE is never returned or logged — the
+ * buyer sees it on their own success page.
+ *
+ * The webhook has no user token, so it cannot use the
+ * issue_scholar_code_for_subscription RPC (migration 0046 — that
+ * function requires auth.uid() = p_user_id). It inserts through
+ * the service-role client instead, which is the legitimate RLS
+ * bypass for server-side billing writes. With no service-role
+ * client, this returns { ok: false } and the GET backstop still
+ * issues the code — the grant already happened, so this never
+ * fails a webhook.
+ *
+ * `client` is the minimal table surface this needs, so tests can
+ * pass a fake; the real service-role client satisfies it.
+ */
+export type ScholarCodeIssueClient = {
+  from(table: string): {
+    select(columns: string): {
+      eq(
+        column: string,
+        value: string
+      ): {
+        maybeSingle(): Promise<{
+          data: { code?: string | null } | null;
+          error: { message: string; code?: string } | null;
+        }>;
+      };
+    };
+    insert(
+      row: Record<string, unknown>
+    ): Promise<{ error: { message: string; code?: string } | null }>;
+  };
+};
+
+export type IssueScholarCodeResult =
+  | { ok: true; alreadyIssued: boolean }
+  | { ok: false; error: string };
+
+/** Code-generation attempts per issue: a collision retries with a
+ *  fresh code (the unique constraint is the backstop); a repeated
+ *  subscription-index collision means a concurrent delivery already
+ *  issued the code, and the re-check finds it. */
+const ISSUE_MAX_ATTEMPTS = 5;
+
+export async function issueScholarCodeForSubscription(
+  client: ScholarCodeIssueClient | null,
+  args: { subscriptionId: string }
+): Promise<IssueScholarCodeResult> {
+  const subscriptionId = args.subscriptionId.trim();
+  if (!subscriptionId) return { ok: false, error: "no subscription id" };
+  if (!client) {
+    return { ok: false, error: "service role not configured" };
+  }
+  for (let attempt = 0; attempt < ISSUE_MAX_ATTEMPTS; attempt++) {
+    const { data: existing, error: readError } = await client
+      .from("scholar_access_codes")
+      .select("code")
+      .eq("stripe_subscription_id", subscriptionId)
+      .maybeSingle();
+    if (readError) {
+      return { ok: false, error: readError.message };
+    }
+    if (existing?.code) return { ok: true, alreadyIssued: true };
+    const code = generateScholarCode();
+    const { error: insertError } = await client
+      .from("scholar_access_codes")
+      .insert({
+        code,
+        plan: "scholar",
+        status: "unused",
+        source: "checkout",
+        stripe_subscription_id: subscriptionId,
+      });
+    if (!insertError) return { ok: true, alreadyIssued: false };
+    // Unique violation: either the generated code collided (retry
+    // with a fresh code) or a concurrent delivery inserted this
+    // subscription's code first (the next loop's re-check finds
+    // it). Any other error is a real failure — stop here.
+    if (insertError.code !== "23505") {
+      return { ok: false, error: insertError.message };
+    }
+  }
+  return { ok: false, error: "could not issue a scholar code" };
+}
+
 // ---------------------------------------------------------------------------
 // Pending code (typed before sign-in) — localStorage mirror.
 // ---------------------------------------------------------------------------

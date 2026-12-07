@@ -35,22 +35,84 @@ const MODE_LABEL: Record<Mode, string> = {
   "long-break": "Long break",
 };
 
-function loadStored(): { mode: Mode; endAt: number; rounds: number } | null {
+/** Stored timer state: a running timer has an endAt, a paused one
+ *  has pausedMs (the milliseconds left when Pause was hit), an idle
+ *  one has neither and is not stored at all. Exported pure so the
+ *  pause/resume round-trip is unit-testable (lib/focusTimer.test.ts):
+ *  pausing must keep the remaining time, never reset it to the full
+ *  25 minutes. */
+export type FocusTimerStoredState = {
+  mode: Mode;
+  endAt: number | null;
+  rounds: number;
+  pausedMs: number | null;
+};
+
+/** Parse one stored timer value. Null when there is nothing to
+ *  resume (no value, bad JSON, no mode, a running timer whose end
+ *  already passed, or a paused value of 0 or less). */
+export function parseStoredFocusTimer(
+  raw: string | null,
+  now: number = Date.now()
+): FocusTimerStoredState | null {
+  if (!raw) return null;
+  let parsed: {
+    mode?: unknown;
+    endAt?: unknown;
+    rounds?: unknown;
+    pausedMs?: unknown;
+  };
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as {
-      mode?: Mode;
-      endAt?: number;
-      rounds?: number;
-    };
-    if (!parsed.mode || !parsed.endAt) return null;
-    if (parsed.endAt <= Date.now()) return null;
+    parsed = JSON.parse(raw) as typeof parsed;
+  } catch {
+    return null;
+  }
+  if (
+    parsed.mode !== "focus" &&
+    parsed.mode !== "break" &&
+    parsed.mode !== "long-break"
+  ) {
+    return null;
+  }
+  // Paused timer: no end time, but the remaining time is stored.
+  if (typeof parsed.pausedMs === "number" && parsed.pausedMs > 0) {
     return {
       mode: parsed.mode,
-      endAt: parsed.endAt,
-      rounds: parsed.rounds ?? 0,
+      endAt: null,
+      rounds: typeof parsed.rounds === "number" ? parsed.rounds : 0,
+      pausedMs: parsed.pausedMs,
     };
+  }
+  if (typeof parsed.endAt !== "number" || parsed.endAt <= now) return null;
+  return {
+    mode: parsed.mode,
+    endAt: parsed.endAt,
+    rounds: typeof parsed.rounds === "number" ? parsed.rounds : 0,
+    pausedMs: null,
+  };
+}
+
+/** Serialise a timer state for storage. Null when idle (nothing to
+ *  store — the key is removed instead). */
+export function serializeFocusTimer(
+  state: FocusTimerStoredState | null
+): string | null {
+  if (!state) return null;
+  if (state.endAt === null && state.pausedMs === null) return null;
+  return JSON.stringify({
+    mode: state.mode,
+    endAt: state.endAt,
+    rounds: state.rounds,
+    pausedMs: state.pausedMs,
+  });
+}
+
+function loadStored(): FocusTimerStoredState | null {
+  try {
+    return parseStoredFocusTimer(
+      window.localStorage.getItem(STORAGE_KEY),
+      Date.now()
+    );
   } catch {
     return null;
   }
@@ -85,6 +147,11 @@ export default function FocusTimer({
   const [endAt, setEndAt] = useState<number | null>(null);
   const [remaining, setRemaining] = useState<number>(FOCUS_MS);
   const [rounds, setRounds] = useState(0);
+  /** Paused mid-session: the milliseconds left when Pause was hit.
+   *  Null when the timer is running or idle — Resume restarts the
+   *  countdown from exactly this value, so pausing never throws
+   *  away the minutes already focused. */
+  const [pausedMs, setPausedMs] = useState<number | null>(null);
   const completedRef = useRef(false);
   const onFocusCompleteRef = useRef(onFocusComplete);
   onFocusCompleteRef.current = onFocusComplete;
@@ -113,13 +180,21 @@ export default function FocusTimer({
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
-  // Resume a running timer after reload.
+  // Resume a running timer after reload — or a paused one, from
+  // exactly where it was paused.
   useEffect(() => {
     const stored = loadStored();
-    if (stored) {
-      setMode(stored.mode);
+    if (!stored) return;
+    setMode(stored.mode);
+    setRounds(stored.rounds);
+    if (stored.pausedMs !== null) {
+      setEndAt(null);
+      setRemaining(stored.pausedMs);
+      setPausedMs(stored.pausedMs);
+      return;
+    }
+    if (stored.endAt !== null) {
       setEndAt(stored.endAt);
-      setRounds(stored.rounds);
       setRemaining(stored.endAt - Date.now());
       // Reloading mid-session breaks the Tab-Lock: the student left
       // this page, so a resumed focus session can only earn the
@@ -129,14 +204,16 @@ export default function FocusTimer({
   }, []);
 
   const persist = useCallback(
-    (m: Mode, end: number | null, r: number) => {
+    (m: Mode, end: number | null, r: number, paused: number | null = null) => {
       try {
-        if (end === null) window.localStorage.removeItem(STORAGE_KEY);
-        else
-          window.localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify({ mode: m, endAt: end, rounds: r })
-          );
+        const serialised = serializeFocusTimer({
+          mode: m,
+          endAt: end,
+          rounds: r,
+          pausedMs: paused,
+        });
+        if (serialised === null) window.localStorage.removeItem(STORAGE_KEY);
+        else window.localStorage.setItem(STORAGE_KEY, serialised);
       } catch {
         // Timer still works in memory.
       }
@@ -145,24 +222,41 @@ export default function FocusTimer({
   );
 
   const start = useCallback(
-    (m: Mode, r: number) => {
-      const end = Date.now() + MODE_MS[m];
+    (m: Mode, r: number, fromMs?: number, resetTabLock: boolean = true) => {
+      const duration = fromMs ?? MODE_MS[m];
+      const end = Date.now() + duration;
       setMode(m);
       setEndAt(end);
-      setRemaining(MODE_MS[m]);
+      setRemaining(duration);
+      setPausedMs(null);
       setRounds(r);
       completedRef.current = false;
-      tabLeftRef.current = false;
+      // Resuming from a pause keeps the Tab-Lock state from before
+      // the pause — a tab-leave during the running portion is not
+      // erased by pausing. A fresh start resets it.
+      if (resetTabLock) tabLeftRef.current = false;
       persist(m, end, r);
     },
     [persist]
   );
 
-  const stop = useCallback(() => {
+  /** True pause: freeze the countdown where it is. The old Pause
+   *  button called stop(), which reset `remaining` to the full
+   *  25 minutes — pausing 24 minutes into a session threw all of
+   *  it away. Pause now stores the remaining time (persisted, so a
+   *  reload resumes it too) and Resume restarts from it. */
+  const pause = useCallback(() => {
+    const left = Math.max(0, endAtRef.current !== null ? endAtRef.current - Date.now() : remaining);
+    setPausedMs(left);
+    setRemaining(left);
     setEndAt(null);
-    setRemaining(MODE_MS[mode]);
-    persist(mode, null, rounds);
-  }, [mode, rounds, persist]);
+    persist(modeRef.current, null, rounds, left);
+  }, [remaining, rounds, persist]);
+
+  const resume = useCallback(() => {
+    if (pausedMs === null) return;
+    start(mode, rounds, pausedMs, false);
+  }, [pausedMs, mode, rounds, start]);
 
   // Tick + finish handling.
   useEffect(() => {
@@ -196,6 +290,7 @@ export default function FocusTimer({
   }, [endAt, mode, rounds, persist, start]);
 
   const running = endAt !== null;
+  const paused = endAt === null && pausedMs !== null;
   const progress =
     1 - remaining / MODE_MS[mode];
 
@@ -250,9 +345,11 @@ export default function FocusTimer({
               ? mode === "focus"
                 ? "Focusing — no peeking at other tabs."
                 : "Break — stretch, drink some water."
-              : mode === "focus"
-                ? "Ready when you are."
-                : "Break over — back to focus."}
+              : paused
+                ? "Paused — your time is saved. Resume when you're ready."
+                : mode === "focus"
+                  ? "Ready when you are."
+                  : "Break over — back to focus."}
           </p>
           <p className="mt-0.5 text-xs font-medium text-ink-400">
             {/* rounds counts COMPLETED sessions, so the session in
@@ -265,10 +362,19 @@ export default function FocusTimer({
             {running ? (
               <button
                 type="button"
-                onClick={stop}
+                onClick={pause}
                 className="btn-secondary"
               >
                 <Pause className="h-4 w-4" /> Pause
+              </button>
+            ) : paused ? (
+              <button
+                type="button"
+                onClick={resume}
+                className="btn-primary"
+              >
+                <Play className="h-4 w-4" />{" "}
+                Resume {mode === "focus" ? "focus" : "break"}
               </button>
             ) : (
               <button
@@ -286,6 +392,7 @@ export default function FocusTimer({
                 setMode("focus");
                 setRounds(0);
                 setEndAt(null);
+                setPausedMs(null);
                 setRemaining(FOCUS_MS);
                 persist("focus", null, 0);
               }}

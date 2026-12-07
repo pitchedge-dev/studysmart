@@ -6,6 +6,10 @@ import {
   type SubscriptionStatus,
   type WebhookDeps,
 } from "@/lib/checkout";
+import {
+  issueScholarCodeForSubscription,
+  type ScholarCodeIssueClient,
+} from "@/lib/scholarCodes";
 import { getSupabase, getSupabaseServiceRole } from "@/lib/supabase";
 
 export const maxDuration = 30;
@@ -185,6 +189,24 @@ export async function POST(req: NextRequest) {
       if (!error) return { ok: true };
       console.error("[checkout webhook] school registration rpc failed:", error.message);
       return { ok: false, reason: error.message };
+    },
+    // Scholar only, after the plan grant (Wave 14 Job 4 — this dep
+    // was unwired until now, so the success-page backstop GET
+    // /api/scholar-code was the only issuer). One spare code per
+    // paid Scholar subscription, via the service-role client: the
+    // webhook has no user token, so it cannot use the
+    // issue_scholar_code_for_subscription RPC (that function
+    // requires auth.uid() = p_user_id). Idempotent — a duplicate
+    // delivery, or a backstop that ran first, issues nothing new.
+    // A failure here never fails the webhook: the grant already
+    // happened and the GET backstop still issues the code. The
+    // code VALUE is never returned or logged.
+    issueScholarCode: async ({ subscriptionId }) => {
+      const issued = await issueScholarCodeForSubscription(
+        (serviceRole as unknown as ScholarCodeIssueClient | null) ?? null,
+        { subscriptionId }
+      );
+      return issued.ok ? { ok: true } : { ok: false, error: issued.error };
     },
   };
 
