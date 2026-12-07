@@ -63,6 +63,7 @@ function main() {
     "panic-mode",
     "personalized-practice",
     "transcribe",
+    "guide-extras",
     "default",
   ]) {
     assert.ok(isKnownService(id), `missing service ${id}`);

@@ -64,6 +64,25 @@ async function main() {
   assert.equal(tutorResult, "tutor");
   assert.equal(await blocker, "guide");
 
+  // A failing task releases its slot: the next waiter still runs
+  // (FIFO under failure — a provider error must not wedge the queue).
+  const failQueue = new ServiceQueue({ concurrency: 1, maxQueue: 5 });
+  let threw = false;
+  try {
+    await failQueue.run("check-lines:complex", async () => {
+      throw new Error("provider down");
+    });
+  } catch {
+    threw = true;
+  }
+  assert.equal(threw, true);
+  assert.equal(failQueue.active("check-lines:complex"), 0);
+  assert.equal(
+    await failQueue.run("check-lines:complex", async () => "recovered"),
+    "recovered",
+    "slot must be free for the next request after a failure"
+  );
+
   // Depth reporting tracks the line.
   const depthQueue = new ServiceQueue({ concurrency: 1, maxQueue: 5 });
   const hold = depthQueue.run("music:complex", async () => {

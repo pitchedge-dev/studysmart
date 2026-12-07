@@ -57,6 +57,28 @@ async function main() {
     "probe failure must re-cool the provider"
   );
 
+  // Default options are the production behaviour the task pins:
+  // 3 consecutive failures → 60s cooldown. A fresh default
+  // breaker must NOT cool after 2 failures, MUST cool after 3,
+  // and must report ~60s remaining.
+  const defaults = new CircuitBreaker();
+  defaults.recordFailure("google/gemini-3.8-flash");
+  defaults.recordFailure("google/gemini-3.8-flash");
+  assert.equal(
+    defaults.isAvailable("google/gemini-3.8-flash"),
+    true,
+    "2 failures must not cool the default breaker"
+  );
+  defaults.recordFailure("google/gemini-3.8-flash");
+  assert.equal(
+    defaults.isAvailable("google/gemini-3.8-flash"),
+    false,
+    "3rd consecutive failure must cool the default breaker"
+  );
+  const remaining = defaults.cooldownRemainingMs("google/gemini-3.8-flash");
+  assert.ok(remaining > 55_000 && remaining <= 60_000, `cooldown must be ~60s, was ${remaining}ms`);
+  assert.equal(defaults.cooledDownCount(), 1);
+
   // Breakers are per service: cooling google for Guide AI does not
   // cool it for Tutor AI.
   resetAllBreakers();

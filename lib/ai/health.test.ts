@@ -9,9 +9,11 @@ import assert from "node:assert";
 import {
   healthSnapshot,
   recordCacheOutcome,
+  recordModelCall,
   recordServiceCall,
   resetHealth,
 } from "./health";
+import { breakerForService, resetAllBreakers } from "./breaker";
 import { serviceNames } from "./services";
 
 const NAMES = serviceNames();
@@ -77,6 +79,47 @@ function main() {
   assert.equal(check.tiers.easy.status, "down");
   assert.equal(check.tiers.complex.status, "up");
   assert.equal(check.tiers.complex.calls, 0);
+
+  // Per-backup health: a failing model is visible on its own, and
+  // a cooled-down model is flagged — a failing gemini-3.8-flash
+  // must not hide that its sibling is still serving, and the tier
+  // must read degraded (not down, not up) while a provider is
+  // cooled down even with zero recorded call failures.
+  resetHealth();
+  resetAllBreakers();
+  recordModelCall("guide-generation:complex", "google/gemini-3.8-flash", { ms: 100, ok: false });
+  recordModelCall("guide-generation:complex", "google/gemini-3.8-flash", { ms: 100, ok: false });
+  recordModelCall("guide-generation:complex", "google/gemini-3.5-flash-lite", { ms: 80, ok: true });
+  snap = healthSnapshot(NAMES, {});
+  const g3 = snap.find((s) => s.serviceId === "guide-generation")!;
+  const flash = g3.tiers.complex.models.find((m) => m.model === "google/gemini-3.8-flash")!;
+  assert.equal(flash.calls, 2);
+  assert.equal(flash.failures, 2);
+  assert.equal(flash.cooledDown, false);
+  const lite = g3.tiers.complex.models.find((m) => m.model === "google/gemini-3.5-flash-lite")!;
+  assert.equal(lite.calls, 1);
+  assert.equal(lite.failures, 0);
+  // Cool the failing model (3rd consecutive failure) — per-model
+  // health must now flag it, and the tier degrades on the cooldown
+  // alone even though the tier's own call record is empty.
+  const gb = breakerForService("guide-generation:complex");
+  gb.recordFailure("google/gemini-3.8-flash");
+  gb.recordFailure("google/gemini-3.8-flash");
+  gb.recordFailure("google/gemini-3.8-flash");
+  snap = healthSnapshot(NAMES, {});
+  const g4 = snap.find((s) => s.serviceId === "guide-generation")!;
+  assert.equal(
+    g4.tiers.complex.models.find((m) => m.model === "google/gemini-3.8-flash")!.cooledDown,
+    true
+  );
+  assert.equal(g4.tiers.complex.cooledDownProviders, 1);
+  assert.equal(
+    g4.tiers.complex.status,
+    "degraded",
+    "a cooled-down provider must degrade the tier even with no failed calls"
+  );
+  assert.equal(g4.tiers.easy.status, "up", "the other tier is untouched");
+  resetAllBreakers();
 
   // Queue depths flow into the snapshot.
   snap = healthSnapshot(NAMES, { "check-lines:easy": 3 });
