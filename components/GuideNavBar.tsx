@@ -18,7 +18,8 @@ export type GuideNavSection = {
  * has — the list is built by the caller from the guide data), the
  * section currently on screen highlighted, and a reading-progress
  * indicator. On mobile the links scroll horizontally — nothing
- * overflows. Styling reuses the shared `.card` class and the
+ * overflows — and every button is at least 44px tall (min-h-11,
+ * Wave 14 Job 2) so the section links are tappable on a phone. Styling reuses the shared `.card` class and the
  * ink/brand utilities, so it follows light + dark mode and all 5 site
  * styles with no extra work.
  *
@@ -58,7 +59,7 @@ export default function GuideNavBar({
           type="button"
           onClick={onBack}
           title="Back to Your Study Guides"
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-2 text-sm font-bold text-ink-600 transition hover:bg-ink-100/70 hover:text-brand-700"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 py-2 text-sm font-bold text-ink-600 transition hover:bg-ink-100/70 hover:text-brand-700"
         >
           <ArrowLeft className="h-4 w-4" />
           <span className="hidden sm:inline">Guides</span>
@@ -67,7 +68,7 @@ export default function GuideNavBar({
         <Link
           href={backHref ?? "/"}
           title="Back to Your Study Guides"
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-2 text-sm font-bold text-ink-600 transition hover:bg-ink-100/70 hover:text-brand-700"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 py-2 text-sm font-bold text-ink-600 transition hover:bg-ink-100/70 hover:text-brand-700"
         >
           <ArrowLeft className="h-4 w-4" />
           <span className="hidden sm:inline">Guides</span>
@@ -95,7 +96,7 @@ export default function GuideNavBar({
               onClick={() => onNavigate(s.id)}
               title={s.label}
               aria-current={active ? "true" : undefined}
-              className={`shrink-0 rounded-lg px-2.5 py-2 text-sm transition ${
+              className={`min-h-11 shrink-0 rounded-lg px-2.5 py-2 text-sm transition ${
                 active
                   ? "bg-brand-50 font-bold text-brand-700"
                   : "font-medium text-ink-600 hover:bg-ink-100/70 hover:text-ink-900"

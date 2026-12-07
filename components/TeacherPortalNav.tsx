@@ -96,7 +96,11 @@ import Avatar from "@/components/Avatar";
  *   pills cap tighter, so row 1 still fits at a 1024px viewport
  *   (brand 140 + pill 160 + period 192 + right 372 + gaps 24 =
  *   888 of 1000). Below lg the bar is the hamburger + slide-out
- *   menu, and flex-wrap lets row 1 wrap rather than overlap.
+ *   menu. On phones (Wave 14, Job 2) row 1 stays one row: the
+ *   period switcher hides below sm (the drawer lists every
+ *   period) and Study Mode is icon-only below sm — see
+ *   lib/mobileNav.ts for the pinned phone budget. flex-wrap
+ *   remains as a safety net rather than the layout.
  *
  * Honesty rules enforced here:
  * - The period switcher is driven by the school's REAL imported
@@ -504,6 +508,24 @@ export default function TeacherPortalNav({
     };
   }, [school.id]);
 
+  /** Mobile slide-out (Wave 14, Job 2): Escape closes it, and
+   *  while it is open the page behind it does not scroll — the
+   *  drawer is the scroll container (.nav-drawer-scroll). Tapping
+   *  outside closes it via the overlay button in the drawer JSX. */
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [mobileOpen]);
+
   /** 1-click lockdown from the nav: same defaults as the full
    *  Study Mode bar (default locks, 45 minutes, whole class). The
    *  full bar below stays for custom settings. */
@@ -573,17 +595,28 @@ export default function TeacherPortalNav({
       </span>
     ) : null;
 
-  const studyModeButton = (
+  /**
+   * Study Mode button. `fullLabelOnMobile` is true for the
+   * slide-out drawer, where the full label fits; in the top bar it
+   * is false, so below sm the button is icon-only (Wave 14, Job 2:
+   * the full "Activate Study Mode" label made row 1 ~503px at
+   * 360px, so the bar wrapped to two rows on every phone).
+   * aria-label carries the meaning when the label is hidden.
+   */
+  const studyModeButtonEl = (fullLabelOnMobile: boolean) => (
     <button
       type="button"
       onClick={() => void (activeSession ? endStudyMode() : activateStudyMode())}
       disabled={studyModeBusy}
+      aria-label={
+        activeSession ? "End Study Mode (Active)" : "Activate Study Mode"
+      }
       title={
         activeSession
           ? "End the live Study Mode session — every student unlocks instantly"
           : "Lock student tabs for 45 minutes with the default blocks (same as the Live Classroom panel below)"
       }
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-extrabold text-white shadow disabled:opacity-60 ${
+      className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-extrabold text-white shadow disabled:opacity-60 ${
         activeSession ? "animate-pulse bg-rose-700" : "bg-rose-600 hover:bg-rose-700"
       }`}
     >
@@ -597,12 +630,12 @@ export default function TeacherPortalNav({
       ) : activeSession ? (
         <span>
           <span className="hidden sm:inline">End Study Mode (Active)</span>
-          <span className="sm:hidden">End Study Mode</span>
+          {fullLabelOnMobile && <span className="sm:hidden">End Study Mode</span>}
         </span>
       ) : (
         <span>
           <span className="hidden sm:inline">Activate Study Mode</span>
-          <span className="sm:hidden">Study Mode</span>
+          {fullLabelOnMobile && <span className="sm:hidden">Study Mode</span>}
         </span>
       )}
     </button>
@@ -618,7 +651,7 @@ export default function TeacherPortalNav({
           : "Preview what students at this school see on the Study Hub home"
       }
       aria-pressed={previewingStudentView}
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-bold ${
+      className={`inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-bold ${
         previewingStudentView
           ? "border-indigo-600 bg-indigo-600 text-white"
           : "border-ink-300 text-ink-700 hover:bg-ink-50 dark:border-ink-600 dark:text-ink-200 dark:hover:bg-ink-800"
@@ -677,8 +710,12 @@ export default function TeacherPortalNav({
           StudySMART × {school.name}
         </span>
 
-        {/* Period switcher — real imported schedule periods only. */}
-        <div className="relative shrink-0">
+        {/* Period switcher — real imported schedule periods only.
+            Hidden below sm (Wave 14, Job 2): at 360px it cost
+            ~144px and pushed row 1 to two rows. The slide-out
+            drawer already lists every period, so nothing is lost
+            on phones. */}
+        <div className="relative hidden shrink-0 sm:block">
           <button
             type="button"
             onClick={() => toggleMenu("period")}
@@ -854,7 +891,7 @@ export default function TeacherPortalNav({
             it at the right edge of row 1 in two-row mode; in
             single-row mode the flex-1 nav already pushes it right. */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {studyModeButton}
+          {studyModeButtonEl(false)}
           <div className="hidden md:block">{studentViewButton}</div>
 
           {/* Teacher avatar / profile menu. */}
@@ -864,7 +901,7 @@ export default function TeacherPortalNav({
               onClick={() => toggleMenu("profile")}
               aria-expanded={openMenu === "profile"}
               aria-label="Teacher account menu"
-              className="flex items-center gap-1 rounded-full p-0.5 hover:bg-ink-50 dark:hover:bg-ink-800"
+              className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full p-0.5 hover:bg-ink-50 dark:hover:bg-ink-800"
             >
               <Avatar displayName={displayName ?? email} avatarChoice={avatarChoice} size={34} />
               <ChevronDown className="hidden h-4 w-4 text-ink-500 sm:block" />
@@ -966,15 +1003,15 @@ export default function TeacherPortalNav({
             onClick={() => setMobileOpen(false)}
           />
           <div className="nav-drawer-scroll absolute inset-y-0 left-0 flex w-80 max-w-[85vw] flex-col bg-white shadow-xl dark:bg-ink-900">
-            <div className="flex items-center justify-between border-b border-ink-100 px-4 py-3 dark:border-ink-700">
-              <span className="text-sm font-extrabold text-ink-900 dark:text-white">
+            <div className="flex items-center justify-between gap-2 border-b border-ink-100 px-4 py-3 dark:border-ink-700">
+              <span className="min-w-0 truncate text-sm font-extrabold text-ink-900 dark:text-white">
                 StudySMART × {school.name}
               </span>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
                 aria-label="Close menu"
-                className="rounded-lg p-1 hover:bg-ink-50 dark:hover:bg-ink-800"
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg p-2 hover:bg-ink-50 dark:hover:bg-ink-800"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -987,7 +1024,7 @@ export default function TeacherPortalNav({
               {periods.length === 0 ? (
                 <a
                   {...tabLink("schedule")}
-                  className="mt-1 block text-sm font-semibold text-indigo-700 dark:text-indigo-300"
+                  className="mt-1 flex min-h-11 items-center text-sm font-semibold text-indigo-700 dark:text-indigo-300"
                 >
                   No schedule imported yet — import one
                 </a>
@@ -999,7 +1036,7 @@ export default function TeacherPortalNav({
                       onSelectPeriod(null);
                       setMobileOpen(false);
                     }}
-                    className={`block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold ${
+                    className={`block min-h-11 w-full rounded-lg px-2 py-2.5 text-left text-sm font-semibold ${
                       selectedPeriodId === null ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300" : ""
                     }`}
                   >
@@ -1014,7 +1051,7 @@ export default function TeacherPortalNav({
                         setMobileOpen(false);
                         onNavigate("schedule");
                       }}
-                      className={`block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold ${
+                      className={`block min-h-11 w-full rounded-lg px-2 py-2.5 text-left text-sm font-semibold ${
                         selectedPeriodId === p.id
                           ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
                           : ""
@@ -1032,7 +1069,7 @@ export default function TeacherPortalNav({
                 <div key={tab.id} className="py-1">
                   <a
                     {...tabLink(tab.section)}
-                    className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm font-extrabold ${
+                    className={`flex min-h-11 items-center justify-between rounded-lg px-3 py-3 text-sm font-extrabold ${
                       highlightSection === tab.section
                         ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
                         : "text-ink-900 dark:text-white"
@@ -1045,7 +1082,7 @@ export default function TeacherPortalNav({
                     <a
                       key={item.label}
                       {...tabLink(item.section)}
-                      className={`ml-4 flex items-center justify-between rounded-lg px-3 py-1.5 text-sm font-semibold ${
+                      className={`ml-4 flex min-h-11 items-center justify-between rounded-lg px-3 py-2.5 text-sm font-semibold ${
                         highlightSection === item.section
                           ? "text-indigo-700 dark:text-indigo-300"
                           : "text-ink-600 dark:text-ink-300"
@@ -1066,14 +1103,14 @@ export default function TeacherPortalNav({
                 {isAdmin && (
                   <a
                     href="/school-admin/executive"
-                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-extrabold text-ink-900 dark:text-white"
+                    className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-extrabold text-ink-900 dark:text-white"
                   >
                     <ShieldCheck className="h-4 w-4" /> Executive portal
                   </a>
                 )}
                 <a
                   href="/school-admin/tech"
-                  className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-extrabold text-ink-900 dark:text-white"
+                  className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-extrabold text-ink-900 dark:text-white"
                 >
                   <Wrench className="h-4 w-4" /> Tech portal
                 </a>
@@ -1081,7 +1118,7 @@ export default function TeacherPortalNav({
             )}
 
             <div className="space-y-2 border-t border-ink-100 px-4 py-3 dark:border-ink-700">
-              {studyModeButton}
+              {studyModeButtonEl(true)}
               <div className="md:hidden">{studentViewButton}</div>
               <button
                 type="button"
@@ -1089,13 +1126,13 @@ export default function TeacherPortalNav({
                   setMobileOpen(false);
                   onOpenAccount();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg border border-ink-300 px-3 py-2 text-sm font-bold dark:border-ink-600"
+                className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-ink-300 px-3 py-2 text-sm font-bold dark:border-ink-600"
               >
                 <User className="h-4 w-4" /> Account settings
               </button>
               <a
                 href="/"
-                className="flex w-full items-center gap-2 rounded-lg border border-ink-300 px-3 py-2 text-sm font-bold dark:border-ink-600"
+                className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-ink-300 px-3 py-2 text-sm font-bold dark:border-ink-600"
               >
                 <ArrowLeft className="h-4 w-4" /> Back to Study Hub
               </a>
@@ -1106,7 +1143,7 @@ export default function TeacherPortalNav({
                   onSignOut();
                 }}
                 disabled={signingOut}
-                className="flex w-full items-center gap-2 rounded-lg border border-rose-300 px-3 py-2 text-sm font-bold text-rose-700 disabled:opacity-60 dark:border-rose-800 dark:text-rose-300"
+                className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-rose-300 px-3 py-2 text-sm font-bold text-rose-700 disabled:opacity-60 dark:border-rose-800 dark:text-rose-300"
               >
                 <LogOut className="h-4 w-4" /> {signingOut ? "Signing out…" : "Sign out"}
               </button>

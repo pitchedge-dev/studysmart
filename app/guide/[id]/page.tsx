@@ -91,7 +91,7 @@ export default function GuidePage() {
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow">
             <GraduationCap className="h-6 w-6" />
           </span>
-          <span className="text-xl font-extrabold leading-tight tracking-tight">
+          <span className="text-xl font-extrabold leading-tight tracking-tight max-[399px]:hidden">
             Study<span className="gradient-text">SMART</span>
           </span>
         </Link>
