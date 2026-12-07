@@ -58,7 +58,8 @@ import { dueCount as dueCountOf, loadAllErrors } from "@/lib/review";
 import {
   ALL_NAV_SECTIONS,
   isDropdownGroup,
-  NAV_GROUPS,
+  navItemDisplayLabel,
+  visibleNavGroups,
   type AccountSection,
   type ArenaSetup,
   type SectionId,
@@ -446,6 +447,23 @@ export default function Home() {
   useEffect(() => {
     feedbackOpenRef.current = feedbackOpen;
   }, [feedbackOpen]);
+  // Mobile menu (Wave 14, Job 2): Escape closes it, and while it
+  // is open the page behind it does not scroll — the menu is the
+  // scroll container (see .nav-drawer-scroll). Tapping outside
+  // closes it via the backdrop rendered after the header below.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [menuOpen]);
   // Automatic feedback prompts (Wave 9 item 5) — see
   // lib/feedbackPrompt.ts for the rules. One prompt per trigger
   // event, never twice for the same guide, never again in this
@@ -553,6 +571,13 @@ export default function Home() {
   // own-subscription read resolves (the button stays hidden while
   // unknown, so a Scholar never sees it flash), false = Free.
   const [isScholar, setIsScholar] = useState<boolean | null>(null);
+  // Wave 14 Job 1: bumped by refreshAuth (which the Account modal
+  // calls via onAuthChanged after any plan change — e.g. a Scholar
+  // code redemption). The isScholar effect below depends on it, so
+  // the navbar Upgrade button disappears as soon as Scholar
+  // switches on, without waiting for the next sign-in. A plain
+  // counter: the value itself means nothing.
+  const [planVersion, setPlanVersion] = useState(0);
   // The onboarding wizard (Worker B, components/OnboardingWizard):
   // loaded lazily by a computed specifier so a missing module is a
   // runtime no-op (caught) rather than a build break while Worker
@@ -1358,6 +1383,10 @@ export default function Home() {
     const { data } = await sb.auth.getSession();
     const sessionUser = data.session?.user ?? null;
     setUser(sessionUser);
+    // Wave 14 Job 1: a plan change (Scholar code redemption, Stripe
+    // checkout) re-reads the subscription below — the navbar
+    // Upgrade button follows the plan without a reload.
+    setPlanVersion((v) => v + 1);
     // A signed-in user with no profile row is invisible to friend
     // search (see lib/profileRepair.ts) — the sign-up insert is the
     // only place a row is created, and if it failed once nothing ever
@@ -1675,7 +1704,10 @@ export default function Home() {
   // subscriptions row, the same source lib/planServer.ts resolves
   // from server-side (migration 0027 RLS: users read their own
   // row; an active/trialing Scholar row wins). No row, or any
-  // error, means Free — never a wrong "Scholar".
+  // error, means Free — never a wrong "Scholar". Wave 14 Job 1:
+  // planVersion (bumped by refreshAuth) re-runs this after a plan
+  // change, so a Scholar code redemption hides the Upgrade button
+  // without a reload.
   useEffect(() => {
     if (!user?.id) {
       setIsScholar(null);
@@ -1708,7 +1740,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [user?.id, planVersion]);
 
   // School Plan detection (Batch 2 integration point, Dec 5 wiring):
   // POST /api/school/detect is the source of truth — the server does
@@ -3270,7 +3302,7 @@ export default function Home() {
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow sm:h-10 sm:w-10">
               <GraduationCap className="h-5 w-5 sm:h-6 sm:w-6" />
             </span>
-            <span className="text-left max-[359px]:hidden">
+            <span className="text-left max-[399px]:hidden">
               <span className="block text-lg font-extrabold leading-tight tracking-tight sm:text-xl">
                 Study<span className="gradient-text">SMART</span>
               </span>
@@ -3383,6 +3415,7 @@ export default function Home() {
               onClick={() => setMenuOpen((v) => !v)}
               aria-label={menuOpen ? "Close menu" : "Open menu"}
               aria-expanded={menuOpen}
+              aria-controls="mobile-menu"
               className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white p-2 text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700 lg:hidden"
             >
               {menuOpen ? (
@@ -3413,6 +3446,7 @@ export default function Home() {
 
         {menuOpen && (
           <nav
+            id="mobile-menu"
             aria-label="Sections"
             // Wave 9: the menu is in-flow inside the sticky header, so
             // without a cap it grows taller than a phone viewport and
@@ -3437,8 +3471,13 @@ export default function Home() {
             {/* Same grouping as the desktop bar — the main heading
                 above its sub-items, with small-caps subheading rows
                 inside dropdown groups; single-item groups are just
-                the button, with no heading. */}
-            {NAV_GROUPS.map((group) => (
+                the button, with no heading. Same filter as the
+                desktop bar (visibleNavGroups) and same age-tier
+                labels (navItemDisplayLabel) — the menu used to
+                render NAV_GROUPS directly with raw labels, so a
+                K–2 learner saw "Study Hub" on their phone and
+                "Study Time" on desktop (Wave 14, Job 2). */}
+            {visibleNavGroups(showTasks ? undefined : ["tasks"]).map((group) => (
               <div
                 key={group.id}
                 className={isDropdownGroup(group) ? "mt-3" : undefined}
@@ -3451,10 +3490,6 @@ export default function Home() {
                   </p>
                 )}
                 {group.items.map((item, index) => {
-                  // Wave 8: the mobile menu is rendered here in the
-                  // Hub, so "My Tasks" is filtered out for
-                  // individuals — as if it does not exist.
-                  if (!showTasks && item.key === "my-tasks") return null;
                   const Icon = item.icon;
                   // Subheading run: a small-caps heading above the
                   // first item of each run sharing a subheading
@@ -3518,7 +3553,7 @@ export default function Home() {
                           aria-current={isCurrent ? "page" : undefined}
                           className={rowClassName}
                         >
-                          <Icon className="h-4 w-4" /> {item.label}
+                          <Icon className="h-4 w-4" /> {navItemDisplayLabel(item, labels.nav)}
                         </a>
                       ) : (
                         <button
@@ -3527,7 +3562,7 @@ export default function Home() {
                           aria-current={isCurrent ? "page" : undefined}
                           className={rowClassName}
                         >
-                          <Icon className="h-4 w-4" /> {item.label}
+                          <Icon className="h-4 w-4" /> {navItemDisplayLabel(item, labels.nav)}
                           {item.section === "review" && dueCount > 0 && (
                             <span className="ml-auto rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                               {dueCount}
@@ -3563,6 +3598,22 @@ export default function Home() {
           </nav>
         )}
       </header>
+
+      {/* Mobile menu backdrop (Wave 14, Job 2): tapping outside the
+          open menu closes it. Rendered as a sibling of the header,
+          not inside it — the header's backdrop-blur makes it a
+          containing block for fixed descendants, so a backdrop
+          inside the header would pin to the header's box instead
+          of the viewport. z-40 sits below the header (z-50, so the
+          menu itself stays tappable) and above the page content. */}
+      {menuOpen && (
+        <button
+          type="button"
+          aria-label="Close menu"
+          onClick={() => setMenuOpen(false)}
+          className="fixed inset-0 z-40 bg-black/20 lg:hidden"
+        />
+      )}
 
       <main
         className="mx-auto max-w-5xl px-4 sm:px-6"

@@ -17,6 +17,11 @@ import {
   roleRoute,
   type OnboardingRole,
 } from "@/lib/roleCodes";
+import {
+  classifyScholarRedeemResult,
+  isScholarCodeFormat,
+  normalizeScholarCode,
+} from "@/lib/scholarCodes";
 
 /**
  * Onboarding wizard (Wave 8, Dec 6 2026) — Step 2 of the
@@ -65,9 +70,26 @@ import {
  * to the code step. The code step states plainly that the school
  * was emailed all four role codes (EMAILED_CODES_NOTICE) and the
  * user enters the one for their role.
+ *
+ * Wave 14 Job 1 (Dec 7 2026): the fifth sign-up option — Scholar.
+ * The first step also offers "I have a Scholar access code", which
+ * opens a code step that redeems the code for Scholar
+ * (POST /api/scholar-code/redeem, migration 0046). No code for
+ * any of the five options — four school roles + Scholar — means
+ * the Free plan, automatically. The individual ("No") screen also
+ * carries a compact Scholar-code entry, for a code typed after
+ * choosing Free, and its "Upgrade to Scholar" line links to
+ * /scholar.
  */
 
-type Step = "ask" | "individual" | "roles" | "code" | "success";
+type Step =
+  | "ask"
+  | "individual"
+  | "roles"
+  | "code"
+  | "success"
+  | "scholar-code"
+  | "scholar-success";
 
 const ROLES: {
   id: OnboardingRole;
@@ -191,6 +213,20 @@ export default function OnboardingWizard({
   // verbatim on the success screen instead of the generic note,
   // so the next re-test can pinpoint the cause.
   const [joinReason, setJoinReason] = useState<string | null>(null);
+  // Wave 14 Job 1: Scholar access code entry (the fifth sign-up
+  // option). The code is redeemed against the signed-in session —
+  // the server decides (migration 0046), and the message is the
+  // server's answer in plain language, never a fake success.
+  const [scholarCode, setScholarCode] = useState("");
+  const [scholarCodeBusy, setScholarCodeBusy] = useState(false);
+  const [scholarCodeMessage, setScholarCodeMessage] = useState<
+    string | null
+  >(null);
+  // The compact Scholar-code form on the individual ("No") screen
+  // starts collapsed — the Free setup is the screen, the code is
+  // an extra for someone who has one.
+  const [showIndividualScholarCode, setShowIndividualScholarCode] =
+    useState(false);
 
   // Deep link from /schools-partner (?role=teacher … — see
   // onboardingLinkForRole in lib/roleCodes.ts): preselect the role
@@ -398,6 +434,60 @@ export default function OnboardingWizard({
     onDone();
   }
 
+  // Wave 14 Job 1: redeem a Scholar access code for this signed-in
+  // account. `fromIndividual` keeps the user on the individual
+  // screen (a code typed after choosing Free) instead of jumping
+  // to the Scholar success screen — the success message shows
+  // inline there. Any other caller lands on the Scholar success
+  // screen.
+  async function handleRedeemScholarCode(fromIndividual: boolean) {
+    if (scholarCodeBusy) return;
+    const code = normalizeScholarCode(scholarCode);
+    if (!isScholarCodeFormat(code)) {
+      setScholarCodeMessage(
+        "That doesn't look like a Scholar code — codes look like SCHOLAR-ABCD-1234.",
+      );
+      return;
+    }
+    setScholarCodeBusy(true);
+    setScholarCodeMessage(null);
+    try {
+      const res = await authedFetch("/api/scholar-code/redeem", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: unknown;
+        reason?: unknown;
+      } | null;
+      const classified = classifyScholarRedeemResult(data ?? {});
+      setScholarCodeMessage(classified.message);
+      if (classified.ok) {
+        setScholarCode("");
+        // A redeemed code also completes onboarding as an
+        // individual learner on Scholar: the account is set up,
+        // the home page must not ask again. Save it the same way
+        // the "No" path does — a failed save never traps the user
+        // (the device mirror + home retry cover it, and the code
+        // is already redeemed server-side).
+        const saved = await saveOnboardingChoice(
+          postComplete,
+          typeof window === "undefined" ? null : window.localStorage,
+          { individual: true },
+        );
+        setSavedLocallyOnly(saved.saved === "device");
+        if (!fromIndividual) setStep("scholar-success");
+      }
+    } catch {
+      setScholarCodeMessage(
+        "Couldn't reach the server — check your connection and try again.",
+      );
+    } finally {
+      setScholarCodeBusy(false);
+    }
+  }
+
   const roleLabel = role ? ROLE_LABELS[role] : "";
   // The code hint names the role word the school's code carries
   // (STUDENT / TEACHER / ADMIN / TECH — lib/roleCodes.ts).
@@ -454,6 +544,27 @@ export default function OnboardingWizard({
                 Yes
               </button>
             </div>
+            {/* Wave 14 Job 1: the fifth sign-up option — a Scholar
+                access code (from a Scholar purchase, or the
+                owner's code). No code for any of the five options
+                means the Free plan, automatically. */}
+            <button
+              type="button"
+              onClick={() => {
+                setScholarCode("");
+                setScholarCodeMessage(null);
+                setStep("scholar-code");
+              }}
+              className="w-full rounded-xl border border-ink-200 p-3 text-left transition hover:border-brand-400 hover:bg-brand-50"
+            >
+              <span className="block text-sm font-bold">
+                I have a Scholar access code
+              </span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">
+                Enter your Scholar code — it upgrades your account to
+                Scholar, with everything unlimited.
+              </span>
+            </button>
           </div>
         )}
 
@@ -464,8 +575,14 @@ export default function OnboardingWizard({
             </p>
             <p className="text-sm leading-relaxed text-ink-600">
               Free plan: 2 study guides a week, 4 Homework Helper problems,
-              10 Battle Arena games. Upgrade to Scholar anytime for
-              unlimited access.
+              10 Battle Arena games.{" "}
+              <a
+                href="/scholar"
+                className="font-semibold text-brand-600 hover:underline"
+              >
+                Upgrade to Scholar
+              </a>{" "}
+              anytime for unlimited access.
             </p>
             {/* The choice is already saved by the time this screen
                 shows (tapping "No" saved it) — "Start learning"
@@ -473,6 +590,58 @@ export default function OnboardingWizard({
                 reached the note below says so honestly. */}
             {savedLocallyOnly && (
               <p className="feedback-neutral">{DEVICE_SAVED_NOTE}</p>
+            )}
+            {/* Wave 14 Job 1: a Scholar code typed after choosing
+                Free — redeemed here, on this screen, without
+                leaving the wizard. */}
+            {!showIndividualScholarCode ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setScholarCode("");
+                  setScholarCodeMessage(null);
+                  setShowIndividualScholarCode(true);
+                }}
+                className="text-xs font-semibold text-ink-500 underline"
+              >
+                Have a Scholar access code? Enter it
+              </button>
+            ) : (
+              <div className="rounded-xl border border-ink-100 bg-ink-100/50 p-3">
+                <label
+                  className="text-sm font-bold"
+                  htmlFor="onboarding-scholar-code"
+                >
+                  Scholar access code
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id="onboarding-scholar-code"
+                    value={scholarCode}
+                    onChange={(e) => setScholarCode(e.target.value)}
+                    placeholder="SCHOLAR-XXXX-XXXX"
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    className="input min-w-0 flex-1 uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleRedeemScholarCode(true)}
+                    disabled={scholarCodeBusy || !scholarCode.trim()}
+                    className="btn-secondary btn-sm shrink-0"
+                  >
+                    {scholarCodeBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : null}
+                    Use code
+                  </button>
+                </div>
+                {scholarCodeMessage && (
+                  <p className="feedback-neutral mt-2">
+                    {scholarCodeMessage}
+                  </p>
+                )}
+              </div>
             )}
             <button
               type="button"
@@ -601,10 +770,92 @@ export default function OnboardingWizard({
           </div>
         )}
 
+        {/* Wave 14 Job 1: the Scholar code step — the fifth
+            sign-up option. One code upgrades this account to
+            Scholar; no code means the Free plan, automatically. */}
+        {step === "scholar-code" && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm font-bold">
+              Enter your Scholar access code
+            </p>
+            <p className="text-sm leading-relaxed text-ink-600">
+              A Scholar code upgrades your account to Scholar —
+              everything unlimited. Codes look like
+              SCHOLAR-ABCD-1234. No code? Pick No on the first step
+              and start on the Free plan instead.
+            </p>
+            <div>
+              <label
+                className="text-sm font-bold"
+                htmlFor="onboarding-scholar-code-main"
+              >
+                Scholar access code
+              </label>
+              <input
+                id="onboarding-scholar-code-main"
+                value={scholarCode}
+                onChange={(e) => setScholarCode(e.target.value)}
+                placeholder="SCHOLAR-XXXX-XXXX"
+                autoCapitalize="characters"
+                autoComplete="off"
+                className="input mt-1 uppercase"
+              />
+              <p className="mt-1 text-xs text-ink-400">
+                Codes are case-insensitive. Each code works once.
+              </p>
+            </div>
+            {scholarCodeMessage && (
+              <p className="feedback-neutral">{scholarCodeMessage}</p>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleRedeemScholarCode(false)}
+              disabled={scholarCodeBusy || !scholarCode.trim()}
+              className="btn-primary w-full justify-center"
+            >
+              {scholarCodeBusy && (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              )}
+              Use my code
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setScholarCode("");
+                setScholarCodeMessage(null);
+                setStep("ask");
+              }}
+              className="text-xs font-semibold text-ink-500 underline"
+            >
+              ← Back
+            </button>
+          </div>
+        )}
+
+        {step === "scholar-success" && (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm font-bold">You&apos;re on Scholar!</p>
+            <p className="text-sm leading-relaxed text-ink-600">
+              Your code worked — everything is unlimited now: study
+              guides, Homework Helper, and Battle Arena games.
+            </p>
+            {savedLocallyOnly && (
+              <p className="feedback-neutral">{DEVICE_SAVED_NOTE}</p>
+            )}
+            <button
+              type="button"
+              onClick={onDone}
+              className="btn-primary w-full justify-center"
+            >
+              Start learning
+            </button>
+          </div>
+        )}
+
         {/* Skip is on every step — nobody is ever trapped in
             onboarding. Skipping leaves onboarding incomplete, so the
             wizard shows again next sign-in until it is finished. */}
-        {step !== "success" && (
+        {step !== "success" && step !== "scholar-success" && (
           <button
             type="button"
             onClick={onSkip}

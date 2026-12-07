@@ -366,6 +366,26 @@ export type WebhookDeps = {
     domains: string[];
     userId: string;
   }) => Promise<{ ok: boolean; reason?: string }>;
+  /**
+   * Issue the buyer's Scholar access code (Wave 14 Job 1, Dec 7
+   * 2026). Called ONLY for a paid Scholar checkout, AFTER the
+   * plan is granted — never before, never for a school checkout.
+   * The code is the buyer's spare: their own Scholar comes from
+   * the subscription; the code upgrades ONE more account. Optional
+   * because the route wires it (see
+   * app/api/checkout/webhook/route.ts); when it is absent, or when
+   * it fails, the buyer still gets their code — GET
+   * /api/scholar-code issues it on the success page against the
+   * Stripe-verified subscription row. A failure here is therefore
+   * logged in `detail`, never a failed webhook: the grant above
+   * already happened and Stripe must not retry-storm it. The code
+   * VALUE is never returned here and never logged — the buyer sees
+   * it on their own success page.
+   */
+  issueScholarCode?: (args: {
+    userId: string;
+    subscriptionId: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
 };
 
 export type WebhookHandling = {
@@ -457,11 +477,42 @@ export async function handleStripeWebhookEvent(
       customerId,
       subscriptionId,
     });
+    if (!granted.ok) {
+      return {
+        handled: true,
+        detail: `grant failed: ${granted.error ?? "unknown"}`,
+      };
+    }
+    // Scholar only: issue the buyer's spare Scholar access code
+    // (Wave 14 Job 1). After the grant, never before — a code is
+    // only ever issued for a paid Scholar subscription. A school
+    // checkout gets no Scholar code. When the dep is absent (the
+    // route has not wired it yet) or the issue fails, the grant
+    // still stands and GET /api/scholar-code issues the code on
+    // the success page — so this never fails the webhook.
+    if (plan === "scholar" && deps.issueScholarCode) {
+      const issued = await deps.issueScholarCode({
+        userId,
+        subscriptionId,
+      });
+      if (!issued.ok) {
+        console.error(
+          "[checkout webhook] scholar code issue failed:",
+          issued.error ?? "unknown"
+        );
+        return {
+          handled: true,
+          detail: `scholar granted for ${userId}; scholar code issue failed: ${issued.error ?? "unknown"}`,
+        };
+      }
+      return {
+        handled: true,
+        detail: `scholar granted for ${userId} with scholar code issued`,
+      };
+    }
     return {
       handled: true,
-      detail: granted.ok
-        ? `${plan} granted for ${userId}`
-        : `grant failed: ${granted.error ?? "unknown"}`,
+      detail: `${plan} granted for ${userId}`,
     };
   }
 

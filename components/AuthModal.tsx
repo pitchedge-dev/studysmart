@@ -2,8 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, LogOut, Mail, ShieldCheck, User, X } from "lucide-react";
+import { authedFetch } from "@/lib/authedFetch";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
+import { SCHOLAR_PRICE_MONTHLY } from "@/lib/pricing";
+import {
+  classifyScholarRedeemResult,
+  clearPendingScholarCode,
+  isScholarCodeFormat,
+  normalizeScholarCode,
+  readPendingScholarCode,
+  savePendingScholarCode,
+  type ScholarCodeStorage,
+} from "@/lib/scholarCodes";
 import type { AccountSection } from "@/lib/navGroups";
 import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
@@ -149,6 +160,17 @@ export default function AuthModal({
   // "not connected yet". See lib/authProviders.ts.
   const [oauthBusy, setOAuthBusy] = useState<OAuthProvider | null>(null);
   const [oauthMessage, setOAuthMessage] = useState<string | null>(null);
+  // Scholar access code (Wave 14 Job 1): typed in the sign-up view
+  // or the Plan & billing block, redeemed with the signed-in
+  // session (POST /api/scholar-code/redeem). The message is the
+  // server's answer, mapped to plain language by
+  // classifyScholarRedeemResult — never a fake success.
+  const [scholarCode, setScholarCode] = useState("");
+  const [scholarCodeBusy, setScholarCodeBusy] = useState(false);
+  const [scholarCodeMessage, setScholarCodeMessage] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   // Deep-link targets in the signed-in "Your Account" view, for
   // initialAccountSection (nav "You" items). "account" needs no
@@ -171,6 +193,8 @@ export default function AuthModal({
       setVersionCode("");
       setVersionCodeMessage(null);
       setVersionMessage(null);
+      setScholarCode("");
+      setScholarCodeMessage(null);
       setAgeTier(ageTierById(profile?.age_tier).id);
       setAvatarChoice(profile?.avatar_choice ?? null);
       // Site version (Wave 6, shared read path since Wave 7): the
@@ -418,6 +442,92 @@ export default function AuthModal({
     // app/page.tsx picks up the session when it returns.
   }
 
+  // Scholar access code (Wave 14 Job 1): redeem one code for this
+  // signed-in account. The server is the authority — the RPC
+  // (migration 0046) decides whether the code is unused, already
+  // used, or unneeded (already Scholar / already School), and only
+  // a successful redeem touches the plan. A final answer from the
+  // server clears the pending copy (a bad code must not be retried
+  // on every open); a network failure keeps it pending so the next
+  // open tries again. Returns whether Scholar switched on.
+  function scholarStorage(): ScholarCodeStorage {
+    try {
+      return typeof window === "undefined" ? null : window.localStorage;
+    } catch {
+      return null;
+    }
+  }
+
+  async function redeemScholarCode(
+    rawCode: string,
+  ): Promise<{ ok: boolean; networkError: boolean }> {
+    const code = normalizeScholarCode(rawCode);
+    if (!isScholarCodeFormat(code)) {
+      setScholarCodeMessage({
+        ok: false,
+        message:
+          "That doesn't look like a Scholar code — codes look like SCHOLAR-ABCD-1234.",
+      });
+      return { ok: false, networkError: false };
+    }
+    if (scholarCodeBusy) return { ok: false, networkError: false };
+    setScholarCodeBusy(true);
+    setScholarCodeMessage(null);
+    try {
+      const res = await authedFetch("/api/scholar-code/redeem", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: unknown;
+        reason?: unknown;
+        message?: string;
+      } | null;
+      const classified = classifyScholarRedeemResult(data ?? {});
+      setScholarCodeMessage({
+        ok: classified.ok,
+        message:
+          typeof data?.message === "string" && data.message
+            ? data.message
+            : classified.message,
+      });
+      // A final answer — success or a bad/used code — clears the
+      // pending copy; the code is spent, unneeded, or invalid, and
+      // retrying it on every open would only repeat the message.
+      clearPendingScholarCode(scholarStorage());
+      if (classified.ok) {
+        setScholarCode("");
+        onAuthChanged();
+      }
+      return { ok: classified.ok, networkError: false };
+    } catch {
+      setScholarCodeMessage({
+        ok: false,
+        message:
+          "Couldn't reach the server — your code is saved and will be tried again when you open your account.",
+      });
+      return { ok: false, networkError: true };
+    } finally {
+      setScholarCodeBusy(false);
+    }
+  }
+
+  // A Scholar code typed at sign-up — before the account existed,
+  // or while email confirmation was still pending — waits in
+  // localStorage (savePendingScholarCode, lib/scholarCodes.ts).
+  // Redeem it now that the account is signed in and this modal is
+  // open. Runs once per pending code: redeemScholarCode clears the
+  // pending copy on any final server answer, and only a network
+  // failure leaves it for the next open.
+  useEffect(() => {
+    if (!open || !user) return;
+    const pending = readPendingScholarCode(scholarStorage());
+    if (!pending) return;
+    void redeemScholarCode(pending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user?.id]);
+
   async function handleSubmit() {
     if (!sb || !configured) return;
     setMessage(null);
@@ -447,6 +557,15 @@ export default function AuthModal({
           return;
         }
         const name = displayName.trim() || cleanUsername;
+        // Wave 14 Job 1: a Scholar code typed on this form is saved
+        // pending BEFORE the account is created — when email
+        // confirmation is on, sign-up returns no session, so the
+        // code can only be redeemed after the user confirms and
+        // signs in (the Account view retries it on open). Only a
+        // format-valid code is saved; anything else is dropped.
+        if (scholarCode.trim()) {
+          savePendingScholarCode(scholarStorage(), scholarCode);
+        }
         const { data, error } = await sb.auth.signUp({
           email: email.trim(),
           password,
@@ -554,6 +673,23 @@ export default function AuthModal({
           return;
         }
         setMessage("Signed in — welcome back!");
+      }
+      // Wave 14 Job 1: a Scholar code saved at sign-up (the code
+      // was typed before the account existed) applies now that
+      // the account is signed in. A successful redeem replaces
+      // the welcome message with the Scholar welcome; a failed
+      // redeem leaves the pending code for the Account view, which
+      // retries it on open and shows the server's reason there.
+      if (mode === "signup") {
+        const pending = readPendingScholarCode(scholarStorage());
+        if (pending) {
+          const redeemed = await redeemScholarCode(pending);
+          if (redeemed.ok) {
+            setMessage(
+              "Account created — welcome to Scholar! Everything is unlimited now."
+            );
+          }
+        }
       }
       onAuthChanged();
       window.setTimeout(onClose, 900);
@@ -770,6 +906,54 @@ export default function AuthModal({
               <div className="mt-2 flex flex-wrap items-start gap-2">
                 <ScholarCheckoutButton />
                 <ManageSubscriptionButton />
+              </div>
+              {/* Scholar access code (Wave 14 Job 1): one code
+                  upgrades this account to Scholar — including a
+                  code from a Scholar purchase (shown on the
+                  /scholar success page) and the owner's code. A
+                  code typed at sign-up is redeemed automatically
+                  when this panel opens (see the pending-code
+                  effect); this input is for a code entered later.
+                  The server decides — an already-used code, or a
+                  code this account does not need, is reported
+                  honestly and never consumed. */}
+              <div className="mt-3">
+                <label
+                  className="text-sm font-bold"
+                  htmlFor="auth-scholar-code"
+                >
+                  Have a Scholar access code?
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id="auth-scholar-code"
+                    value={scholarCode}
+                    onChange={(e) => setScholarCode(e.target.value)}
+                    placeholder="SCHOLAR-XXXX-XXXX"
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    className="input min-w-0 flex-1 uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void redeemScholarCode(scholarCode)}
+                    disabled={scholarCodeBusy || !scholarCode.trim()}
+                    className="btn-secondary btn-sm shrink-0"
+                  >
+                    {scholarCodeBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : null}
+                    Use code
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-ink-400">
+                  One code upgrades one account to Scholar.
+                </p>
+                {scholarCodeMessage && (
+                  <p className="feedback-neutral mt-2">
+                    {scholarCodeMessage.message}
+                  </p>
+                )}
               </div>
             </div>
             {/* AI health (Dec 5, per-section AIs): the desktop "You"
@@ -1020,6 +1204,87 @@ export default function AuthModal({
                 <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
                 {PRIVACY_REASSURANCE}
               </p>
+            )}
+            {/* Scholar upsell + Scholar access code (Wave 14 Job 1):
+                below the sign-up form, never inside it — creating
+                an account is always free, with or without a code.
+                The code is saved pending when the account is
+                created (see handleSubmit) and redeemed once the
+                account is signed in; "Save code" gives immediate
+                feedback for a code typed before sign-up. */}
+            {mode === "signup" && (
+              <div className="rounded-xl border border-ink-100 bg-ink-100/50 p-3">
+                <p className="text-sm font-bold">
+                  Not part of a school but still want the premium
+                  features? Upgrade to Scholar
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  Scholar is ${SCHOLAR_PRICE_MONTHLY}/month — unlimited
+                  study guides, homework help, and Battle Arena games.{" "}
+                  <a
+                    href="/scholar"
+                    className="font-semibold text-brand-600 hover:underline"
+                  >
+                    See everything Scholar includes →
+                  </a>
+                </p>
+                <label
+                  className="mt-2 block text-sm font-bold"
+                  htmlFor="auth-scholar-code-signup"
+                >
+                  Have a Scholar access code?
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id="auth-scholar-code-signup"
+                    value={scholarCode}
+                    onChange={(e) => setScholarCode(e.target.value)}
+                    placeholder="SCHOLAR-XXXX-XXXX"
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    className="input min-w-0 flex-1 uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isScholarCodeFormat(scholarCode)) {
+                        setScholarCodeMessage({
+                          ok: false,
+                          message:
+                            "That doesn't look like a Scholar code — codes look like SCHOLAR-ABCD-1234.",
+                        });
+                        return;
+                      }
+                      if (savePendingScholarCode(scholarStorage(), scholarCode)) {
+                        setScholarCodeMessage({
+                          ok: true,
+                          message:
+                            "Saved — Scholar will switch on as soon as your account is created and you're signed in.",
+                        });
+                      } else {
+                        setScholarCodeMessage({
+                          ok: false,
+                          message:
+                            "That code couldn't be saved on this device — create your account first, then enter it in Your Account.",
+                        });
+                      }
+                    }}
+                    disabled={!scholarCode.trim()}
+                    className="btn-secondary btn-sm shrink-0"
+                  >
+                    Save code
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-ink-400">
+                  One code upgrades one account to Scholar. No code?
+                  No problem — your account starts on the Free plan.
+                </p>
+                {scholarCodeMessage && (
+                  <p className="feedback-neutral mt-2">
+                    {scholarCodeMessage.message}
+                  </p>
+                )}
+              </div>
             )}
           </div>
         )}
