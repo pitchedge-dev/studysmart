@@ -75,6 +75,114 @@ export function getSupabaseServiceRole(): SupabaseClient | null {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Wave 12 — school role-code RPC helpers (migration 0042).
+//
+// /api/onboarding/verify-role-code used to read school_role_codes
+// with the service-role key; the Dec 7 preview re-test showed that
+// check failing generically three times (the key was typed into
+// Vercel by hand and may be mistyped or Production-only). The route
+// now calls the SECURITY DEFINER function
+// verify_school_role_code(p_code) through the anon client, so code
+// checks work with no service key at all. These helpers are pure
+// (no network) so lib/wave12-verify.test.ts can prove them.
+//
+// A table-returning function comes back from supabase-js as an
+// ARRAY of rows (one row here — codes are unique — or none), never
+// a single object; parseVerifyRoleCodeRpcResult normalises that.
+// ---------------------------------------------------------------------------
+
+/** One row from verify_school_role_code(): the code's school + role
+ *  + kind + expiry, plus the school columns the 30-day expiry check
+ *  needs. The code value itself is deliberately NOT in the output —
+ *  the caller already knows the code it typed, and stored codes are
+ *  never returned. */
+export type VerifyRoleCodeRpcRow = {
+  schoolId: string;
+  role: string;
+  kind: string;
+  expiresAt: string | null;
+  schoolName: string | null;
+  subscriptionStatus: string | null;
+  pilotRedeemedAt: string | null;
+};
+
+/**
+ * True when a Supabase error means "this RPC function does not
+ * exist" — i.e. its migration has not been applied live yet — as
+ * opposed to a lookup that ran and failed. PostgREST reports a
+ * missing function as code PGRST202 ("Could not find the function
+ * ... in the schema cache"); Postgres itself reports 42883. The
+ * message match is deliberately narrow — a bare "does not exist"
+ * would also match a missing COLUMN (42703), which is a lookup
+ * failure, not a missing function. Same detection shape as the
+ * redeem_teacher_invite fallback in lib/teacherInvites.ts.
+ */
+export function isRpcFunctionMissing(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  if (error.code === "PGRST202" || error.code === "42883") return true;
+  const message = error.message ?? "";
+  return (
+    /could not find the function/i.test(message) ||
+    /function [a-z0-9_."]+\([^)]*\) does not exist/i.test(message)
+  );
+}
+
+/**
+ * Normalise the raw result of rpc("verify_school_role_code") into
+ * one typed row, or null when there is no matching code. Returns
+ * null (never throws, never a partial row) when the shape is wrong
+ * — a malformed row reads as "not recognised", never as a match.
+ * Accepts the array supabase-js returns, or a single object.
+ */
+export function parseVerifyRoleCodeRpcResult(
+  data: unknown
+): VerifyRoleCodeRpcRow | null {
+  const raw = Array.isArray(data) ? data[0] : data;
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  if (typeof row.school_id !== "string" || row.school_id.trim() === "")
+    return null;
+  if (typeof row.role !== "string" || row.role.trim() === "") return null;
+  if (typeof row.kind !== "string" || row.kind.trim() === "") return null;
+  const nullableString = (value: unknown): string | null => {
+    if (value === null || value === undefined) return null;
+    return typeof value === "string" ? value : null;
+  };
+  if (
+    row.expires_at !== null &&
+    row.expires_at !== undefined &&
+    typeof row.expires_at !== "string"
+  )
+    return null;
+  return {
+    schoolId: row.school_id,
+    role: row.role,
+    kind: row.kind,
+    expiresAt: nullableString(row.expires_at),
+    schoolName: nullableString(row.school_name),
+    subscriptionStatus: nullableString(row.subscription_status),
+    pilotRedeemedAt: nullableString(row.pilot_redeemed_at),
+  };
+}
+
+/**
+ * True when a Supabase error is a row-level-security denial — code
+ * 42501, or a "row-level security" / "permission denied" message.
+ * /api/onboarding/complete uses this to tell "the signed-in user's
+ * own client is not allowed to write this row" (fall back to the
+ * service role) apart from any other write failure.
+ */
+export function isRlsDenied(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  if (error.code === "42501") return true;
+  return /row-level security|permission denied/i.test(error.message ?? "");
+}
+
 export type AppUser = User;
 
 import type { AgeTierId } from "./ageTier";

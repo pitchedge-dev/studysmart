@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   getSupabaseServiceRole,
   getSupabaseWithToken,
+  isRlsDenied,
+  isRpcFunctionMissing,
+  parseVerifyRoleCodeRpcResult,
 } from "@/lib/supabase";
 import type { OnboardingRole } from "@/lib/roleCodes";
+import { onboardingRoleToMembershipRole } from "@/lib/roleCodes";
 import {
   saveOnboardingWithProfileRepair,
   type OnboardingCompleteStore,
+  type OnboardingProfileValues,
 } from "@/lib/onboarding";
 
 /**
@@ -17,30 +23,55 @@ import {
  * they joined with (migration 0037). One of two paths:
  *   - individual: { individual: true } → no school, no role.
  *   - school:    { schoolId, role } → the school must exist in the
- *     schools table (checked here with the service role) and the
- *     role must be one of the four onboarding roles. The owner path
- *     is { schoolId: null, role, ownerBypass: true } — the owner
- *     bypass verified by /api/onboarding/verify-role-code has no
- *     school, so the role is recorded with no school.
+ *     schools table and the role must be one of the four onboarding
+ *     roles. The owner path is { schoolId: null, role,
+ *     ownerBypass: true } — the owner bypass verified by
+ *     /api/onboarding/verify-role-code has no school, so the role
+ *     is recorded with no school.
  *
  * The caller is authenticated the established way (see
  * app/api/checkout/route.ts): the Supabase access token rides as
  * `Authorization: Bearer <token>` (the wizard sends it via
  * lib/authedFetch.ts) and the user is resolved with
  * getSupabaseWithToken(token).auth.getUser(token). The write itself
- * goes through the service-role client, keyed on that verified
- * user id — a caller can only ever complete their own onboarding.
+ * goes through that same signed-in user's client FIRST — RLS lets
+ * a user create/update their own profiles row (migrations
+ * 0001/0013) — so onboarding saves with NO service key at all.
+ * The service-role client is only a fallback when the user's own
+ * client is denied by RLS (detected specifically via isRlsDenied
+ * in lib/supabase.ts), never the primary: the Dec 7 preview
+ * re-test showed the old service-key-only write 503ing when the
+ * hand-typed key was missing, and this route no longer depends
+ * on it.
  *
- * This route does NOT create school membership rows. Membership
- * approval stays with the existing school-admin flow
- * (lib/schoolSupabase.ts) — onboarding records which school + role
- * the user claimed; the school's admin still approves the
- * membership. (Migration 0037's header says the route writes the
- * membership; that is not what this route does — see above.)
+ * The school check is the same idea (Wave 12): the SECURITY
+ * DEFINER function school_exists(p_school_id) (migration 0042)
+ * first; a direct schools select through the signed-in client
+ * second (RLS "Signed-in users can read schools", migration
+ * 0016); the service role last. A schoolId that is not a UUID at
+ * all is "not recognised" — an invented id is refused here, never
+ * trusted — while a lookup that genuinely cannot run is a 503
+ * that names the failure ("the school couldn't be confirmed").
+ *
+ * This route does NOT create school membership rows on its own
+ * initiative. It DOES create exactly one, best-effort, when the
+ * wizard sends the code it just verified (Wave 12): the code is
+ * re-verified here via verify_school_role_code() (migration 0042)
+ * and only then is create_school_membership_for_onboarding()
+ * called. That is the only way administration / tech_department
+ * users get a roster row — RLS 0016 forbids them self-inserting,
+ * so the wizard's client-side join cannot do it for those roles
+ * (student/teacher join client-side, and this call is then a
+ * harmless idempotent backstop). Membership approval still stays
+ * with the school-admin flow for anything this route does not
+ * cover. A membership failure never fails onboarding — the code
+ * verified, which is the real gate — it is reported as
+ * membershipCreated: false so the wizard can say so honestly.
  *
  * Response: { ok: true } or { ok: false, reason }. Malformed JSON
- * is a 400; a missing/invalid token is a 401; a missing service-role
- * key is a 503. Every other honest failure is HTTP 200 with
+ * is a 400; a missing/invalid token is a 401; a school that cannot
+ * be confirmed or a save that cannot run is a 503 with a reason
+ * that names why. Every other honest failure is HTTP 200 with
  * { ok: false, reason } so the wizard can show it inline.
  */
 
@@ -65,6 +96,167 @@ function bearerToken(req: NextRequest): string | null {
   return /^Bearer\s+(.+)$/i.exec(auth)?.[1]?.trim() ?? null;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Confirm a school id really exists — RPC first (migration 0042),
+ * direct select through the signed-in client second, service role
+ * last. "found" / "not-found" are definitive answers; only
+ * "lookup-failed" means the check genuinely could not run (every
+ * path errored, or there is no service key to fall back to).
+ */
+async function confirmSchoolExists(
+  authed: SupabaseClient,
+  schoolId: string
+): Promise<"found" | "not-found" | "lookup-failed"> {
+  // An invented id is not a school — refuse it here, before any
+  // query has to fail casting it to uuid.
+  if (!UUID_RE.test(schoolId)) return "not-found";
+
+  // 1. The school_exists() RPC — no service key needed.
+  const rpc = await authed.rpc("school_exists", { p_school_id: schoolId });
+  if (!rpc.error) return rpc.data === true ? "found" : "not-found";
+  if (!isRpcFunctionMissing(rpc.error)) {
+    // The function exists but the call failed — the direct select
+    // below may still work, so fall through instead of failing.
+    console.error(
+      "[onboarding/complete] school_exists rpc failed:",
+      rpc.error.message
+    );
+  }
+
+  // 2. Direct select — RLS "Signed-in users can read schools"
+  // (migration 0016) allows the signed-in user's own client.
+  const { data, error } = await authed
+    .from("schools")
+    .select("id")
+    .eq("id", schoolId)
+    .maybeSingle();
+  if (!error) return data ? "found" : "not-found";
+  console.error("[onboarding/complete] school select failed:", error.message);
+
+  // 3. Service-role lookup, last resort.
+  const service = getSupabaseServiceRole();
+  if (!service) return "lookup-failed";
+  const viaService = await service
+    .from("schools")
+    .select("id")
+    .eq("id", schoolId)
+    .maybeSingle();
+  if (viaService.error) {
+    console.error(
+      "[onboarding/complete] service-role school lookup failed:",
+      viaService.error.message
+    );
+    return "lookup-failed";
+  }
+  return viaService.data ? "found" : "not-found";
+}
+
+/**
+ * Create the school membership row for a code the caller just
+ * verified in this same onboarding — best-effort, never fatal.
+ * The code is re-verified here (RPC, migration 0042) and must
+ * match this school + role; only then is the membership RPC
+ * called. Any failure (RPC not live yet, code mismatch, insert
+ * error) returns false and the caller still completes onboarding.
+ */
+async function createMembershipForVerifiedCode(
+  authed: SupabaseClient,
+  schoolId: string,
+  role: OnboardingRole,
+  code: string
+): Promise<boolean> {
+  try {
+    const verify = await authed.rpc("verify_school_role_code", {
+      p_code: code.trim().toUpperCase(),
+    });
+    if (verify.error || !verify.data) return false;
+    const row = parseVerifyRoleCodeRpcResult(verify.data);
+    if (!row || row.schoolId !== schoolId || row.role !== role) {
+      return false;
+    }
+    const created = await authed.rpc(
+      "create_school_membership_for_onboarding",
+      {
+        p_school_id: schoolId,
+        p_role: onboardingRoleToMembershipRole(role),
+      }
+    );
+    if (created.error || created.data !== true) {
+      if (created.error && !isRpcFunctionMissing(created.error)) {
+        console.error(
+          "[onboarding/complete] membership rpc failed:",
+          created.error.message
+        );
+      }
+      return false;
+    }
+    return true;
+  } catch (error) {
+    console.error(
+      "[onboarding/complete] membership creation failed:",
+      error instanceof Error ? error.message : String(error)
+    );
+    return false;
+  }
+}
+
+/**
+ * An OnboardingCompleteStore (lib/onboarding.ts) backed by one
+ * Supabase client, plus a flag that reports whether any write was
+ * denied by row-level security — the route retries with the
+ * service role only in that case. The flag is set inside the
+ * store closures, so it survives the repair helper's generic
+ * failure reasons.
+ */
+function profileStoreFor(client: SupabaseClient): {
+  store: OnboardingCompleteStore;
+  rlsBlocked: () => boolean;
+} {
+  let blocked = false;
+  const noteDenied = (error: { code?: string; message?: string } | null) => {
+    if (isRlsDenied(error)) blocked = true;
+  };
+  const store: OnboardingCompleteStore = {
+    updateOnboarding: async (userId, values) => {
+      const { data, error } = await client
+        .from("profiles")
+        .update({
+          onboarding_completed: values.onboarding_completed,
+          onboarding_school_id: values.onboarding_school_id,
+          onboarding_school_role: values.onboarding_school_role,
+        })
+        .eq("user_id", userId)
+        .select("user_id")
+        .maybeSingle();
+      if (error) {
+        noteDenied(error);
+        if (
+          error.code === "42703" ||
+          /onboarding_/i.test(error.message ?? "")
+        ) {
+          return { status: "missing-columns" };
+        }
+        return { status: "error", message: error.message ?? "" };
+      }
+      return data ? { status: "updated" } : { status: "no-row" };
+    },
+    insertProfile: async (row) => {
+      const { error } = await client
+        .from("profiles")
+        .insert(row)
+        .select("user_id")
+        .maybeSingle();
+      if (!error) return { ok: true };
+      noteDenied(error);
+      return { ok: false, code: error.code, message: error.message };
+    },
+  };
+  return { store, rlsBlocked: () => blocked };
+}
+
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
@@ -82,6 +274,14 @@ export async function POST(req: NextRequest) {
       : null;
   const role = body?.role ?? null;
   const ownerBypass = body?.ownerBypass === true;
+  // The code the wizard just verified (optional): /complete
+  // re-verifies it in-request and creates the membership row.
+  // Never trusted on its own — a body without it simply creates
+  // no row, and a code for another school/role is refused.
+  const code =
+    typeof body?.code === "string" && body.code.trim() !== ""
+      ? body.code.trim()
+      : null;
 
   // Authenticate the caller first: no token, or a token that does
   // not resolve to a user, completes nobody's onboarding.
@@ -159,32 +359,26 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const service = getSupabaseServiceRole();
-  if (!service) {
-    return NextResponse.json(
-      {
-        ok: false,
-        reason:
-          "Onboarding can't be saved right now — the server isn't set up for that yet. Try again later.",
-      },
-      { status: 503 }
-    );
-  }
-
   // School path only: the school must really exist — a schoolId the
   // client invented is refused here, never trusted.
   if (!individual && !ownerBypass && schoolId) {
-    const { data: school, error: schoolError } = await service
-      .from("schools")
-      .select("id")
-      .eq("id", schoolId)
-      .maybeSingle();
-    if (schoolError || !school) {
+    const confirmed = await confirmSchoolExists(authed, schoolId);
+    if (confirmed === "not-found") {
       return NextResponse.json({
         ok: false,
         reason:
           "That school isn't recognised — go back and check the code with your school.",
       });
+    }
+    if (confirmed === "lookup-failed") {
+      return NextResponse.json(
+        {
+          ok: false,
+          reason:
+            "Onboarding can't be saved right now — the school couldn't be confirmed (the database lookup failed).",
+        },
+        { status: 503 }
+      );
     }
   }
 
@@ -193,55 +387,66 @@ export async function POST(req: NextRequest) {
   // way lib/profileRepair.ts does) and retry the update; only fail
   // if both fail. A missing-column failure (migration 0037 not
   // applied live yet) is still the honest migration reason.
-  const store: OnboardingCompleteStore = {
-    updateOnboarding: async (userId, values) => {
-      const { data, error } = await service
-        .from("profiles")
-        .update({
-          onboarding_completed: values.onboarding_completed,
-          onboarding_school_id: values.onboarding_school_id,
-          onboarding_school_role: values.onboarding_school_role,
-        })
-        .eq("user_id", userId)
-        .select("user_id")
-        .maybeSingle();
-      if (error) {
-        if (
-          error.code === "42703" ||
-          /onboarding_/i.test(error.message ?? "")
-        ) {
-          return { status: "missing-columns" };
-        }
-        return { status: "error", message: error.message ?? "" };
-      }
-      return data ? { status: "updated" } : { status: "no-row" };
-    },
-    insertProfile: async (row) => {
-      const { error } = await service
-        .from("profiles")
-        .insert(row)
-        .select("user_id")
-        .maybeSingle();
-      if (!error) return { ok: true };
-      return { ok: false, code: error.code, message: error.message };
-    },
+  //
+  // Wave 12: the store runs on the signed-in user's own client
+  // first (RLS permits their own profile row), so the save works
+  // with no service key. Only an RLS denial retries with the
+  // service role — and when there is no service key either, that
+  // is a specific 503, not a generic retry message.
+  const values: OnboardingProfileValues = {
+    onboarding_completed: true,
+    onboarding_school_id: individual || ownerBypass ? null : schoolId,
+    onboarding_school_role: individual ? null : (role as OnboardingRole),
   };
-  const result = await saveOnboardingWithProfileRepair(
-    store,
+  const authedStore = profileStoreFor(authed);
+  let result = await saveOnboardingWithProfileRepair(
+    authedStore.store,
     user,
-    {
-      onboarding_completed: true,
-      onboarding_school_id: individual || ownerBypass ? null : schoolId,
-      onboarding_school_role: individual
-        ? null
-        : (role as OnboardingRole),
-    }
+    values
   );
+  if (!result.ok && authedStore.rlsBlocked()) {
+    const service = getSupabaseServiceRole();
+    if (!service) {
+      return NextResponse.json(
+        {
+          ok: false,
+          reason:
+            "Onboarding can't be saved right now — the server isn't set up to save it yet.",
+        },
+        { status: 503 }
+      );
+    }
+    const serviceStore = profileStoreFor(service);
+    result = await saveOnboardingWithProfileRepair(
+      serviceStore.store,
+      user,
+      values
+    );
+  }
   if (!result.ok) {
     return NextResponse.json({
       ok: false,
       reason: result.reason,
     });
   }
-  return NextResponse.json({ ok: true });
+  // School path with a just-verified code: create the membership
+  // row (best-effort — a failure is reported, never fatal). This
+  // is the only path that writes rows for administration /
+  // tech_department, who cannot self-insert under RLS; for
+  // student/teacher it is an idempotent backstop to the wizard's
+  // client-side join. No code, no school, or the owner path:
+  // nothing to create.
+  let membershipCreated: boolean | undefined;
+  if (!individual && !ownerBypass && schoolId && code) {
+    membershipCreated = await createMembershipForVerifiedCode(
+      authed,
+      schoolId,
+      role as OnboardingRole,
+      code
+    );
+  }
+  return NextResponse.json({
+    ok: true,
+    ...(membershipCreated !== undefined ? { membershipCreated } : {}),
+  });
 }
