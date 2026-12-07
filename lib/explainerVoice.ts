@@ -118,6 +118,34 @@ export function naturalVoiceSettings(voice: VoiceLike | null): {
 }
 
 /**
+ * What the player's voice row shows. Pure (the SpeechSynthesisVoice
+ * shape is mirrored in VoiceLike), so the state machine is pinned
+ * by tests in lib/explainerVoice.test.ts — the row is never
+ * silently absent: a real picker when the browser offers a choice,
+ * the single voice's name when there is only one, and an honest
+ * note while voices load, when the device has none, or when the
+ * browser has no speech synthesis at all.
+ */
+export type VoiceRowState =
+  | { kind: "unsupported" }
+  | { kind: "loading" }
+  | { kind: "none" }
+  | { kind: "single"; voice: VoiceLike }
+  | { kind: "choice"; voices: VoiceLike[] };
+
+export function voiceRowState(
+  speechSupported: boolean,
+  voicesReady: boolean,
+  voices: VoiceLike[]
+): VoiceRowState {
+  if (!speechSupported) return { kind: "unsupported" };
+  if (!voicesReady) return { kind: "loading" };
+  if (voices.length === 0) return { kind: "none" };
+  if (voices.length === 1) return { kind: "single", voice: voices[0] };
+  return { kind: "choice", voices: rankVoices(voices).slice(0, 5) };
+}
+
+/**
  * The honest one-line label the player shows under the video:
  * which voice is actually speaking, and its limit. Never claims
  * a human voice the device does not have.

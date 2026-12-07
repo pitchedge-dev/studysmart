@@ -36,7 +36,8 @@ import {
  * rather than silently ignored.
  * (Wave 11 Job 3): each concept scene is drawn step by step with
  * a labeled visual, narration uses the browser's most natural
- * voice (with a picker in the player), and after every concept
+ * voice (with a picker in the player when the browser offers a
+ * choice of voices — see ExplainerPlayer), and after every concept
  * there is a small practice problem the student answers before
  * the next concept begins.
  *
@@ -336,8 +337,8 @@ export default function VideoStudio({
           <ExplainerPlayer title={title} scenes={scenes} onWatchComplete={onWatchComplete} />
           <p className="text-xs font-medium text-ink-400">
             About {Math.round(totalVideoSeconds(scenes))}s · {scenes.filter(isConceptScene).length} concepts, each
-            followed by a quick practice question · Voice: your browser's most natural voice (pick another in the
-            player) · Watch to the end to earn XP.
+            followed by a quick practice question · Voice: your browser's most natural voice (change it in the
+            player, when your browser offers a choice) · Watch to the end to earn XP.
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={turnIntoFlashcards} className="btn-secondary text-xs">

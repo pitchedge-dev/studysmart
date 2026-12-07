@@ -6,7 +6,7 @@ import {
   describeVoiceChoice,
   naturalVoiceSettings,
   pickBestVoice,
-  rankVoices,
+  voiceRowState,
 } from "@/lib/explainerVoice";
 import {
   EXPLAINER_SPEEDS,
@@ -43,6 +43,16 @@ import {
  * service, so on a device with no natural voice the clearest
  * voice available is used and the label says so.
  *
+ * (Wave 12 Fix 5): the voice row is ALWAYS shown — the old code
+ * rendered the picker only when voices.length > 1, so on a
+ * device/browser that offers one voice or none (e.g. the Linux
+ * Chrome used for the preview re-test, which ships no speech
+ * voices) the whole row vanished and the "pick another in the
+ * player" promise in VideoStudio pointed at nothing. Now the row
+ * shows a real <select> when there is a choice, the single
+ * voice's name when there is only one, and an honest note while
+ * voices load or when the device has none.
+ *
  * (c) PRACTICE BETWEEN CONCEPTS (Wave 11 Job 3): after each
  * concept scene comes a practice scene about that same concept.
  * The video WAITS — no auto-advance — until the student answers
@@ -76,6 +86,11 @@ export default function ExplainerPlayer({
   const [progress, setProgress] = useState(0);
   /** Voices the browser actually offers (loads async in Chrome). */
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  /** Whether this browser has speech synthesis at all. */
+  const [speechSupported, setSpeechSupported] = useState(true);
+  /** True once the browser has finished reporting its voices —
+   *  needed to tell "still loading" apart from "none". */
+  const [voicesReady, setVoicesReady] = useState(false);
   /** Name of the voice the student picked, or null for "best". */
   const [voiceName, setVoiceName] = useState<string | null>(null);
   /** Practice state for the current practice scene. */
@@ -103,13 +118,31 @@ export default function ExplainerPlayer({
   voiceRef.current = chosenVoice;
 
   // Load voices — Chrome fills getVoices() asynchronously, so
-  // listen for voiceschanged as well as reading them once.
+  // listen for voiceschanged as well as reading them once. If
+  // voiceschanged never fires (some headless browsers), stop
+  // waiting after a short delay so the voice row can say honestly
+  // that there are no voices instead of "loading" forever.
   useEffect(() => {
-    if (!("speechSynthesis" in window)) return;
-    const load = () => setVoices(window.speechSynthesis.getVoices());
+    if (!("speechSynthesis" in window)) {
+      setSpeechSupported(false);
+      return;
+    }
+    const load = () => {
+      const list = window.speechSynthesis.getVoices();
+      setVoices(list);
+      if (list.length > 0) setVoicesReady(true);
+    };
     load();
-    window.speechSynthesis.addEventListener("voiceschanged", load);
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", load);
+    const onChanged = () => {
+      load();
+      setVoicesReady(true);
+    };
+    window.speechSynthesis.addEventListener("voiceschanged", onChanged);
+    const fallback = window.setTimeout(() => setVoicesReady(true), 1500);
+    return () => {
+      window.speechSynthesis.removeEventListener("voiceschanged", onChanged);
+      window.clearTimeout(fallback);
+    };
   }, []);
 
   function stopTimers() {
@@ -226,6 +259,10 @@ export default function ExplainerPlayer({
   const conceptTitle = isPractice ? conceptBefore(sceneIndex)?.title : null;
   const correct = selectedOption !== null && selectedOption === scene.correctAnswer;
   const voiceLabel = describeVoiceChoice(chosenVoice);
+  /** What the voice row under the controls shows (Wave 12 Fix 5)
+   *  — a real picker when there is a choice, never a silently
+   *  missing row. */
+  const voiceRow = voiceRowState(speechSupported, voicesReady, voices);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-ink-200 bg-ink-900 text-white dark:border-ink-700">
@@ -479,29 +516,46 @@ export default function ExplainerPlayer({
         </button>
       </div>
 
-      {/* Voice picker — only when the device offers a choice. */}
-      {voices.length > 1 && (
-        <div className="flex flex-wrap items-center gap-2 bg-ink-950 px-4 pb-3">
-          <label htmlFor="explainer-voice" className="text-xs font-bold text-white/70">
-            Voice:
-          </label>
+      {/* Voice row — always shown, so the "pick another voice"
+          promise in VideoStudio never points at an empty space.
+          A real <select> (ranked the same way the narration
+          ranking works) when the browser offers a choice; the
+          single voice's name when there is only one; an honest
+          note while voices load, when the device has none, or
+          when the browser has no speech synthesis. Picking a
+          voice changes the voice of the next scene's narration
+          (voiceRef is read fresh for every utterance). */}
+      <div className="flex flex-wrap items-center gap-2 bg-ink-950 px-4 pb-3">
+        <span className="text-xs font-bold text-white/70">Voice:</span>
+        {voiceRow.kind === "choice" ? (
           <select
             id="explainer-voice"
             value={voiceName ?? ""}
             onChange={(e) => setVoiceName(e.target.value || null)}
             className="max-w-full rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white"
+            aria-label="Narration voice"
           >
             <option value="">Best voice (auto)</option>
-            {rankVoices(voices)
-              .slice(0, 5)
-              .map((v) => (
-                <option key={v.name} value={v.name}>
-                  {v.name}
-                </option>
-              ))}
+            {voiceRow.voices.map((v) => (
+              <option key={v.name} value={v.name}>
+                {v.name}
+              </option>
+            ))}
           </select>
-        </div>
-      )}
+        ) : voiceRow.kind === "single" ? (
+          <span className="text-xs font-bold text-white">
+            {voiceRow.voice.name} — the only voice on this device
+          </span>
+        ) : (
+          <span className="text-xs font-medium text-white/70">
+            {voiceRow.kind === "unsupported"
+              ? "This browser has no speech synthesis, so the video plays silently — the captions still show the narration."
+              : voiceRow.kind === "none"
+                ? "No voices on this device — the video plays silently, captions still show the narration."
+                : "Loading voices…"}
+          </span>
+        )}
+      </div>
 
       {/* Progress + chapters */}
       <div className="bg-ink-950 px-4 pb-4">

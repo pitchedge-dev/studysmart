@@ -16,6 +16,7 @@ import {
   pickBestVoice,
   rankVoices,
   scoreVoice,
+  voiceRowState,
   type VoiceLike,
 } from "./explainerVoice";
 
@@ -128,5 +129,62 @@ assert.ok(
   describeVoiceChoice(null).includes("silently"),
   "no voice at all is labelled as silent, not as a voice"
 );
+
+// ---------------------------------------------------------------------------
+// Voice row state (Wave 12 Fix 5) — the player row is never silently
+// absent: picker when there is a choice, single name when there is
+// one voice, honest notes otherwise.
+// ---------------------------------------------------------------------------
+
+assert.deepStrictEqual(
+  voiceRowState(false, false, []),
+  { kind: "unsupported" },
+  "no speech synthesis at all reports unsupported, whatever the voices list says"
+);
+assert.deepStrictEqual(
+  voiceRowState(true, false, []),
+  { kind: "loading" },
+  "voices not yet reported means still loading, not 'none'"
+);
+assert.deepStrictEqual(
+  voiceRowState(true, false, [googleUS]),
+  { kind: "loading" },
+  "a voice list that arrived before voiceschanged still counts as loading"
+);
+assert.deepStrictEqual(
+  voiceRowState(true, true, []),
+  { kind: "none" },
+  "voices finished loading and there are none — reported as none, not a picker"
+);
+assert.deepStrictEqual(
+  voiceRowState(true, true, [googleUS]),
+  { kind: "single", voice: googleUS },
+  "one voice is shown by name — a one-option dropdown would be a fake choice"
+);
+
+const sixth = voice({ name: "Zira" });
+const seventh = voice({ name: "David" });
+const rowChoice = voiceRowState(true, true, [
+  genericDefault,
+  compactRobot,
+  googleUS,
+  microsoftNatural,
+  sixth,
+  seventh,
+]);
+assert.strictEqual(rowChoice.kind, "choice", "several voices means a real picker");
+if (rowChoice.kind === "choice") {
+  assert.deepStrictEqual(
+    rowChoice.voices.map((v) => v.name),
+    [
+      "Microsoft Aria Online (Natural) - English (United States)",
+      "Google US English",
+      "Zira",
+      "David",
+      "English",
+    ],
+    "the picker lists the best voices first and at most five — the compact robot voice is cut"
+  );
+}
 
 console.log("explainerVoice.test.ts: all assertions passed");
