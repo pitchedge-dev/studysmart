@@ -64,6 +64,7 @@ import {
 } from "@/lib/teacherInvites";
 import { generateTeacherInviteCode } from "@/lib/teacherInviteCodes";
 import { parseSchedule } from "@/lib/schoolSchedule";
+import { panelMembershipForRoster } from "@/lib/classCodesServer";
 import { buildGradebookCsv, trackerRowsToGradebookRows } from "@/lib/gradebook";
 import { getSupabase, listMyGuides, getMyProfile, type AppUser, type Profile, type StudyGuideRow } from "@/lib/supabase";
 import { applyStyle, getStyle, type StyleId } from "@/lib/style";
@@ -196,7 +197,11 @@ export default function SchoolAdminPage() {
     const found = await findSchoolByEmail(session.user.email, session.access_token);
     setSchool(found);
     if (found) {
-      setMembership(await getMySchoolMembership(found.id, session.user.id));
+      // Wave 13 Fix 2: pass the token — getMySchoolMembership's own
+      // doc says the read silently returns nothing without it when
+      // the caller has no session of its own, and the token-less
+      // call left the panel disagreeing with the roster.
+      setMembership(await getMySchoolMembership(found.id, session.user.id, session.access_token));
       // Period switcher data (Wave 6 nav): the real imported
       // schedule periods; default to the first period when there is
       // one, "All classes" (null) when there is none.
@@ -999,27 +1004,44 @@ function ScheduleSection({
           approved member of THIS school; otherwise the panel
           states the truth from that same row (waiting for
           approval, or no school yet) — it can no longer contradict
-          the roster sitting above it. */}
-      {membership !== null &&
-      membership.school_id === school.id &&
-      membership.status === "approved" ? (
-        <ClassCodeGenerator
-          schoolId={school.id}
-          teacherId={userId}
-          schoolName={school.name}
-        />
-      ) : (
-        <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
-          <h2 className="font-bold text-ink-900 dark:text-white">
-            Class codes — {school.name}
-          </h2>
-          <p className="mt-2 text-sm text-ink-600 dark:text-ink-300">
-            {membership?.status === "pending"
-              ? "Your teacher request is waiting for a School Admin to approve it — class codes open once you're approved."
-              : "You don't belong to a school yet — join your school first."}
-          </p>
-        </section>
-      )}
+          the roster sitting above it.
+          Wave 13 Fix 2: the roster row wins over the prop
+          (panelMembershipForRoster, lib/classCodesServer.ts) — the
+          roster above is loaded from listSchoolMembers(school.id)
+          and provably renders, so when it holds this user's row,
+          THAT row decides the panel, even if the portal's own
+          membership load came back empty. While the roster has not
+          loaded yet the prop stands, so there is no flash of the
+          wrong message. The generator's own data comes from
+          /api/classes/list, which now resolves the caller through
+          the user's own client instead of the service key alone. */}
+      {(() => {
+        const panelMembership = panelMembershipForRoster(
+          membership,
+          members,
+          userId,
+        );
+        return panelMembership !== null &&
+          panelMembership.school_id === school.id &&
+          panelMembership.status === "approved" ? (
+          <ClassCodeGenerator
+            schoolId={school.id}
+            teacherId={userId}
+            schoolName={school.name}
+          />
+        ) : (
+          <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+            <h2 className="font-bold text-ink-900 dark:text-white">
+              Class codes — {school.name}
+            </h2>
+            <p className="mt-2 text-sm text-ink-600 dark:text-ink-300">
+              {panelMembership?.status === "pending"
+                ? "Your teacher request is waiting for a School Admin to approve it — class codes open once you're approved."
+                : "You don't belong to a school yet — join your school first."}
+            </p>
+          </section>
+        );
+      })()}
     </div>
   );
 }

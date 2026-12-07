@@ -1,7 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabaseServiceRole } from "@/lib/supabase";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  getSupabaseServiceRole,
+  getSupabaseWithToken,
+} from "@/lib/supabase";
 import { classCodeFromName, normalizeClassCode } from "@/lib/classCodes";
 import type { SchoolRole } from "@/lib/school";
+import {
+  lookupApprovedMembership,
+  resolveClassesCaller,
+  type ClassesCaller,
+} from "@/lib/classCodesServer";
 
 /**
  * POST /api/classes/create { name?: string; auto?: boolean }
@@ -18,74 +27,139 @@ import type { SchoolRole } from "@/lib/school";
  *   never the requested one.
  * - Codes are join keys, not secrets (migration 0038).
  *
- * If SUPABASE_SERVICE_ROLE_KEY is unset, every call fails honestly
- * with 503 — never a fake success.
+ * Wave 13 Fix 2: the caller is resolved through the signed-in
+ * user's OWN client first (lib/classCodesServer.ts) — a lookup
+ * error is a 500, never folded into "you don't belong". The INSERT
+ * runs through the service role when it is available, and through
+ * the signed-in user's own client otherwise (migration 0045: an
+ * approved teacher/admin may insert a code for their own school,
+ * with teacher_id = themselves) — so creating a code no longer
+ * depends on the Preview service key either. A permission error
+ * from the service insert falls back to the user's client before
+ * anything is reported.
  */
 
 export const dynamic = "force-dynamic";
 
 type Caller = { userId: string; schoolId: string; role: SchoolRole };
 
+function bearerToken(req: NextRequest): string | null {
+  const header = req.headers.get("authorization") ?? "";
+  if (!header.startsWith("Bearer ")) return null;
+  const token = header.slice("Bearer ".length).trim();
+  return token === "" ? null : token;
+}
+
 async function authenticateCaller(
-  req: NextRequest
+  req: NextRequest,
 ): Promise<
-  | { ok: true; caller: Caller }
+  | {
+      ok: true;
+      caller: Caller;
+      userClient: SupabaseClient;
+      service: SupabaseClient | null;
+    }
   | { ok: false; status: number; error: string }
 > {
-  const sb = getSupabaseServiceRole();
-  if (!sb) {
+  const token = bearerToken(req);
+  const userClient = getSupabaseWithToken(token);
+  if (!userClient) {
     return {
       ok: false,
       status: 503,
-      error:
-        "Class codes aren't wired up yet — SUPABASE_SERVICE_ROLE_KEY isn't set in the environment.",
+      error: "Class codes aren't set up yet — the server isn't configured.",
     };
   }
-  const header = req.headers.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ")
-    ? header.slice("Bearer ".length).trim()
-    : "";
-  if (!token) {
-    return {
-      ok: false,
-      status: 401,
-      error: "Sign in again — no session token was sent.",
-    };
-  }
-  const { data, error } = await sb.auth.getUser(token);
-  if (error || !data?.user) {
-    return {
-      ok: false,
-      status: 401,
-      error: "That session isn't valid any more — sign in again.",
-    };
-  }
-  const userId = data.user.id;
-  // A user can in theory belong to more than one school; the most
-  // recent approved membership is the school they act for here.
-  const { data: membership, error: mErr } = await sb
-    .from("school_memberships")
-    .select("school_id, role")
-    .eq("user_id", userId)
-    .eq("status", "approved")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (mErr || !membership) {
-    return {
-      ok: false,
-      status: 403,
-      error: "You don't belong to a school yet — join your school first.",
-    };
+  const service = getSupabaseServiceRole();
+  const resolved: ClassesCaller = await resolveClassesCaller({
+    token,
+    getUserId: async (t) => {
+      const { data, error } = await userClient.auth.getUser(t);
+      return error || !data?.user ? null : data.user.id;
+    },
+    lookupMembership: (userId) =>
+      lookupApprovedMembership(userClient, userId),
+    lookupMembershipViaService: service
+      ? (userId) => lookupApprovedMembership(service, userId)
+      : undefined,
+  });
+  if (!resolved.ok) {
+    return { ok: false, status: resolved.status, error: resolved.error };
   }
   return {
     ok: true,
     caller: {
-      userId,
-      schoolId: (membership as { school_id: string }).school_id,
-      role: (membership as { role: string }).role as SchoolRole,
+      userId: resolved.userId,
+      schoolId: resolved.schoolId,
+      role: resolved.role,
     },
+    userClient,
+    service,
   };
+}
+
+/** Insert one class-code row: service role first (full privilege),
+ *  the signed-in user's own client on a permission error or when
+ *  no service key is configured (migration 0045). A unique
+ *  violation is reported as one (the collision loop retries with
+ *  the next suffix); any other error is real and reported honestly. */
+async function insertClassCode(
+  service: SupabaseClient | null,
+  userClient: SupabaseClient,
+  row: { school_id: string; teacher_id: string; code: string; name: string },
+): Promise<{
+  data: { id: string; code: string; name: string } | null;
+  error: { message?: string } | null;
+}> {
+  const attempt = async (client: SupabaseClient) =>
+    client
+      .from("class_codes")
+      .insert(row)
+      .select("id, code, name")
+      .single();
+  if (service) {
+    const viaService = await attempt(service);
+    if (!viaService.error && viaService.data) {
+      return {
+        data: viaService.data as { id: string; code: string; name: string },
+        error: null,
+      };
+    }
+    // A plain local: the builder's correlated data/error union
+    // narrows to never in the fall-through below if read directly.
+    const serviceError: { message?: string } | null =
+      viaService.error ?? null;
+    // A unique violation is a collision, not a client problem —
+    // report it so the loop retries. Anything else (e.g. a bad
+    // service key failing with 42501) falls through to the user's
+    // own client before anything is reported.
+    if (
+      serviceError &&
+      /duplicate key|unique constraint/i.test(serviceError.message ?? "")
+    ) {
+      return { data: null, error: serviceError };
+    }
+    if (serviceError) {
+      const viaUser = await attempt(userClient);
+      if (!viaUser.error && viaUser.data) {
+        return {
+          data: viaUser.data as { id: string; code: string; name: string },
+          error: null,
+        };
+      }
+      return { data: null, error: viaUser.error ?? serviceError };
+    }
+    // No error and no row — "No row returned" upstream.
+    return { data: null, error: null };
+  }
+  const viaUser = await attempt(userClient);
+  if (!viaUser.error && viaUser.data) {
+    return {
+      data: viaUser.data as { id: string; code: string; name: string },
+      error: null,
+    };
+  }
+  return { data: null, error: viaUser.error };
 }
 
 export async function POST(req: NextRequest) {
@@ -93,14 +167,14 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) {
     return NextResponse.json(
       { ok: false, error: auth.error },
-      { status: auth.status }
+      { status: auth.status },
     );
   }
-  const { caller } = auth;
+  const { caller, userClient, service } = auth;
   if (caller.role !== "teacher" && caller.role !== "school_admin") {
     return NextResponse.json(
       { ok: false, error: "Only your school's teachers or admin can create class codes." },
-      { status: 403 }
+      { status: 403 },
     );
   }
   let body: Record<string, unknown> = {};
@@ -109,7 +183,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       { ok: false, error: "Request body must be JSON." },
-      { status: 400 }
+      { status: 400 },
     );
   }
   const auto = body.auto === true;
@@ -128,7 +202,7 @@ export async function POST(req: NextRequest) {
           error:
             "That name can't become a class code — use letters and numbers, e.g. ALGEBRA-P2. Codes are 3–24 characters of A–Z, 0–9 and hyphens.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
     baseCode = code;
@@ -136,21 +210,10 @@ export async function POST(req: NextRequest) {
   } else {
     return NextResponse.json(
       { ok: false, error: "Give the class code a name, or ask for an automatic one." },
-      { status: 400 }
+      { status: 400 },
     );
   }
 
-  const sb = getSupabaseServiceRole();
-  if (!sb) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          "Class codes aren't wired up yet — SUPABASE_SERVICE_ROLE_KEY isn't set in the environment.",
-      },
-      { status: 503 }
-    );
-  }
   // Collision handling: try the base code, then base-2, base-3, …
   // (the unique index is (school_id, code) — collisions are
   // per-school). The name shown for an auto code follows the code
@@ -164,32 +227,28 @@ export async function POST(req: NextRequest) {
           error:
             "That name is too long to disambiguate — shorten it and try again.",
         },
-        { status: 400 }
+        { status: 400 },
       );
     }
-    const { data, error } = await sb
-      .from("class_codes")
-      .insert({
-        school_id: caller.schoolId,
-        teacher_id: caller.userId,
-        code: candidate,
-        name: auto ? candidate : displayName,
-      })
-      .select("id, code, name")
-      .single();
+    const { data, error } = await insertClassCode(service, userClient, {
+      school_id: caller.schoolId,
+      teacher_id: caller.userId,
+      code: candidate,
+      name: auto ? candidate : displayName,
+    });
     if (!error && data) {
       return NextResponse.json({
         ok: true,
-        id: (data as { id: string }).id,
-        code: (data as { code: string }).code,
-        name: (data as { name: string }).name,
+        id: data.id,
+        code: data.code,
+        name: data.name,
       });
     }
     // Unique violation → the code is taken at this school; try the
     // next suffix. Any other error is real and reported honestly.
     // A missing table (migration 0038 not applied yet) surfaces
     // here too — the message says so instead of failing silently.
-    if (error && /duplicate key|unique constraint/i.test(error.message)) {
+    if (error && /duplicate key|unique constraint/i.test(error.message ?? "")) {
       continue;
     }
     return NextResponse.json(
@@ -201,7 +260,7 @@ export async function POST(req: NextRequest) {
             : "Couldn't create that class code.",
         detail: error?.message ?? "No row returned.",
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
   return NextResponse.json(
@@ -210,6 +269,6 @@ export async function POST(req: NextRequest) {
       error:
         "Could not find a free code after 20 tries — try a different name.",
     },
-    { status: 409 }
+    { status: 409 },
   );
 }

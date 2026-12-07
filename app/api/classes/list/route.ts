@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabaseServiceRole } from "@/lib/supabase";
+import {
+  getSupabaseServiceRole,
+  getSupabaseWithToken,
+} from "@/lib/supabase";
 import { truncateUserId } from "@/lib/school";
 import type { SchoolRole } from "@/lib/school";
+import {
+  lookupApprovedMembership,
+  resolveClassesCaller,
+} from "@/lib/classCodesServer";
 
 /**
  * GET /api/classes/list
@@ -14,66 +21,72 @@ import type { SchoolRole } from "@/lib/school";
  *
  * → { ok, isAdmin, codes: [{ id, code, name, teacherId,
  *      teacherName, studentCount, createdAt }] }
- * studentCount = rows in class_enrollments for that code.
+ * studentCount = rows in class_enrollments for that code, or null
+ * when the enrolment count could not be read (no service key) —
+ * the panel omits the count then, instead of showing a wrong 0.
+ *
+ * Wave 13 Fix 2: the caller is resolved through the signed-in
+ * user's OWN client first (lib/classCodesServer.ts) — RLS lets a
+ * user read their own membership row, so no service key is needed
+ * — with the service role only as a fallback. A lookup ERROR is a
+ * 500, never folded into "you don't belong". The code + name reads
+ * run on the user's client too (migration 0038: any signed-in user
+ * may select class_codes); only the enrolment COUNTS still need
+ * the service role (students may read only their own enrolments),
+ * and they degrade to null when the key is missing.
  */
 
 export const dynamic = "force-dynamic";
 
+function bearerToken(req: NextRequest): string | null {
+  const header = req.headers.get("authorization") ?? "";
+  if (!header.startsWith("Bearer ")) return null;
+  const token = header.slice("Bearer ".length).trim();
+  return token === "" ? null : token;
+}
+
 export async function GET(req: NextRequest) {
-  const sb = getSupabaseServiceRole();
-  if (!sb) {
+  const token = bearerToken(req);
+  const userClient = getSupabaseWithToken(token);
+  if (!userClient) {
     return NextResponse.json(
       {
         ok: false,
-        error:
-          "Class codes aren't wired up yet — SUPABASE_SERVICE_ROLE_KEY isn't set in the environment.",
+        error: "Class codes aren't set up yet — the server isn't configured.",
       },
-      { status: 503 }
+      { status: 503 },
     );
   }
-  const header = req.headers.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ")
-    ? header.slice("Bearer ".length).trim()
-    : "";
-  if (!token) {
+  const service = getSupabaseServiceRole();
+  const caller = await resolveClassesCaller({
+    token,
+    getUserId: async (t) => {
+      const { data, error } = await userClient.auth.getUser(t);
+      return error || !data?.user ? null : data.user.id;
+    },
+    lookupMembership: (userId) =>
+      lookupApprovedMembership(userClient, userId),
+    lookupMembershipViaService: service
+      ? (userId) => lookupApprovedMembership(service, userId)
+      : undefined,
+  });
+  if (!caller.ok) {
     return NextResponse.json(
-      { ok: false, error: "Sign in again — no session token was sent." },
-      { status: 401 }
+      { ok: false, error: caller.error },
+      { status: caller.status },
     );
   }
-  const { data, error } = await sb.auth.getUser(token);
-  if (error || !data?.user) {
-    return NextResponse.json(
-      { ok: false, error: "That session isn't valid any more — sign in again." },
-      { status: 401 }
-    );
-  }
-  const userId = data.user.id;
-  const { data: membership, error: mErr } = await sb
-    .from("school_memberships")
-    .select("school_id, role")
-    .eq("user_id", userId)
-    .eq("status", "approved")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (mErr || !membership) {
-    return NextResponse.json(
-      { ok: false, error: "You don't belong to a school yet — join your school first." },
-      { status: 403 }
-    );
-  }
-  const schoolId = (membership as { school_id: string }).school_id;
-  const role = (membership as { role: string }).role as SchoolRole;
+  const { userId, schoolId } = caller;
+  const role = caller.role as SchoolRole;
   const isAdmin = role === "school_admin";
   if (role !== "teacher" && !isAdmin) {
     return NextResponse.json(
       { ok: false, error: "Only your school's teachers or admin can view class codes." },
-      { status: 403 }
+      { status: 403 },
     );
   }
 
-  let query = sb
+  let query = userClient
     .from("class_codes")
     .select("id, code, name, teacher_id, created_at")
     .eq("school_id", schoolId)
@@ -89,7 +102,7 @@ export async function GET(req: NextRequest) {
           : "Couldn't load your class codes.",
         detail: cErr.message,
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
   const rows = (codes ?? []) as Array<{
@@ -100,17 +113,25 @@ export async function GET(req: NextRequest) {
     created_at: string;
   }>;
   // Enrolled-student counts, counted in memory from the real rows.
+  // Service role only: a signed-in user may read only their OWN
+  // enrolment rows (migration 0038), so the user's own client
+  // cannot count a class. Without the key the counts are null and
+  // the panel omits them — a wrong 0 is never shown.
   const counts = new Map<string, number>();
-  if (rows.length > 0) {
-    const { data: enrollments } = await sb
+  let countsAvailable = false;
+  if (rows.length > 0 && service) {
+    const { data: enrollments, error: eErr } = await service
       .from("class_enrollments")
       .select("class_code_id")
       .in(
         "class_code_id",
-        rows.map((r) => r.id)
+        rows.map((r) => r.id),
       );
-    for (const e of (enrollments ?? []) as Array<{ class_code_id: string }>) {
-      counts.set(e.class_code_id, (counts.get(e.class_code_id) ?? 0) + 1);
+    if (!eErr) {
+      countsAvailable = true;
+      for (const e of (enrollments ?? []) as Array<{ class_code_id: string }>) {
+        counts.set(e.class_code_id, (counts.get(e.class_code_id) ?? 0) + 1);
+      }
     }
   }
   // Teacher display names from profiles (same source as the portal
@@ -118,7 +139,7 @@ export async function GET(req: NextRequest) {
   const names = new Map<string, string>();
   const teacherIds = [...new Set(rows.map((r) => r.teacher_id))];
   if (teacherIds.length > 0) {
-    const { data: profiles } = await sb
+    const { data: profiles } = await userClient
       .from("profiles")
       .select("user_id, display_name, username")
       .in("user_id", teacherIds);
@@ -129,7 +150,7 @@ export async function GET(req: NextRequest) {
     }>) {
       names.set(
         p.user_id,
-        p.display_name?.trim() || p.username?.trim() || truncateUserId(p.user_id)
+        p.display_name?.trim() || p.username?.trim() || truncateUserId(p.user_id),
       );
     }
   }
@@ -142,7 +163,7 @@ export async function GET(req: NextRequest) {
       name: r.name,
       teacherId: r.teacher_id,
       teacherName: names.get(r.teacher_id) ?? truncateUserId(r.teacher_id),
-      studentCount: counts.get(r.id) ?? 0,
+      studentCount: countsAvailable ? (counts.get(r.id) ?? 0) : null,
       createdAt: r.created_at,
     })),
   });

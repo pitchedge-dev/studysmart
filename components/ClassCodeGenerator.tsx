@@ -25,7 +25,11 @@ type ClassCodeRow = {
   name: string;
   teacherId: string;
   teacherName: string;
-  studentCount: number;
+  /** Students enrolled in this class, or null when the count could
+   *  not be read (the enrolment count needs the service role, and
+   *  no service key is configured) — the panel omits the count
+   *  then instead of showing a wrong 0 (Wave 13 Fix 2). */
+  studentCount: number | null;
   createdAt: string;
 };
 
@@ -116,7 +120,13 @@ export default function ClassCodeGenerator({
           );
           await load();
         } else if (typeof body.error === "string") {
-          setError(body.error);
+          // Wave 13 Fix 2: a failed auto-create is a CREATE
+          // problem, not a load problem — the list above loaded
+          // fine, so the error goes next to the create button
+          // instead of replacing the whole panel with a red alert
+          // (which used to read "You don't belong to a school yet"
+          // when the create route's own membership lookup failed).
+          setCreateError(body.error);
         }
       }
     })();
@@ -208,12 +218,21 @@ export default function ClassCodeGenerator({
               <span className="rounded-md bg-white px-2 py-0.5 font-mono font-bold text-indigo-700 dark:bg-ink-800 dark:text-indigo-300">
                 {c.code}
               </span>
-              <span className="text-ink-500 dark:text-ink-400">
-                {c.studentCount === 1
-                  ? "1 student joined"
-                  : `${c.studentCount} students joined`}
-                {isAdminView ? ` · ${c.teacherName}` : ""}
-              </span>
+              {(() => {
+                const parts = [
+                  c.studentCount === null
+                    ? null
+                    : c.studentCount === 1
+                      ? "1 student joined"
+                      : `${c.studentCount} students joined`,
+                  isAdminView ? c.teacherName : null,
+                ].filter((part): part is string => part !== null);
+                return parts.length > 0 ? (
+                  <span className="text-ink-500 dark:text-ink-400">
+                    {parts.join(" · ")}
+                  </span>
+                ) : null;
+              })()}
               <button
                 type="button"
                 onClick={() => void copyCode(c.code)}
