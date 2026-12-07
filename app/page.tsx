@@ -120,6 +120,7 @@ import {
 import {
   askTeacher,
   findSchoolByEmail,
+  findSchoolById,
   getMySchoolMembership,
   joinSchool,
   listSchoolTasks,
@@ -184,7 +185,17 @@ import {
 import { isLimitError, streamGenerate } from "@/lib/generationStream";
 import { authedFetch } from "@/lib/authedFetch";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
-import { shouldShowOnboarding } from "@/lib/onboarding";
+import {
+  clearOnboardingChoiceLocally,
+  effectiveSchoolRole,
+  localChoiceToCompleteBody,
+  onboardingLocalStorage,
+  readOnboardingChoiceLocally,
+  resolveSchoolDetectionSource,
+  saveOnboardingChoice,
+  shouldShowOnboarding,
+} from "@/lib/onboarding";
+import { isOnboardingRole, type OnboardingRole } from "@/lib/roleCodes";
 import {
   isIndividualLearner,
   shouldShowTasksForUser,
@@ -489,16 +500,24 @@ export default function Home() {
   // (Path B). The rule itself lives in lib/studentPortal.ts so the
   // Hub and /tasks can never disagree — this block only holds the
   // signals that feed it.
-  // onboardingState — the two onboarding columns from migration
+  // onboardingState — the three onboarding columns from migration
   // 0037. They are NOT in getMyProfile's PROFILE_COLUMNS, so
   // refreshAuth reads them directly below (a missing-column error
   // means the migration is not applied live yet, and the state
   // stays null — the wizard then shows, which is the safe
   // direction for a new sign-up).
+  // Wave 11: tri-state. undefined = not loaded yet (refreshAuth
+  // has not returned) — the school-detection effect waits and
+  // does NOT settle while undefined, so the wizard can never
+  // mount and no school home can flash before the choice is
+  // known. null = loaded but no onboarding data (a legacy
+  // account, or the columns missing) — domain detection decides,
+  // exactly as before. object = the stored choice.
   const [onboardingState, setOnboardingState] = useState<{
     completed: boolean | null;
     schoolId: string | null;
-  } | null>(null);
+    role: OnboardingRole | null;
+  } | null | undefined>(undefined);
   // Session-only wizard dismissal (Skip, or Done): the wizard never
   // reappears until the next page load, and onDone also refreshes
   // the profile so the gate re-evaluates from the stored row.
@@ -1271,7 +1290,7 @@ export default function Home() {
     setProfile(
       sessionUser ? await ensureProfile(sb, sessionUser) : null
     );
-    // Onboarding state (Wave 8): read the two migration-0037
+    // Onboarding state (Wave 8): read the three migration-0037
     // columns directly — getMyProfile's PROFILE_COLUMNS does not
     // select them, so the wizard gate and the Tasks gate would
     // otherwise never see them. A failed select (columns not
@@ -1282,23 +1301,70 @@ export default function Home() {
       setOnboardingState(null);
       return;
     }
-    const { data: ob, error: obError } = await sb
-      .from("profiles")
-      .select("onboarding_completed, onboarding_school_id")
-      .eq("user_id", sessionUser.id)
-      .maybeSingle();
-    if (obError || !ob) {
-      setOnboardingState(null);
-      return;
-    }
-    const obRow = ob as {
-      onboarding_completed?: boolean | null;
-      onboarding_school_id?: string | null;
+    const readOnboardingRow = async () => {
+      const { data: ob, error: obError } = await sb
+        .from("profiles")
+        .select(
+          "onboarding_completed, onboarding_school_id, onboarding_school_role"
+        )
+        .eq("user_id", sessionUser.id)
+        .maybeSingle();
+      if (obError || !ob) return null;
+      const obRow = ob as {
+        onboarding_completed?: boolean | null;
+        onboarding_school_id?: string | null;
+        onboarding_school_role?: string | null;
+      };
+      return {
+        completed: obRow.onboarding_completed ?? null,
+        schoolId: obRow.onboarding_school_id ?? null,
+        role: isOnboardingRole(obRow.onboarding_school_role)
+          ? obRow.onboarding_school_role
+          : null,
+      };
     };
-    setOnboardingState({
-      completed: obRow.onboarding_completed ?? null,
-      schoolId: obRow.onboarding_school_id ?? null,
-    });
+    const obState = await readOnboardingRow();
+    setOnboardingState(obState);
+    // Wave 11: a choice the wizard could only save on this device
+    // (the server was unreachable when the user tapped No or
+    // verified a code) retries here, on the next refreshAuth — the
+    // server save is retried verbatim from the mirror, and the
+    // mirror clears once the server has it. A completed onboarding
+    // clears a stale mirror. Best-effort: a failed retry leaves
+    // the mirror for the next sign-in and never blocks the page.
+    const mirrored = readOnboardingChoiceLocally(onboardingLocalStorage());
+    if (mirrored && obState?.completed !== true) {
+      try {
+        const res = await saveOnboardingChoice(
+          async (body) => {
+            const r = await authedFetch("/api/onboarding/complete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            });
+            const json = (await r.json().catch(() => null)) as {
+              ok?: unknown;
+              reason?: unknown;
+            } | null;
+            return {
+              ok: json?.ok === true,
+              reason:
+                typeof json?.reason === "string" ? json.reason : undefined,
+            };
+          },
+          onboardingLocalStorage(),
+          localChoiceToCompleteBody(mirrored)
+        );
+        if (res.saved === "server") {
+          const refreshed = await readOnboardingRow();
+          if (refreshed) setOnboardingState(refreshed);
+        }
+      } catch {
+        // The mirror stays for the next refreshAuth.
+      }
+    } else if (mirrored) {
+      clearOnboardingChoiceLocally(onboardingLocalStorage());
+    }
   }
 
   useEffect(() => {
@@ -1412,6 +1478,14 @@ export default function Home() {
   // a registered school domain join automatically, approved at once.
   useEffect(() => {
     let cancelled = false;
+    // Wave 11: the onboarding choice is not loaded yet — detection
+    // cannot decide anything, and must NOT settle: the wizard gate
+    // waits on schoolDetectionSettled, and settling now would let
+    // the wizard mount (or a school home flash) before the choice
+    // is known. refreshAuth sets the state and this effect re-runs.
+    // Note the early return happens before the settled flag is
+    // touched, so a not-yet-loaded state never counts as decided.
+    if (onboardingState === undefined) return;
     // Wave 8: a new detection run re-opens the onboarding question
     // — the wizard stays unmounted until this run settles and the
     // admin decision below is known.
@@ -1445,7 +1519,24 @@ export default function Home() {
       setSchoolFeedbackByTask(feedback);
       setSchoolSquads(await listStudySquads(school.id));
     };
+    // Wave 11: the stored onboarding choice decides the source
+    // (lib/onboarding.ts resolveSchoolDetectionSource) — a
+    // completed individual choice never reaches the domain match,
+    // and a completed school choice loads THAT school.
+    const detectionSource = resolveSchoolDetectionSource({
+      onboardingState,
+      userEmail: user?.email ?? null,
+    });
     (async () => {
+      // Completed onboarding as an individual learner: the choice
+      // wins over any domain match — never call /api/school/detect,
+      // never auto-join, never load a school home. The finally
+      // below still settles, so the wizard gate can evaluate (it
+      // stays hidden: onboarding is completed).
+      if (detectionSource.kind === "individual") {
+        clearSchool();
+        return;
+      }
       if (!user?.email) {
         clearSchool();
         return;
@@ -1454,11 +1545,23 @@ export default function Home() {
       const session = sb ? (await sb.auth.getSession()).data.session : null;
       const token = session?.access_token ?? null;
       // Primary path: server-side detection (multi-domain aware).
+      // An onboarded-school user passes the school they joined
+      // with, so the server loads that school, not the domain match.
       try {
         const res = await fetch("/api/school/detect", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: user.email, userId: user.id, accessToken: token }),
+          body: JSON.stringify({
+            email: user.email,
+            userId: user.id,
+            accessToken: token,
+            ...(detectionSource.kind === "onboarded-school"
+              ? {
+                  schoolId: detectionSource.schoolId,
+                  onboardingRole: detectionSource.role,
+                }
+              : {}),
+          }),
         });
         if (!res.ok) throw new Error(`school detect ${res.status}`);
         const api = (await res.json()) as SchoolDetectResult;
@@ -1471,13 +1574,15 @@ export default function Home() {
           clearSchool();
           return;
         }
-        if (api.route === "/school-admin") {
+        if (api.route.startsWith("/school-admin")) {
           clearSchool();
           if (routePending) {
             // Wave 8: the admin redirect is about to fire — the
             // onboarding wizard must never mount for this user.
+            // Wave 11: the route is the portal for their role
+            // (/school-admin, /school-admin/executive, /school-admin/tech).
             setAdminRouteTaken(true);
-            router.push("/school-admin");
+            router.push(api.route);
           }
           return;
         }
@@ -1504,6 +1609,38 @@ export default function Home() {
       // FALLBACK (client-side detection, pre-Dec-5 behavior): only
       // used when the API call itself failed. Teachers/admins stay on
       // the standard Hub here — the API path is what routes them.
+      // Wave 11: an onboarded-school user falls back to the school
+      // they joined with (by id), not the domain match — their
+      // email domain may not match their school at all. Students
+      // only here, same as the domain fallback below.
+      if (detectionSource.kind === "onboarded-school") {
+        const school = await findSchoolById(
+          detectionSource.schoolId,
+          token
+        );
+        if (cancelled) return;
+        if (!school) {
+          clearSchool();
+          return;
+        }
+        const membership = await getMySchoolMembership(
+          school.id,
+          user.id,
+          token
+        );
+        if (cancelled) return;
+        if (
+          effectiveSchoolRole(
+            membership?.role ?? null,
+            detectionSource.role
+          ) !== "student"
+        ) {
+          clearSchool();
+          return;
+        }
+        await loadStudentSchool(school, user.id);
+        return;
+      }
       const school = await findSchoolByEmail(user.email, token);
       if (cancelled) return;
       if (!school) {
@@ -1532,8 +1669,11 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
+    // Wave 11: the effect re-runs when the onboarding choice loads
+    // or changes (undefined → null/object) — the choice decides
+    // the detection source, so the effect must see it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user, onboardingState]);
 
   // Re-load the student's school tasks whenever the My Tasks
   // section is opened (Dec 5 fix): tasks are first loaded at

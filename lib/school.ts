@@ -177,7 +177,15 @@ export type SchoolDetectResult = {
   role: SchoolRole | null;
   membershipStatus: "pending" | "approved" | "rejected" | null;
   hasMembership: boolean;
-  route: "/school-admin" | "school-student" | "standard";
+  /** Where the user lands. The executive / tech portals are
+   *  Wave 11 additions: an onboarded administration / tech
+   *  user routes to their own portal, not /school-admin. */
+  route:
+    | "/school-admin"
+    | "/school-admin/executive"
+    | "/school-admin/tech"
+    | "school-student"
+    | "standard";
 };
 
 /**

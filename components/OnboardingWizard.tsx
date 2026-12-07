@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
 import {
+  saveOnboardingChoice,
+  type OnboardingCompleteBody,
+} from "@/lib/onboarding";
+import {
   EMAILED_CODES_NOTICE,
   roleFromQueryParam,
   roleRoute,
@@ -23,6 +27,17 @@ import {
  *   "Are you part of a school?" — No → individual learner (Free
  *   plan); Yes → pick 1 of 4 roles → enter the school's role code
  *   (verified server-side) → success screen → portal.
+ *
+ * Wave 11 (Dec 6 2026): tapping "No" SAVES the individual choice
+ * immediately (POST /api/onboarding/complete { individual: true })
+ * — the "You're set up" screen only shows after the save, never
+ * before. A failed save never traps the user: the choice is kept
+ * in a per-device localStorage mirror (lib/onboarding.ts) with an
+ * honest "saved on this device, will sync" note, and the home
+ * page retries the server save on the next refreshAuth. The same
+ * applies on the school path: a code verified this session is the
+ * real gate, so a failed /complete still lets the user enter the
+ * portal.
  *
  * A low-key "Skip for now" link sits on every step: existing
  * accounts and the test accounts must never be trapped, and a new
@@ -88,6 +103,12 @@ const ROLE_LABELS: Record<OnboardingRole, string> = {
   tech_department: "Tech Department",
 };
 
+/** Shown when the choice could only be saved on this device (the
+ *  server was unreachable): honest about what happened, and the
+ *  home page retries the server save on the next refreshAuth. */
+const DEVICE_SAVED_NOTE =
+  "Saved on this device — it will sync to your account when you're back online.";
+
 type VerifyResult =
   | {
       ok: true;
@@ -132,6 +153,10 @@ export default function OnboardingWizard({
   const [message, setMessage] = useState<string | null>(null);
   const [schoolName, setSchoolName] = useState<string | null>(null);
   const [ownerBypass, setOwnerBypass] = useState(false);
+  // True when the choice was saved on this device only (the server
+  // could not be reached) — the wizard shows the honest sync note
+  // instead of claiming the server has it.
+  const [savedLocallyOnly, setSavedLocallyOnly] = useState(false);
 
   // Deep link from /schools-partner (?role=teacher … — see
   // onboardingLinkForRole in lib/roleCodes.ts): preselect the role
@@ -157,26 +182,39 @@ export default function OnboardingWizard({
     setStep("code");
   }, []);
 
-  async function handleIndividualConfirm() {
+  /** POST a /complete body with the signed-in token, shaped for
+   *  saveOnboardingChoice (lib/onboarding.ts). */
+  async function postComplete(
+    body: OnboardingCompleteBody
+  ): Promise<{ ok: boolean; reason?: string }> {
+    const res = await postJson("/api/onboarding/complete", body, true);
+    return {
+      ok: res.ok === true,
+      reason: typeof res.reason === "string" ? res.reason : undefined,
+    };
+  }
+
+  // Wave 11: tapping "No" SAVES the individual choice right away
+  // (POST /api/onboarding/complete { individual: true }) — the old
+  // flow only saved when "Start learning" was tapped, so a user
+  // who hit "Skip for now" instead never saved anything and the
+  // domain match then auto-joined them to a school. Only after
+  // the save (server, or this-device mirror when the server cannot
+  // be reached) does the "You're set up" screen show — never
+  // before. "Skip for now" stays the escape on the ask step.
+  async function handleIndividualNo() {
+    if (busy) return;
     setBusy(true);
     setMessage(null);
+    setSavedLocallyOnly(false);
     try {
-      const res = await postJson(
-        "/api/onboarding/complete",
-        { individual: true },
-        true
+      const result = await saveOnboardingChoice(
+        postComplete,
+        typeof window === "undefined" ? null : window.localStorage,
+        { individual: true }
       );
-      if (res.ok === true) {
-        onDone();
-        return;
-      }
-      setMessage(
-        typeof res.reason === "string"
-          ? res.reason
-          : "Couldn't save that — try again in a moment."
-      );
-    } catch {
-      setMessage("Couldn't reach the server — check your connection and try again.");
+      setSavedLocallyOnly(result.saved === "device");
+      setStep("individual");
     } finally {
       setBusy(false);
     }
@@ -190,6 +228,7 @@ export default function OnboardingWizard({
     }
     setBusy(true);
     setMessage(null);
+    setSavedLocallyOnly(false);
     try {
       const verify = (await postJson(
         "/api/onboarding/verify-role-code",
@@ -207,26 +246,24 @@ export default function OnboardingWizard({
       setSchoolName(verify.schoolName);
       setOwnerBypass(verify.ownerBypass === true);
       // The code checked out — now record the onboarding result on
-      // the profile. Only on success does the wizard move on.
-      const complete = await postJson(
-        "/api/onboarding/complete",
+      // the profile. Wave 11: a failed /complete must not trap a
+      // user whose code already verified this session — code
+      // verification is the real gate. Save to the device mirror
+      // when the server cannot save, show the honest sync note,
+      // and still let the user enter the portal; the home page
+      // retries the server save on the next refreshAuth.
+      const complete = await saveOnboardingChoice(
+        postComplete,
+        typeof window === "undefined" ? null : window.localStorage,
         {
           schoolId: verify.schoolId,
           role,
           ...(verify.ownerBypass === true
             ? { ownerBypass: true }
             : {}),
-        },
-        true
+        }
       );
-      if (complete.ok !== true) {
-        setMessage(
-          typeof complete.reason === "string"
-            ? complete.reason
-            : "Couldn't save that — try again in a moment."
-        );
-        return;
-      }
+      setSavedLocallyOnly(complete.saved === "device");
       setStep("success");
     } catch {
       setMessage("Couldn't reach the server — check your connection and try again.");
@@ -281,12 +318,11 @@ export default function OnboardingWizard({
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => {
-                  setMessage(null);
-                  setStep("individual");
-                }}
+                onClick={handleIndividualNo}
+                disabled={busy}
                 className="btn-secondary justify-center py-3 text-base"
               >
+                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                 No
               </button>
               <button
@@ -313,13 +349,18 @@ export default function OnboardingWizard({
               10 Battle Arena games. Upgrade to Scholar anytime for
               unlimited access.
             </p>
+            {/* The choice is already saved by the time this screen
+                shows (tapping "No" saved it) — "Start learning"
+                just closes the wizard. When the server could not be
+                reached the note below says so honestly. */}
+            {savedLocallyOnly && (
+              <p className="feedback-neutral">{DEVICE_SAVED_NOTE}</p>
+            )}
             <button
               type="button"
-              onClick={handleIndividualConfirm}
-              disabled={busy}
+              onClick={onDone}
               className="btn-primary w-full justify-center"
             >
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               Start learning
             </button>
             {message && <p className="feedback-neutral">{message}</p>}
@@ -423,6 +464,9 @@ export default function OnboardingWizard({
                 ? `Owner access unlocked — you're set up as ${roleLabel}.`
                 : `You're set up as ${roleLabel} at ${schoolName ?? "your school"}.`}
             </p>
+            {savedLocallyOnly && (
+              <p className="feedback-neutral">{DEVICE_SAVED_NOTE}</p>
+            )}
             <button
               type="button"
               onClick={handleEnterPortal}

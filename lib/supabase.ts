@@ -162,11 +162,12 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
     .eq("user_id", userId)
     .maybeSingle();
   if (!error) return (data as Profile | null) ?? null;
-  // age_tier (migration 0020), avatar_choice (migration 0034), and
-  // site_version / version_toggle_unlocked (migration 0035) may
-  // not be applied live yet — retry without the missing column(s)
-  // instead of reporting the profile as missing.
-  if (/age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(error.message ?? "")) {
+  // age_tier (migration 0020), avatar_choice (migration 0034),
+  // site_version / version_toggle_unlocked (migration 0035), and
+  // onboarding_* (migration 0037) may not be applied live yet —
+  // retry without the missing column(s) instead of reporting the
+  // profile as missing.
+  if (PROFILE_MISSING_COLUMN_PATTERN.test(error.message ?? "")) {
     return selectProfileWithoutNewColumns(async (columns) => {
       const res = await sb
         .from("profiles")
@@ -178,6 +179,16 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
   }
   return null;
 }
+
+/** Column names a profile select may name that only exist once
+ *  their migration is applied live (age_tier 0020, avatar_choice
+ *  0034, site_version / version_toggle_unlocked 0035,
+ *  onboarding_* 0037). A 42703 — or a message naming one of
+ *  them — means "retry with the older column set", never "the
+ *  profile is missing". Shared so the helpers and the tests can
+ *  never disagree about which columns degrade. */
+export const PROFILE_MISSING_COLUMN_PATTERN =
+  /age_tier|avatar_choice|site_version|version_toggle_unlocked|onboarding_completed|onboarding_school_id|onboarding_school_role/i;
 
 /** The ONE shared profile column set (Wave 7): every profile read
  *  in the app selects exactly these columns, so the main app and
@@ -217,7 +228,7 @@ async function selectProfileWithoutNewColumns(
     if (!error) return (data as Profile | null) ?? null;
     const missingColumn =
       error.code === "42703" ||
-      /age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(error.message ?? "");
+      PROFILE_MISSING_COLUMN_PATTERN.test(error.message ?? "");
     if (!missingColumn) return null;
   }
   return null;
@@ -321,7 +332,7 @@ export async function getProfileByUsername(
     .eq("username", username.trim().toLowerCase())
     .maybeSingle();
   if (!error) return (data as Profile | null) ?? null;
-  if (/age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(error.message ?? "")) {
+  if (PROFILE_MISSING_COLUMN_PATTERN.test(error.message ?? "")) {
     return selectProfileWithoutNewColumns(async (columns) => {
       const res = await sb
         .from("profiles")

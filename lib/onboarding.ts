@@ -7,9 +7,26 @@
  * onboarding_school_role come from migration 0037 (Worker A) — new
  * profiles default onboarding_completed=false, so a fresh account
  * lands on the wizard the first time it signs in.
+ *
+ * Wave 11 (Dec 6 2026): the school-detection decision lives here
+ * too, as the pure resolveSchoolDetectionSource — the home page
+ * feeds it the stored onboarding choice and the user's email, and
+ * the answer decides whether detection domain-matches at all. A
+ * completed individual choice must win over any domain match (the
+ * Dec 6 bug: @mailinator.com auto-joined every fresh individual
+ * learner to Test School). The save + repair helpers below are the
+ * other half: the wizard never traps a user when the server cannot
+ * save, and /complete repairs a missing profile instead of failing.
  */
 
-import { roleRoute, type OnboardingRole } from "./roleCodes";
+import {
+  isOnboardingRole,
+  onboardingRoleToMembershipRole,
+  roleRoute,
+  type OnboardingRole,
+} from "./roleCodes";
+import type { SchoolRole } from "./school";
+import { deriveProfileIdentity, usernameCandidates } from "./profileRepair";
 
 export type { OnboardingRole } from "./roleCodes";
 
@@ -33,4 +50,440 @@ export function shouldShowOnboarding(
  *  (lib/roleCodes.ts). The mapping lives in exactly one place. */
 export function onboardingRouteFor(role: OnboardingRole): string {
   return roleRoute(role);
+}
+
+// ---------------------------------------------------------------------------
+// School-detection source (Wave 11) — the Dec 6 fix.
+// ---------------------------------------------------------------------------
+
+/** Everything school detection needs to decide where a user lands.
+ *  `onboardingState` is the tri-state the home page holds:
+ *  undefined = not loaded yet (refreshAuth has not returned),
+ *  null = loaded but no onboarding data (a legacy account, or the
+ *  columns missing), object = the stored choice. */
+export type SchoolDetectionInput = {
+  onboardingState:
+    | {
+        completed: boolean | null;
+        schoolId: string | null;
+        role: OnboardingRole | null;
+      }
+    | null
+    | undefined;
+  userEmail: string | null;
+};
+
+export type SchoolDetectionSource =
+  /** Not loaded yet — detection must wait, and must NOT settle. */
+  | { kind: "not-loaded" }
+  /** Completed onboarding with no school: the individual home.
+   *  Never domain-match, never auto-join, never load a school. */
+  | { kind: "individual" }
+  /** Completed onboarding with a school: load THAT school, not
+   *  the domain match (also fixes users whose email domain does
+   *  not match their school's domain). */
+  | {
+      kind: "onboarded-school";
+      schoolId: string;
+      role: OnboardingRole | null;
+    }
+  /** Not completed (legacy accounts, users who skipped) or no
+   *  data at all: the pre-Wave-11 domain detection decides,
+   *  exactly as before — A/B/C keep working. */
+  | { kind: "domain"; email: string };
+
+/** Pure decision: which source does school detection use for this
+ *  user? A completed individual choice beats any domain match;
+ *  a completed school choice beats the domain match too; anything
+ *  else falls through to domain detection. */
+export function resolveSchoolDetectionSource(
+  input: SchoolDetectionInput
+): SchoolDetectionSource {
+  const state = input.onboardingState;
+  if (state === undefined) return { kind: "not-loaded" };
+  if (state !== null && state.completed === true && !state.schoolId) {
+    return { kind: "individual" };
+  }
+  if (state !== null && state.completed === true && state.schoolId) {
+    return {
+      kind: "onboarded-school",
+      schoolId: state.schoolId,
+      role: state.role ?? null,
+    };
+  }
+  return { kind: "domain", email: input.userEmail ?? "" };
+}
+
+/** Where an onboarded-school user lands. The onboarding role wins
+ *  when present (it is what the user just verified with a code);
+ *  the membership role fills in for a member with no onboarding
+ *  role. A student loads the school-student home; teacher /
+ *  administration / tech_department go to their portal. */
+export function routeForOnboardedSchool(
+  membershipRole: SchoolRole | null,
+  onboardingRole: OnboardingRole | null
+):
+  | "/school-admin"
+  | "/school-admin/executive"
+  | "/school-admin/tech"
+  | "school-student" {
+  if (onboardingRole) {
+    const route = roleRoute(onboardingRole);
+    // roleRoute("student") is "/" — the Hub — but a school student
+    // lands on the school-student home, not the standard Hub.
+    return route === "/" ? "school-student" : route;
+  }
+  if (membershipRole === "student" || membershipRole === null) {
+    return "school-student";
+  }
+  if (membershipRole === "tech_department") return "/school-admin/tech";
+  return "/school-admin";
+}
+
+/** The membership-level role for an onboarded-school user: the
+ *  approved membership wins when one exists, else the onboarding
+ *  role mapped to membership level (administration →
+ *  school_admin), else "student" for a first-time join. */
+export function effectiveSchoolRole(
+  membershipRole: SchoolRole | null,
+  onboardingRole: OnboardingRole | null
+): SchoolRole {
+  if (membershipRole) return membershipRole;
+  if (onboardingRole) return onboardingRoleToMembershipRole(onboardingRole);
+  return "student";
+}
+
+// ---------------------------------------------------------------------------
+// Non-trapping save (Wave 11) — the wizard never traps a user when
+// the server cannot save, and the home page retries on the next
+// refreshAuth. The per-device mirror follows the site-version
+// pattern in lib/accessCodes.ts: the profile always wins once the
+// server has the choice; the mirror is only a fallback.
+// ---------------------------------------------------------------------------
+
+export const ONBOARDING_CHOICE_STORAGE_KEY = "studysmart:onboarding-choice";
+
+/** A choice the wizard saved when the server could not be
+ *  reached: the same body POST /api/onboarding/complete takes, so
+ *  the next refreshAuth can retry it verbatim. */
+export type OnboardingLocalChoice =
+  | { individual: true }
+  | {
+      schoolId: string | null;
+      role: OnboardingRole;
+      ownerBypass?: boolean;
+    };
+
+/** The storage surface the mirror helpers need — Storage in the
+ *  app, a tiny in-memory fake in tests. */
+export type OnboardingChoiceStorage = Pick<
+  Storage,
+  "getItem" | "setItem" | "removeItem"
+>;
+
+/** window.localStorage, or null on the server / in private mode.
+ *  A missing store never breaks the save — the choice just does
+ *  not survive a reload. */
+export function onboardingLocalStorage(): OnboardingChoiceStorage | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Save a choice on this device only (fallback for a failed
+ *  server save). Never throws. */
+export function saveOnboardingChoiceLocally(
+  storage: OnboardingChoiceStorage | null,
+  choice: OnboardingLocalChoice
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(
+      ONBOARDING_CHOICE_STORAGE_KEY,
+      JSON.stringify(choice)
+    );
+  } catch {
+    // Private mode / full storage: the choice still holds for
+    // this session; it just does not survive a reload.
+  }
+}
+
+/** Read the device-saved choice, or null. A stored value that is
+ *  not a shape /complete accepts (tampered storage, an old shape)
+ *  reads as null — the server re-validates on retry anyway. */
+export function readOnboardingChoiceLocally(
+  storage: OnboardingChoiceStorage | null
+): OnboardingLocalChoice | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(ONBOARDING_CHOICE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      parsed !== null &&
+      typeof parsed === "object" &&
+      (parsed as { individual?: unknown }).individual === true
+    ) {
+      return { individual: true };
+    }
+    const school = parsed as {
+      schoolId?: unknown;
+      role?: unknown;
+      ownerBypass?: unknown;
+    };
+    if (
+      parsed !== null &&
+      typeof parsed === "object" &&
+      (school.schoolId === null || typeof school.schoolId === "string") &&
+      isOnboardingRole(school.role)
+    ) {
+      return {
+        schoolId: school.schoolId as string | null,
+        role: school.role,
+        ...(school.ownerBypass === true
+          ? { ownerBypass: true as const }
+          : {}),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Clear the device-saved choice (the server has it now, or the
+ *  user finished onboarding another way). Never throws. */
+export function clearOnboardingChoiceLocally(
+  storage: OnboardingChoiceStorage | null
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(ONBOARDING_CHOICE_STORAGE_KEY);
+  } catch {
+    // Already gone or unwritable — nothing to do.
+  }
+}
+
+/** What the wizard POSTs to /api/onboarding/complete. */
+export type OnboardingCompleteBody =
+  | { individual: true }
+  | {
+      schoolId: string | null;
+      role: OnboardingRole;
+      ownerBypass?: boolean;
+    };
+
+/** A device-saved choice, converted back into a /complete body
+ *  for the retry. */
+export function localChoiceToCompleteBody(
+  choice: OnboardingLocalChoice
+): OnboardingCompleteBody {
+  if ("individual" in choice) return { individual: true };
+  return {
+    schoolId: choice.schoolId,
+    role: choice.role,
+    ...(choice.ownerBypass === true
+      ? { ownerBypass: true as const }
+      : {}),
+  };
+}
+
+export type OnboardingSaveResult =
+  | { saved: "server" }
+  | { saved: "device"; reason: string };
+
+/**
+ * Save an onboarding choice, never trapping the user: POST it to
+ * /api/onboarding/complete; when the server cannot save it (503,
+ * network down, any failure) keep the choice in the per-device
+ * mirror instead and report "device" — the home page retries the
+ * server save on the next refreshAuth, and the wizard shows the
+ * honest "saved on this device, will sync" note. `post` is the
+ * caller's authed JSON POST; `storage` is window.localStorage.
+ * Never throws.
+ */
+export async function saveOnboardingChoice(
+  post: (
+    body: OnboardingCompleteBody
+  ) => Promise<{ ok: boolean; reason?: string }>,
+  storage: OnboardingChoiceStorage | null,
+  choice: OnboardingCompleteBody
+): Promise<OnboardingSaveResult> {
+  const local: OnboardingLocalChoice =
+    "individual" in choice
+      ? { individual: true }
+      : {
+          schoolId: choice.schoolId,
+          role: choice.role,
+          ...(choice.ownerBypass === true
+            ? { ownerBypass: true as const }
+            : {}),
+        };
+  try {
+    const res = await post(choice);
+    if (res.ok) {
+      clearOnboardingChoiceLocally(storage);
+      return { saved: "server" };
+    }
+    saveOnboardingChoiceLocally(storage, local);
+    return {
+      saved: "device",
+      reason: res.reason ?? "Couldn't save that yet.",
+    };
+  } catch {
+    saveOnboardingChoiceLocally(storage, local);
+    return { saved: "device", reason: "Couldn't reach the server." };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// /complete profile repair (Wave 11) — the server route's update
+// matches no row when the profile does not exist yet. Repair the
+// profile first (insert id + user_id the way lib/profileRepair.ts
+// does) and retry the update; only fail if both fail. The store is
+// injected so tests can prove the repair without touching the
+// live database.
+// ---------------------------------------------------------------------------
+
+export type OnboardingProfileValues = {
+  onboarding_completed: true;
+  onboarding_school_id: string | null;
+  onboarding_school_role: OnboardingRole | null;
+};
+
+export type OnboardingCompleteStore = {
+  /** Update the onboarding columns; "no-row" when no profile row
+   *  exists for the user, "missing-columns" when migration 0037
+   *  is not applied live yet. */
+  updateOnboarding: (
+    userId: string,
+    values: OnboardingProfileValues
+  ) => Promise<
+    | { status: "updated" }
+    | { status: "no-row" }
+    | { status: "missing-columns" }
+    | { status: "error"; message: string }
+  >;
+  /** Insert a fresh profile row (id + user_id are the auth user
+   *  id). "23505" means the username is taken — try the next
+   *  candidate. */
+  insertProfile: (row: {
+    id: string;
+    user_id: string;
+    username: string;
+    display_name: string;
+    age_tier?: string;
+  }) => Promise<{ ok: boolean; code?: string; message?: string }>;
+};
+
+export type OnboardingRepairResult =
+  | { ok: true; repaired: boolean }
+  | { ok: false; reason: string; needsMigration?: boolean };
+
+/**
+ * Complete onboarding for `user`, repairing a missing profile
+ * row first when the update matches nothing. Returns
+ * repaired:true when the profile had to be created — the caller
+ * reports the same { ok: true } either way. A missing-column
+ * failure (migration 0037 not applied) is reported as
+ * needsMigration, never as a repaired profile.
+ */
+export async function saveOnboardingWithProfileRepair(
+  store: OnboardingCompleteStore,
+  user: {
+    id: string;
+    email?: string | null;
+    user_metadata?: Record<string, unknown> | null;
+  },
+  values: OnboardingProfileValues
+): Promise<OnboardingRepairResult> {
+  const first = await store.updateOnboarding(user.id, values);
+  if (first.status === "updated") return { ok: true, repaired: false };
+  if (first.status === "missing-columns") {
+    return {
+      ok: false,
+      needsMigration: true,
+      reason:
+        "Onboarding can't be saved yet — a quick database update is still needed. Try again later.",
+    };
+  }
+  if (first.status === "error") {
+    return {
+      ok: false,
+      reason: "Onboarding couldn't be saved — try again in a moment.",
+    };
+  }
+  // No row matched: the profile does not exist yet — create it
+  // from the name stored at sign-up (lib/profileRepair.ts) and
+  // retry the update once. Username clashes try the next
+  // candidate; anything else fails honestly.
+  const identity = deriveProfileIdentity(user);
+  let repaired = false;
+  for (const username of usernameCandidates(identity.username)) {
+    const inserted: { ok: boolean; code?: string; message?: string } =
+      await store
+        .insertProfile({
+          id: user.id,
+          user_id: user.id,
+          username,
+          display_name: identity.displayName,
+          age_tier: identity.ageTier,
+        })
+        .catch(() => ({ ok: false as const }));
+    if (inserted.ok) {
+      repaired = true;
+      break;
+    }
+    if (inserted.code === "23505") continue;
+    // A missing age_tier column (42703) — retry this username
+    // without it instead of stranding the account.
+    if (
+      inserted.code === "42703" &&
+      /age_tier/i.test(inserted.message ?? "")
+    ) {
+      const retried: { ok: boolean; code?: string; message?: string } =
+        await store
+          .insertProfile({
+            id: user.id,
+            user_id: user.id,
+            username,
+            display_name: identity.displayName,
+          })
+          .catch(() => ({ ok: false as const }));
+      if (retried.ok) {
+        repaired = true;
+        break;
+      }
+      if (retried.code === "23505") continue;
+    }
+    return {
+      ok: false,
+      reason:
+        "Your profile isn't set up yet — sign out and sign back in, then try again.",
+    };
+  }
+  if (!repaired) {
+    return {
+      ok: false,
+      reason:
+        "Your profile isn't set up yet — sign out and sign back in, then try again.",
+    };
+  }
+  const second = await store.updateOnboarding(user.id, values);
+  if (second.status === "updated") return { ok: true, repaired: true };
+  if (second.status === "missing-columns") {
+    return {
+      ok: false,
+      needsMigration: true,
+      reason:
+        "Onboarding can't be saved yet — a quick database update is still needed. Try again later.",
+    };
+  }
+  return {
+    ok: false,
+    reason: "Onboarding couldn't be saved — try again in a moment.",
+  };
 }

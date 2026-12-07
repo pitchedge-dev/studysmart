@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { detectSchoolAccess, type SchoolDetectResult } from "@/lib/school";
-import { findSchoolByEmail, getMySchoolMembership } from "@/lib/schoolSupabase";
+import {
+  findSchoolByEmail,
+  findSchoolById,
+  getMySchoolMembership,
+} from "@/lib/schoolSupabase";
+import { isOnboardingRole } from "@/lib/roleCodes";
+import {
+  effectiveSchoolRole,
+  routeForOnboardedSchool,
+} from "@/lib/onboarding";
 
 /**
- * POST /api/school/detect { email, userId?, accessToken? }
+ * POST /api/school/detect { email, userId?, accessToken?, schoolId?, onboardingRole? }
  *
  * Automatic school email domain detection — the sign-in flow's source
  * of truth. Matches the email's domain against the registered schools
@@ -13,6 +22,19 @@ import { findSchoolByEmail, getMySchoolMembership } from "@/lib/schoolSupabase";
  * the standard Free/Scholar app. Unregistered domains get route
  * "standard" with the manual School Access / Pilot Code backup.
  * No school is ever invented here: a null match is an honest null.
+ *
+ * Wave 11 (Dec 6 2026): the caller may pass an explicit schoolId —
+ * the school the user joined with at onboarding — plus the
+ * onboarding role they verified with. That path loads THAT school,
+ * never the domain match, so a user whose email domain does not
+ * match their school's domain still lands in the right place, and
+ * an individual learner (no schoolId) never reaches this route at
+ * all — the home page does not call it for them. The route comes
+ * from the membership role when one exists, else the onboarding
+ * role: student → school-student, teacher → /school-admin,
+ * administration → /school-admin/executive, tech_department →
+ * /school-admin/tech. An unknown schoolId is an honest
+ * "standard", never a guessed school.
  *
  * The caller's access token is required for a real lookup: this route
  * runs server-side with no session of its own, and the schools /
@@ -32,6 +54,66 @@ export async function POST(req: NextRequest) {
     const userId = typeof body?.userId === "string" ? body.userId : null;
     const accessToken =
       typeof body?.accessToken === "string" ? body.accessToken : null;
+    // Wave 11: explicit school from onboarding (see header).
+    const schoolId =
+      typeof body?.schoolId === "string" && body.schoolId.trim() !== ""
+        ? body.schoolId.trim()
+        : null;
+    const onboardingRole = isOnboardingRole(body?.onboardingRole)
+      ? body.onboardingRole
+      : null;
+
+    if (schoolId) {
+      const school = await findSchoolById(schoolId, accessToken);
+      if (!school) {
+        const out: SchoolDetectResult = {
+          matched: false,
+          school: null,
+          role: null,
+          membershipStatus: null,
+          hasMembership: false,
+          route: "standard",
+        };
+        return NextResponse.json(out);
+      }
+      const membership = userId
+        ? await getMySchoolMembership(school.id, userId, accessToken)
+        : null;
+      if (
+        membership &&
+        membership.role !== "student" &&
+        membership.status === "rejected"
+      ) {
+        const out: SchoolDetectResult = {
+          matched: true,
+          school,
+          role: membership.role,
+          membershipStatus: "rejected",
+          hasMembership: true,
+          route: "standard",
+        };
+        return NextResponse.json(out);
+      }
+      // The role is the membership role when one exists, else the
+      // onboarding role mapped to membership level — never a guess.
+      const role = effectiveSchoolRole(
+        membership?.role ?? null,
+        onboardingRole
+      );
+      const out: SchoolDetectResult = {
+        matched: true,
+        school,
+        role,
+        membershipStatus: membership?.status ?? null,
+        hasMembership: membership !== null,
+        route: routeForOnboardedSchool(
+          membership?.role ?? null,
+          onboardingRole
+        ),
+      };
+      return NextResponse.json(out);
+    }
+
     const school = await findSchoolByEmail(email, accessToken);
     if (!school) {
       const out: SchoolDetectResult = {

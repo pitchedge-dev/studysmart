@@ -215,6 +215,27 @@ export async function findSchoolByEmail(
   return matchSchoolForDomain(domain, owners);
 }
 
+/** Find a registered school by its id, or null. Used by the
+ *  explicit-school detection path (Wave 11): an onboarded user's
+ *  school is the one they joined with, not the one their email
+ *  domain happens to match. Same token rules as
+ *  findSchoolByEmail — the caller's token is used where one
+ *  exists, and a denied read honestly returns null. */
+export async function findSchoolById(
+  schoolId: string | null | undefined,
+  accessToken?: string | null
+): Promise<RegisteredSchool | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!schoolId || !sb) return null;
+  const { data, error } = await sb
+    .from("schools")
+    .select("*")
+    .eq("id", schoolId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return schoolRowToRegistered(data as SchoolRow);
+}
+
 /** All registered schools (for the For Schools page count + admin lists). */
 export async function listSchools(): Promise<RegisteredSchool[]> {
   const sb = getSupabase();

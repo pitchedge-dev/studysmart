@@ -4,6 +4,10 @@ import {
   getSupabaseWithToken,
 } from "@/lib/supabase";
 import type { OnboardingRole } from "@/lib/roleCodes";
+import {
+  saveOnboardingWithProfileRepair,
+  type OnboardingCompleteStore,
+} from "@/lib/onboarding";
 
 /**
  * POST /api/onboarding/complete { individual?, schoolId?, role?, ownerBypass? }
@@ -184,43 +188,59 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const { data: updated, error: updateError } = await service
-    .from("profiles")
-    .update({
+  // Wave 11: the update matches no row when the profile does not
+  // exist yet — repair the profile first (insert id + user_id the
+  // way lib/profileRepair.ts does) and retry the update; only fail
+  // if both fail. A missing-column failure (migration 0037 not
+  // applied live yet) is still the honest migration reason.
+  const store: OnboardingCompleteStore = {
+    updateOnboarding: async (userId, values) => {
+      const { data, error } = await service
+        .from("profiles")
+        .update({
+          onboarding_completed: values.onboarding_completed,
+          onboarding_school_id: values.onboarding_school_id,
+          onboarding_school_role: values.onboarding_school_role,
+        })
+        .eq("user_id", userId)
+        .select("user_id")
+        .maybeSingle();
+      if (error) {
+        if (
+          error.code === "42703" ||
+          /onboarding_/i.test(error.message ?? "")
+        ) {
+          return { status: "missing-columns" };
+        }
+        return { status: "error", message: error.message ?? "" };
+      }
+      return data ? { status: "updated" } : { status: "no-row" };
+    },
+    insertProfile: async (row) => {
+      const { error } = await service
+        .from("profiles")
+        .insert(row)
+        .select("user_id")
+        .maybeSingle();
+      if (!error) return { ok: true };
+      return { ok: false, code: error.code, message: error.message };
+    },
+  };
+  const result = await saveOnboardingWithProfileRepair(
+    store,
+    user,
+    {
       onboarding_completed: true,
       onboarding_school_id: individual || ownerBypass ? null : schoolId,
       onboarding_school_role: individual
         ? null
         : (role as OnboardingRole),
-    })
-    .eq("user_id", user.id)
-    .select("user_id")
-    .maybeSingle();
-  if (updateError) {
-    // Missing columns (migration 0037 not applied live yet) surface
-    // as 42703 — honest, and the profile itself is untouched.
-    if (
-      updateError.code === "42703" ||
-      /onboarding_/i.test(updateError.message ?? "")
-    ) {
-      return NextResponse.json({
-        ok: false,
-        reason:
-          "Onboarding can't be saved yet — a quick database update is still needed. Try again later.",
-      });
     }
+  );
+  if (!result.ok) {
     return NextResponse.json({
       ok: false,
-      reason: "Onboarding couldn't be saved — try again in a moment.",
-    });
-  }
-  if (!updated) {
-    // The update matched no row: the profile does not exist yet
-    // (it is normally created on sign-in — lib/profileRepair.ts).
-    return NextResponse.json({
-      ok: false,
-      reason:
-        "Your profile isn't set up yet — sign out and sign back in, then try again.",
+      reason: result.reason,
     });
   }
   return NextResponse.json({ ok: true });

@@ -49,6 +49,18 @@ export type OnboardingRole =
   | "administration"
   | "tech_department";
 
+/** Type guard for the four onboarding roles — one shared check so
+ *  the wizard, /api/onboarding/complete, /api/school/detect and the
+ *  local-choice mirror can never disagree about what a role is. */
+export function isOnboardingRole(value: unknown): value is OnboardingRole {
+  return (
+    typeof value === "string" &&
+    (
+      ["student", "teacher", "administration", "tech_department"] as string[]
+    ).includes(value)
+  );
+}
+
 /** Which flavour of role code a string is, by format alone. */
 export type RoleCodeKind = "shared" | "permanent" | "freetrial";
 
