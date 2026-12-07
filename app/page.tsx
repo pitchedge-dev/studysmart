@@ -592,6 +592,31 @@ export default function Home() {
   useEffect(() => {
     showTasksRef.current = showTasks;
   });
+  // Wave 12 Fix 3: ?section= deep link (the /friends route
+  // redirects here as /?section=friends — Friends is an in-page
+  // section, not a page of its own). Read once on mount from
+  // window.location.search and open that section; an unknown value
+  // is ignored and the home opens on its default section. Tasks
+  // respects the same gate as the nav — an individual learner
+  // landing on ?section=tasks stays on the default section instead
+  // of an empty one. The param is deliberately NOT cleared: it is
+  // a real deep link, so a reload or a shared link re-opens the
+  // same section.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const linked = sectionFromQueryParam(
+      new URLSearchParams(window.location.search).get("section"),
+    );
+    if (!linked) return;
+    // Tasks respects the same gate as the nav — but the gate can
+    // only hold once detection has matched a school, which has not
+    // happened on a cold load, so ?section=tasks opens the default
+    // section on a fresh visit instead of an empty one (the nav /
+    // palette path owns Tasks once the user is loaded).
+    if (linked === "tasks" && !showTasksRef.current) return;
+    setSection(linked);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Navbar Upgrade button: signed-in Free individual learners only
   // (isScholar === false; null while the subscription read is still
   // resolving). School users and Scholars never see it.
@@ -1388,16 +1413,41 @@ export default function Home() {
     refreshAuth();
     const sb = getSupabase();
     if (!sb) return;
+    // Wave 12 Fix 3 — ROOT CAUSE: the Dec 5 comment below was
+    // wrong for the installed auth-js (2.119.2). _recoverAndRefresh
+    // re-emits SIGNED_IN whenever a valid session is recovered
+    // from storage on client init — so a bare SIGNED_IN check
+    // re-marked the admin-route flag on EVERY page load and every
+    // return to the Hub, and detection consumed it and bounced the
+    // admin to /school-admin within ~1s, five times in the re-test
+    // (direct load, Back, and the portal's "Open the student
+    // home" link). The flag itself was fine; the event is not a
+    // sign-in signal on its own.
+    //
+    // The fix tracks the user id the client already knows about.
+    // INITIAL_SESSION is what auth-js sends every new subscriber
+    // after init, and the init SIGNED_IN echo is flushed before
+    // it — so an event that arrives before INITIAL_SESSION, or
+    // for the user INITIAL_SESSION already reported, is the
+    // recovery echo and never marks the flag. Only a SIGNED_IN for
+    // a user the client did not already have (signed out, or a
+    // different account) marks it — exactly once per sign-in
+    // (isGenuineSignIn in lib/school.ts, unit-tested). A sign-out
+    // clears the flag and resets the tracker, so the next sign-in
+    // in the same tab routes once again. TOKEN_REFRESHED still
+    // only refreshes auth, never marks.
+    let knownUserId: string | null | undefined = undefined;
     const { data: listener } = sb.auth.onAuthStateChange((event, session) => {
-      // Genuine sign-in only: SIGNED_IN fires on sign-in AND on
-      // sign-up with an immediate session. A session restored from
-      // storage on page load emits INITIAL_SESSION instead, and
-      // token refreshes emit TOKEN_REFRESHED — neither sets the
-      // flag, so a reload or a return to the Hub never re-routes a
-      // School Admin to /school-admin (Dec 5, Wave 3 fix — the flag
-      // is consumed by the detection effect below).
-      if (event === "SIGNED_IN" && session?.user?.id) {
-        markAdminRoutePending(window.sessionStorage, session.user.id);
+      if (event === "INITIAL_SESSION") {
+        knownUserId = session?.user?.id ?? null;
+      } else if (event === "SIGNED_IN" && session?.user?.id) {
+        if (isGenuineSignIn(session.user.id, knownUserId)) {
+          markAdminRoutePending(window.sessionStorage, session.user.id);
+        }
+        knownUserId = session.user.id;
+      } else if (event === "SIGNED_OUT") {
+        knownUserId = null;
+        clearAdminRoutePending(window.sessionStorage);
       }
       refreshAuth();
     });

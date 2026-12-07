@@ -9,6 +9,7 @@ import assert from "node:assert";
 import {
   ADMIN_ROUTE_PENDING_KEY,
   canAccessSchoolAdmin,
+  clearAdminRoutePending,
   consumeAdminRoutePending,
   detectSchoolAccess,
   displayNameWhileLoading,
@@ -114,6 +115,33 @@ check("admin-route flag: a flag for another user never redirects", () => {
   // The stale flag was cleared, so the admin is not bounced later either.
   assert.strictEqual(storage.getItem(ADMIN_ROUTE_PENDING_KEY), null);
   assert.strictEqual(consumeAdminRoutePending(storage, "admin-1"), false);
+});
+
+// Wave 12 Fix 3: the listener must tell a genuine sign-in apart
+// from the SIGNED_IN echo auth-js emits when it recovers a stored
+// session on init. knownUserId is what INITIAL_SESSION already
+// reported (undefined = not seen yet).
+check("isGenuineSignIn: recovery echo is not a sign-in", () => {
+  // INITIAL_SESSION not seen yet — the event can only be the init
+  // echo, even for a user id.
+  assert.strictEqual(isGenuineSignIn("u1", undefined), false);
+  // Same user INITIAL_SESSION already reported — a duplicate echo.
+  assert.strictEqual(isGenuineSignIn("u1", "u1"), false);
+  // No session known (signed out) — a genuine sign-in.
+  assert.strictEqual(isGenuineSignIn("u1", null), true);
+  // A different user than the one known — a genuine sign-in
+  // (user switch).
+  assert.strictEqual(isGenuineSignIn("u2", "u1"), true);
+});
+
+check("clearAdminRoutePending: sign-out drops the flag", () => {
+  const storage = new MemoryStorage();
+  markAdminRoutePending(storage, "u1");
+  clearAdminRoutePending(storage);
+  assert.strictEqual(storage.getItem(ADMIN_ROUTE_PENDING_KEY), null);
+  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
+  // Clearing an already-empty flag is a no-op, never a throw.
+  clearAdminRoutePending(storage);
 });
 
 check("unregistered domain falls back to standard", () => {
