@@ -27,6 +27,7 @@ import {
   roleCodeLabel,
   type OnboardingRole,
 } from "@/lib/roleCodes";
+import { classifySignupResponse } from "@/lib/authSignup";
 import {
   getProfileByUsername,
   getSupabase,
@@ -454,12 +455,34 @@ export default function AuthModal({
           },
         });
         if (error) {
-          setMessage(error.message);
+          // friendlyAuthError translates "User already registered"
+          // (the error Supabase returns when Confirm-email is off)
+          // into plain language — the raw message never tells the
+          // student what to do next.
+          setMessage(friendlyAuthError(error.message));
           setBusy(false);
           return;
         }
         const newUser = data.user;
-        if (newUser && !data.session) {
+        // Wave 13 Fix 3 (a.khanna@rivers.org, Dec 7): when
+        // Confirm-email is on, signUp() for an email that already
+        // belongs to a confirmed account returns NO error — it
+        // returns an obfuscated fake user (empty identities, no
+        // session) and sends NO confirmation email. The old code
+        // treated any user without a session as a fresh account
+        // ("check your email"), so the user waited forever for an
+        // email that never comes. classifySignupResponse checks
+        // the fake user FIRST — send them to sign-in instead.
+        const signupClass = classifySignupResponse(newUser, !!data.session);
+        if (signupClass === "already-registered") {
+          setMessage(
+            "An account with that email already exists — sign in instead."
+          );
+          setMode("signin");
+          setBusy(false);
+          return;
+        }
+        if (signupClass === "needs-confirmation") {
           // Email confirmation is on: there is no session yet, so the
           // profile insert below cannot pass row-level security (it
           // requires auth.uid() = user_id). Do not attempt the doomed
