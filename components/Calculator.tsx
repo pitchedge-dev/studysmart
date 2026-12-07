@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Calculator as CalculatorIcon,
   Download,
@@ -15,7 +15,6 @@ import {
 import {
   decimalToFraction,
   describeData,
-  detectParameters,
   evaluateExpression,
   findIntersections,
   formatNumber,
@@ -25,13 +24,21 @@ import {
   matrixDeterminant,
   matrixInverse,
   matrixMultiply,
-  sampleFunction,
   solveLinearSystem,
   solveQuadratic,
   solveTriangle,
   type AngleMode,
   type Matrix,
 } from "@/lib/calculator";
+import {
+  computeTicks,
+  countPlotted,
+  createScaler,
+  normalizeEquation,
+  samplePoints,
+  substituteParameters,
+  validateGraphExpression,
+} from "@/lib/calculator-graph";
 import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
 
 export type CalculatorPermission = "full" | "scientific" | "none";
@@ -95,26 +102,45 @@ function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // Sharp on retina: size the backing store to the laid-out size
+    // × devicePixelRatio (the old code always drew at the fixed
+    // 720×420 attribute size, so the curve was blurry whenever the
+    // panel was wider or narrower than that). Layout math below is
+    // in CSS pixels; the context transform maps it to device pixels.
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const cssW = canvas.clientWidth || canvas.width;
+    const cssH = canvas.clientHeight || canvas.height;
+    const backingW = Math.max(1, Math.round(cssW * dpr));
+    const backingH = Math.max(1, Math.round(cssH * dpr));
+    if (canvas.width !== backingW || canvas.height !== backingH) {
+      canvas.width = backingW;
+      canvas.height = backingH;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const W = canvas.width;
-    const H = canvas.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const W = cssW;
+    const H = cssH;
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, W, H);
     const [x0, x1] = xRange;
     const [y0, y1] = yRange;
-    const px = (x: number) => ((x - x0) / (x1 - x0)) * W;
-    const py = (y: number) => H - ((y - y0) / (y1 - y0)) * H;
+    // All maths↔pixel mapping lives in lib/calculator-graph.ts.
+    const { toX: px, toY: py } = createScaler(
+      { xMin: x0, xMax: x1, yMin: y0, yMax: y1 },
+      W,
+      H
+    );
+    const xTicks = computeTicks(x0, x1);
+    const yTicks = computeTicks(y0, y1);
     if (grid) {
       ctx.strokeStyle = "#e5e7eb";
       ctx.lineWidth = 1;
-      const xStep = (x1 - x0) / 20;
-      const yStep = (y1 - y0) / 20;
-      for (let x = Math.ceil(x0 / xStep) * xStep; x <= x1; x += xStep) {
+      for (const x of xTicks) {
         ctx.beginPath(); ctx.moveTo(px(x), 0); ctx.lineTo(px(x), H); ctx.stroke();
       }
-      for (let y = Math.ceil(y0 / yStep) * yStep; y <= y1; y += yStep) {
+      for (const y of yTicks) {
         ctx.beginPath(); ctx.moveTo(0, py(y)); ctx.lineTo(W, py(y)); ctx.stroke();
       }
     }
@@ -125,11 +151,8 @@ function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void
     if (y0 < 0 && y1 > 0) { ctx.beginPath(); ctx.moveTo(0, py(0)); ctx.lineTo(W, py(0)); ctx.stroke(); }
     // Equations
     for (const eq of equations) {
-      const substituted = Object.entries(eq.params).reduce(
-        (acc, [k, v]) => acc.replace(new RegExp(`\\b${k}\\b`, "g"), `(${v})`),
-        eq.expr
-      );
-      const pts = sampleFunction(substituted, x0, x1, 400, mode);
+      const substituted = substituteParameters(eq.expr, eq.params);
+      const pts = samplePoints(substituted, x0, x1, 400, mode);
       ctx.strokeStyle = eq.color;
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -143,24 +166,70 @@ function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void
       }
       ctx.stroke();
     }
-    // Labels
+    // Tick labels (0 is skipped — the axes already meet there).
     ctx.fillStyle = "#6b7280";
     ctx.font = "11px sans-serif";
+    const xLabelY = y0 < 0 && y1 > 0 ? py(0) + 14 : H - 18;
+    const yLabelX = x0 < 0 && x1 > 0 ? px(0) + 4 : 4;
+    for (const x of xTicks) {
+      if (x === 0) continue;
+      ctx.fillText(formatNumber(x), px(x) + 3, Math.min(Math.max(xLabelY, 12), H - 4));
+    }
+    for (const y of yTicks) {
+      if (y === 0) continue;
+      ctx.fillText(formatNumber(y), yLabelX, py(y) - 3);
+    }
+    // Range labels
     ctx.fillText(`x: ${formatNumber(x0)} to ${formatNumber(x1)}`, 8, H - 8);
     ctx.fillText(`y: ${formatNumber(y0)} to ${formatNumber(y1)}`, 8, 14);
   }, [equations, xRange, yRange, grid, mode]);
 
   useEffect(() => { draw(); }, [draw]);
 
+  // Redraw when the canvas element itself is resized (the floating
+  // calculator overlay is draggable/resizable) — otherwise the
+  // backing store keeps the old size and the curve stretches.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { draw(); });
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, [draw]);
+
+  // Equations whose function has no plottable point in the current
+  // view (e.g. sqrt(x − 100) while looking at −10…10) — said
+  // honestly under the canvas instead of a silently empty graph.
+  const plotWarnings = useMemo(() => {
+    const warns: string[] = [];
+    for (const eq of equations) {
+      const pts = samplePoints(
+        substituteParameters(eq.expr, eq.params),
+        xRange[0], xRange[1], 400, mode
+      );
+      if (countPlotted(pts) === 0) warns.push(eq.expr);
+    }
+    return warns;
+  }, [equations, xRange, mode]);
+
   function addEquation() {
-    const expr = newExpr.trim();
-    if (!expr) return;
-    const check = evaluateExpression(expr.replace(/[a-z]/gi, (m) => (m === "x" ? "1" : m)), {}, mode);
-    if (!check.ok && !/[a-z]/i.test(expr)) { setExprError(check.error); return; }
+    const raw = newExpr.trim();
+    if (!raw) return;
+    // Dec 6 fix — this used to "validate" by replacing x with 1 and
+    // then swallowing the error whenever the input contained any
+    // letter, so the placeholder's own examples ("y = x^2",
+    // "2x+1") were added silently and plotted nothing (0/401
+    // sampled points, no error shown). Now the input is normalised
+    // ("y =" stripped, 2x → 2*x) and really validated; a bad
+    // expression is rejected with the honest message and never added.
+    const normalised = normalizeEquation(raw);
+    if (!normalised.ok) { setExprError(normalised.error); return; }
+    const valid = validateGraphExpression(normalised.expr, mode);
+    if (!valid.ok) { setExprError(valid.error); return; }
     if (equations.length >= 4) { setExprError("Up to 4 equations at once."); return; }
     const params: Record<string, number> = {};
-    for (const p of detectParameters(expr)) params[p] = 1;
-    setEquations((prev) => [...prev, { id: Date.now(), expr, color: GRAPH_COLORS[prev.length % GRAPH_COLORS.length], params }]);
+    for (const p of normalised.params) params[p] = 1;
+    setEquations((prev) => [...prev, { id: Date.now(), expr: normalised.expr, color: GRAPH_COLORS[prev.length % GRAPH_COLORS.length], params }]);
     setNewExpr("");
     setExprError(null);
   }
@@ -203,11 +272,8 @@ function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void
 
   const firstEq = equations[0];
   const firstPts = firstEq
-    ? sampleFunction(
-        Object.entries(firstEq.params).reduce(
-          (acc, [k, v]) => acc.replace(new RegExp(`\\b${k}\\b`, "g"), `(${v})`),
-          firstEq.expr
-        ),
+    ? samplePoints(
+        substituteParameters(firstEq.expr, firstEq.params),
         xRange[0], xRange[1], 400, mode
       )
     : [];
@@ -220,7 +286,7 @@ function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void
           value={newExpr}
           onChange={(e) => setNewExpr(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") addEquation(); }}
-          placeholder="y = x^2  (type the right-hand side, e.g. 2x+1, sin(x))"
+          placeholder="y = x^2, 2x+1 or sin(x) — type a function of x"
           aria-label="New equation"
           className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 text-sm"
         />
@@ -263,6 +329,14 @@ function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void
       <div className="overflow-hidden rounded-xl border border-ink-200">
         <canvas ref={canvasRef} width={720} height={420} className="h-auto w-full" />
       </div>
+      {plotWarnings.length > 0 && (
+        <p className="rounded-xl bg-amber-50 p-3 text-sm leading-relaxed text-amber-800 ring-1 ring-inset ring-amber-200 dark:bg-amber-950/40 dark:text-amber-200">
+          {plotWarnings.map((expr) => `y = ${expr}`).join(", ")}{" "}
+          {plotWarnings.length === 1 ? "has" : "have"} no points in this view — the
+          function is real, it just doesn&apos;t cross x = {formatNumber(xRange[0])} to{" "}
+          {formatNumber(xRange[1])}. Try panning or zooming out.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => zoom(0.5)} className="btn-secondary btn-sm">Zoom in</button>
         <button type="button" onClick={() => zoom(2)} className="btn-secondary btn-sm">Zoom out</button>
@@ -300,7 +374,7 @@ function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void
               {Array.from({ length: 21 }, (_, i) => {
                 const x = xRange[0] + ((xRange[1] - xRange[0]) * i) / 20;
                 const r = evaluateExpression(
-                  Object.entries(firstEq.params).reduce((acc, [k, v]) => acc.replace(new RegExp(`\\b${k}\\b`, "g"), `(${v})`), firstEq.expr),
+                  substituteParameters(firstEq.expr, firstEq.params),
                   { x }, mode
                 );
                 return <tr key={i} className="border-t border-ink-100"><td className="px-3 py-1 font-mono">{formatNumber(x)}</td><td className="px-3 py-1 font-mono">{r.ok ? formatNumber(r.value) : "—"}</td></tr>;
@@ -772,7 +846,13 @@ function IntersectionsTab() {
   const [result, setResult] = useState<ReturnType<typeof findIntersections> | null>(null);
 
   function find() {
-    setResult(findIntersections(fExpr, gExpr, Number(xMin), Number(xMax), mode));
+    // Same normalisation as the Graphing tab, so "y = x^2" works
+    // here too instead of failing on the "=".
+    const f = normalizeEquation(fExpr);
+    if (!f.ok) { setResult({ ok: false, error: `First function: ${f.error}` }); return; }
+    const g = normalizeEquation(gExpr);
+    if (!g.ok) { setResult({ ok: false, error: `Second function: ${g.error}` }); return; }
+    setResult(findIntersections(f.expr, g.expr, Number(xMin), Number(xMax), mode));
   }
 
   return (
@@ -823,7 +903,8 @@ function IntersectionsTab() {
 /**
  * Desmos-style calculator suite (Batch 4, B7 + Dec 5 matrix &
  * intersections). Six internal tabs: Graphing (hand-rolled canvas
- * plotter), Scientific & Fraction, Solvers, a Formula & Constants
+ * plotter whose maths lives in lib/calculator-graph.ts — equation
+ * normalising, sampling, scaling and ticks), Scientific & Fraction, Solvers, a Formula & Constants
  * cheat sheet, Matrix (2×2 / 3×3 add, multiply, determinant,
  * inverse), and Intersections (where two plotted functions cross).
  * All maths is really computed by lib/calculator.ts — nothing is faked.
