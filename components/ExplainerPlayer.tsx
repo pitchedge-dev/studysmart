@@ -6,11 +6,15 @@ import {
   describeVoiceChoice,
   naturalVoiceSettings,
   pickBestVoice,
+  SPEECH_PAUSE_BETWEEN_SENTENCES_MS,
+  splitNarrationForSpeech,
   voiceRowState,
 } from "@/lib/explainerVoice";
 import {
+  equalizerBarHeights,
   EXPLAINER_SPEEDS,
   isPracticeScene,
+  revealedStepsForProgress,
   sceneCaptions,
   sceneDurationSeconds,
   totalVideoSeconds,
@@ -23,25 +27,42 @@ import {
  * ExplainerPlayer — shared player for the Video Studio (Batch 3,
  * item 10) and in-guide mini-videos.
  *
- * (a) CLEAR ANIMATIONS (Wave 11 Job 3): each concept scene shows
- * one clear visual — the narration split into short steps
- * (visualStepsForScene), revealed ONE AT A TIME as the narration
- * reaches them, as numbered nodes joined by arrows, with the
- * current step highlighted. One slow fade when the scene changes
- * is the only motion; the old version animated the title, the
- * key phrase AND a "visual direction" pill all at once, and the
- * pill showed a production note ("a whiteboard sketch…") to the
- * student — that decorative noise is removed, and the key phrase
- * is bigger so it reads at a glance.
+ * (a) CLEAR ANIMATIONS (Wave 11 Job 3, made real in Wave 17
+ * Job 3): each concept scene shows one clear visual — the
+ * narration split into short steps (visualStepsForScene),
+ * revealed ONE AT A TIME as the narration reaches them, as
+ * numbered nodes joined by arrows, with the current step
+ * highlighted. Before Wave 17 the only motion was one 0.45s
+ * fade-up per scene change and the step reveal was a
+ * `transition-colors` class — an instant colour swap, no
+ * movement — the backdrop never moved and nothing moved
+ * continuously while a scene played. Now the steps genuinely
+ * slide + fade in (transition-all, one at a time), the current
+ * step pops in and its number badge pulses, the key phrase pops
+ * in just after the scene, the gradient backdrop drifts across
+ * each scene, and a speaking equalizer moves while the narration
+ * plays (driven by the progress clock, so it freezes the moment
+ * the student pauses). The timing rules are pure functions in
+ * lib/videoExplainer.ts (revealedStepsForProgress,
+ * equalizerBarHeights), pinned by tests — the motion is state
+ * changing over time, not a class that never runs.
  *
- * (b) REALISTIC HUMAN VOICE (Wave 11 Job 3): narration uses the
- * browser's most natural voice (lib/explainerVoice.ts ranks the
- * voices the device actually offers — Google US English /
- * Microsoft natural voices first) at its own pace, with a voice
- * picker when several good voices exist. Honest limit, shown
- * under the player: there is no server TTS and no paid voice
- * service, so on a device with no natural voice the clearest
- * voice available is used and the label says so.
+ * (b) REALISTIC HUMAN VOICE (Wave 11 Job 3, made human in Wave
+ * 17 Job 2): narration uses the browser's most natural voice
+ * (lib/explainerVoice.ts ranks the voices the device actually
+ * offers — Google US English / Microsoft natural voices first)
+ * at its own pace, with a voice picker when several good voices
+ * exist. Honest limit, shown under the player: there is no
+ * server TTS and no paid voice service, so on a device with no
+ * natural voice the clearest voice available is used and the
+ * label says so. Wave 17 adds the delivery: the script itself
+ * is written human (contractions, direct address, no stiff
+ * openers — see humanizeNarration in lib/videoExplainer.ts)
+ * and the player speaks it ONE SENTENCE AT A TIME with a real
+ * 300ms beat between ideas, instead of one long utterance read
+ * as a flat run-on. A session token stops a chained sentence
+ * from speaking after the student pauses, skips, or the scene
+ * changes.
  *
  * (Wave 12 Fix 5): the voice row is ALWAYS shown — the old code
  * rendered the picker only when voices.length > 1, so on a
@@ -99,6 +120,12 @@ export default function ExplainerPlayer({
   const [revealed, setRevealed] = useState(false);
   const sceneTimerRef = useRef<number | null>(null);
   const progressTimerRef = useRef<number | null>(null);
+  /** Speaking session: bumped every time speech is stopped, so
+   *  a chained sentence from an old scene can never speak after
+   *  the student paused, skipped, or moved on (Wave 17 Job 2). */
+  const speechSessionRef = useRef(0);
+  /** The gap timer between spoken sentences, if one is pending. */
+  const speechGapRef = useRef<number | null>(null);
   const doneRef = useRef(false);
   const onWatchCompleteRef = useRef(onWatchComplete);
   onWatchCompleteRef.current = onWatchComplete;
@@ -152,22 +179,60 @@ export default function ExplainerPlayer({
     progressTimerRef.current = null;
   }
 
+  /** Stop any speech in flight — the pending gap timer and the
+   *  utterance queue — and invalidate the speaking session. */
+  function stopSpeech() {
+    speechSessionRef.current += 1;
+    if (speechGapRef.current !== null) {
+      window.clearTimeout(speechGapRef.current);
+      speechGapRef.current = null;
+    }
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }
+
   function speakText(text: string, rate: number) {
     if (!("speechSynthesis" in window)) {
       setVoiceNote("This browser has no speech synthesis, so the video plays silently — the captions still show the narration.");
       return;
     }
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
+    // Speak one sentence at a time with a real beat between them
+    // (Wave 17 Job 2): a single long utterance is read as a flat
+    // run-on, and on Chrome a long utterance can stall outright —
+    // chunking is what makes the narration breathe like a person
+    // talking. Each chunk is its own utterance, chained onend
+    // with a 300ms gap; the session token is what stops the chain
+    // when the student pauses or the scene changes.
+    stopSpeech();
+    const session = speechSessionRef.current + 1;
+    speechSessionRef.current = session;
+    const chunks = splitNarrationForSpeech(text);
+    if (chunks.length === 0) return;
     const voice = voiceRef.current;
-    if (voice) utter.voice = voice;
     const settings = naturalVoiceSettings(voice);
-    // Playback speed multiplies the voice's own natural pace (1×
-    // for a natural voice — slowing it would make it sound less
-    // human).
-    utter.rate = rate * settings.rate;
-    utter.pitch = settings.pitch;
-    window.speechSynthesis.speak(utter);
+    const speakChunk = (index: number) => {
+      if (speechSessionRef.current !== session) return;
+      if (index >= chunks.length) return;
+      const utter = new SpeechSynthesisUtterance(chunks[index]);
+      if (voice) utter.voice = voice;
+      // Playback speed multiplies the voice's own natural pace (1×
+      // for a natural voice — slowing it would make it sound less
+      // human).
+      utter.rate = rate * settings.rate;
+      utter.pitch = settings.pitch;
+      utter.onend = () => {
+        if (speechSessionRef.current !== session) return;
+        if (index + 1 >= chunks.length) return;
+        speechGapRef.current = window.setTimeout(
+          () => speakChunk(index + 1),
+          SPEECH_PAUSE_BETWEEN_SENTENCES_MS
+        );
+      };
+      // An error on one chunk ends the chain quietly — the video
+      // keeps playing and the captions carry the narration.
+      utter.onerror = () => undefined;
+      window.speechSynthesis.speak(utter);
+    };
+    speakChunk(0);
   }
 
   function speakScene(index: number, rate: number) {
@@ -185,7 +250,7 @@ export default function ExplainerPlayer({
 
   function finishVideo() {
     stopTimers();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeech();
     setPlaying(false);
     if (!doneRef.current) {
       doneRef.current = true;
@@ -230,14 +295,14 @@ export default function ExplainerPlayer({
 
   function pause() {
     stopTimers();
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeech();
     setPlaying(false);
   }
 
   useEffect(() => {
     return () => {
       stopTimers();
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      stopSpeech();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -247,15 +312,18 @@ export default function ExplainerPlayer({
   const currentCaption = captions[Math.min(sceneIndex, captions.length - 1)];
   // Steps revealed so far in this concept scene — one idea at a
   // time, paced by the narration. At the start of a scene the
-  // first step is already showing.
+  // first step is already showing. (Wave 17: the rule lives in
+  // lib/videoExplainer.ts now, shared with the download canvas.)
   const steps = isPractice ? [] : visualStepsForScene(scene);
   const kind = isPractice ? null : visualKindForScene(scene);
   const sceneDur = sceneDurationSeconds(scene.narration, scene);
   const sceneElapsed = isPractice ? 0 : Math.max(0, progress - currentCaption.start);
-  const revealedSteps =
-    steps.length === 0
-      ? 0
-      : Math.min(steps.length, Math.floor((sceneElapsed / sceneDur) * steps.length) + 1);
+  const revealedSteps = revealedStepsForProgress(sceneElapsed, sceneDur, steps.length);
+  /** 0–100 across this scene — drives the backdrop drift and the
+   *  speaking equalizer, both of which move only while the video
+   *  plays (the progress clock stops when the student pauses). */
+  const sceneProgressPct =
+    isPractice || sceneDur <= 0 ? 0 : Math.min(100, (sceneElapsed / sceneDur) * 100);
   const conceptTitle = isPractice ? conceptBefore(sceneIndex)?.title : null;
   const correct = selectedOption !== null && selectedOption === scene.correctAnswer;
   const voiceLabel = describeVoiceChoice(chosenVoice);
@@ -266,12 +334,23 @@ export default function ExplainerPlayer({
 
   return (
     <div className="overflow-hidden rounded-2xl border border-ink-200 bg-ink-900 text-white dark:border-ink-700">
-      {/* Animated scene slide — one slow fade per scene; the steps
-          inside reveal one at a time, nothing else moves. */}
+      {/* Animated scene slide — a fade-up on every scene change,
+          then the scene itself keeps moving while it plays: the
+          backdrop drifts across the scene, the key phrase pops
+          in, steps slide + fade in one at a time with the current
+          step pulsing, and the equalizer moves while the
+          narration speaks. (Wave 17 Job 3 — before this wave the
+          fade-up was the ONLY motion and the step reveal was an
+          instant colour swap.) */}
       <div
         key={sceneIndex}
         className="animate-fade-up relative flex min-h-[280px] flex-col items-center justify-center gap-4 px-6 py-8 text-center"
-        style={{ background: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%)" }}
+        style={{
+          backgroundImage: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%)",
+          backgroundSize: "200% 200%",
+          backgroundPosition: `${sceneProgressPct}% 50%`,
+          transition: "background-position 0.5s linear",
+        }}
       >
         {isPractice ? (
           <>
@@ -302,7 +381,7 @@ export default function ExplainerPlayer({
                           speed
                         );
                       }}
-                      className={`flex items-center gap-2 rounded-xl px-4 py-3 text-left text-base font-bold ${
+                      className={`flex items-center gap-2 rounded-xl px-4 py-3 text-left text-base font-bold transition-all duration-300 ${
                         answered
                           ? isCorrect
                             ? "bg-emerald-400 text-emerald-950"
@@ -339,20 +418,20 @@ export default function ExplainerPlayer({
                     Show the answer
                   </button>
                 ) : (
-                  <p className="rounded-xl bg-emerald-400 px-4 py-3 text-base font-bold text-emerald-950">
+                  <p className="animate-pop rounded-xl bg-emerald-400 px-4 py-3 text-base font-bold text-emerald-950">
                     {scene.correctAnswer}
                   </p>
                 )}
               </div>
             )}
             {answered && (
-              <p className={`max-w-md rounded-xl px-4 py-3 text-base font-bold ${correct ? "bg-emerald-400 text-emerald-950" : "bg-amber-300 text-amber-950"}`}>
+              <p className={`animate-pop max-w-md rounded-xl px-4 py-3 text-base font-bold ${correct ? "bg-emerald-400 text-emerald-950" : "bg-amber-300 text-amber-950"}`}>
                 {correct ? "Correct — nice work!" : `Not quite — the answer is ${scene.correctAnswer}.`}
                 {scene.explanation ? ` ${scene.explanation}` : ""}
               </p>
             )}
             {revealed && scene.explanation && (
-              <p className="max-w-md rounded-xl bg-white/15 px-4 py-3 text-base font-semibold text-white">
+              <p className="animate-pop max-w-md rounded-xl bg-white/15 px-4 py-3 text-base font-semibold text-white">
                 {scene.explanation}
               </p>
             )}
@@ -377,10 +456,29 @@ export default function ExplainerPlayer({
           </>
         ) : (
           <>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/70">
-              Scene {sceneIndex + 1} of {scenes.length} · {scene.title}
-            </p>
-            <p className="max-w-lg text-3xl font-extrabold leading-tight sm:text-4xl">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/70">
+                Scene {sceneIndex + 1} of {scenes.length} · {scene.title}
+              </p>
+              {/* Speaking equalizer — moves while the narration
+                  plays, frozen while paused (it is driven by the
+                  progress clock, so pausing stops it). */}
+              {playing && (
+                <span className="flex h-4 items-end gap-[3px]" aria-hidden>
+                  {equalizerBarHeights(sceneElapsed).map((h, i) => (
+                    <span
+                      key={i}
+                      className="w-[3px] rounded-full bg-white/80 transition-all duration-200"
+                      style={{ height: `${Math.round(h * 16)}px` }}
+                    />
+                  ))}
+                </span>
+              )}
+            </div>
+            <p
+              className="animate-pop max-w-lg text-3xl font-extrabold leading-tight sm:text-4xl"
+              style={{ animationDelay: "80ms" }}
+            >
               {scene.onScreenText}
             </p>
             {/* Labeled visual: the steps as numbered nodes joined by
@@ -404,9 +502,11 @@ export default function ExplainerPlayer({
                   {steps.slice(0, 2).map((step, i) => (
                     <div
                       key={i}
-                      className={`flex-1 rounded-xl px-3 py-2.5 text-sm font-semibold leading-snug ${
-                        i < revealedSteps ? "bg-white text-ink-900" : "bg-white/10 text-white/40"
-                      }`}
+                      className={`flex-1 rounded-xl px-3 py-2.5 text-sm font-semibold leading-snug transition-all duration-500 ${
+                        i < revealedSteps
+                          ? "translate-y-0 bg-white text-ink-900 opacity-100"
+                          : "translate-y-1 bg-white/10 text-white/40 opacity-70"
+                      } ${i === revealedSteps - 1 ? "animate-pop" : ""}`}
                     >
                       <span className="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-extrabold text-white">
                         {i + 1}
@@ -421,14 +521,16 @@ export default function ExplainerPlayer({
                   {steps.map((step, i) => (
                     <li
                       key={i}
-                      className={`flex items-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-base font-semibold leading-snug transition-colors ${
-                        i < revealedSteps ? "bg-white text-ink-900" : "bg-white/10 text-white/40"
-                      }`}
+                      className={`flex items-start gap-2.5 rounded-xl px-3 py-2.5 text-left text-base font-semibold leading-snug transition-all duration-500 ${
+                        i < revealedSteps
+                          ? "translate-y-0 scale-100 bg-white text-ink-900 opacity-100"
+                          : "translate-y-1 scale-[0.99] bg-white/10 text-white/40 opacity-70"
+                      } ${i === revealedSteps - 1 ? "animate-pop" : ""}`}
                     >
                       <span
                         className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
                           i < revealedSteps ? "bg-brand-600 text-white" : "bg-white/20 text-white/60"
-                        }`}
+                        } ${i === revealedSteps - 1 ? "animate-pulse" : ""}`}
                       >
                         {i + 1}
                       </span>
@@ -439,7 +541,7 @@ export default function ExplainerPlayer({
                     </li>
                   ))}
                   {kind === "cycle" && revealedSteps >= steps.length && (
-                    <li className="flex items-center gap-2.5 rounded-xl bg-white/10 px-3 py-2 text-sm font-bold text-white/80">
+                    <li className="animate-pop flex items-center gap-2.5 rounded-xl bg-white/10 px-3 py-2 text-sm font-bold text-white/80">
                       <span aria-hidden>↻</span> …and back to the start — the cycle repeats.
                     </li>
                   )}

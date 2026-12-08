@@ -6,10 +6,14 @@ import type { AgeTierId } from "@/lib/ageTier";
 import ExplainerPlayer from "@/components/ExplainerPlayer";
 import { processHomeworkFile } from "@/lib/homeworkUploads";
 import {
+  downloadFrameAt,
   EXPLAINER_STYLES,
   isConceptScene,
+  isPracticeScene,
   sceneDurationSeconds,
   totalVideoSeconds,
+  visualStepsForScene,
+  type DownloadFrame,
   type ExplainerScene,
   type ExplainerStyle,
 } from "@/lib/videoExplainer";
@@ -47,7 +51,18 @@ import {
  * speech synthesis by the browser, so the downloaded video is
  * silent — and it saves as .webm only: the browser cannot convert
  * the recording to .mp4, so no .mp4 download is offered or
- * promised anywhere in this file. "Turn Video Into Flashcards"
+ * promised anywhere in this file. (Wave 17 Job 3: before this
+ * wave the canvas loop redrew the IDENTICAL static frame every
+ * 100ms, so the downloaded video was a static slide per scene —
+ * now each tick draws a real frame from downloadFrameAt(): the
+ * key phrase slides in, steps fade in one at a time, an accent
+ * glow sweeps across, and a progress bar fills.)
+ *
+ * (Wave 17 Job 2): the narration speaks human — the script is
+ * written and rewritten for spoken delivery (contractions,
+ * direct address, no stiff openers) and the player speaks it
+ * one sentence at a time with a real pause between ideas.
+ * "Turn Video Into Flashcards"
  * builds flip cards from the scenes; "Launch Battle Arena From
  * This Video" hands the script to the Arena via the parent. XP on
  * watch-to-end, via onWatchComplete.
@@ -179,6 +194,76 @@ export default function VideoStudio({
     );
   }
 
+  /** Draw one animated frame of a scene onto the download canvas
+   *  (Wave 17 Job 3). The frame comes from downloadFrameAt() in
+   *  lib/videoExplainer.ts — the key phrase slides in from the
+   *  right, steps fade in one at a time, an accent glow sweeps
+   *  across the scene, and a progress bar fills along the bottom.
+   *  Before this wave the loop redrew the identical static frame
+   *  every 100ms, so the downloaded .webm was a static slide per
+   *  scene; now the pixels genuinely change every tick. */
+  function drawSceneFrame(
+    ctx: CanvasRenderingContext2D,
+    scene: ExplainerScene,
+    frame: DownloadFrame,
+    sceneLabel: string
+  ) {
+    const W = ctx.canvas.width;
+    const H = ctx.canvas.height;
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, "#4f46e5");
+    grad.addColorStop(0.55, "#7c3aed");
+    grad.addColorStop(1, "#db2777");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    // Sweeping accent glow — the element that keeps moving for
+    // the whole scene, looping every 2.4s.
+    const glowX = frame.accentX * W;
+    const glow = ctx.createRadialGradient(glowX, H * 0.45, 0, glowX, H * 0.45, 320);
+    glow.addColorStop(0, "rgba(255,255,255,0.14)");
+    glow.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+    // Scene label.
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "rgba(255,255,255,0.7)";
+    ctx.textAlign = "center";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText(sceneLabel, W / 2, 84);
+    // Key phrase — slides in from the right and fades in over
+    // the first 600ms. A practice scene shows its question.
+    const keyText = isPracticeScene(scene)
+      ? scene.question ?? scene.onScreenText
+      : scene.onScreenText || scene.title;
+    ctx.globalAlpha = frame.keyPhraseAlpha;
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 40px sans-serif";
+    wrapText(ctx, keyText, W / 2 + frame.keyPhraseSlideX, H / 2 - 90, W - 160, 48);
+    // Steps — one idea at a time, each fading in as it is
+    // revealed, paced exactly like the player.
+    const steps = isPracticeScene(scene) ? [] : visualStepsForScene(scene);
+    ctx.font = "600 24px sans-serif";
+    ctx.textAlign = "center";
+    steps.slice(0, frame.visibleSteps).forEach((step, i) => {
+      ctx.globalAlpha = frame.stepAlphas[i] ?? 0;
+      ctx.fillStyle = "#ffffff";
+      wrapText(ctx, `${i + 1}. ${step}`, W / 2, H / 2 + 10 + i * 64, W - 240, 32);
+    });
+    // Scene title, fading in just after the key phrase.
+    ctx.globalAlpha = frame.titleAlpha;
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.font = "20px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(scene.title, W / 2, H - 76);
+    // Progress bar across the scene.
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "rgba(255,255,255,0.25)";
+    ctx.fillRect(80, H - 48, W - 160, 8);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(80, H - 48, (W - 160) * frame.progress, 8);
+    ctx.globalAlpha = 1;
+  }
+
   /** Download the animation as a silent .webm (MediaRecorder canvas
    *  capture). Narration cannot be captured from speech synthesis —
    *  the UI says so, honestly. */
@@ -210,31 +295,29 @@ export default function VideoStudio({
     setRecording(true);
     setDownloadNote("Recording the animation… play the video to capture it.");
     recorder.start();
-    // Draw each scene onto the canvas for its spoken duration.
+    // Draw each scene onto the canvas for its spoken duration —
+    // one genuinely animated frame per tick (see drawSceneFrame),
+    // paced by the same timing the player uses.
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       recorder.stop();
       return;
     }
-    const W = canvas.width;
-    const H = canvas.height;
-    for (const scene of scenes) {
+    const conceptTitleBefore = (index: number): string => {
+      for (let i = index - 1; i >= 0; i -= 1) {
+        if (!isPracticeScene(scenes[i])) return scenes[i].title;
+      }
+      return title;
+    };
+    for (let s = 0; s < scenes.length; s += 1) {
+      const scene = scenes[s];
       const dur = sceneDurationSeconds(scene.narration, scene) * 1000;
       const started = Date.now();
+      const label = isPracticeScene(scene)
+        ? `Quick check · after "${conceptTitleBefore(s)}"`
+        : `Scene ${s + 1} of ${scenes.length} · ${scene.title}`;
       while (Date.now() - started < dur) {
-        const grad = ctx.createLinearGradient(0, 0, W, H);
-        grad.addColorStop(0, "#4f46e5");
-        grad.addColorStop(0.55, "#7c3aed");
-        grad.addColorStop(1, "#db2777");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, W, H);
-        ctx.fillStyle = "#ffffff";
-        ctx.textAlign = "center";
-        ctx.font = "bold 34px sans-serif";
-        wrapText(ctx, scene.onScreenText || scene.title, W / 2, H / 2 - 20, W - 80, 42);
-        ctx.font = "20px sans-serif";
-        ctx.fillStyle = "rgba(255,255,255,0.85)";
-        wrapText(ctx, scene.title, W / 2, H - 60, W - 80, 26);
+        drawSceneFrame(ctx, scene, downloadFrameAt(scene, Date.now() - started), label);
         await new Promise((r) => window.setTimeout(r, 100));
       }
     }

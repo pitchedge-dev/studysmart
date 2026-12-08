@@ -452,3 +452,137 @@ assert.deepStrictEqual(
 );
 
 console.log("videoExplainer.test.ts: practice + visual assertions passed");
+
+// ---------------------------------------------------------------------------
+// Human narration — the script sounds spoken, not read (Wave 17
+// Job 2, user Dec 8: "much more human"). Contractions, no stiff
+// openers, facts untouched, idempotent.
+// ---------------------------------------------------------------------------
+
+import {
+  HUMAN_NARRATION_TONE_INSTRUCTION,
+  humanizeExplainerScenes,
+  humanizeNarration,
+} from "./videoExplainer";
+
+assert.ok(
+  HUMAN_NARRATION_TONE_INSTRUCTION.includes("contraction"),
+  "the tone instruction tells the model to use contractions"
+);
+assert.ok(
+  HUMAN_NARRATION_TONE_INSTRUCTION.includes("'you'"),
+  "the tone instruction tells the model to talk to the student directly"
+);
+assert.ok(
+  HUMAN_NARRATION_TONE_INSTRUCTION.includes("age tier"),
+  "the tone instruction keeps the age-tier vocabulary — human, not simpler"
+);
+assert.ok(
+  HUMAN_NARRATION_TONE_INSTRUCTION.includes("It is important to note that"),
+  "the tone instruction names the stiff opener it forbids"
+);
+
+assert.strictEqual(
+  humanizeNarration("It is a big idea. You are going to love it. Do not worry."),
+  "It's a big idea. You're going to love it. Don't worry.",
+  "expansions become contractions — the single biggest 'sounds human' change"
+);
+assert.strictEqual(
+  humanizeNarration("It is important to note that plants do not make food without light. Furthermore, they cannot grow in the dark."),
+  "Here's the thing — plants don't make food without light. And they can't grow in the dark.",
+  "stiff openers become spoken phrasing, and the contractions follow"
+);
+assert.strictEqual(
+  humanizeNarration("In conclusion, photosynthesis is essential. Therefore, plants need sunlight."),
+  "So, to wrap it up, photosynthesis is essential. So plants need sunlight.",
+  "a stiff closer and a textbook 'therefore' become spoken transitions"
+);
+assert.strictEqual(
+  humanizeNarration("Plants utilize sunlight. This demonstrates how they grow."),
+  "Plants use sunlight. This shows how they grow.",
+  "'utilize' and 'demonstrates' become the words a person would say"
+);
+assert.strictEqual(
+  humanizeNarration("Photosynthesis uses 6 water molecules and 6 carbon dioxide molecules to make glucose."),
+  "Photosynthesis uses 6 water molecules and 6 carbon dioxide molecules to make glucose.",
+  "facts and numbers are never reworded — only the tone changes"
+);
+assert.strictEqual(
+  humanizeNarration(""),
+  "",
+  "empty narration humanises to empty narration, not a crash"
+);
+assert.strictEqual(
+  humanizeNarration("Let us look at what will happen next."),
+  "Let's look at what'll happen next.",
+  "'let us' and 'what will' contract too"
+);
+
+const flatScript =
+  "It is important to note that you will not understand this until you see it. It is not hard, and we are here to help.";
+assert.strictEqual(
+  humanizeNarration(humanizeNarration(flatScript)),
+  humanizeNarration(flatScript),
+  "humanising is idempotent — running it over an already-human script changes nothing, so cached scripts can be re-humanised safely"
+);
+
+// Only the narration changes — title, on-screen text, visual
+// direction, question and answers come back exactly as written.
+const scriptScenes = humanizeExplainerScenes([
+  {
+    title: "Photosynthesis",
+    narration: "It is important to note that plants do not eat.",
+    onScreenText: "Plants do not eat",
+    visual: "A sketch.",
+    kind: "concept",
+    conceptId: "concept-1",
+  },
+  {
+    title: "Quick check: Photosynthesis",
+    narration: "Quick check. What is the key idea?",
+    onScreenText: "Quick check",
+    visual: "A question card.",
+    kind: "practice",
+    conceptId: "concept-1",
+    question: "What is the key idea?",
+    correctAnswer: "Plants do not eat",
+    explanation: "Plants do not eat — they make food from sunlight.",
+  },
+]);
+assert.strictEqual(
+  scriptScenes[0].narration,
+  "Here's the thing — plants don't eat.",
+  "a concept scene's narration is humanised"
+);
+assert.strictEqual(
+  scriptScenes[0].onScreenText,
+  "Plants do not eat",
+  "the on-screen text is NOT contracted — it is the key phrase, not spoken text"
+);
+assert.strictEqual(
+  scriptScenes[0].title,
+  "Photosynthesis",
+  "the title is untouched"
+);
+assert.strictEqual(
+  scriptScenes[1].narration,
+  "Quick check. What's the key idea?",
+  "a practice scene's question narration is humanised too — it is spoken aloud"
+);
+assert.strictEqual(
+  scriptScenes[1].question,
+  "What is the key idea?",
+  "the written question is untouched — only the spoken narration changes"
+);
+assert.strictEqual(
+  scriptScenes[1].correctAnswer,
+  "Plants do not eat",
+  "the answer is untouched"
+);
+assert.strictEqual(
+  scriptScenes[1].explanation,
+  "Plants do not eat — they make food from sunlight.",
+  "the explanation is untouched — it is shown, not spoken"
+);
+
+console.log("videoExplainer.test.ts: human-narration assertions passed");

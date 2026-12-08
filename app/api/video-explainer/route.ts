@@ -16,7 +16,11 @@ import {
   serviceModels,
 } from "@/lib/ai/run";
 import type { ExplainerScene, ExplainerStyle } from "@/lib/videoExplainer";
-import { ensurePracticeAfterEachConcept } from "@/lib/videoExplainer";
+import {
+  ensurePracticeAfterEachConcept,
+  HUMAN_NARRATION_TONE_INSTRUCTION,
+  humanizeExplainerScenes,
+} from "@/lib/videoExplainer";
 import { moderateText, type AgeTierId } from "@/lib/ageTier";
 import {
   buildVideoExplainerSystemPrompt,
@@ -116,15 +120,24 @@ export async function POST(req: NextRequest) {
       topic: cleanTopic,
       notes: cleanNotes,
       tierId: tier,
-    });
+    }) +
+      // Wave 17 Job 2 — the narration must sound like a tutor
+      // talking to one student, not a textbook page read aloud.
+      // The instruction keeps the age-tier vocabulary and changes
+      // only the tone; humanizeExplainerScenes below is the
+      // deterministic backstop for scripts where the model
+      // ignored it (and for cached scripts written before it).
+      ` ${HUMAN_NARRATION_TONE_INSTRUCTION}`;
     let lastErr: unknown = null;
     // Identical script requests (600 students, same topic) are
     // served from the Video Explainer AI's cache — no provider call.
     const cacheKeyInput = `style=${chosenStyle} level=${level} ageTier=${tier} topic=${cleanTopic} notes=${cleanNotes}`;
     const cached = await getCached("video-explainer", serviceTier, cacheKeyInput);
     if (cached) {
-      const cachedScenes = ensurePracticeAfterEachConcept(
-        (cached as { title: string; scenes: ExplainerScene[] }).scenes ?? []
+      const cachedScenes = humanizeExplainerScenes(
+        ensurePracticeAfterEachConcept(
+          (cached as { title: string; scenes: ExplainerScene[] }).scenes ?? []
+        )
       );
       return NextResponse.json({
         ...(cached as { title: string; scenes: unknown[] }),
@@ -162,7 +175,10 @@ export async function POST(req: NextRequest) {
         // practice problem after EVERY concept scene, tied to that
         // same concept (a dropped or wrong-concept practice is
         // repaired from the concept's own words — never invented).
-        const scenes = ensurePracticeAfterEachConcept(object.scenes);
+        // Wave 17 Job 2 — humanise the narration (contractions,
+        // no stiff openers) before moderation and caching, so the
+        // cached script already speaks human.
+        const scenes = humanizeExplainerScenes(ensurePracticeAfterEachConcept(object.scenes));
         if (!moderateText(JSON.stringify({ title: object.title, scenes }), tier).ok) {
           return NextResponse.json(
             { error: "This explainer couldn't be written as asked — please try a different topic or wording." },

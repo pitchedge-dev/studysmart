@@ -16,6 +16,8 @@ import {
   pickBestVoice,
   rankVoices,
   scoreVoice,
+  SPEECH_PAUSE_BETWEEN_SENTENCES_MS,
+  splitNarrationForSpeech,
   voiceRowState,
   type VoiceLike,
 } from "./explainerVoice";
@@ -188,3 +190,62 @@ if (rowChoice.kind === "choice") {
 }
 
 console.log("explainerVoice.test.ts: all assertions passed");
+
+// ---------------------------------------------------------------------------
+// Spoken delivery — sentence chunks + a real pause between ideas
+// (Wave 17 Job 2). One long utterance is read as a flat run-on;
+// the player speaks one chunk at a time instead.
+// ---------------------------------------------------------------------------
+
+assert.deepStrictEqual(
+  splitNarrationForSpeech("First the plant takes in sunlight. Then it splits water. Finally it makes sugar."),
+  [
+    "First the plant takes in sunlight.",
+    "Then it splits water.",
+    "Finally it makes sugar.",
+  ],
+  "narration splits into one spoken chunk per sentence"
+);
+assert.deepStrictEqual(
+  splitNarrationForSpeech("Plants make food from sunlight."),
+  ["Plants make food from sunlight."],
+  "a one-sentence narration is a single chunk"
+);
+assert.deepStrictEqual(
+  splitNarrationForSpeech("Wait — really? Yes! It works."),
+  ["Wait — really?", "Yes!", "It works."],
+  "questions and exclamations end a chunk too"
+);
+assert.deepStrictEqual(
+  splitNarrationForSpeech("Think about it… then try it yourself."),
+  ["Think about it…", "then try it yourself."],
+  "an ellipsis is a pause, so it ends a chunk"
+);
+assert.deepStrictEqual(
+  splitNarrationForSpeech("It needs light; it also needs water."),
+  ["It needs light;", "it also needs water."],
+  "a semicolon is a pause too, so it splits there"
+);
+assert.deepStrictEqual(splitNarrationForSpeech(""), [], "empty narration has no chunks");
+assert.deepStrictEqual(
+  splitNarrationForSpeech("   "),
+  [],
+  "whitespace-only narration has no chunks"
+);
+assert.deepStrictEqual(
+  splitNarrationForSpeech("One idea.  Two spaces after the first."),
+  ["One idea.", "Two spaces after the first."],
+  "extra spaces between sentences never produce an empty chunk"
+);
+
+assert.strictEqual(
+  SPEECH_PAUSE_BETWEEN_SENTENCES_MS,
+  300,
+  "the beat between spoken ideas is 300ms — a breath, not a wait"
+);
+assert.ok(
+  SPEECH_PAUSE_BETWEEN_SENTENCES_MS > 0,
+  "the pause is a real gap, never zero"
+);
+
+console.log("explainerVoice.test.ts: speech-chunk assertions passed");

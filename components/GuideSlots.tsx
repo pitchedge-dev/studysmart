@@ -25,6 +25,13 @@ import {
   saveBrainDumpGrade,
   type BrainDumpGradeEntry,
 } from "@/lib/brainDump";
+import {
+  naturalVoiceSettings,
+  pickBestVoice,
+  SPEECH_PAUSE_BETWEEN_SENTENCES_MS,
+  splitNarrationForSpeech,
+} from "@/lib/explainerVoice";
+import { humanizeNarration } from "@/lib/videoExplainer";
 
 /**
  * In-guide slots, part 1 (Dec 1–3 mega-spec, item 19) — the top bar
@@ -576,6 +583,10 @@ export default function GuideSlots({
   const [pinned, setPinned] = useState<string[]>([]);
   const [pinPick, setPinPick] = useState("");
   const [speaking, setSpeaking] = useState(false);
+  // Commute Cram speech session (Wave 17 Job 2): the token is what
+  // stops the sentence chain when the student pauses mid-read.
+  const cramSessionRef = useRef(0);
+  const cramGapRef = useRef<number | null>(null);
   const [speechSupported, setSpeechSupported] = useState(true);
   const [confidence, setConfidence] = useState<number | null>(null);
 
@@ -616,6 +627,11 @@ export default function GuideSlots({
   useEffect(() => {
     setSpeechSupported("speechSynthesis" in window);
     return () => {
+      cramSessionRef.current += 1;
+      if (cramGapRef.current !== null) {
+        window.clearTimeout(cramGapRef.current);
+        cramGapRef.current = null;
+      }
       try {
         window.speechSynthesis?.cancel();
       } catch {
@@ -664,18 +680,57 @@ export default function GuideSlots({
       setSpeechSupported(false);
       return;
     }
+    // Stop: invalidate the session so no chained sentence speaks
+    // after the student pauses, clear the pending gap timer, and
+    // cancel the utterance queue.
     if (speaking) {
+      cramSessionRef.current += 1;
+      if (cramGapRef.current !== null) {
+        window.clearTimeout(cramGapRef.current);
+        cramGapRef.current = null;
+      }
       window.speechSynthesis.cancel();
       setSpeaking(false);
       return;
     }
     const text = cramText();
     if (!text.trim()) return;
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.onend = () => setSpeaking(false);
-    utter.onerror = () => setSpeaking(false);
+    // Same human delivery as the explainer narration (Wave 17
+    // Job 2): humanized text, best available voice at its natural
+    // pace, one sentence at a time with a real beat between ideas —
+    // not one flat default-voice run-on.
+    const chunks = splitNarrationForSpeech(humanizeNarration(text));
+    if (chunks.length === 0) return;
+    const voice = pickBestVoice(window.speechSynthesis.getVoices());
+    const settings = naturalVoiceSettings(voice);
+    const session = cramSessionRef.current + 1;
+    cramSessionRef.current = session;
+    const speakChunk = (index: number) => {
+      if (cramSessionRef.current !== session) return;
+      if (index >= chunks.length) {
+        setSpeaking(false);
+        return;
+      }
+      const utter = new SpeechSynthesisUtterance(chunks[index]);
+      if (voice) utter.voice = voice;
+      utter.rate = settings.rate;
+      utter.pitch = settings.pitch;
+      utter.onend = () => {
+        if (cramSessionRef.current !== session) return;
+        if (index + 1 >= chunks.length) {
+          setSpeaking(false);
+          return;
+        }
+        cramGapRef.current = window.setTimeout(
+          () => speakChunk(index + 1),
+          SPEECH_PAUSE_BETWEEN_SENTENCES_MS
+        );
+      };
+      utter.onerror = () => setSpeaking(false);
+      window.speechSynthesis.speak(utter);
+    };
     window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utter);
+    speakChunk(0);
     setSpeaking(true);
   }
 

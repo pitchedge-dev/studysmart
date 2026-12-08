@@ -17,6 +17,17 @@
  * revealed one at a time, and the visual direction picks the
  * diagram shape (visualKindForScene). Narration is spoken with the
  * browser's most natural voice — see lib/explainerVoice.ts.
+ *
+ * Wave 17 (Jobs 2+3, user Dec 8 — "much more human" + "animations
+ * actually existing"): the script is humanised before it is
+ * spoken (humanizeNarration — contractions, no stiff openers,
+ * applied to fresh and cached scripts alike in the route), the
+ * player speaks it one sentence at a time with a real pause
+ * between ideas (lib/explainerVoice.ts), and the animation timing
+ * the player and the download canvas share lives here as pure
+ * functions (revealedStepsForProgress, equalizerBarHeights,
+ * downloadFrameAt) so the motion is pinned by tests, not by
+ * watching a render.
  */
 
 export type ExplainerStyle = "quick" | "deep-dive" | "story";
@@ -298,6 +309,272 @@ export function visualStepsForScene(scene: ExplainerScene): string[] {
     .filter(Boolean);
   const steps = sentences.length > 0 ? sentences : [scene.onScreenText || scene.title];
   return steps.slice(0, 3).map((s) => (s.length > 110 ? `${s.slice(0, 107)}…` : s));
+}
+
+// ---------------------------------------------------------------------------
+// Human narration — the script sounds spoken, not read (Wave 17
+// Job 2, user Dec 8: "fix the podcast tone, make it sound much
+// more human. Same with the videos tone".)
+//
+// Two layers, both in this file so they are pure and pinned by
+// tests:
+//
+// 1. HUMAN_NARRATION_TONE_INSTRUCTION — appended to the system
+//    prompt by the route, so NEW scripts are written the human
+//    way: contractions, direct address, one idea per sentence,
+//    no stiff openers. It says nothing about simplifying — the
+//    age-tier vocabulary stands, the tone changes, not the level.
+// 2. humanizeNarration() — a deterministic rewrite the route
+//    runs over EVERY scene (fresh and cached alike), so even a
+//    script written before this wave, or one where the model
+//    ignored the tone instruction, still speaks human: stiff
+//    phrases swapped for spoken ones, expansions contracted.
+//    It never touches facts, numbers, names, or the on-screen
+//    text — only the spoken narration — and it is idempotent, so
+//    running it over an already-human script changes nothing.
+// ---------------------------------------------------------------------------
+
+/** Appended to the video-explainer system prompt by the route. */
+export const HUMAN_NARRATION_TONE_INSTRUCTION =
+  "Write the narration like a friendly tutor talking to ONE student out loud, not like a textbook page. " +
+  "Use contractions (don't, it's, you're), talk to the student directly ('you'), keep sentences short — one idea per sentence — " +
+  "and vary the rhythm so it sounds spoken, never a flat list read aloud. " +
+  "Never open a scene with a stiff phrase like 'It is important to note that' or 'In conclusion'. " +
+  "Keep the vocabulary for this student's age tier — sound human, not simpler.";
+
+/** One phrase swap: stiff written English → spoken English. A
+ *  match that starts a sentence keeps its capital. */
+function replacePhrase(text: string, pattern: RegExp, replacement: string): string {
+  return text.replace(pattern, (match) => {
+    if (/^[A-Z]/.test(match)) {
+      return replacement.charAt(0).toUpperCase() + replacement.slice(1);
+    }
+    return replacement;
+  });
+}
+
+/**
+ * Rewrite one narration so it sounds spoken: stiff openers and
+ * textbook phrasing become conversational, and formal expansions
+ * become contractions. Nothing else changes — no fact, number,
+ * name or example is added, removed or reworded, and the text
+ * keeps its sentences in order. Idempotent: humanising an
+ * already-human narration returns it unchanged.
+ *
+ * Before: "It is important to note that plants do not make food
+ * without light. Furthermore, they cannot grow in the dark."
+ * After:  "Here's the thing — plants don't make food without
+ * light. And they can't grow in the dark."
+ */
+export function humanizeNarration(narration: string): string {
+  let out = narration;
+
+  // Stiff phrasing first — some of these contain "it is", which
+  // the contractions below would otherwise catch first.
+  const stiff: Array<[RegExp, string]> = [
+    [/it is important to note that/gi, "here's the thing —"],
+    [/it is important to remember that/gi, "remember —"],
+    [/in conclusion,?/gi, "so, to wrap it up,"],
+    [/furthermore,?/gi, "and"],
+    [/moreover,?/gi, "also"],
+    [/therefore,?/gi, "so"],
+    [/in addition,?/gi, "plus"],
+    [/as a result,?/gi, "so"],
+    [/in other words,?/gi, "put simply"],
+    [/it is clear that/gi, "clearly"],
+    [/first of all,?/gi, "first"],
+    [/in order to/gi, "to"],
+    [/one must/gi, "you need to"],
+    [/utilizes/gi, "uses"],
+    [/utilize/gi, "use"],
+    [/demonstrates/gi, "shows"],
+    [/demonstrate/gi, "show"],
+  ];
+  for (const [pattern, replacement] of stiff) {
+    out = replacePhrase(out, pattern, replacement);
+  }
+
+  // Contractions — the single biggest "sounds human" change.
+  const contractions: Array<[RegExp, string]> = [
+    [/\bwill not\b/gi, "won't"],
+    [/\bcan not\b/gi, "can't"],
+    [/\bcannot\b/gi, "can't"],
+    [/\bdo not\b/gi, "don't"],
+    [/\bdoes not\b/gi, "doesn't"],
+    [/\bdid not\b/gi, "didn't"],
+    [/\bis not\b/gi, "isn't"],
+    [/\bare not\b/gi, "aren't"],
+    [/\bwas not\b/gi, "wasn't"],
+    [/\bwere not\b/gi, "weren't"],
+    [/\bhave not\b/gi, "haven't"],
+    [/\bhas not\b/gi, "hasn't"],
+    [/\bhad not\b/gi, "hadn't"],
+    [/\bwould not\b/gi, "wouldn't"],
+    [/\bshould not\b/gi, "shouldn't"],
+    [/\bcould not\b/gi, "couldn't"],
+    [/\bmust not\b/gi, "mustn't"],
+    [/\bit is\b/gi, "it's"],
+    [/\bthat is\b/gi, "that's"],
+    [/\bthere is\b/gi, "there's"],
+    [/\bwhat is\b/gi, "what's"],
+    [/\bwhat will\b/gi, "what'll"],
+    [/\bwho is\b/gi, "who's"],
+    [/\bhere is\b/gi, "here's"],
+    [/\bhe is\b/gi, "he's"],
+    [/\bshe is\b/gi, "she's"],
+    [/\byou are\b/gi, "you're"],
+    [/\bwe are\b/gi, "we're"],
+    [/\bthey are\b/gi, "they're"],
+    [/\bI am\b/gi, "I'm"],
+    [/\blet us\b/gi, "let's"],
+    [/\bit will\b/gi, "it'll"],
+    [/\byou will\b/gi, "you'll"],
+    [/\bwe will\b/gi, "we'll"],
+    [/\bthey will\b/gi, "they'll"],
+    [/\bI will\b/gi, "I'll"],
+    [/\bI have\b/gi, "I've"],
+    [/\byou have\b/gi, "you've"],
+    [/\bwe have\b/gi, "we've"],
+    [/\bthey have\b/gi, "they've"],
+  ];
+  for (const [pattern, replacement] of contractions) {
+    out = replacePhrase(out, pattern, replacement);
+  }
+  return out;
+}
+
+/**
+ * Humanise every scene's narration in a script. Returns a new
+ * array; the input is never mutated. Only `narration` changes —
+ * title, on-screen text, visual direction, question, options
+ * and answers are returned exactly as they were.
+ */
+export function humanizeExplainerScenes(scenes: ExplainerScene[]): ExplainerScene[] {
+  return scenes.map((scene) => ({
+    ...scene,
+    narration: humanizeNarration(scene.narration),
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Animation timing — the motion the player and the download canvas
+// share, as pure functions (Wave 17 Job 3).
+//
+// What was static before this wave, audited Dec 8:
+// - The player had exactly ONE motion: a 0.45s fade-up when the
+//   scene changed. Step reveals were a `transition-colors` class
+//   only — an instant colour swap, no movement. The gradient
+//   backdrop never moved, and nothing moved continuously while a
+//   scene played.
+// - The Video Studio download canvas redrew the IDENTICAL frame
+//   every 100ms (same gradient, same text, same position) — the
+//   downloaded .webm was a static slide per scene, not an
+//   animation at all.
+// What animates now: steps slide + fade in one at a time (the
+// player), the current step pulses, the backdrop drifts across
+// each scene, a speaking equalizer moves while the narration
+// plays, and the download canvas draws a real frame per tick
+// (key phrase slides in, steps fade in one by one, an accent
+// sweeps across, a progress bar fills). Every timing rule below
+// is pure, so it is pinned by tests in lib/videoAnimation.test.ts.
+// ---------------------------------------------------------------------------
+
+/**
+ * How many of a scene's steps are revealed at this point in the
+ * scene — the rule the player used inline before this wave, now
+ * shared with the download canvas: the first step shows from the
+ * start, the rest arrive evenly across the scene, and all of
+ * them are showing by the end. A scene with no steps reveals
+ * none; a zero/negative duration reveals them all at once.
+ */
+export function revealedStepsForProgress(
+  sceneElapsedSeconds: number,
+  sceneDurationSecondsValue: number,
+  stepCount: number
+): number {
+  if (stepCount <= 0) return 0;
+  if (sceneDurationSecondsValue <= 0) return stepCount;
+  return Math.min(
+    stepCount,
+    Math.floor((Math.max(0, sceneElapsedSeconds) / sceneDurationSecondsValue) * stepCount) + 1
+  );
+}
+
+/**
+ * The speaking equalizer's bar heights (0.2–1) at this moment in
+ * a scene — one slow sine per bar, each with its own speed and
+ * phase, so the bars never move in lockstep like a metronome.
+ * Deterministic: the same elapsed time always gives the same
+ * heights, and the player drives it from its progress clock, so
+ * the bars move while the narration plays and freeze the moment
+ * the student pauses. `barCount` is 5 in the player.
+ */
+export function equalizerBarHeights(elapsedSeconds: number, barCount = 5): number[] {
+  const t = Math.max(0, elapsedSeconds);
+  return Array.from({ length: barCount }, (_, i) => {
+    const wave = 0.5 + 0.5 * Math.sin(t * (1.6 + i * 0.9) + i * 1.3);
+    return 0.2 + 0.8 * wave;
+  });
+}
+
+/** One frame of the download canvas's animation for a scene. All
+ *  values are 0–1 unless noted — the canvas in VideoStudio turns
+ *  them into pixels, this function only decides the timing. */
+export type DownloadFrame = {
+  /** 0 at the scene's start, 1 at its end. */
+  progress: number;
+  /** The key phrase's opacity: 0 → 1 over the first 600ms. */
+  keyPhraseAlpha: number;
+  /** The key phrase's slide-in offset in px: +64 → 0 over the
+   *  first 600ms (ease-out), so it glides in from the right. */
+  keyPhraseSlideX: number;
+  /** The scene title's opacity: 0 → 1 between 400–800ms. */
+  titleAlpha: number;
+  /** Steps revealed so far, paced exactly like the player. */
+  visibleSteps: number;
+  /** Per-step opacity: each step fades 0 → 1 over 400ms from
+   *  the moment it is revealed. */
+  stepAlphas: number[];
+  /** The accent sweep's position, 0 → 1, looping every 2.4s —
+   *  the one element that keeps moving for the whole scene. */
+  accentX: number;
+};
+
+function easeOutCubic(t: number): number {
+  const clamped = Math.min(1, Math.max(0, t));
+  return 1 - Math.pow(1 - clamped, 3);
+}
+
+/**
+ * The download frame for a scene at `elapsedMs` into it. At 0ms
+ * the key phrase is invisible and off to the right, the first
+ * step is already revealed (fading in), and the accent starts
+ * its sweep; by the end everything is fully in and progress is
+ * 1. Practice scenes have no steps — the frame still animates
+ * the key phrase (the question), the title and the accent.
+ */
+export function downloadFrameAt(scene: ExplainerScene, elapsedMs: number): DownloadFrame {
+  const durMs = sceneDurationSeconds(scene.narration, scene) * 1000;
+  const elapsed = Math.max(0, elapsedMs);
+  const progress = durMs > 0 ? Math.min(1, elapsed / durMs) : 1;
+  const keyT = easeOutCubic(elapsed / 600);
+  const steps = isPracticeScene(scene) ? [] : visualStepsForScene(scene);
+  const visibleSteps = revealedStepsForProgress(elapsed / 1000, durMs / 1000, steps.length);
+  const stepAlphas = steps.map((_, i) => {
+    // Step 0 is revealed from the start; step i (i ≥ 1) is
+    // revealed when the player's pacing reaches it.
+    const revealAtMs = i === 0 ? 0 : (i / steps.length) * durMs;
+    return easeOutCubic((elapsed - revealAtMs) / 400);
+  });
+  return {
+    progress,
+    keyPhraseAlpha: keyT,
+    keyPhraseSlideX: 64 * (1 - keyT),
+    titleAlpha: easeOutCubic((elapsed - 400) / 400),
+    visibleSteps,
+    stepAlphas,
+    accentX: (elapsed % 2400) / 2400,
+  };
 }
 
 // ---------------------------------------------------------------------------

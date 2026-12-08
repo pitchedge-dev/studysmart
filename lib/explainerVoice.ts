@@ -24,6 +24,19 @@
  * in the minimal VoiceLike type), so the ranking is pinned by
  * tests in lib/explainerVoice.test.ts. The player (ExplainerPlayer)
  * is the only place that touches the real speechSynthesis API.
+ *
+ * Wave 17 (Jobs 2+3, user Dec 8 — "make it sound much more
+ * human"): the voice pick alone cannot fix a flat read. Two more
+ * pieces live here: splitNarrationForSpeech() chops the narration
+ * into spoken sentences so the player can speak them one at a
+ * time with a real pause between ideas (a single long utterance
+ * is what makes speechSynthesis sound like a robot reading a
+ * list — and chunking also dodges Chrome's long-utterance stall,
+ * where one utterance over ~15s can cut out mid-sentence), and
+ * SPEECH_PAUSE_BETWEEN_SENTENCES_MS is that pause. The words
+ * themselves are humanised in lib/videoExplainer.ts
+ * (humanizeNarration) — contractions, no stiff openers — so the
+ * script sounds spoken before it ever reaches a voice.
  */
 
 /** The fields of SpeechSynthesisVoice this module reads. */
@@ -115,6 +128,37 @@ export function naturalVoiceSettings(voice: VoiceLike | null): {
 } {
   if (voice && isNaturalVoice(voice)) return { rate: 1, pitch: 1 };
   return { rate: 0.92, pitch: 1 };
+}
+
+// ---------------------------------------------------------------------------
+// Spoken delivery — real pauses between ideas (Wave 17 Job 2).
+//
+// A single SpeechSynthesisUtterance for a whole scene is read as
+// one flat run-on: no breath, no beat between ideas, and on
+// Chrome a long utterance can stall outright. The player speaks
+// one chunk at a time instead, with a short real gap between
+// them, so the narration breathes the way a person talking does.
+// ---------------------------------------------------------------------------
+
+/** Milliseconds of silence between spoken sentence chunks —
+ *  a beat, not a wait: long enough to hear the idea land, short
+ *  enough that the video never feels stalled. */
+export const SPEECH_PAUSE_BETWEEN_SENTENCES_MS = 300;
+
+/**
+ * Split narration into the chunks the player speaks one at a
+ * time: one sentence per chunk (a semicolon is a pause too, so
+ * it also splits there). Ellipses and question/exclamation marks
+ * end a chunk. Empty pieces are dropped; a narration with no
+ * sentence break comes back as a single chunk. Pure, so the
+ * splitting is pinned by tests — the player never has to guess
+ * where one idea ends and the next begins.
+ */
+export function splitNarrationForSpeech(narration: string): string[] {
+  return narration
+    .split(/(?<=[.!?…;])\s+/)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
 }
 
 /**
