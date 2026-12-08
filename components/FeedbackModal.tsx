@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, MessageSquareHeart, Star, X } from "lucide-react";
 import FeedbackBoard from "./FeedbackBoard";
 import {
@@ -46,17 +46,27 @@ export default function FeedbackModal({
   onClose,
   topic,
   userId,
+  variant = "modal",
 }: {
   open: boolean;
   onClose: () => void;
   topic?: string;
   userId?: string | null;
+  /** "modal" is the full-screen overlay, for a prompt the student
+   *  opened on purpose (menu / command palette / Arena). "toast"
+   *  is the automatic prompt: a small card pinned to the bottom
+   *  right that never covers actionable buttons and dismisses on
+   *  any click outside it (Wave 18 Job D — the Dec 8 re-test
+   *  showed the full-screen overlay popping over buttons after
+   *  every guide generation). */
+  variant?: "modal" | "toast";
 }) {
   const [rating, setRating] = useState(0);
   const [hovered, setHovered] = useState(0);
   const [text, setText] = useState("");
   const [submitState, setSubmitState] = useState<SubmitState>({ kind: "idle" });
   const [boardOpen, setBoardOpen] = useState(false);
+  const toastRef = useRef<HTMLDivElement | null>(null);
 
   // Reset the form each time the modal is opened.
   useEffect(() => {
@@ -78,6 +88,24 @@ export default function FeedbackModal({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
+
+  // Toast variant only: any click/tap outside the card dismisses
+  // it, so the automatic prompt never sits on top of what the
+  // student is doing — they can carry on studying and it just goes
+  // away. The full modal keeps its backdrop click instead.
+  useEffect(() => {
+    if (!open || variant !== "toast") return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        toastRef.current &&
+        !toastRef.current.contains(e.target as Node)
+      ) {
+        onClose();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [open, variant, onClose]);
 
   if (!open) return null;
 
@@ -124,20 +152,12 @@ export default function FeedbackModal({
     });
   }
 
-  return (
+  // The form itself is identical in both variants — only the shell
+  // differs: a blocking full-screen overlay, or a small corner card
+  // that leaves the page usable.
+  const cardBody = (
     <>
-      <div
-        className="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 p-4 backdrop-blur-sm sm:items-center"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Give feedback"
-        onClick={onClose}
-      >
-        <div
-          className="card animate-pop max-h-[90dvh] w-full max-w-md overflow-y-auto"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="h-1.5 w-full bg-gradient-to-r from-brand-500 via-brand-400 to-accent-400" />
+      <div className="h-1.5 w-full bg-gradient-to-r from-brand-500 via-brand-400 to-accent-400" />
           <div className="p-6">
             {submitted ? (
               <div className="py-2 text-center">
@@ -290,6 +310,45 @@ export default function FeedbackModal({
               </>
             )}
           </div>
+    </>
+  );
+
+  if (variant === "toast") {
+    // Automatic prompt: a small card pinned to the bottom right,
+    // no backdrop, no page blocking — the guide and its buttons
+    // stay fully usable underneath, and any click outside the card
+    // dismisses it (see the pointerdown effect above).
+    return (
+      <>
+        <div
+          ref={toastRef}
+          role="dialog"
+          aria-label="Give feedback"
+          className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] max-w-sm"
+        >
+          <div className="card animate-pop max-h-[80dvh] w-full overflow-y-auto shadow-xl">
+            {cardBody}
+          </div>
+        </div>
+        <FeedbackBoard open={boardOpen} onClose={() => setBoardOpen(false)} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-50 flex items-end justify-center bg-ink-900/50 p-4 backdrop-blur-sm sm:items-center"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Give feedback"
+        onClick={onClose}
+      >
+        <div
+          className="card animate-pop max-h-[90dvh] w-full max-w-md overflow-y-auto"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {cardBody}
         </div>
       </div>
       <FeedbackBoard open={boardOpen} onClose={() => setBoardOpen(false)} />

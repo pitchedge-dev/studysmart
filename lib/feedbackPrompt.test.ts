@@ -9,11 +9,16 @@
  */
 import assert from "node:assert";
 import {
+  FEEDBACK_LAST_PROMPT_DAY_KEY,
   FEEDBACK_PROMPTED_GUIDES_KEY,
   FEEDBACK_SUBMITTED_KEY,
+  dayStringFor,
+  hasPromptedToday,
   hasSubmittedFeedback,
   markFeedbackSubmitted,
   markGuidePrompted,
+  markPromptedToday,
+  readLastPromptDay,
   readPromptedGuideKeys,
   shouldPromptAfterFocusSession,
   shouldPromptForGuide,
@@ -48,6 +53,7 @@ assert.equal(
     promptedGuideKeys: [],
     submittedThisSession: false,
     promptOpen: false,
+    promptedToday: false,
   }),
   true,
   "a fresh guide prompts"
@@ -58,6 +64,7 @@ assert.equal(
     promptedGuideKeys: ["guide:xyz"],
     submittedThisSession: false,
     promptOpen: false,
+    promptedToday: false,
   }),
   true,
   "a different guide already prompted does not block this guide"
@@ -68,6 +75,7 @@ assert.equal(
     promptedGuideKeys: ["guide:abc"],
     submittedThisSession: false,
     promptOpen: false,
+    promptedToday: false,
   }),
   false,
   "at most once per guide — the same guide never prompts twice"
@@ -78,6 +86,7 @@ assert.equal(
     promptedGuideKeys: [],
     submittedThisSession: true,
     promptOpen: false,
+    promptedToday: false,
   }),
   false,
   "no prompt after the student already submitted feedback this session"
@@ -88,6 +97,7 @@ assert.equal(
     promptedGuideKeys: [],
     submittedThisSession: false,
     promptOpen: true,
+    promptedToday: false,
   }),
   false,
   "never prompts while the prompt is already open"
@@ -98,6 +108,7 @@ assert.equal(
     promptedGuideKeys: [],
     submittedThisSession: false,
     promptOpen: false,
+    promptedToday: false,
   }),
   false,
   "no guide key means no prompt — never on the blank landing page"
@@ -108,6 +119,7 @@ assert.equal(
   shouldPromptAfterFocusSession({
     submittedThisSession: false,
     promptOpen: false,
+    promptedToday: false,
   }),
   true,
   "a completed focus session prompts"
@@ -116,6 +128,7 @@ assert.equal(
   shouldPromptAfterFocusSession({
     submittedThisSession: true,
     promptOpen: false,
+    promptedToday: false,
   }),
   false,
   "no focus-session prompt after feedback was already submitted"
@@ -124,6 +137,7 @@ assert.equal(
   shouldPromptAfterFocusSession({
     submittedThisSession: false,
     promptOpen: true,
+    promptedToday: false,
   }),
   false,
   "no focus-session prompt while the prompt is already open"
@@ -229,5 +243,97 @@ markGuidePrompted("guide:abc", new ThrowingStorage());
 markGuidePrompted("", storage);
 markFeedbackSubmitted(null);
 markFeedbackSubmitted(new ThrowingStorage());
+
+// --- Once-per-day cap (Wave 18 Job D): the per-guide rule alone
+// nagged, because every generation mints a fresh guide key, so
+// every generation prompted. At most one automatic prompt per day,
+// across BOTH triggers — whether the student submitted or
+// dismissed. The manual "Give feedback" button is never capped.
+// ---
+
+assert.equal(
+  shouldPromptForGuide({
+    guideKey: "guide:fresh",
+    promptedGuideKeys: [],
+    submittedThisSession: false,
+    promptOpen: false,
+    promptedToday: true,
+  }),
+  false,
+  "no guide prompt when an automatic prompt already fired today"
+);
+assert.equal(
+  shouldPromptAfterFocusSession({
+    submittedThisSession: false,
+    promptOpen: false,
+    promptedToday: true,
+  }),
+  false,
+  "no focus-session prompt when an automatic prompt already fired today"
+);
+assert.equal(
+  shouldPromptForGuide({
+    guideKey: "guide:fresh",
+    promptedGuideKeys: [],
+    submittedThisSession: false,
+    promptOpen: false,
+    promptedToday: false,
+  }),
+  true,
+  "a fresh guide still prompts when nothing fired today"
+);
+
+// The day cap is a local calendar day, stored as YYYY-MM-DD.
+assert.equal(dayStringFor(new Date(2026, 11, 8, 9, 30)), "2026-12-08");
+assert.equal(dayStringFor(new Date(2026, 0, 5, 23, 59)), "2026-01-05");
+
+const dayStorage = new FakeStorage();
+const morning = new Date(2026, 11, 8, 9, 0);
+const evening = new Date(2026, 11, 8, 21, 0);
+const nextDay = new Date(2026, 11, 9, 9, 0);
+assert.equal(
+  hasPromptedToday(dayStorage, morning),
+  false,
+  "nothing prompted yet today"
+);
+assert.equal(readLastPromptDay(dayStorage), null, "no day recorded yet");
+markPromptedToday(dayStorage, morning);
+assert.equal(
+  dayStorage.getItem(FEEDBACK_LAST_PROMPT_DAY_KEY),
+  "2026-12-08",
+  "the prompted day persists as YYYY-MM-DD under the documented key"
+);
+assert.equal(
+  hasPromptedToday(dayStorage, evening),
+  true,
+  "a prompt this morning still counts this evening — one per day"
+);
+assert.equal(
+  hasPromptedToday(dayStorage, nextDay),
+  false,
+  "tomorrow is a new day — the cap resets"
+);
+assert.equal(
+  readLastPromptDay(dayStorage),
+  "2026-12-08",
+  "the recorded day reads back"
+);
+// A foreign or corrupt value never counts as "prompted today".
+const foreignDay = new FakeStorage();
+foreignDay.setItem(FEEDBACK_LAST_PROMPT_DAY_KEY, "yesterday-ish");
+assert.equal(
+  hasPromptedToday(foreignDay, morning),
+  false,
+  "a malformed day value does not block prompts"
+);
+assert.equal(readLastPromptDay(foreignDay), null, "malformed day reads as null");
+assert.equal(hasPromptedToday(null, morning), false, "no storage: not prompted");
+assert.equal(
+  hasPromptedToday(new ThrowingStorage(), morning),
+  false,
+  "throwing storage reads as not prompted"
+);
+markPromptedToday(null, morning);
+markPromptedToday(new ThrowingStorage(), morning);
 
 console.log("feedbackPrompt.test.ts: all assertions passed");

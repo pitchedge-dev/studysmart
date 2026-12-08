@@ -11,24 +11,38 @@
  *      prompt per completed session — sessions are 25 minutes
  *      apart, so this cannot nag on its own.
  *
- * Anti-nag rules, shared by both events:
+ * Anti-nag rules, shared by both events (Wave 18 Job D — the Dec 8
+ * re-test showed the per-guide rule alone IS nagging: every
+ * generation mints a fresh guide key, so every generation prompted
+ * 1.5s later, and dismissing was explicitly "not now, not never",
+ * so the next guide prompted again. Only submitting silenced it.
+ * The per-guide rule is kept, but it no longer stands alone):
+ *   - At most ONE automatic prompt per day, across both triggers —
+ *     the first auto-prompt of the day marks the day, and no
+ *     further automatic prompt fires until tomorrow, whether the
+ *     student submitted or dismissed ("Not now" / X). The menu's
+ *     "Give feedback" button and the Suggestions board stay
+ *     available any time — this cap only throttles the automatic
+ *     pop-up, never the feature itself.
+ *   - Never twice for the same guide (the per-guide list below).
  *   - Never while the prompt is already open.
  *   - Never again in this session once the student has successfully
- *     submitted feedback — they have spoken; the "See suggestions"
- *     board and the menu's "Give feedback" stay available.
- *   - Dismissing ("Not now" / X) is NOT a refusal: it only skips
- *     this event. The next new guide, or the next completed focus
- *     session, may prompt again.
- *   - The prompt is a dismissible overlay with a 1.5s delay so the
- *     guide (or the session celebration) lands first; it never
- *     blocks the student's work.
+ *     submitted feedback — they have spoken.
+ *   - The automatic prompt is a small toast pinned to the corner
+ *     (FeedbackModal variant="toast"), not the full-screen modal:
+ *     it never covers actionable buttons, and any click outside it
+ *     dismisses it. The full modal is only for a prompt the student
+ *     opened on purpose (menu / command palette).
  *
- * Everything here is pure except the tiny sessionStorage wrappers,
- * which take an explicit storage object so tests can inject a fake.
- * Storage is session-scoped on purpose: a new tab is a new study
- * session, and the "already asked for this guide" memory must not
- * leak across days. All storage access is best-effort — a failure
- * (private mode, quota) means "skip the prompt", never a crash.
+ * Everything here is pure except the tiny storage wrappers, which
+ * take an explicit storage object so tests can inject a fake.
+ * The per-guide list and the submitted flag are session-scoped on
+ * purpose: a new tab is a new study session. The once-per-day cap
+ * is localStorage-scoped on purpose: it must survive a reload and
+ * a new tab, or a student generating guides across tabs would get
+ * prompted once per tab. All storage access is best-effort — a
+ * failure (private mode, quota) means "skip the prompt", never a
+ * crash.
  *
  * The old rule this replaces (app/page.tsx, pre Wave 9): prompt once
  * per tab session after the FIRST guide, via a single
@@ -41,6 +55,10 @@
 export const FEEDBACK_PROMPTED_GUIDES_KEY =
   "studysmart-feedback-prompted-guides";
 export const FEEDBACK_SUBMITTED_KEY = "studysmart-feedback-submitted";
+/** localStorage key for the once-per-day automatic-prompt cap: the
+ *  local calendar day (YYYY-MM-DD) the last automatic prompt fired. */
+export const FEEDBACK_LAST_PROMPT_DAY_KEY =
+  "studysmart-feedback-last-prompted-day";
 
 /** How long after the trigger event the prompt appears. */
 export const FEEDBACK_PROMPT_DELAY_MS = 1500;
@@ -58,6 +76,61 @@ export function sessionPromptStorage(): PromptStorage | null {
     return window.sessionStorage;
   } catch {
     return null;
+  }
+}
+
+/** localStorage when available, null otherwise (SSR, private mode). */
+export function localPromptStorage(): PromptStorage | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Local calendar day as YYYY-MM-DD — the once-per-day cap's unit. */
+export function dayStringFor(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** The day the last automatic prompt fired, or null. Never throws. */
+export function readLastPromptDay(
+  storage: PromptStorage | null | undefined
+): string | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(FEEDBACK_LAST_PROMPT_DAY_KEY);
+    return typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? raw
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when an automatic prompt already fired today. Never throws. */
+export function hasPromptedToday(
+  storage: PromptStorage | null | undefined,
+  now: Date = new Date()
+): boolean {
+  const last = readLastPromptDay(storage);
+  return last !== null && last === dayStringFor(now);
+}
+
+/** Record that an automatic prompt fired today. Never throws. */
+export function markPromptedToday(
+  storage: PromptStorage | null | undefined,
+  now: Date = new Date()
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(FEEDBACK_LAST_PROMPT_DAY_KEY, dayStringFor(now));
+  } catch {
+    // Best-effort only.
   }
 }
 
@@ -122,30 +195,39 @@ export function markFeedbackSubmitted(
 /**
  * Should the guide-generated prompt fire for this guide? One prompt
  * per guide, never while the prompt is open, never after the student
- * has already submitted feedback this session.
+ * has already submitted feedback this session — and never when an
+ * automatic prompt already fired today (the once-per-day cap: the
+ * per-guide rule alone prompted after EVERY generation, because
+ * every generation mints a fresh guide key).
  */
 export function shouldPromptForGuide(args: {
   guideKey: string;
   promptedGuideKeys: string[];
   submittedThisSession: boolean;
   promptOpen: boolean;
+  promptedToday: boolean;
 }): boolean {
   if (!args.guideKey) return false;
   if (args.promptOpen) return false;
   if (args.submittedThisSession) return false;
+  if (args.promptedToday) return false;
   return !args.promptedGuideKeys.includes(args.guideKey);
 }
 
 /**
  * Should the focus-session-ended prompt fire? One prompt per
  * completed session, never while the prompt is open, never after the
- * student has already submitted feedback this session.
+ * student has already submitted feedback this session — and never
+ * when an automatic prompt already fired today (the daily cap is
+ * shared across both triggers: one automatic prompt per day total).
  */
 export function shouldPromptAfterFocusSession(args: {
   submittedThisSession: boolean;
   promptOpen: boolean;
+  promptedToday: boolean;
 }): boolean {
   if (args.promptOpen) return false;
   if (args.submittedThisSession) return false;
+  if (args.promptedToday) return false;
   return true;
 }
