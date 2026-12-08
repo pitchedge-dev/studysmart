@@ -658,9 +658,17 @@ export function BrainSaverDrip({
   const [due, setDue] = useState<DueConcept[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // Wave 19 Job C — the opt-in is per account (the key is scoped
+  // by userId), and it is re-read whenever the account changes.
+  // The old mount-only read ([], global key) kept the previous
+  // account's checked box on screen after sign-out: the component
+  // never remounts on sign-out, so its in-memory `optedIn` stayed
+  // true and the signed-out home showed a checked Brain-Saver box
+  // that belonged to the account that just left.
   useEffect(() => {
-    setOptedIn(loadBrainSaverOptIn());
-  }, []);
+    setOptedIn(loadBrainSaverOptIn(userId));
+    setDue([]);
+  }, [userId]);
 
   useEffect(() => {
     if (optedIn !== true) {
@@ -685,7 +693,7 @@ export function BrainSaverDrip({
   }, [userId, optedIn]);
 
   function toggle(next: boolean) {
-    saveBrainSaverOptIn(next);
+    saveBrainSaverOptIn(next, userId);
     setOptedIn(next);
     if (!next) setDue([]);
   }

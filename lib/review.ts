@@ -193,25 +193,64 @@ export function dueCount(
 /* ------------------------------------------------------------------ */
 
 /** localStorage key for the opt-in — the same key the old checkbox
- *  in GuideExtras wrote, so an earlier opt-in carries over. */
+ *  in GuideExtras wrote, so an earlier opt-in carries over. This
+ *  bare key is the SIGNED-OUT (guest) bucket only. Signed-in
+ *  accounts get their own key (brainSaverOptInKeyForUser) — the
+ *  bare key used to be shared by every account on the device, so
+ *  one account's opt-in showed as checked for the next account
+ *  and stayed checked on the signed-out home after sign-out
+ *  (Dec 8 re-test, Wave 19 Job C). */
 export const BRAIN_SAVER_OPT_IN_KEY = "studysmart:brain-saver-opt-in";
 
 /** About 5 minutes of light review: one quick question per concept. */
 export const BRAIN_SAVER_MAX_REVIEWS = 5;
 
-export function loadBrainSaverOptIn(): boolean {
+/** The opt-in key for one account: per-user when signed in, the
+ *  shared guest key when signed out. Same scoping shape as the
+ *  activity keys in lib/activity.ts (storageKeyFor). */
+export function brainSaverOptInKeyForUser(
+  userId: string | null | undefined,
+): string {
+  if (!userId) return BRAIN_SAVER_OPT_IN_KEY;
+  const safe = userId.replace(/[^a-zA-Z0-9_-]/g, "");
+  return `${BRAIN_SAVER_OPT_IN_KEY}:${safe}`;
+}
+
+/** Remove the shared signed-out opt-in bucket (Wave 19 Job C).
+ *  Called only on a real sign-out transition, next to
+ *  clearGuestActivity — a guest opt-in made before sign-in must
+ *  not survive as a checked box on the signed-out home. A
+ *  signed-in account's own key is untouched. */
+export function clearGuestBrainSaverOptIn(): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.removeItem(BRAIN_SAVER_OPT_IN_KEY);
+  } catch {
+    // Storage unavailable — nothing to clear.
+  }
+}
+
+export function loadBrainSaverOptIn(
+  userId?: string | null,
+): boolean {
   try {
     if (typeof window === "undefined") return false;
-    return window.localStorage.getItem(BRAIN_SAVER_OPT_IN_KEY) === "true";
+    return (
+      window.localStorage.getItem(brainSaverOptInKeyForUser(userId)) ===
+      "true"
+    );
   } catch {
     return false;
   }
 }
 
-export function saveBrainSaverOptIn(optedIn: boolean): void {
+export function saveBrainSaverOptIn(
+  optedIn: boolean,
+  userId?: string | null,
+): void {
   try {
     window.localStorage.setItem(
-      BRAIN_SAVER_OPT_IN_KEY,
+      brainSaverOptInKeyForUser(userId),
       optedIn ? "true" : "false"
     );
   } catch {

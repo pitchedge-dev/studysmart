@@ -15,8 +15,10 @@
 import assert from "node:assert";
 import {
   applyFocusSession,
+  clearGuestActivity,
   computeTabLockStreak,
   emptyDay,
+  storageKeyFor,
   todayKey,
   totalTabLockedSessions,
   XP_PER_FOCUS_SESSION,
@@ -174,5 +176,43 @@ assert.equal(
 assert.equal(locked.focusSessions, 1);
 assert.equal(locked.tabLockedSessions, 1);
 assert.equal(locked.xp, XP_PER_FOCUS_SESSION_TAB_LOCKED);
+
+// --- Wave 19 Job C: the signed-out home reads no per-account state --
+// Per-user keys: signed-in accounts never share a bucket, and the
+// signed-out (guest) bucket is the bare legacy key.
+assert.equal(storageKeyFor(null), "studysmart-activity:v1");
+assert.equal(storageKeyFor("user-a"), "studysmart-activity:v1:user-a");
+assert.equal(storageKeyFor("user-b"), "studysmart-activity:v1:user-b");
+assert.notEqual(storageKeyFor("user-a"), storageKeyFor("user-b"));
+
+// Sign-out clears ONLY the guest bucket: the signed-out home then
+// reads neutral (0 XP, no streak, checklist unchecked) instead of
+// the previous account's numbers, while signed-in accounts keep
+// their own stored activity for their next sign-in.
+{
+  const globalWithWindow = globalThis as { window?: unknown };
+  const map = new Map<string, string>([
+    ["studysmart-activity:v1", JSON.stringify({ days: { "2026-12-08": { xp: 75 } } })],
+    ["studysmart-activity:v1:user-a", JSON.stringify({ days: { "2026-12-08": { xp: 200 } } })],
+  ]);
+  globalWithWindow.window = {
+    localStorage: {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        map.set(key, value);
+      },
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+    },
+  };
+  clearGuestActivity();
+  assert.equal(map.has("studysmart-activity:v1"), false, "guest bucket cleared");
+  assert.equal(map.has("studysmart-activity:v1:user-a"), true, "per-user bucket untouched");
+  // Clearing twice, and with no window at all, never throws.
+  clearGuestActivity();
+  delete globalWithWindow.window;
+  clearGuestActivity();
+}
 
 console.log("activity.test.ts: all assertions passed");

@@ -33,6 +33,8 @@
  * so this is hygiene, not a security claim.
  */
 
+import type { OnboardingRole } from "./roleCodes";
+
 export type SiteVersion = "student" | "teacher" | "free";
 
 /** The three site versions, in switcher order. */
@@ -74,6 +76,22 @@ export function isSiteVersion(value: unknown): value is SiteVersion {
   return (
     value === "student" || value === "teacher" || value === "free"
   );
+}
+
+/** The version an account's school role implies (Wave 19 Job C):
+ *  every school-side role (teacher, administration, tech) uses
+ *  the Educator Portal version; students use the main app. Null
+ *  when the account has no school role at all (an individual
+ *  learner) — the caller then falls through to the device mirror
+ *  and the student default, exactly as before. */
+export function siteVersionForRole(
+  role: OnboardingRole | string | null | undefined,
+): SiteVersion | null {
+  if (role === "teacher" || role === "admin" || role === "tech") {
+    return "teacher";
+  }
+  if (role === "student") return "student";
+  return null;
 }
 
 /** Resolve a stored profile value to a version. Null / unknown /
@@ -262,14 +280,28 @@ export type ProfileVersionFields = {
 } | null | undefined;
 
 /** The version this account uses: the profile wins; otherwise the
- *  version stored on this device; otherwise student. */
+ *  version stored on this device; otherwise student.
+ *
+ *  Wave 19 Job C — the account's actual school role sits between
+ *  the stored choice and the device mirror: an explicit choice on
+ *  the profile still wins (a teacher who switched to Student keeps
+ *  Student), but an account that never chose — the role-code path
+ *  never wrote site_version — now reads its role instead of the
+ *  device's mirror. The mirror is per-device and shared by every
+ *  account on the browser, so it was the flip: a teacher-role
+ *  account read "Teacher" while the mirror said teacher and
+ *  "Student" the moment another account (or a fresh device) left
+ *  it saying student. The role is per-account and written by the
+ *  same server flow that writes the membership, so it cannot flip
+ *  between sessions. */
 export function resolveEffectiveSiteVersion(
   profile: ProfileVersionFields,
+  role?: OnboardingRole | string | null,
 ): SiteVersion {
   if (profile?.site_version) {
     return resolveSiteVersion(profile.site_version);
   }
-  return readStoredSiteVersion() ?? "student";
+  return siteVersionForRole(role) ?? readStoredSiteVersion() ?? "student";
 }
 
 /** Whether the version switcher is unlocked for this account: the

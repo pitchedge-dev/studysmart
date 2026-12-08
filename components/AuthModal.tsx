@@ -275,8 +275,17 @@ export default function AuthModal({
       // (lib/accessCodes.ts) implement that rule once for both
       // surfaces — never read profile-or-storage inline here.
       // Never default a teacher to student silently — the stored
-      // value is what the switcher shows.
-      setCurrentVersion(resolveEffectiveSiteVersion(profile));
+      // value is what the switcher shows. Wave 19 Job C: the
+      // account's school role is the fallback between the stored
+      // choice and the device mirror, so a teacher-role account
+      // with no stored choice reads Teacher from its own role,
+      // not from whatever the shared device mirror says.
+      setCurrentVersion(
+        resolveEffectiveSiteVersion(
+          profile,
+          profile?.onboarding_school_role ?? null,
+        ),
+      );
       setToggleUnlocked(resolveEffectiveToggleUnlocked(profile));
       // Account deep-link (signed-in view only): scroll the asked
       // block into view, expanding the collapsed AI health details
@@ -300,7 +309,7 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialMode, initialAccountSection, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked]);
+  }, [open, initialMode, initialAccountSection, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.onboarding_school_role]);
 
   // A Scholar code typed at sign-up — before the account existed,
   // or while email confirmation was still pending — waits in
@@ -890,7 +899,18 @@ export default function AuthModal({
         }
       }
       onAuthChanged();
-      window.setTimeout(onClose, 900);
+      // Wave 19 Job C — NO auto-close timer here. The old code
+      // closed the modal on a 900ms timer after every sign-in /
+      // sign-up, so a returning user who had just signed in to
+      // look at their account watched it vanish (Dec 8 re-test:
+      // "auto-closes seconds after sign-up/sign-in").
+      // The modal now stays open until the user closes it (X,
+      // backdrop tap, or Sign out). The post-sign-in flow is
+      // intact: the onboarding wizard mounts on top of the modal
+      // (same z-50, later in the DOM) when onboarding is
+      // incomplete, and the admin-route redirect navigates away,
+      // unmounting the modal with the page. A returning user with
+      // no wizard sees the account view and closes it themselves.
     } finally {
       setBusy(false);
     }

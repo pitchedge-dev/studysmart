@@ -31,6 +31,7 @@ import {
   resolveSiteVersion,
   routeAfterVersionSwitch,
   routeForVersion,
+  siteVersionForRole,
   versionForAccessCode,
   type SiteVersion,
 } from "./accessCodes";
@@ -307,6 +308,80 @@ assert.equal(
   resolveEffectiveSiteVersion({ site_version: "principal" }),
   "student",
   "invalid profile version resolves to student, not the fallback",
+);
+
+// Wave 19 Job C — the account's school role sits between the
+// stored choice and the device mirror. Reset the device store to
+// "student" first (the block above left it saying "free"): a
+// teacher-role account with no stored choice must still read
+// Teacher, and it must keep reading Teacher no matter what the
+// shared mirror says (the mirror is per-device, not per-account
+// — it was the flip). An explicit stored choice still wins over
+// the role.
+globalWithWindow.window = {
+  localStorage: fakeStorage({
+    [SITE_VERSION_STORAGE_KEY]: "student",
+    [VERSION_TOGGLE_UNLOCKED_STORAGE_KEY]: "1",
+  }),
+};
+assert.equal(
+  resolveEffectiveSiteVersion({ site_version: null }, "teacher"),
+  "teacher",
+  "teacher role reads Teacher with no stored choice",
+);
+assert.equal(
+  resolveEffectiveSiteVersion({}, "admin"),
+  "teacher",
+  "admin role reads Teacher",
+);
+assert.equal(
+  resolveEffectiveSiteVersion({}, "tech"),
+  "teacher",
+  "tech role reads Teacher",
+);
+assert.equal(
+  resolveEffectiveSiteVersion(null, "student"),
+  "student",
+  "student role reads Student",
+);
+assert.equal(
+  resolveEffectiveSiteVersion({ site_version: "student" }, "teacher"),
+  "student",
+  "explicit stored choice still wins over the role",
+);
+assert.equal(
+  resolveEffectiveSiteVersion({ site_version: "teacher" }, "student"),
+  "teacher",
+  "explicit stored choice wins the other way too",
+);
+assert.equal(
+  resolveEffectiveSiteVersion(null, null),
+  "student",
+  "no role and no choice falls back to the device mirror",
+);
+assert.equal(siteVersionForRole("teacher"), "teacher");
+assert.equal(siteVersionForRole("admin"), "teacher");
+assert.equal(siteVersionForRole("tech"), "teacher");
+assert.equal(siteVersionForRole("student"), "student");
+assert.equal(siteVersionForRole(null), null);
+assert.equal(siteVersionForRole(undefined), null);
+assert.equal(siteVersionForRole("principal"), null);
+
+// The mirror flip, pinned: device says "teacher" but the account
+// is a student — the role wins over the mirror, so a student never
+// inherits a teacher's device value (and vice versa).
+globalWithWindow.window = {
+  localStorage: fakeStorage({ [SITE_VERSION_STORAGE_KEY]: "teacher" }),
+};
+assert.equal(
+  resolveEffectiveSiteVersion(null, "student"),
+  "student",
+  "student role beats a teacher device mirror",
+);
+assert.equal(
+  resolveEffectiveSiteVersion(null, undefined),
+  "teacher",
+  "no role falls through to the device mirror",
 );
 
 delete globalWithWindow.window;

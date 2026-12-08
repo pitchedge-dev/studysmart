@@ -1304,6 +1304,7 @@ export default function GuideView({
           strugglingConcepts={weakConcepts(guideErrors.records).map((r) => r.conceptTitle)}
           studyModeLocks={studyModeLocks}
           ageTier={ageTier}
+          userId={userId}
         />
       </div>
 
