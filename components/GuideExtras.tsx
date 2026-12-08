@@ -24,6 +24,10 @@ import { computeReadiness, revealNextHint, type HintLadderState } from "@/lib/re
 import { brainDumpConceptsForGuide } from "@/lib/brainDump";
 import { BrainDump } from "./GuideSlots";
 import { ageLabelsFor } from "@/lib/ageLabels";
+import {
+  loadBrainSaverOptIn,
+  saveBrainSaverOptIn,
+} from "@/lib/review";
 import { daysUntilTest, extractKeyTerms, guideContextText, isNightBeforeMode } from "@/lib/guideExtras";
 import type { AgeTierId } from "@/lib/ageTier";
 import type { GenerateResult } from "@/app/page";
@@ -144,6 +148,7 @@ export default function GuideExtras({
   checkpointsTotal,
   strugglingConcepts = [],
   studyModeLocks,
+  userId = null,
 }: {
   result: GenerateResult;
   guideKey?: string | null;
@@ -158,6 +163,11 @@ export default function GuideExtras({
    *  reading simplifiers — those sections are hidden, with a short
    *  note saying why, instead of silently disappearing. */
   studyModeLocks?: { blockHints?: boolean; blockRelevel?: boolean };
+  /** Signed-in account (Wave 19 Job C): the Brain-Saver opt-in
+   *  below is stored per account, so one account's opt-in never
+   *  shows as checked for the next account. Null = signed-out
+   *  guest, which uses the shared guest key. */
+  userId?: string | null;
 }) {
   const tier: AgeTierId = ageTier ?? "middle";
   // Age-tier UI labels (Dec 5 gap closure): the tier adapts the
@@ -265,10 +275,18 @@ export default function GuideExtras({
   const [hintTexts, setHintTexts] = useState<{ hint1: string; hint2: string; hint3: string } | null>(null);
 
   /* --- Brain-Saver drip opt-in --- */
+  // Wave 19 Job C: per-account storage (lib/review.ts) + re-read
+  // when the account changes. The old global-key initial-state
+  // read showed the previous account's opt-in as checked here,
+  // and the save effect would then have written that stale value
+  // into the new account's key.
   const [brainSaver, setBrainSaver] = useState<boolean>(() =>
-    typeof window === "undefined" ? false : loadJson("studysmart:brain-saver-opt-in", false)
+    typeof window === "undefined" ? false : loadBrainSaverOptIn(userId)
   );
-  useEffect(() => { saveJson("studysmart:brain-saver-opt-in", brainSaver); }, [brainSaver]);
+  useEffect(() => {
+    setBrainSaver(loadBrainSaverOptIn(userId));
+  }, [userId]);
+  useEffect(() => { saveBrainSaverOptIn(brainSaver, userId); }, [brainSaver, userId]);
 
   const nightBefore = isNightBeforeMode(result.testDate);
   const daysLeft = daysUntilTest(result.testDate);

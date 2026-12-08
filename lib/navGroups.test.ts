@@ -10,7 +10,8 @@
  * ?tab=) code against:
  *   - every section id has exactly one PLAIN home item;
  *   - every item has exactly one target (section XOR href XOR
- *     accountSection), and payloads only ride on the right section;
+ *     accountSection XOR action), and payloads only ride on the
+ *     right section;
  *   - keys unique, subheadings well-formed and contiguous;
  *   - hrefs, arena setups, anchors and account sections valid.
  * The old "tasks in the More group" pin is gone with the More group —
@@ -70,9 +71,9 @@ check("ALL_NAV_SECTIONS is every section id once, in nav order", () => {
   assert.deepStrictEqual(ALL_NAV_SECTIONS, ALL_SECTIONS);
 });
 
-check("every item has exactly one target: section XOR href XOR accountSection", () => {
+check("every item has exactly one target: section XOR href XOR accountSection XOR action", () => {
   for (const i of ALL_ITEMS) {
-    const targets = [i.section, i.href, i.accountSection].filter((t) => t !== undefined).length;
+    const targets = [i.section, i.href, i.accountSection, i.action].filter((t) => t !== undefined).length;
     assert.strictEqual(targets, 1, `${i.key} must have exactly one target, has ${targets}`);
   }
 });
@@ -268,6 +269,67 @@ check("visibleNavGroups: hiding tasks drops only the My Tasks row", () => {
     allKeys.length,
     NAV_GROUPS.flatMap((g) => g.items).length - 1,
   );
+});
+
+// Wave 19 Job C — the You menu keeps "Give feedback" and
+// "Sign out" permanently. The Dec 8 re-test found the menu ending
+// at "Grade level" with both items gone: neither row existed in
+// the nav data at all, so whether the tester saw them depended on
+// which surface they opened (mobile tail button / palette / the
+// Account modal). They are data now, in the You group, in both
+// renderers — and the only thing that ever hides one is being
+// signed out (Sign out has nothing to sign out of).
+check("You menu ends with Give feedback + Sign out, in that order", () => {
+  const you = NAV_GROUPS.find((g) => g.id === "you");
+  assert.ok(you, "You group missing");
+  const tail = you.items.slice(-2);
+  assert.deepStrictEqual(
+    tail.map((i) => i.key),
+    ["give-feedback", "sign-out"],
+  );
+  assert.strictEqual(tail[0].label, "Give feedback");
+  assert.strictEqual(tail[0].action, "give-feedback");
+  assert.strictEqual(tail[1].label, "Sign out");
+  assert.strictEqual(tail[1].action, "sign-out");
+  // Both sit under the Account subheading run with Grade level.
+  assert.strictEqual(tail[0].subheading, "Account");
+  assert.strictEqual(tail[1].subheading, "Account");
+  // No other group carries them — one home each.
+  for (const g of NAV_GROUPS) {
+    if (g.id === "you") continue;
+    assert.ok(
+      !g.items.some((i) => i.action !== undefined),
+      `action item also listed in group ${g.id}`,
+    );
+  }
+});
+
+check("visibleNavGroups: signed in keeps Give feedback + Sign out", () => {
+  const visible = visibleNavGroups(undefined, true);
+  assert.strictEqual(visible, NAV_GROUPS);
+  const keys = visible.flatMap((g) => g.items.map((i) => i.key));
+  assert.ok(keys.includes("give-feedback"));
+  assert.ok(keys.includes("sign-out"));
+});
+
+check("visibleNavGroups: signed out hides Sign out, keeps Give feedback", () => {
+  const visible = visibleNavGroups(undefined, false);
+  const keys = visible.flatMap((g) => g.items.map((i) => i.key));
+  assert.ok(keys.includes("give-feedback"), "guests can still give feedback");
+  assert.ok(!keys.includes("sign-out"), "guests must not see Sign out");
+  // Everything else survives — only that one row goes.
+  assert.strictEqual(
+    keys.length,
+    NAV_GROUPS.flatMap((g) => g.items).length - 1,
+  );
+});
+
+check("visibleNavGroups: hiding tasks + signed out drops both rows, nothing else", () => {
+  const visible = visibleNavGroups(["tasks"], false);
+  const keys = visible.flatMap((g) => g.items.map((i) => i.key));
+  assert.ok(!keys.includes("my-tasks"));
+  assert.ok(!keys.includes("sign-out"));
+  assert.ok(keys.includes("give-feedback"));
 });
 
 check("visibleNavGroups: hiding a section never drops href/account items", () => {

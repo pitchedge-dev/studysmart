@@ -17,7 +17,6 @@ import {
   Lightbulb,
   Loader2,
   Menu,
-  MessageSquareHeart,
   Moon,
   Pencil,
   Plus,
@@ -49,12 +48,15 @@ import {
   weakConcepts,
   type ErrorAnswerInput,
 } from "@/lib/errorTracking";
-import { useActivity } from "@/lib/activity";
-import { SITE_VERSION_LABELS } from "@/lib/accessCodes";
+import { clearGuestActivity, useActivity } from "@/lib/activity";
+import {
+  resolveEffectiveSiteVersion,
+  SITE_VERSION_LABELS,
+} from "@/lib/accessCodes";
 import { isEducationLevel } from "@/lib/videoHub";
 import { computeAchievementStats, useAchievements } from "@/lib/achievements";
 import Achievements from "@/components/Achievements";
-import { dueCount as dueCountOf, loadAllErrors } from "@/lib/review";
+import { clearGuestBrainSaverOptIn, dueCount as dueCountOf, loadAllErrors } from "@/lib/review";
 import {
   ALL_NAV_SECTIONS,
   isDropdownGroup,
@@ -812,6 +814,26 @@ export default function Home() {
     setAuthInitialMode("signup");
     setAuthOpen(true);
   }
+  // Sign out from the You menu (Wave 19 Job C): the SIGNED_OUT
+  // listener above clears the previous account's client state and
+  // the guest buckets, then refreshAuth sets the user to null.
+  // The Account modal's own sign-out button does the same sign-out
+  // and additionally closes the modal.
+  async function handleSignOut() {
+    const sb = getSupabase();
+    if (!sb) return;
+    await sb.auth.signOut();
+  }
+  // Site version (Wave 19 Job C): one shared read path with the
+  // Account modal — the stored choice wins, otherwise the
+  // account's school role (a teacher-role account reads Teacher
+  // even though nothing ever wrote site_version for it), otherwise
+  // the device mirror, otherwise student. The header badge below
+  // shows this version whenever it is not student.
+  const effectiveSiteVersion = resolveEffectiveSiteVersion(
+    profile,
+    onboardingState?.role ?? profile?.onboarding_school_role ?? null,
+  );
   // Account modal deep-link (Wave 5, nav "You" items): which
   // signed-in account block the modal lands on. Cleared when the
   // modal closes, so reopening without a nav item opens at the top.
@@ -1872,6 +1894,18 @@ export default function Home() {
         // stale "a user was signed in" flag.
         hadSignedInUserRef.current = false;
         clearSignedInClientState({ hadSignedInUser: true });
+        // Wave 19 Job C — the unattributed guest buckets go too,
+        // and ONLY here (a real sign-out transition, never a plain
+        // page load while signed out — that would wipe a guest's
+        // own progress on every reload). The shared activity key
+        // holds whatever the last signed-out session earned,
+        // including pre-per-user-key activity, so without this the
+        // signed-out home showed the previous account's XP/streak
+        // and checked checklist items; the shared Brain-Saver
+        // opt-in key did the same for its checkbox. Signed-in
+        // state lives under per-user keys and is untouched.
+        clearGuestActivity();
+        clearGuestBrainSaverOptIn();
       }
       refreshAuth();
     });
@@ -3814,15 +3848,16 @@ export default function Home() {
                   show which version this account is on — Teacher and
                   Free get a badge, Student is the default and shows
                   none. Tapping the button opens Your Account, where
-                  the switcher lives. */}
-              {user &&
-                profile?.version_toggle_unlocked &&
-                profile?.site_version &&
-                profile.site_version !== "student" && (
-                  <span className="rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
-                    {SITE_VERSION_LABELS[profile.site_version]}
-                  </span>
-                )}
+                  the switcher lives. Wave 19 Job C: the badge reads
+                  the same effective version as the Account modal
+                  (stored choice, else the account's school role,
+                  else the device mirror) — a teacher-role account
+                  shows Teacher even with no stored choice. */}
+              {user && effectiveSiteVersion !== "student" && (
+                <span className="rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
+                  {SITE_VERSION_LABELS[effectiveSiteVersion]}
+                </span>
+              )}
             </button>
             {/* Upgrade to Scholar (Wave 8): prominent navbar CTA,
                 Free individual learners only — school users and
@@ -3877,6 +3912,14 @@ export default function Home() {
           onOpenAccount={openAccountTo}
           ageTier={effectiveAgeTier}
           hiddenSections={showTasks ? undefined : ["tasks"]}
+          signedIn={user !== null}
+          onGiveFeedback={() => {
+            setFeedbackToast(false);
+            setFeedbackOpen(true);
+          }}
+          onSignOut={() => {
+            void handleSignOut();
+          }}
         />
 
         {menuOpen && (
@@ -3912,7 +3955,7 @@ export default function Home() {
                 render NAV_GROUPS directly with raw labels, so a
                 K–2 learner saw "Study Hub" on their phone and
                 "Study Time" on desktop (Wave 14, Job 2). */}
-            {visibleNavGroups(showTasks ? undefined : ["tasks"]).map((group) => (
+            {visibleNavGroups(showTasks ? undefined : ["tasks"], user !== null).map((group) => (
               <div
                 key={group.id}
                 className={isDropdownGroup(group) ? "mt-3" : undefined}
@@ -3954,6 +3997,18 @@ export default function Home() {
                   }`;
                   const onSelect = () => {
                     setMenuOpen(false);
+                    // You-menu account actions (Wave 19 Job C):
+                    // Give feedback always opens the full modal,
+                    // Sign out always signs out.
+                    if (item.action === "give-feedback") {
+                      setFeedbackToast(false);
+                      setFeedbackOpen(true);
+                      return;
+                    }
+                    if (item.action === "sign-out") {
+                      void handleSignOut();
+                      return;
+                    }
                     if (item.accountSection !== undefined) {
                       openAccountTo(item.accountSection);
                     } else if (item.arenaSetup !== undefined) {
@@ -4020,17 +4075,10 @@ export default function Home() {
             >
               <Sparkles className="h-4 w-4" /> How it works
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                setFeedbackToast(false);
-                setFeedbackOpen(true);
-              }}
-              className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold text-ink-600 transition hover:bg-ink-100/70"
-            >
-              <MessageSquareHeart className="h-4 w-4" /> Give feedback
-            </button>
+            {/* Wave 19 Job C: no standalone "Give feedback" button
+                here any more — it lives permanently in the You menu
+                above (same row the desktop dropdown shows), so the
+                two menus can never disagree about it again. */}
           </nav>
         )}
       </header>
@@ -5697,6 +5745,7 @@ export default function Home() {
                 checkpointsTotal={totalCheckpointQuestions}
                 studyModeLocks={activeStudyMode?.locks}
                 ageTier={effectiveAgeTier}
+                userId={user?.id ?? null}
               />
 
               {/* Floating AI Edit button */}

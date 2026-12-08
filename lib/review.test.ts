@@ -14,7 +14,12 @@
 import assert from "node:assert";
 import {
   BRAIN_SAVER_MAX_REVIEWS,
+  BRAIN_SAVER_OPT_IN_KEY,
   brainSaverDue,
+  brainSaverOptInKeyForUser,
+  clearGuestBrainSaverOptIn,
+  loadBrainSaverOptIn,
+  saveBrainSaverOptIn,
   todayDateKey,
   addDays,
 } from "./review";
@@ -84,3 +89,89 @@ const tomorrow = addDays(today, 1);
 }
 
 console.log("review.test.ts: all Brain-Saver drip tests passed");
+
+// ---------------------------------------------------------------------------
+// Wave 19 Job C — the opt-in is per account, not one shared key.
+// The old global key showed one account's opt-in as checked for the
+// next account, and stayed checked on the signed-out home after
+// sign-out (the BrainSaverDrip component never remounts on sign-out
+// and read the key only on mount). The bare key is now the guest
+// bucket only; signed-in accounts get their own key, and sign-out
+// clears the guest bucket.
+// ---------------------------------------------------------------------------
+function fakeStorage(initial: Record<string, string> = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    clear: () => {
+      map.clear();
+    },
+  };
+}
+
+{
+  const globalWithWindow = globalThis as { window?: unknown };
+  const storage = fakeStorage();
+  globalWithWindow.window = { localStorage: storage };
+
+  // Key shape: per-user keys differ per account; null/undefined
+  // fall back to the shared guest key.
+  assert.equal(
+    brainSaverOptInKeyForUser("user-a"),
+    `${BRAIN_SAVER_OPT_IN_KEY}:user-a`,
+  );
+  assert.equal(
+    brainSaverOptInKeyForUser("user-b"),
+    `${BRAIN_SAVER_OPT_IN_KEY}:user-b`,
+  );
+  assert.notEqual(
+    brainSaverOptInKeyForUser("user-a"),
+    brainSaverOptInKeyForUser("user-b"),
+  );
+  assert.equal(brainSaverOptInKeyForUser(null), BRAIN_SAVER_OPT_IN_KEY);
+  assert.equal(brainSaverOptInKeyForUser(undefined), BRAIN_SAVER_OPT_IN_KEY);
+  assert.equal(brainSaverOptInKeyForUser(""), BRAIN_SAVER_OPT_IN_KEY);
+  // Unsafe characters are stripped so a user id can never escape
+  // its own key.
+  assert.equal(
+    brainSaverOptInKeyForUser("user/a:b"),
+    `${BRAIN_SAVER_OPT_IN_KEY}:userab`,
+  );
+
+  // One account opting in never checks the box for another account
+  // or for the signed-out guest.
+  saveBrainSaverOptIn(true, "user-a");
+  assert.equal(loadBrainSaverOptIn("user-a"), true);
+  assert.equal(loadBrainSaverOptIn("user-b"), false);
+  assert.equal(loadBrainSaverOptIn(null), false);
+  assert.equal(loadBrainSaverOptIn(), false);
+
+  // A guest opting in writes only the guest bucket.
+  saveBrainSaverOptIn(true, null);
+  assert.equal(loadBrainSaverOptIn(null), true);
+  assert.equal(loadBrainSaverOptIn("user-a"), true);
+  assert.equal(loadBrainSaverOptIn("user-b"), false);
+
+  // Opting out writes "false", never deletes another account's key.
+  saveBrainSaverOptIn(false, "user-a");
+  assert.equal(loadBrainSaverOptIn("user-a"), false);
+  assert.equal(loadBrainSaverOptIn(null), true);
+
+  // Sign-out clears the guest bucket only — signed-in accounts keep
+  // their own opt-in for their next sign-in.
+  clearGuestBrainSaverOptIn();
+  assert.equal(loadBrainSaverOptIn(null), false);
+  saveBrainSaverOptIn(true, "user-b");
+  clearGuestBrainSaverOptIn();
+  assert.equal(loadBrainSaverOptIn("user-b"), true);
+
+  delete globalWithWindow.window;
+}
+
+console.log("review.test.ts: all Brain-Saver opt-in tests passed");

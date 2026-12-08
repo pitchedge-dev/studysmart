@@ -187,6 +187,7 @@ export type AppUser = User;
 
 import type { AgeTierId } from "./ageTier";
 import type { SiteVersion } from "./accessCodes";
+import type { OnboardingRole } from "./roleCodes";
 import { isSiteVersion } from "./accessCodes";
 import { isValidAvatarChoice } from "./avatar";
 
@@ -210,6 +211,16 @@ export type Profile = {
   /** Whether the version switcher is unlocked for this account
    *  (migration 0035). False = Account info shows the code entry. */
   version_toggle_unlocked?: boolean | null;
+  /** The account's school role from onboarding (migration 0037),
+   *  written by /api/onboarding/complete for both the wizard and
+   *  the in-app role-code entry. Null = individual learner, or a
+   *  legacy account that onboarded before the columns existed.
+   *  PROFILE_COLUMNS selects it, so the runtime row already
+   *  carries it — the type just never declared it. Read by the
+   *  site-version resolver (Wave 19 Job C): a teacher-role account
+   *  with no stored site_version reads Teacher from this, stably
+   *  across sessions, instead of the per-device mirror. */
+  onboarding_school_role?: OnboardingRole | null;
   created_at?: string;
 };
 

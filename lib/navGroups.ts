@@ -23,6 +23,8 @@ import {
   LayoutDashboard,
   Library,
   Lightbulb,
+  LogOut,
+  MessageSquareHeart,
   Music,
   NotebookPen,
   PenLine,
@@ -77,7 +79,8 @@ import type { NavLabels } from "./ageLabels";
  *   Teacher       → Classroom (Teacher Dashboard + /school-admin
  *                    deep-links) and School (For Schools)
  *   You           → Progress (Progress, Achievements, My Tasks) and
- *                    Account (Account-modal sections + Pricing)
+ *                    Account (Account-modal sections + Pricing +
+ *                    the permanent Give feedback / Sign out rows)
  *
  * Every section id still exists exactly once as a PLAIN item (section
  * set, no payload) — that is the section's one home. Other items
@@ -86,8 +89,11 @@ import type { NavLabels } from "./ageLabels";
  * preselects a Battle Arena setup, `anchor` scrolls to an element
  * after landing. `href` items are real routes (only "/school-admin",
  * "/schools", or "/school-admin?tab=<tab id>"); `accountSection`
- * items open the Account modal to that section. Every item has
- * exactly one target: section XOR href XOR accountSection.
+ * items open the Account modal to that section. `action` items are
+ * the two account actions that live in the You menu permanently
+ * (Wave 19 Job C): "give-feedback" opens the full feedback modal,
+ * "sign-out" signs out. Every item has exactly one target: section
+ * XOR href XOR accountSection XOR action.
  *
  * Deliberately NOT in the nav: /schools-partner (unlisted by user
  * spec, noindex/nofollow — never link it), /admin/outreach
@@ -133,6 +139,18 @@ export type ArenaSetup = {
 
 export type AccountSection = "account" | "avatar" | "plan" | "ai-health" | "grade";
 
+/** The two account actions in the You menu (Wave 19 Job C).
+ *  "give-feedback" opens the full feedback modal — never the toast,
+ *  never capped by the automatic-prompt daily rule. "sign-out" signs
+ *  the account out. Both are permanent rows in the You group: they
+ *  are never gated on feedback state, prompt state, the time of day,
+ *  or anything else that can flip between sessions — the Dec 8
+ *  re-test found the menu ending at "Grade level" with both items
+ *  gone, because neither row existed in this data at all: "Give
+ *  feedback" lived only on the mobile menu's tail button and the
+ *  command palette, and "Sign out" only inside the Account modal. */
+export type NavAction = "give-feedback" | "sign-out";
+
 export type NavItem = {
   key: string;                    // unique within the whole nav (React key)
   label: string;
@@ -144,6 +162,7 @@ export type NavItem = {
   arenaSetup?: ArenaSetup;        // (section must be "arena")
   anchor?: string;                // element id to scroll to after landing (section must be set)
   accountSection?: AccountSection; // opens the Account modal to that section (no section/href)
+  action?: NavAction;             // account action: give-feedback | sign-out (no section/href)
 };
 export type NavGroup = {
   id: string;
@@ -167,8 +186,22 @@ export function isPlainNavItem(item: NavItem): boolean {
     item.arenaSetup === undefined &&
     item.anchor === undefined &&
     item.href === undefined &&
-    item.accountSection === undefined
+    item.accountSection === undefined &&
+    item.action === undefined
   );
+}
+
+/** Whether a nav item is shown for this session (Wave 19 Job C).
+ *  Only "Sign out" is conditional: a signed-out visitor has
+ *  nothing to sign out of, so the row is hidden until someone
+ *  signs in. Every other row is unconditional — in particular
+ *  "Give feedback" is never gated on feedback state, prompt state,
+ *  or the time of day. The renderers filter through this helper
+ *  (via visibleNavGroups), never by hand, so the desktop dropdown
+ *  and the mobile menu can never disagree. */
+export function isNavItemVisible(item: NavItem, signedIn: boolean): boolean {
+  if (item.action === "sign-out") return signedIn;
+  return true;
 }
 
 /**
@@ -179,16 +212,24 @@ export function isPlainNavItem(item: NavItem): boolean {
  * account-only actions) are never hidden by this; a group left
  * with no items is dropped. SectionNav renders these, never
  * NAV_GROUPS directly, when a filter is active.
+ *
+ * `signedIn` (Wave 19 Job C) hides only the "Sign out" row for a
+ * signed-out visitor — every other row, including "Give feedback",
+ * is unconditional. Defaults to true so existing callers keep the
+ * full signed-in nav; both renderers pass the real value.
  */
 export function visibleNavGroups(
   hiddenSections?: SectionId[],
+  signedIn = true,
 ): NavGroup[] {
   const hidden = new Set<SectionId>(hiddenSections ?? []);
-  if (hidden.size === 0) return NAV_GROUPS;
+  if (hidden.size === 0 && signedIn) return NAV_GROUPS;
   return NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter(
-      (item) => item.section === undefined || !hidden.has(item.section),
+      (item) =>
+        isNavItemVisible(item, signedIn) &&
+        (item.section === undefined || !hidden.has(item.section)),
     ),
   })).filter((group) => group.items.length > 0);
 }
@@ -316,6 +357,16 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "pricing", label: "Pricing", icon: Tag, subheading: "Account", section: "pricing" },
       { key: "ai-health", label: "AI services health", icon: Activity, subheading: "Account", accountSection: "ai-health" },
       { key: "grade-level", label: "Grade level", icon: GraduationCap, subheading: "Account", accountSection: "grade" },
+      // Wave 19 Job C — permanent account actions at the foot of
+      // the You menu. "Give feedback" always opens the full
+      // feedback modal (never the toast, never capped); "Sign out"
+      // is always there while signed in (hidden for signed-out
+      // visitors by visibleNavGroups). Both rows are data here, so
+      // the desktop dropdown and the mobile menu render the same
+      // menu — the Dec 8 re-test found them gone because neither
+      // row existed in this group at all.
+      { key: "give-feedback", label: "Give feedback", icon: MessageSquareHeart, subheading: "Account", action: "give-feedback" },
+      { key: "sign-out", label: "Sign out", icon: LogOut, subheading: "Account", action: "sign-out" },
     ],
   },
 ];

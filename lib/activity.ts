@@ -90,6 +90,28 @@ export type ActivityState = {
  */
 const LEGACY_STORAGE_KEY = "studysmart-activity:v1";
 
+/**
+ * Remove the shared signed-out activity bucket (Wave 19 Job C).
+ * Called ONLY on a real sign-out transition (the SIGNED_OUT event
+ * in app/page.tsx) — never on a plain page load while signed out,
+ * or a guest's own pre-sign-in progress would vanish on every
+ * reload. The bucket is unattributed: it holds whatever the last
+ * signed-out session earned, including activity from before
+ * per-user keys existed, so after a sign-out the next viewer is
+ * an unknown guest and the signed-out home must read neutral
+ * (0 XP, no streak, checklist unchecked) rather than the previous
+ * account's numbers. Signed-in activity lives under the per-user
+ * key and is untouched by this.
+ */
+export function clearGuestActivity(): void {
+  try {
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    // Private mode / unavailable storage: nothing to clear, and
+    // the hook re-reads on the next account change anyway.
+  }
+}
+
 export function storageKeyFor(userId: string | null): string {
   if (!userId) return LEGACY_STORAGE_KEY;
   const safe = userId.replace(/[^a-zA-Z0-9_-]/g, "");

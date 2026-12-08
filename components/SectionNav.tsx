@@ -37,6 +37,10 @@ import type { HomeworkToolId } from "@/components/HomeworkSubTools";
  * setup, an anchor item lands on a section then scrolls to an
  * element id on it, an href item is a real route, and an
  * accountSection item opens the Account modal to that section.
+ * Action items ("give-feedback" / "sign-out", Wave 19 Job C) run
+ * the callbacks below — Give feedback always opens the full
+ * feedback modal, Sign out always signs out; neither is ever
+ * gated on feedback or prompt state.
  * Click or tap a heading to open (hover on desktop opens it too),
  * click an item to go there, and it closes on selection, outside
  * click, Escape, or Tab away. Keyboard: ArrowDown on a heading
@@ -69,6 +73,9 @@ export default function SectionNav({
   onOpenAccount,
   ageTier,
   hiddenSections,
+  signedIn = true,
+  onGiveFeedback,
+  onSignOut,
 }: {
   section: SectionId;
   goToSection: (next: SectionId) => void;
@@ -100,6 +107,14 @@ export default function SectionNav({
    *  so a hidden section can never be reached by shortcut or
    *  palette either. */
   hiddenSections?: SectionId[];
+  /** Whether an account is signed in (Wave 19 Job C): only the
+   *  "Sign out" row is hidden while signed out — "Give feedback"
+   *  stays. Defaults to true; the home page passes the real value. */
+  signedIn?: boolean;
+  /** You-menu "Give feedback": open the full feedback modal. */
+  onGiveFeedback?: () => void;
+  /** You-menu "Sign out": sign the account out. */
+  onSignOut?: () => void;
 }) {
   // Age-tier labels: the tier affects the words on screen, not just
   // AI prompts. A missing key falls back to the canonical label, so
@@ -108,7 +123,8 @@ export default function SectionNav({
   // Visible groups after the hidden-section filter above: every
   // render path and the keyboard focus helper read these, never
   // NAV_GROUPS directly, so a hidden item can never be focused.
-  const visibleGroups = visibleNavGroups(hiddenSections);
+  // The signed-in flag hides only the "Sign out" row for guests.
+  const visibleGroups = visibleNavGroups(hiddenSections, signedIn);
   // Open state is the lib/navDropdown.ts machine: it remembers HOW
   // the menu was opened (hover / click / keyboard), so a click can
   // never close the menu that hover just opened.
@@ -152,6 +168,17 @@ export default function SectionNav({
    *  reach here — the link follows itself after closing the menu. */
   function activateItem(item: NavItem) {
     setDropdown(CLOSED_DROPDOWN);
+    // You-menu account actions (Wave 19 Job C): unconditional
+    // while visible — Give feedback always opens the full modal,
+    // Sign out always signs out.
+    if (item.action === "give-feedback") {
+      onGiveFeedback?.();
+      return;
+    }
+    if (item.action === "sign-out") {
+      onSignOut?.();
+      return;
+    }
     if (item.accountSection !== undefined) {
       onOpenAccount?.(item.accountSection);
       return;
