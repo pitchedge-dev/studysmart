@@ -35,6 +35,7 @@ import {
   parseImageNotesText,
   planGameBatches,
   POLLINATIONS_FREE_MAX_CHARS,
+  rotateChain,
   shortfallFor,
   validateArenaQuestionCount,
   validateFullGame,
@@ -902,5 +903,19 @@ assert.deepStrictEqual(
   bountyStealXp({ ...stealInput, holder: afterStealHolder }),
   { award: false, xp: 0 }
 );
+
+// --- rotateChain: Wave 16 Job D slice rotation -----------------------
+// Parallel slices start at different chain positions so they spread
+// across providers instead of all queuing on the first live model
+// (Pollinations 1 reply/45s per IP). Slice starts must differ, wrap
+// around, and cover the whole chain across slices.
+assert.deepStrictEqual(rotateChain(["a", "b", "c", "d"], 0), ["a", "b", "c", "d"]);
+assert.deepStrictEqual(rotateChain(["a", "b", "c", "d"], 1), ["b", "c", "d", "a"]);
+assert.deepStrictEqual(rotateChain(["a", "b", "c", "d"], 3), ["d", "a", "b", "c"]);
+assert.deepStrictEqual(rotateChain(["a", "b", "c", "d"], 4), ["a", "b", "c", "d"]);
+assert.deepStrictEqual(rotateChain([], 2), []);
+// Four slices over a 3-model chain start at 3 distinct positions.
+const starts = [0, 1, 2, 3].map((i) => rotateChain(["p", "g", "c"], i)[0]);
+assert.deepStrictEqual(starts, ["p", "g", "c", "p"]);
 
 console.log("arenaGenerate.test.ts (Spot the Lie + Bounty XP): all assertions passed");

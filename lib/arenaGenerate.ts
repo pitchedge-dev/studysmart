@@ -467,6 +467,23 @@ export function planGameBatches(count: number): GameBatchPlan[] {
 }
 
 /**
+ * Round-robin rotation of a model chain (Wave 16 Job D).
+ *
+ * Parallel Arena slices used to walk the SAME chain from the top,
+ * so every slice hit the first live model at once — with Groq
+ * key-gated out, that is Pollinations (1 reply/45s per IP), and
+ * all but one slice rate-limited in lockstep (Dec 8 re-test: 5 of
+ * 20, 5 of 37). Slice i starts at chain position i, so parallel
+ * slices spread across providers. Pure: the same input always
+ * gives the same rotation, and an empty chain stays empty.
+ */
+export function rotateChain<T>(items: readonly T[], start: number): T[] {
+  if (items.length === 0) return [];
+  const n = ((start % items.length) + items.length) % items.length;
+  return [...items.slice(n), ...items.slice(0, n)];
+}
+
+/**
  * Whether the Arena setup screen may generate a game (Dec 5 fix —
  * the image-upload failure). The buttons used to require a typed
  * topic (`disabled={!topic.trim()}`), so a photo of notes on its own

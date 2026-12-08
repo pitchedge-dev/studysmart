@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { CoreMessage } from "ai";
+import type { CoreMessage, LanguageModel } from "ai";
 import { z } from "zod";
 import {
   isOverloadedError,
@@ -30,6 +30,7 @@ import {
   parseGameImages,
   parseImageNotesText,
   planGameBatches,
+  rotateChain,
   shortfallFor,
   validateArenaQuestionCount,
 } from "@/lib/arenaGenerate";
@@ -743,13 +744,29 @@ export async function POST(req: NextRequest) {
     // deadline, and the merge below dedupes across slices; top-ups
     // fill whatever is still missing. Cards come from the first
     // fulfilled slice.
+    //
+    // Wave 16 Job D — slice rotation (rotateChain, lib/arenaGenerate.ts):
+    // every slice used to walk the SAME chain from the top, so all
+    // slices hit the first live model at once. With Groq key-gated
+    // out, that is Pollinations (1 reply/45s per IP): all but one
+    // slice rate-limit in lockstep, each then burns its chain
+    // serially, and typically exactly one 5-question slice lands
+    // (Dec 8 re-test: 5 of 20, 5 of 37). Each slice now starts at a
+    // different point in the chain (round-robin) and tries at most
+    // 3 models, so the parallel slices spread across providers
+    // instead of queuing on one. A slice that still fails is
+    // covered by the top-ups and the rescue below, which no longer
+    // give up on a partial game.
+    const rotatedModels = (start: number): LanguageModel[] =>
+      rotateChain(models, start);
     async function runBatch(
       system: string,
       prompt: string,
-      abortCapMs = 12000
+      abortCapMs = 12000,
+      modelsToTry: readonly LanguageModel[] = models
     ): Promise<z.infer<typeof GameSchema>> {
       let batchErr: unknown = null;
-      for (const model of models) {
+      for (const model of modelsToTry) {
         // Out of time: stop starting new attempts — the game built so
         // far is served with its shortfall instead of the platform
         // killing the function mid-call.
@@ -836,7 +853,11 @@ export async function POST(req: NextRequest) {
               : plan.part === 1
                 ? `${baseSystem} This is PART 1 of ${plans.length} of one game — generate exactly ${plan.wanted} questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s).`
                 : `${baseSystem} This is PART ${plan.part} of ${plans.length} of the SAME game — keep the same title, game type, and style. Generate exactly ${plan.wanted} NEW questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s). The other parts cover the same topic, so vary the angles and the specific facts tested — do not repeat a question another part would ask. Do not include cards — part 1 already has them.`;
-          return runBatch(system, basePrompt, abortCapMs);
+          // Wave 16 Job D: this slice starts at its own point in
+          // the chain (round-robin) and tries at most 3 models —
+          // parallel slices spread across providers instead of all
+          // queuing on the first live one.
+          return runBatch(system, basePrompt, abortCapMs, rotatedModels(plan.part - 1).slice(0, 3));
         })
       );
       let game: z.infer<typeof GameSchema> | null = null;
@@ -861,26 +882,30 @@ export async function POST(req: NextRequest) {
     merged = firstPass.game;
     lastErr = firstPass.lastErr;
 
-      // Still short after the planned batches (duplicates or broken
-      // questions were dropped, or a batch came back short)? Top up
-      // with extra batches, each asking for at most five questions
-      // — the same 5-question slice size as the main batches (see
-      // planGameBatches): a 5-question top-up is far more likely to
-      // finish inside the 12s per-attempt cap than one asking for
-      // the whole missing remainder. Wave 15: up to ten top-ups, not
-      // three — a 100-question game can legitimately be 30+ short
-      // after the first pass, and three 5-question top-ups could
-      // never close that gap. The 50s deadline still bounds the
-      // loop; if a top-up fails, serve the shorter game rather than
-      // failing the whole build.
-      let topUps = 0;
+    // Fill whatever the planned batches left short (Wave 16 Job D).
+    // Each top-up asks for at most five questions — the same
+    // 5-question slice size as the main batches: a 5-question
+    // top-up is far more likely to finish inside its cap than one
+    // asking for the whole missing remainder. Up to ten top-ups —
+    // a 100-question game can legitimately be 30+ short after the
+    // first pass. The 50s deadline still bounds the loop.
+    //
+    // Two changes from the old loop: a failed or empty top-up no
+    // longer BREAKS the fill (one dead provider used to end it,
+    // leaving the game short with budget unspent), and each top-up
+    // rotates its starting model so consecutive top-ups spread
+    // across providers instead of queuing on the first live one.
+    // Appends into `merged` in place.
+    let fillOffset = planGameBatches(count).length;
+    async function fillMissing(maxAttempts: number): Promise<void> {
+      let attempts = 0;
       while (
         merged &&
         merged.questions.length < count &&
-        topUps < 10 &&
-        deadlineLeft() > 8000
+        attempts < maxAttempts &&
+        deadlineLeft() > 5000
       ) {
-        topUps += 1;
+        attempts += 1;
         const missing = count - merged.questions.length;
         const ask = Math.min(5, missing);
         const prior = merged.questions.map((q) => q.question);
@@ -889,45 +914,63 @@ export async function POST(req: NextRequest) {
             `${baseSystem} This is a TOP-UP for the SAME game you started — keep the same title, game type, and style. Generate exactly ${ask} NEW questions for ${players} player(s). The full game needs ${count} questions; ${merged.questions.length} are done. Do not repeat or rephrase any of these earlier questions from this same game:\n${prior
               .map((q, i) => `${i + 1}. ${q}`)
               .join("\n")}\nDo not include cards — part 1 already has them.`,
-            basePrompt
+            basePrompt,
+            10000,
+            rotatedModels(fillOffset++).slice(0, 3)
           );
           const cleaned = cleanBatch(part.questions);
-          if (cleaned.length === 0) break;
+          if (cleaned.length === 0) {
+            console.warn(
+              "[/api/generate-game top-up] empty after clean, continuing:",
+              { have: merged.questions.length, want: count }
+            );
+            continue;
+          }
           merged.questions = [...merged.questions, ...cleaned];
         } catch (err) {
           lastErr = err;
           console.error("[/api/generate-game top-up] attempt failed:", err);
-          break;
+          // Continue, don't break: one dead provider must not end
+          // the fill while budget and attempts remain.
         }
       }
+    }
+    await fillMissing(10);
 
     // ONE automatic server-side retry (Dec 5 fix): the first build
     // failed on a transient error — the live re-test showed a
     // Standard game failing once at ~90s and succeeding on a manual
-    // retry. Try once more with the SAME chunked build before
-    // telling the student the game failed. Wave 15: the old retry
-    // asked for a single batch of min(5, count) questions — a
-    // 20-question game that failed its slices and succeeded on
-    // rescue came back with 5 questions, which is exactly the
-    // "5-question cap" the user reported. The retry now re-runs the
-    // full chunked plan, so a rescued game is a FULL game.
+    // retry.
+    //
+    // Wave 16 Job D: the old rescue only ran when NOTHING landed
+    // (`!merged`) — a 5-question game could never be rescued, so 5
+    // was the floor of a partial pass. It now also runs when the
+    // game is SHORT, filling the missing remainder into the game
+    // already built instead of replacing it with a fresh full
+    // re-run (which could land fewer questions than the first pass
+    // and silently shrink the game). When nothing landed at all,
+    // the full chunked plan is still re-run once, then filled.
     if (
-      !merged &&
       lastErr &&
       deadlineLeft() > 10000 &&
       (isRetryableProviderError(lastErr) ||
         classifyGameError(lastErr) === "timeout")
     ) {
-      try {
-        const rescue = await runPlannedBatches(10000);
-        if (rescue.game && rescue.game.questions.length > 0) {
-          merged = rescue.game;
-        } else if (rescue.lastErr) {
-          lastErr = rescue.lastErr;
+      if (!merged) {
+        try {
+          const rescue = await runPlannedBatches(10000);
+          if (rescue.game && rescue.game.questions.length > 0) {
+            merged = rescue.game;
+          } else if (rescue.lastErr) {
+            lastErr = rescue.lastErr;
+          }
+        } catch (err) {
+          lastErr = err;
+          console.error("[/api/generate-game rescue] attempt failed:", err);
         }
-      } catch (err) {
-        lastErr = err;
-        console.error("[/api/generate-game rescue] attempt failed:", err);
+      }
+      if (merged && merged.questions.length < count) {
+        await fillMissing(5);
       }
     }
 
