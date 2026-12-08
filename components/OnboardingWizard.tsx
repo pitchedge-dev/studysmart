@@ -14,6 +14,7 @@ import {
   clearTrialRoleLocally,
   onboardingLocalStorage,
   readTrialRoleLocally,
+  resolveLinkedRole,
   saveOnboardingChoice,
   schoolJoinForVerifiedRole,
   type OnboardingCompleteBody,
@@ -266,11 +267,29 @@ export default function OnboardingWizard({
   // roles unselected — Dec 8 re-test). The role is also persisted
   // in localStorage when the modal opens (lib/onboarding.ts
   // saveTrialRoleLocally); this effect reads that stored copy
-  // second, the live URL third, and CONSUMES the stored copy when
-  // it applies. It also re-runs when initialRole changes (a late
-  // handoff after mount), once per distinct value — after that
-  // the user owns the role: Back / "Pick a different role" never
-  // re-applies the link.
+  // second, the live URL third.
+  //
+  // Wave 18 Job B — the stored copy is NOT consumed when it
+  // applies any more. Wave 16 cleared it here, but the wizard
+  // does not mount once on the confirmation reload: the page
+  // runs refreshAuth() three times (mount, INITIAL_SESSION,
+  // SIGNED_IN echo), each landing a fresh onboardingState
+  // object, and every school-detection re-run unmounts the
+  // wizard (setSchoolDetectionSettled(false)) and remounts it
+  // with its role/step state destroyed. The first mount applied
+  // the role and deleted the only surviving copy; the remount
+  // then found nothing — prop dead, param stripped, storage
+  // empty — and the roles step showed all four cards plain.
+  // The copy now survives remounts (a remount re-resolves the
+  // same role) and is cleared only when the handoff resolves:
+  // the user picks a role, chooses individual, verifies a code,
+  // redeems a Scholar code, or the wizard is done / skipped
+  // (clearStoredTrialRole below). It also re-runs when
+  // initialRole changes (a late handoff after mount), once per
+  // distinct value — after that the user owns the role: Back /
+  // "Pick a different role" never re-applies the link, and a
+  // manual pick clears the stored copy so a later remount can
+  // never override it.
   const deepLinkApplied = useRef(false);
   const appliedInitialRole = useRef<OnboardingRole | null>(null);
   useEffect(() => {
@@ -283,17 +302,17 @@ export default function OnboardingWizard({
     if (!deepLinkApplied.current) {
       deepLinkApplied.current = true;
       const stored = readTrialRoleLocally(onboardingLocalStorage());
-      const linked =
-        initialRole ??
-        stored ??
-        (typeof window === "undefined"
+      const linked = resolveLinkedRole(
+        initialRole,
+        stored,
+        typeof window === "undefined"
           ? null
           : roleFromQueryParam(
               new URLSearchParams(window.location.search).get("role"),
-            ));
+            ),
+      );
       if (initialRole) appliedInitialRole.current = initialRole;
       if (linked) {
-        clearTrialRoleLocally(onboardingLocalStorage());
         applyLinked(linked);
       }
       return;
@@ -304,6 +323,25 @@ export default function OnboardingWizard({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialRole]);
+
+  // Wave 18 Job B: the stored /?role= copy is cleared only when
+  // the handoff resolves — never on mount-apply (see the effect
+  // above: the wizard remounts during the confirmation-reload
+  // sign-in burst, and a copy consumed by the first mount is
+  // gone for the remount). Clearing is idempotent, so every
+  // resolution point below calls it, plus the page's onDone /
+  // onSkip as a backstop.
+  function clearStoredTrialRole(): void {
+    clearTrialRoleLocally(onboardingLocalStorage());
+  }
+  function finishWizard(): void {
+    clearStoredTrialRole();
+    onDone();
+  }
+  function skipWizard(): void {
+    clearStoredTrialRole();
+    onSkip();
+  }
 
   /** POST a /complete body with the signed-in token, shaped for
    *  saveOnboardingChoice (lib/onboarding.ts). membershipCreated
@@ -355,6 +393,10 @@ export default function OnboardingWizard({
         { individual: true }
       );
       setSavedLocallyOnly(result.saved === "device");
+      // The handoff resolves: the user chose individual, not a
+      // school role — the stored /?role= copy must not survive
+      // to preselect a role for a later account on this device.
+      clearStoredTrialRole();
       setStep("individual");
     } finally {
       setBusy(false);
@@ -462,6 +504,8 @@ export default function OnboardingWizard({
         );
       }
       setSavedLocallyOnly(complete.saved === "device");
+      // The handoff resolves: the code verified for this role.
+      clearStoredTrialRole();
       setStep("success");
     } catch {
       setMessage("Couldn't reach the server — check your connection and try again.");
@@ -475,7 +519,7 @@ export default function OnboardingWizard({
     // The wizard is done — land in the portal for this role, then
     // tell the parent to unmount the wizard.
     router.push(roleRoute(role));
-    onDone();
+    finishWizard();
   }
 
   // Wave 14 Job 1: redeem a Scholar access code for this signed-in
@@ -509,6 +553,9 @@ export default function OnboardingWizard({
       setScholarCodeMessage(classified.message);
       if (classified.ok) {
         setScholarCode("");
+        // The handoff resolves: the user chose Scholar, not a
+        // school role.
+        clearStoredTrialRole();
         // A redeemed code also completes onboarding as an
         // individual learner on Scholar: the account is set up,
         // the home page must not ask again. Save it the same way
@@ -548,7 +595,7 @@ export default function OnboardingWizard({
           </h2>
           <button
             type="button"
-            onClick={onSkip}
+            onClick={skipWizard}
             aria-label="Skip onboarding for now"
             className="rounded-full p-2 text-ink-400 hover:bg-ink-100"
           >
@@ -718,7 +765,7 @@ export default function OnboardingWizard({
             )}
             <button
               type="button"
-              onClick={onDone}
+              onClick={finishWizard}
               className="btn-primary w-full justify-center"
             >
               Start learning
@@ -747,6 +794,10 @@ export default function OnboardingWizard({
                       setRole(r.id);
                       setCode("");
                       setMessage(null);
+                      // The handoff resolves: the user picked a
+                      // role themselves — a later remount must
+                      // never re-apply the stored link over it.
+                      clearStoredTrialRole();
                       setStep("code");
                     }}
                     className={
@@ -937,7 +988,7 @@ export default function OnboardingWizard({
             )}
             <button
               type="button"
-              onClick={onDone}
+              onClick={finishWizard}
               className="btn-primary w-full justify-center"
             >
               Start learning
@@ -951,7 +1002,7 @@ export default function OnboardingWizard({
         {step !== "success" && step !== "scholar-success" && (
           <button
             type="button"
-            onClick={onSkip}
+            onClick={skipWizard}
             className="mt-4 w-full text-center text-xs font-semibold text-ink-400 underline"
           >
             Skip for now

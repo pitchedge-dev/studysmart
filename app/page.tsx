@@ -1786,9 +1786,16 @@ export default function Home() {
   //
   // Wave 16 Job D(b): the role ALSO survives in localStorage
   // (saveTrialRoleLocally) — the in-memory copy dies on the
-  // email-confirmation reload that follows sign-up, and the wizard
-  // then showed all four roles unselected (Dec 8 re-test). The
-  // wizard consumes the stored copy when it applies the role.
+  // email-confirmation reload that follows sign-up. Wave 18 Job
+  // B: the stored copy is NOT consumed when the wizard applies
+  // it — the wizard remounts during the confirmation-reload
+  // sign-in burst (refreshAuth lands fresh onboardingState
+  // objects and every detection re-run unmounts it), so a copy
+  // consumed by the first mount was gone for the remount and
+  // the roles step showed all four cards plain (Dec 8 re-test).
+  // The copy survives remounts and is cleared only when the
+  // handoff resolves (role picked, individual chosen, code
+  // verified, Scholar redeemed, wizard done/skipped).
   useEffect(() => {
     const sb = getSupabase();
     if (!sb) return;
@@ -6021,6 +6028,11 @@ export default function Home() {
               onboardingLocalStorage(),
               user?.id
             );
+            // Wave 18 Job B: the stored /?role= copy is cleared
+            // here too (the wizard clears it when the handoff
+            // resolves) — a finished setup must not preselect a
+            // role for a later account on this device.
+            clearTrialRoleLocally(onboardingLocalStorage());
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
             setTrialRole(null);
@@ -6035,6 +6047,10 @@ export default function Home() {
               onboardingLocalStorage(),
               user?.id
             );
+            // Wave 18 Job B: skipping resolves the /?role=
+            // handoff too — clear the stored copy (the wizard
+            // clears it as well).
+            clearTrialRoleLocally(onboardingLocalStorage());
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
             setTrialRole(null);
