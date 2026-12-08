@@ -13,6 +13,7 @@
 import assert from "node:assert";
 import {
   clearTrialRoleLocally,
+  clearTrialRoleOnSessionLoss,
   onboardingRouteFor,
   readTrialRoleLocally,
   resolveLinkedRole,
@@ -268,6 +269,88 @@ assert.equal(
   readTrialRoleLocally(bogus),
   null,
   "an unknown stored role never preselects"
+);
+
+// ---------------------------------------------------------------------------
+// Wave 19 Job B — ROOT CAUSE, replayed end to end (Dec 8 re-test).
+// The Wave 16/18 tests above prove the wizard re-applies a copy
+// that SURVIVES — but live, the copy never reached the wizard:
+// on a signed-out visit to /?role=teacher the page's sign-out
+// cleanup deleted it BEFORE sign-up. The sequence, with the real
+// storage helpers and the page's hadSignedInUser flag as the only
+// model of refreshAuth's branches:
+//
+//   1. /?role=teacher opens the modal: the role is saved locally.
+//   2. Mount refreshAuth() sees no session — no user was ever
+//      signed in this tab — so the session-loss cleanup MUST keep
+//      the copy (the old code cleared unconditionally here).
+//   3. The INITIAL_SESSION echo fires refreshAuth() again, still
+//      no session, still never signed in — the copy MUST survive
+//      this too. (auth-js 2.119.2 delivers INITIAL_SESSION after
+//      initializePromise resolves, while the /?role= save was
+//      queued on that same promise — so live, this clear always
+//      ran AFTER the save. That ordering is what killed it.)
+//   4. Confirmation reload: the wizard mounts (no prop, no URL
+//      param) and applies teacher; a detection re-run remounts
+//      it and it re-applies teacher.
+//   5. Only a GENUINE sign-out — a session user was seen in this
+//      tab — deletes the copy, so a stale handoff never leaks
+//      into the next account on this device.
+// ---------------------------------------------------------------------------
+const w19 = memoryStorage();
+saveTrialRoleLocally(w19, "teacher");
+assert.equal(readTrialRoleLocally(w19), "teacher", "w19: modal open saves");
+// Step 2 — mount refreshAuth, no session, never signed in.
+clearTrialRoleOnSessionLoss(w19, false);
+assert.equal(
+  readTrialRoleLocally(w19),
+  "teacher",
+  "REGRESSION (w19): mount refreshAuth with no prior user must NOT delete the handoff"
+);
+// Step 3 — INITIAL_SESSION echo refreshAuth, still never signed in.
+clearTrialRoleOnSessionLoss(w19, false);
+assert.equal(
+  readTrialRoleLocally(w19),
+  "teacher",
+  "REGRESSION (w19): INITIAL_SESSION refreshAuth with no prior user must NOT delete the handoff"
+);
+// Step 4 — wizard mounts after the confirmation reload, then remounts.
+assert.equal(
+  resolveLinkedRole(undefined, readTrialRoleLocally(w19), null),
+  "teacher",
+  "w19: wizard mount after confirmation reload applies teacher"
+);
+assert.equal(
+  resolveLinkedRole(undefined, readTrialRoleLocally(w19), null),
+  "teacher",
+  "w19: remounted wizard re-applies teacher"
+);
+assert.equal(
+  readTrialRoleLocally(w19),
+  "teacher",
+  "w19: applying still does not consume the copy"
+);
+// Step 5 — a genuine sign-out (a session user WAS seen) clears it.
+clearTrialRoleOnSessionLoss(w19, true);
+assert.equal(
+  readTrialRoleLocally(w19),
+  null,
+  "w19: genuine sign-out deletes the handoff"
+);
+assert.equal(
+  resolveLinkedRole(undefined, readTrialRoleLocally(w19), null),
+  null,
+  "w19: a mount after the sign-out preselects nothing"
+);
+// The same guard holds for the student link.
+const w19student = memoryStorage();
+saveTrialRoleLocally(w19student, "student");
+clearTrialRoleOnSessionLoss(w19student, false);
+clearTrialRoleOnSessionLoss(w19student, false);
+assert.equal(
+  resolveLinkedRole(undefined, readTrialRoleLocally(w19student), null),
+  "student",
+  "w19: ?role=student survives the signed-out load too"
 );
 
 console.log("onboarding: all assertions passed");

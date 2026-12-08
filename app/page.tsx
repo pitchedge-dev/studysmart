@@ -204,6 +204,7 @@ import {
   clearOnboardingChoiceLocally,
   clearOnboardingSkippedLocally,
   clearTrialRoleLocally,
+  clearTrialRoleOnSessionLoss,
   earlyAdminRouteForPendingSignIn,
   effectiveSchoolRole,
   isRejectedNonStudentMembership,
@@ -1064,6 +1065,13 @@ export default function Home() {
   // mid-flight and must not setResult() the previous user's guide
   // onto the signed-out view.
   const signOutCountRef = useRef(0);
+  // Wave 19 Job B — whether a session user was ever seen in this
+  // tab: clearSignedInClientState may delete the pending /?role=
+  // handoff only for a genuine sign-out (see
+  // clearTrialRoleOnSessionLoss, lib/onboarding.ts). A fresh
+  // signed-out load runs that cleanup with no user ever signed
+  // in, and must keep the handoff for the wizard.
+  const hadSignedInUserRef = useRef(false);
   // Finishing-sections status for the guide on screen: while the
   // Finishing-sections status for the guide on screen: while the
   // background enrichment is running the guide shows a subtle
@@ -1538,6 +1546,11 @@ export default function Home() {
     const { data } = await sb.auth.getSession();
     const sessionUser = data.session?.user ?? null;
     setUser(sessionUser);
+    // Wave 19 Job B — remember that a session user was seen in
+    // this tab: the no-session branch below may delete the pending
+    // /?role= handoff only when a signed-in user is actually being
+    // signed out (a fresh signed-out load must keep it).
+    if (sessionUser) hadSignedInUserRef.current = true;
     // Wave 14 Job 1: a plan change (Scholar code redemption, Stripe
     // checkout) re-reads the subscription below — the navbar
     // Upgrade button follows the plan without a reload.
@@ -1564,7 +1577,16 @@ export default function Home() {
       // Runs synchronously inside refreshAuth, before any await
       // after this point — the AuthModal sign-out path calls this
       // via onAuthChanged, so it covers that route too.
-      clearSignedInClientState();
+      // Wave 19 Job B — the pending /?role= handoff is deleted
+      // only when a signed-in user is actually being signed out:
+      // hadSignedInUserRef is false on a fresh signed-out load
+      // (no user was ever seen), so the mount refreshAuth and the
+      // INITIAL_SESSION echo can no longer delete the copy the
+      // /?role= effect just saved. Reset here: the next sign-in
+      // in this tab re-arms it.
+      const hadSignedInUser = hadSignedInUserRef.current;
+      hadSignedInUserRef.current = false;
+      clearSignedInClientState({ hadSignedInUser });
       return;
     }
     const readOnboardingRow = async () => {
@@ -1674,10 +1696,25 @@ export default function Home() {
   // server-save failure followed by a different account signing
   // in on the same device could replay the first user's choice —
   // it only ever writes on a failed server save.)
+  // Wave 19 Job B — the pending /?role= handoff is the same kind
+  // of exception as the focus timer above, for the opposite
+  // reason: it is NOT signed-in state, it belongs to an account
+  // that does not exist yet, so it is deleted only when a
+  // signed-in user is actually being signed out
+  // (opts.hadSignedInUser). A fresh signed-out load runs this
+  // cleanup with no user ever signed in — twice, mount
+  // refreshAuth plus the INITIAL_SESSION echo — and the echo runs
+  // AFTER the /?role= effect saved the role, so an unconditional
+  // clear here deleted the only surviving copy before sign-up
+  // (Dec 8 re-test: wizard showed "ask", then all four role
+  // cards plain). Callers that know a sign-out happened pass
+  // hadSignedInUser: true; refreshAuth's no-session branch passes
+  // its hadSignedInUserRef; the no-client branch passes nothing
+  // (no user could exist without a client).
   // Only ever called after mount (from the auth listener and from
   // refreshAuth), so the setters it references — including the ones
   // declared later in this component — are all initialised.
-  function clearSignedInClientState() {
+  function clearSignedInClientState(opts?: { hadSignedInUser?: boolean }) {
     // Invalidate any in-flight enrichment / top-up: their staleness
     // checks compare against enrichmentTokenRef, so a late result
     // can never land on the signed-out view. The sign-out counter
@@ -1708,7 +1745,13 @@ export default function Home() {
         storage.removeItem(SCHOOL_CODE_STORAGE_KEY);
         storage.removeItem(SCHOOL_NAME_STORAGE_KEY);
         storage.removeItem(SCHOLAR_REMINDER_STORAGE_KEY);
-        clearTrialRoleLocally(storage);
+        // Wave 19 Job B — guarded: only a genuine sign-out
+        // deletes the pending /?role= handoff (see the comment on
+        // this function). A fresh signed-out load keeps it.
+        clearTrialRoleOnSessionLoss(
+          storage,
+          opts?.hadSignedInUser === true
+        );
       }
     } catch {
       // Storage unavailable — the React resets below still apply.
@@ -1821,7 +1864,14 @@ export default function Home() {
         // per-user state SYNCHRONOUSLY, in the event itself, before
         // refreshAuth's async session read: the guide must vanish
         // the moment the session ends, not after an await.
-        clearSignedInClientState();
+        // Wave 19 Job B — a SIGNED_OUT event means a session user
+        // existed, so the pending /?role= handoff goes too (it
+        // must not leak into the next account on this device).
+        // Reset the ref: the sign-out is handled here, so the
+        // refreshAuth() below must not re-run the clear on a
+        // stale "a user was signed in" flag.
+        hadSignedInUserRef.current = false;
+        clearSignedInClientState({ hadSignedInUser: true });
       }
       refreshAuth();
     });
