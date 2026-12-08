@@ -411,6 +411,48 @@ export function shortfallFor(
   return Math.max(0, requestedCount - (game.questions ?? []).length);
 }
 
+/**
+ * Wave 18 Job C — how one parallel fill round splits the missing
+ * questions across concurrent top-up workers. Each worker asks for
+ * at most 5 questions (the slice size that reliably finishes inside
+ * its cap); the last worker takes the remainder. `maxWorkers` caps
+ * the concurrency so a small shortfall does not fan out — a
+ * 2-question shortfall is one worker, not three. E.g.
+ * fillWorkerCounts(12, 3) === [5, 5, 2], fillWorkerCounts(3, 3)
+ * === [3], fillWorkerCounts(37, 3) === [5, 5, 5]. The route
+ * re-checks the real shortfall after each round and the final
+ * slice(0, count) trims any over-delivery, so a round that
+ * over-asks is harmless.
+ */
+export function fillWorkerCounts(missing: number, maxWorkers = 3): number[] {
+  if (missing <= 0) return [];
+  const workers = Math.max(
+    1,
+    Math.min(maxWorkers, Math.ceil(missing / 5))
+  );
+  const asks: number[] = [];
+  let left = missing;
+  for (let i = 0; i < workers; i++) {
+    const ask = Math.min(5, left);
+    asks.push(ask);
+    left -= ask;
+  }
+  return asks;
+}
+
+/**
+ * Wave 18 Job C — honest label for the matching-mode progress chip.
+ * `matched` counts the front/back PAIRS the player has matched so
+ * far (matched.size), out of the pairs in play (cards.length, capped
+ * at 12 by deriveCardsFromQuestions). The old chip said only "0 of
+ * 12 matched" — no noun, no verb, and 12 unexplained next to a
+ * 37-question game — which read as a broken score. Pairs, not
+ * cards: one matched index is one finished pair.
+ */
+export function matchingProgressLabel(matched: number, total: number): string {
+  return `Matched ${matched} of ${total} pairs`;
+}
+
 /** One slice of a full-game build: the route generates the slices in
  *  PARALLEL (Dec 5 fix — the Marathon 30 failure). The old code built
  *  3 sequential 10-question batches behind one loading state, each

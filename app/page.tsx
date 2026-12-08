@@ -188,6 +188,7 @@ import GeneratingPopup, {
 // and lib/generationStream.ts).
 import {
   applyProgressEvent,
+  heldTopUpProgressState,
   initialProgressState,
   type GenerationProgressState,
 } from "@/lib/generationProgress";
@@ -2590,16 +2591,25 @@ export default function Home() {
    * clobbered. The topped-up guide is re-saved when the guide was
    * saved. When the models do not answer, nothing is faked: the
    * thin-guide note stays and the status says so.
+   *
+   * Wave 18 Job C: returns the guide to show — the topped-up guide
+   * when questions landed, `base` unchanged when nothing did, null
+   * when a newer guide made this run stale — so generate() can
+   * AWAIT the top-up and hold a thin guide's first render behind
+   * the "Generating" popup until it reaches the floor. `onPopupTotal`
+   * reports the live total to the popup while the first render is
+   * held (the banner's own progress is not visible yet).
    */
   async function topUpGuideAfterGenerate(args: {
     base: GenerateResult;
     savedId: string | null;
     generation: number;
-  }) {
-    if (enrichmentTokenRef.current !== args.generation) return;
+    onPopupTotal?: (total: number) => void;
+  }): Promise<GenerateResult | null> {
+    if (enrichmentTokenRef.current !== args.generation) return null;
     if (countGuideQuestions(args.base).total >= MIN_GUIDE_QUESTIONS) {
       setTopUpStatus(null);
-      return;
+      return args.base;
     }
     setTopUpStatus({
       state: "running",
@@ -2609,14 +2619,16 @@ export default function Home() {
       guide: args.base as unknown as Record<string, unknown>,
       isStale: () => enrichmentTokenRef.current !== args.generation,
       onProgress: (total) => {
-        if (enrichmentTokenRef.current === args.generation)
+        if (enrichmentTokenRef.current === args.generation) {
           setTopUpStatus({ state: "running", total });
+          args.onPopupTotal?.(total);
+        }
       },
     });
-    if (enrichmentTokenRef.current !== args.generation) return;
+    if (enrichmentTokenRef.current !== args.generation) return null;
     // Still the same guide on screen? Only then apply — otherwise
     // the student has moved on and this result belongs to the past.
-    if (resultRef.current !== args.base) return;
+    if (resultRef.current !== args.base) return null;
     if (topped.added > 0) {
       const next = topped.guide as unknown as GenerateResult;
       setResult(next);
@@ -2641,8 +2653,10 @@ export default function Home() {
           quiz: next.quiz,
         });
       }
+      return next;
     } else {
       setTopUpStatus({ state: "failed", total: topped.total });
+      return args.base;
     }
   }
 
@@ -2873,16 +2887,15 @@ export default function Home() {
       // longer waiting on providers; the guide is now being checked
       // (and saved, when signed in) before it is shown.
       setGeneratingStage("checking");
-      setResult(generated);
-      setAnswers({});
-      setPracticeProgress({ answered: 0, correct: 0 });
-      setCheckpointByModule({});
-      setBestScores({});
-      setCollapsedModules({});
-      setActiveInlineSection("overview");
-      setSection("generate");
-      setResultView("guide");
-      setWorkspaceOpen(false);
+      // NOTE (Wave 18 Job C): the guide is NOT shown yet. A thin
+      // core guide used to be put on screen immediately and topped
+      // up in the background, so the first render showed "3 modules ·
+      // 18 practice questions" with an "Adding more questions…"
+      // note (Dec 8 re-test). The show-guide block below now runs
+      // only after the save AND, when the guide is thin, after the
+      // top-up has had its chance to reach the 20-question floor —
+      // the "Generating" popup stays open meanwhile with live
+      // top-up progress, so the first render is already complete.
       // Signed in? Save the guide to the account automatically.
       // Either way, the guide copy gets its error-tracking key: the saved
       // row id when it was saved, a content hash otherwise.
@@ -2934,6 +2947,70 @@ export default function Home() {
           guideKey
         );
       }
+      // First-render floor (Wave 18 Job C): a fresh guide must not
+      // first-render under 20 questions. When the core guide is
+      // thin, the top-up runs HERE, awaited, behind the "Generating"
+      // popup — the guide appears only once the floor is met (or
+      // the top-up's attempts are genuinely exhausted, in which
+      // case the honest thin-guide note is the fallback, as before).
+      // Enrichment starts only after the guide is shown, so the
+      // held top-up never races the enrichment merge's second
+      // top-up run (see the .then below — still the second chance
+      // on the enriched guide when the held run could not finish).
+      const generation = ++enrichmentTokenRef.current;
+      // Point the ref at the guide now on screen before the
+      // top-up's staleness checks run: the effect that syncs the
+      // ref only fires after a render, which may not have happened
+      // yet for a signed-out guide.
+      resultRef.current = generated;
+      const initialTotal = countGuideQuestions(generated).total;
+      const isThin = initialTotal < MIN_GUIDE_QUESTIONS;
+      let guideToShow: GenerateResult = generated;
+      if (isThin) {
+        setGeneratingProgress((prev) =>
+          heldTopUpProgressState(prev, initialTotal, MIN_GUIDE_QUESTIONS)
+        );
+        const topped = await topUpGuideAfterGenerate({
+          base: generated,
+          savedId,
+          generation,
+          onPopupTotal: (total) =>
+            setGeneratingProgress((prev) =>
+              heldTopUpProgressState(prev, total, MIN_GUIDE_QUESTIONS)
+            ),
+        });
+        // Wave 13 Fix 4, same guard as the stream above: the
+        // session ended while the held top-up was in flight — drop
+        // the result instead of showing the previous user's guide.
+        if (signOutCountRef.current !== signOutCountAtStart) return;
+        if (topped) {
+          guideToShow = topped;
+          const toppedTotal = countGuideQuestions(topped).total;
+          setGeneratingProgress((prev) =>
+            applyProgressEvent(prev, {
+              type: "topup-done",
+              added: Math.max(0, toppedTotal - initialTotal),
+            })
+          );
+          // The floor was reached BEFORE the first render, so the
+          // first render is clean: no "Added questions" banner,
+          // no growth note — the guide simply appears complete.
+          if (toppedTotal >= MIN_GUIDE_QUESTIONS) setTopUpStatus(null);
+        }
+      }
+      // The guide appears now — at the floor whenever the top-up
+      // could deliver, thin with its honest note only when the
+      // providers genuinely could not add more.
+      setResult(guideToShow);
+      setAnswers({});
+      setPracticeProgress({ answered: 0, correct: 0 });
+      setCheckpointByModule({});
+      setBestScores({});
+      setCollapsedModules({});
+      setActiveInlineSection("overview");
+      setSection("generate");
+      setResultView("guide");
+      setWorkspaceOpen(false);
       // Finishing sections (objectives, cheat sheet, FAQ, final
       // review) now arrive in the background via /api/enrich — the
       // core guide above is already showing and saved, so a slow
@@ -2942,36 +3019,32 @@ export default function Home() {
       // merges the sections in when they arrive and never throws.
       //
       // Wave 16 Job C: the question top-up ALSO starts here, in
-      // PARALLEL with enrichment — not chained behind it. The old
-      // chain waited for enrichment (up to ~155s of retries)
-      // before the top-up even started, so a thin guide sat on
-      // screen at 15 questions with the floor note (Dec 8
-      // re-test). The top-up and the enrichment merge are both
-      // written to compose (the merge matches on guide content,
-      // the top-up's save overlays only quiz + modules), so
-      // whichever lands second keeps the first's work. The .then
-      // below still runs the top-up a second time on the enriched
-      // guide — it no-ops when the floor is already met (the
-      // final-review questions count), and tops up when the
-      // parallel run failed or was discarded as stale.
-      const generation = ++enrichmentTokenRef.current;
-      // Point the ref at the guide now on screen before the
-      // top-up's staleness checks run: the effect that syncs the
-      // ref only fires after a render, which may not have happened
-      // yet for a signed-out guide.
-      resultRef.current = generated;
+      // PARALLEL with enrichment — not chained behind it — but only
+      // when the guide was NOT thin: a thin guide already ran its
+      // top-up above, held behind the popup, and re-running it here
+      // would double-call /api/more-practice for the same questions.
+      // The .then below still runs the top-up a second time on the
+      // enriched guide — it no-ops when the floor is already met
+      // (the final-review questions count), and tops up when the
+      // held run failed or was discarded as stale.
       const enrichPromise = enrichGuideInBackground({
         notes,
         images,
-        generated,
+        generated: guideToShow,
         savedId,
         generation,
         ageTier: effectiveAgeTier,
       });
-      void topUpGuideAfterGenerate({ base: generated, savedId, generation });
+      if (!isThin) {
+        void topUpGuideAfterGenerate({
+          base: guideToShow,
+          savedId,
+          generation,
+        });
+      }
       void enrichPromise.then((enriched) => {
         if (enrichmentTokenRef.current !== generation) return;
-        const base = enriched ?? generated;
+        const base = enriched ?? guideToShow;
         // Point the ref at the guide now on screen before the
         // top-up's staleness checks run: the effect that syncs the
         // ref only fires after a render, which may not have happened
@@ -2984,13 +3057,6 @@ export default function Home() {
       // below and the guide appears; the sections keep arriving with
       // their own inline status in the guide view.
       setGeneratingStage("finishing");
-      setAnswers({});
-      setPracticeProgress({ answered: 0, correct: 0 });
-      setCheckpointByModule({});
-      setBestScores({});
-      setSection("generate");
-      setResultView("guide");
-      setWorkspaceOpen(false);
       // Automatic feedback prompt (Wave 9 item 5): ask once for this
       // guide, 1.5s after it lands — never on the blank landing page.
       // The rules (once per guide, silent once feedback was submitted
@@ -4699,9 +4765,16 @@ export default function Home() {
               {/* Finishing sections (objectives, cheat sheet, FAQ,
                   final review) arrive in the background after the core
                   guide lands. While they are on their way the guide
-                  shows a subtle line; if every retry failed it offers
-                  a Retry button instead of silently leaving the
-                  sections out (live re-test 2026-11-26). */}
+                  shows a subtle line.
+                  Wave 18 Job C: when every retry failed, the old
+                  amber box ("Finishing sections couldn't load. The
+                  guide is complete without them…") alarmed the
+                  student over sections they never asked for — and
+                  claimed the guide was complete while offering a
+                  Retry for the missing parts. Now it is a quiet
+                  muted line with a Retry link: the guide itself is
+                  unaffected, and the sections arrive on their own
+                  next time the guide is opened (or on Retry). */}
               {enrichmentStatus === "pending" && (
                 <p className="flex items-center gap-2 text-sm font-medium text-ink-500">
                   <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
@@ -4709,22 +4782,18 @@ export default function Home() {
                 </p>
               )}
               {enrichmentStatus === "failed" && (
-                <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50/70 p-4 text-sm leading-relaxed text-ink-700">
-                  <p className="flex-1">
-                    <strong className="font-bold">
-                      Finishing sections couldn&apos;t load.
-                    </strong>{" "}
-                    The guide is complete without them — objectives, cheat
-                    sheet, FAQ and final review can be added now.
-                  </p>
+                <p className="text-sm text-ink-500">
+                  The finishing sections (objectives, cheat sheet, FAQ,
+                  final review) didn&apos;t load yet — your guide is still
+                  here to study.{" "}
                   <button
                     type="button"
                     onClick={retryEnrichment}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600"
+                    className="inline-flex items-center gap-1 font-bold text-brand-600 underline underline-offset-2 hover:text-brand-700"
                   >
                     <RotateCcw className="h-3.5 w-3.5" /> Retry
                   </button>
-                </div>
+                </p>
               )}
 
               {result && inlineNavSections.length > 0 && (

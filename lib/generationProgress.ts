@@ -343,6 +343,32 @@ export function applyProgressEvent(
 }
 
 /**
+ * Wave 18 Job C — progress state while a THIN guide is held behind
+ * the "Generating" popup for its question top-up (the first render
+ * must not show a guide under the 20-question floor). The stream's
+ * "done" event already pushed the bar to 100% with "your guide is
+ * ready" — but a thin guide is NOT ready to show yet, so this
+ * deliberately steps the bar back to the top-up position (96%) with
+ * the live count in the detail. That dip is honest, not a glitch:
+ * a new phase of real work started, driven by the top-up's own
+ * onProgress reports (one per server call that lands). The label
+ * never names a provider — Guide AI is doing the work.
+ */
+export function heldTopUpProgressState(
+  prev: GenerationProgressState,
+  total: number,
+  target: number
+): GenerationProgressState {
+  return {
+    ...prev,
+    percent: TOPUP_START_PERCENT,
+    label: `${PROGRESS_SERVICE_NAME} is adding more practice questions…`,
+    detail: `${total} of ${target} practice questions so far — your guide appears once it has all ${target}.`,
+    done: false,
+  };
+}
+
+/**
  * Server-side SSE stream for /api/generate. `emit` writes one
  * `data: {...}\n\n` frame per real step; `close` ends the stream.
  * Emitting after the client went away throws inside enqueue — that
