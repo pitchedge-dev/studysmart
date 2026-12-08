@@ -277,6 +277,34 @@ export default function AuthModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialMode, initialAccountSection, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked]);
 
+  // A Scholar code typed at sign-up — before the account existed,
+  // or while email confirmation was still pending — waits in
+  // localStorage (savePendingScholarCode, lib/scholarCodes.ts).
+  // Redeem it now that the account is signed in and this modal is
+  // open. Runs once per pending code: redeemScholarCode clears the
+  // pending copy on any final server answer, and only a network
+  // failure leaves it for the next open.
+  //
+  // WAVE 15.1 FIX (Dec 8): this effect MUST live above the
+  // `if (!open) return null` below. It used to sit below that early
+  // return (next to redeemScholarCode), so the component ran 30
+  // hooks while closed and 31 while open — React threw "Rendered
+  // more hooks than during the previous render" the instant the
+  // modal opened, crashing the whole app from every Sign in /
+  // Make an account entry point. Hooks must never sit below a
+  // conditional early return. The effect body already guards on
+  // `!open || !user`, and redeemScholarCode / scholarStorage are
+  // hoisted function declarations, so moving it here changes no
+  // behaviour — it only makes the hook order identical on every
+  // render. See lib/authModalHooks.test.ts, which pins this.
+  useEffect(() => {
+    if (!open || !user) return;
+    const pending = readPendingScholarCode(scholarStorage());
+    if (!pending) return;
+    void redeemScholarCode(pending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user?.id]);
+
   if (!open) return null;
 
   const configured = isSupabaseConfigured();
@@ -559,20 +587,9 @@ export default function AuthModal({
     }
   }
 
-  // A Scholar code typed at sign-up — before the account existed,
-  // or while email confirmation was still pending — waits in
-  // localStorage (savePendingScholarCode, lib/scholarCodes.ts).
-  // Redeem it now that the account is signed in and this modal is
-  // open. Runs once per pending code: redeemScholarCode clears the
-  // pending copy on any final server answer, and only a network
-  // failure leaves it for the next open.
-  useEffect(() => {
-    if (!open || !user) return;
-    const pending = readPendingScholarCode(scholarStorage());
-    if (!pending) return;
-    void redeemScholarCode(pending);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, user?.id]);
+  // (Wave 15.1: the pending-Scholar-code effect that used to live
+  // here moved above `if (!open) return null` — a hook below a
+  // conditional early return crashes the modal on open. See above.)
 
   async function handleSubmit() {
     if (!sb || !configured) return;

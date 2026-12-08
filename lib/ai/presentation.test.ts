@@ -142,6 +142,23 @@ async function main() {
     assertNoProviderName(stage.title, `stage title "${stage.id}"`);
     assertNoProviderName(stage.description, `stage description "${stage.id}"`);
   }
+  // Wave 15.1: the stage titles must match the progress-bar labels
+  // (lib/generationProgress.ts) — the Dec 8 re-test read the
+  // checklist, not the bar, and found "Checking your guide" with
+  // no "Guide AI is" prefix and a providers title with no attempt
+  // counter (the counter is live progress state, rendered by the
+  // popup when the stage is active — see GeneratingPopup.tsx).
+  assert.equal(
+    GENERATING_STAGES.find((s) => s.id === "checking")?.title,
+    "Guide AI is checking your guide",
+    "the checking stage title must carry the Guide AI prefix, like the bar label"
+  );
+  assert.ok(
+    (GENERATING_STAGES.find((s) => s.id === "providers")?.title ?? "").startsWith(
+      "Guide AI is building your guide"
+    ),
+    "the providers stage title must name Guide AI building the guide"
+  );
   assertNoProviderName(GENERATING_PROCESS, "GENERATING_PROCESS");
   assertNoProviderName(GENERATING_APOLOGY, "GENERATING_APOLOGY");
   assert.ok(

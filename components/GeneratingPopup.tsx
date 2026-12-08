@@ -46,7 +46,14 @@ export interface GeneratingStageMeta {
 }
 
 /** The stages, in the order they are reached. Never reorder silently:
- *  the stage machine and the tests rely on this order. */
+ *  the stage machine and the tests rely on this order.
+ *  Wave 15.1: the checking title carries the "Guide AI is" prefix
+ *  so it matches the progress-bar label ("Guide AI is checking
+ *  your guide…") — the old "Checking your guide" did not. The
+ *  providers title gains the live attempt counter at render time
+ *  (see the stage list below): the static title cannot hold a
+ *  counter, so the counter comes from progress state, never from
+ *  a guess. */
 export const GENERATING_STAGES: readonly GeneratingStageMeta[] = [
   {
     id: "providers",
@@ -56,7 +63,7 @@ export const GENERATING_STAGES: readonly GeneratingStageMeta[] = [
   },
   {
     id: "checking",
-    title: "Checking your guide",
+    title: "Guide AI is checking your guide",
     description:
       "Making sure the structure, practice questions and worked examples are solid before we show it to you.",
   },
@@ -254,6 +261,20 @@ export default function GeneratingPopup({
           <ol className="mt-5 space-y-2">
             {GENERATING_STAGES.map((s) => {
               const status = stageStatus(stage, s.id);
+              // Wave 15.1: while the providers stage is active, its
+              // title shows the LIVE attempt counter from progress
+              // state — the same "(attempt N of M)" the bar label
+              // carries — so the checklist matches what Wave 14
+              // claimed. Before the first attempt-start event
+              // arrives (attempt 0) there is no counter to show,
+              // so the plain title stands — never a guessed number.
+              const title =
+                s.id === "providers" &&
+                status === "active" &&
+                progress.attempt >= 1 &&
+                progress.totalAttempts >= 1
+                  ? `${s.title} (attempt ${progress.attempt} of ${progress.totalAttempts})`
+                  : s.title;
               return (
                 <li
                   key={s.id}
@@ -288,7 +309,7 @@ export default function GeneratingPopup({
                         status === "upcoming" ? "text-ink-400" : "text-ink-900"
                       }`}
                     >
-                      {s.title}
+                      {title}
                       {status === "active" ? "…" : ""}
                     </span>
                     <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">
