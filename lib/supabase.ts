@@ -200,6 +200,10 @@ export type Profile = {
   /** Built-in avatar choice (migration 0034). Null = no choice yet,
    *  the app shows display-name initials instead. */
   avatar_choice?: string | null;
+  /** Google profile photo URL, from the provider's user_metadata
+   *  (migration 0047, Wave 15 Job 1). Null = no photo supplied.
+   *  Shown only when no built-in avatar_choice is picked. */
+  avatar_url?: string | null;
   /** Site version the account last chose (migration 0035).
    *  Null = never chose; the app treats that as 'student'. */
   site_version?: SiteVersion | null;
@@ -296,7 +300,7 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
  *  profile is missing". Shared so the helpers and the tests can
  *  never disagree about which columns degrade. */
 export const PROFILE_MISSING_COLUMN_PATTERN =
-  /age_tier|avatar_choice|site_version|version_toggle_unlocked|onboarding_completed|onboarding_school_id|onboarding_school_role/i;
+  /age_tier|avatar_choice|avatar_url|site_version|version_toggle_unlocked|onboarding_completed|onboarding_school_id|onboarding_school_role/i;
 
 /** The ONE shared profile column set (Wave 7): every profile read
  *  in the app selects exactly these columns, so the main app and
@@ -309,7 +313,7 @@ export const PROFILE_MISSING_COLUMN_PATTERN =
  *  only so a select still degrades gracefully when a migration has
  *  not been applied live yet. */
 export const PROFILE_COLUMNS =
-  "user_id, username, display_name, age_tier, avatar_choice, site_version, version_toggle_unlocked, onboarding_completed, onboarding_school_id, onboarding_school_role, created_at";
+  "user_id, username, display_name, age_tier, avatar_choice, avatar_url, site_version, version_toggle_unlocked, onboarding_completed, onboarding_school_id, onboarding_school_role, created_at";
 
 /** Profile column sets, newest first. A select that names a column
  *  from a migration not yet applied live fails with 42703, so the

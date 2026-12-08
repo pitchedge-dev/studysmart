@@ -420,6 +420,32 @@ export function isPilotActive(redeemedAt: string | Date | null | undefined, now:
   return pilotDaysRemaining(redeemedAt, now) > 0;
 }
 
+/**
+ * Wave 15 Job 1 — ACCESS SECURITY RULE: is this school's plan
+ * actually live right now? A school-style email domain alone never
+ * grants premium access; only a verified ACTIVE plan does.
+ *   - subscription_status "active" (paid Stripe School Plan) → live.
+ *   - "pilot" → live only while the 30-day clock is still running.
+ *     A pilot whose redeemed date is null has no clock running yet
+ *     (never activated), so it counts as live — the same rule the
+ *     role-code expiry check (lib/roleCodes.ts) already uses.
+ *   - "past_due" / "cancelled" / anything else → not live.
+ * Callers that skip this check (domain match alone) re-introduce
+ * the bug this rule closes: expired pilots and lapsed schools
+ * routing users into the school portals.
+ */
+export function isSchoolPlanActive(
+  school: RegisteredSchool,
+  now: Date = new Date()
+): boolean {
+  if (school.subscriptionStatus === "active") return true;
+  if (school.subscriptionStatus === "pilot") {
+    if (!school.pilotRedeemedAt) return true;
+    return isPilotActive(school.pilotRedeemedAt, now);
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------------------
 // Founding 10 rate lock + department budget split.
 // ---------------------------------------------------------------------------

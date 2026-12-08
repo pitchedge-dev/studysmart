@@ -124,6 +124,20 @@ assert.match(
   /doesn't match this school and role/,
   "a mismatch names the mismatch",
 );
+// Wave 15 Job 1 — the teacher-seat-cap message is the deliberate
+// exception to the "portal is open" rule above: the pilot already
+// has 5 teachers, so the portal is genuinely NOT open for this
+// teacher, and the message must never claim otherwise.
+assert.match(
+  membershipFailureMessage("teacher-seat-cap"),
+  /already has 5 teachers/,
+  "the seat cap names the 5-teacher cap",
+);
+assert.doesNotMatch(
+  membershipFailureMessage("teacher-seat-cap"),
+  /portal is open/,
+  "the seat cap never claims the portal is open",
+);
 
 async function main(): Promise<void> {
   // 1. Happy path (admin): the user client creates the row, the
@@ -453,7 +467,39 @@ async function main(): Promise<void> {
     );
   }
 
-  // 14. saveOnboardingChoice threads the server's exact reason
+  // 14. Wave 15 Job 1 — the pilot already has 5 teachers: the
+  // membership RPC raises 'pilot_teacher_cap_reached' (migration
+  // 0048) on both clients, and the reason names the seat cap —
+  // never a generic failure, never a silent false.
+  {
+    const CAP: RpcResult = {
+      data: null,
+      error: { code: "P0001", message: "pilot_teacher_cap_reached" },
+    };
+    const authed = fakeCaller({
+      verify_school_role_code: [verifyRow({ role: "teacher" })],
+      create_school_membership_for_onboarding: [CAP],
+    });
+    const service = fakeCaller({
+      create_school_membership_for_onboarding: [CAP],
+    });
+    const out = await createMembershipForVerifiedCode(
+      authed,
+      service,
+      USER_ID,
+      SCHOOL_ID,
+      "teacher",
+      "TEST-TEACHER-1002",
+    );
+    assert.equal(out.created, false, "seat cap: not created");
+    assert.equal(
+      (out as { reason?: string }).reason,
+      "teacher-seat-cap",
+      "seat cap: the reason names the cap",
+    );
+  }
+
+  // 15. saveOnboardingChoice threads the server's exact reason
   // through to the wizard (and never invents one).
   {
     const memory = new Map<string, string>();

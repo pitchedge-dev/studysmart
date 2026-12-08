@@ -127,15 +127,33 @@ function AvatarSvg({ choice, size }: { choice: AvatarChoice; size: number }) {
 export default function Avatar({
   displayName,
   avatarChoice,
+  photoUrl,
   size = 36,
 }: {
   displayName: string | null | undefined;
   /** Stored profiles.avatar_choice value (or null/undefined). */
   avatarChoice?: string | null;
+  /** Google profile photo URL (profiles.avatar_url, Wave 15 Job 1).
+   *  Shown only when no built-in avatar_choice is picked — a picked
+   *  character always wins over the photo. */
+  photoUrl?: string | null;
   /** Diameter in px. */
   size?: number;
 }) {
   const choice = resolveAvatarChoice(avatarChoice);
+  if (!choice && photoUrl) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={photoUrl}
+        alt=""
+        width={size}
+        height={size}
+        style={{ width: size, height: size }}
+        className="block shrink-0 rounded-full object-cover"
+      />
+    );
+  }
   if (!choice) {
     return (
       <span
