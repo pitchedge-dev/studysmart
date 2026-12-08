@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  CheckCircle2,
   Flag,
   Flame,
   Heart,
@@ -9,32 +8,29 @@ import {
   Snowflake,
   Sparkles,
   Timer,
-  XCircle,
 } from "lucide-react";
 import {
-  isPowerUpTile,
   powerUpTileKind,
   realmTileForCorrectCount,
   type ArenaConcept,
   type ArenaPowerUpKind,
 } from "@/lib/arenaConcepts";
-import { sameAnswer } from "@/lib/arenaQuestions";
+import ArenaQuestionPanel from "./ArenaQuestionPanel";
 
 /**
  * The Arena Realm (Wave 9, item 4): the full world built for the
  * concept the student picked.
  *
- * HONEST 2-D, NOT 3-D: a real WebGL 3-D world is not feasible in
- * this free-tier browser build (no 3-D dependency in the project,
- * and a true 3-D scene is out of scope for one wave). What this
- * builds instead is the richest interactive 2-D realm feasible:
- * a serpentine board world — one tile per question, plus START —
- * where every player's avatar token advances one tile per correct
- * answer, power-up tiles grant real power-ups, the current
- * question's tile glows, and the study questions themselves drive
- * every move. The questions come from the generated game (the
- * existing generation path, grounded in the study material) — never
- * invented here.
+ * This is the 2-D realm: an animated serpentine board world — one
+ * tile per question, plus START — where every player's avatar token
+ * advances one tile per correct answer, power-up tiles grant real
+ * power-ups, the current question's tile glows, and the study
+ * questions themselves drive every move. Since Wave 17 it is also
+ * the honest FALLBACK: when the browser has no WebGL, BattleArena
+ * shows this realm instead of the 3D world and labels it as the 2D
+ * fallback on screen — never pretending it is 3D. The questions
+ * come from the generated game (the existing generation path,
+ * grounded in the study material) — never invented here.
  *
  * Multiplayer: the realm is turn-based on the shared device, the
  * same as the Arena's trivia — each player's token is their own
@@ -347,122 +343,24 @@ export default function ArenaRealm({
         )}
       </div>
 
-      {/* The question driving this tile. */}
-      <div>
-        <div className="progress-track">
-          <div
-            className="progress-fill"
-            style={{ width: `${((current + 1) / total) * 100}%` }}
-          />
-        </div>
-        <p className="mt-3 text-xs font-bold uppercase tracking-wide text-ink-400">
-          Tile {currentTile} of {total}
-          {isPowerUpTile(current)
-            ? ` — power-up tile! Answer right to earn: ${POWER_UP_LABELS[powerUpTileKind(current) ?? "fifty"]}`
-            : ""}
-        </p>
-        <p className="mt-2 text-base font-bold leading-relaxed text-ink-900">
-          {question.question}
-        </p>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          {question.options
-            .filter((o) => !removedOptions.includes(o))
-            .map((opt) => {
-              const isCorrect = sameAnswer(opt, question.correctAnswer);
-              const isPicked = opt === selected;
-              let cls = "";
-              if (selected) {
-                if (isCorrect) cls = "option-correct arena-flash";
-                else if (isPicked) cls = "option-wrong arena-shake";
-                else cls = "option-dimmed";
-              }
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => onPick(opt)}
-                  disabled={!!selected}
-                  className={`option-btn ${cls}`}
-                >
-                  <span>{opt}</span>
-                  {selected && isCorrect && (
-                    <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" />
-                  )}
-                  {selected && isPicked && !isCorrect && (
-                    <XCircle className="h-5 w-5 shrink-0 text-red-600" />
-                  )}
-                </button>
-              );
-            })}
-        </div>
-        {selected && (
-          <div className="feedback-neutral mt-4">
-            {timedOut && (
-              <p className="font-semibold text-amber-700">
-                Time ran out — the correct answer is: {question.correctAnswer}
-              </p>
-            )}
-            <p>
-              <strong>Explanation:</strong> {question.explanation}
-            </p>
-            {timedOut ? (
-              <p className="mt-1.5 text-xs font-medium text-ink-400">
-                A life is lost — answer faster next time!
-              </p>
-            ) : sameAnswer(selected, question.correctAnswer) && lastAward ? (
-              <p className="mt-1.5 text-xs font-medium text-ink-400">
-                +{lastAward.base} base
-                {lastAward.speed > 0
-                  ? ` · +${lastAward.speed} speed bonus`
-                  : ""}
-                {lastAward.combo > 0
-                  ? ` · +${lastAward.combo} streak bonus`
-                  : ""}{" "}
-                = +{lastAward.total} points — your token moves a tile!
-                {isPowerUpTile(current)
-                  ? ` Power-up tile — you earned: ${POWER_UP_LABELS[powerUpTileKind(current) ?? "fifty"]}.`
-                  : ""}
-                {relayActive ? " Those points go to the team score." : ""}
-              </p>
-            ) : (
-              <p className="mt-1.5 text-xs font-medium text-ink-400">
-                Not quite — the correct answer is highlighted above. Your
-                token stays put, and a life is lost.
-              </p>
-            )}
-            {relayActive && relayNextName && !isLastQuestion && (
-              <p className="mt-1.5 text-xs font-bold text-emerald-700">
-                Next up: {relayNextName} — pass the device to them.
-              </p>
-            )}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={onNext}
-                className="btn-primary"
-              >
-                {isLastQuestion
-                  ? relayActive
-                    ? "See team results"
-                    : "See Results"
-                  : relayActive && relayNextName
-                    ? `Next — ${relayNextName}'s turn`
-                    : "Next Question"}
-              </button>
-              {selected !== "__timeout__" &&
-                !sameAnswer(selected, question.correctAnswer) && (
-                  <button
-                    type="button"
-                    onClick={onAskTutor}
-                    className="btn-secondary"
-                  >
-                    <Sparkles className="h-4 w-4 text-brand-600" /> Ask AI Tutor
-                  </button>
-                )}
-            </div>
-          </div>
-        )}
-      </div>
+      {/* The question driving this tile — shared with the 3D
+          world (ArenaQuestionPanel), so both realms ask the same
+          questions the same way. */}
+      <ArenaQuestionPanel
+        question={question}
+        current={current}
+        total={total}
+        removedOptions={removedOptions}
+        selected={selected}
+        timedOut={timedOut}
+        lastAward={lastAward}
+        relayActive={relayActive}
+        relayNextName={relayNextName}
+        isLastQuestion={isLastQuestion}
+        onPick={onPick}
+        onNext={onNext}
+        onAskTutor={onAskTutor}
+      />
     </div>
   );
 }

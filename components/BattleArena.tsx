@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   ArrowLeft,
   BookOpen,
@@ -33,6 +34,20 @@ import TutorPanel from "./TutorPanel";
 import BlitzMode from "./BlitzMode";
 import ArenaConceptPicker from "./ArenaConceptPicker";
 import ArenaRealm from "./ArenaRealm";
+/** The 3D world (Wave 17, Job 4) loads LAZILY — dynamic import,
+ *  no SSR — so the three.js bundle never joins the Arena's (or
+ *  the app's) initial load. It mounts only when the Realm opens
+ *  on a WebGL-capable browser; otherwise the 2D realm below shows
+ *  instead, labelled as the fallback. */
+const ArenaWorld3D = dynamic(() => import("./ArenaWorld3D"), {
+  ssr: false,
+  loading: () => (
+    <div className="mt-4 rounded-2xl border border-ink-100 bg-white p-6 text-center text-sm font-medium text-ink-400">
+      <Loader2 className="mx-auto h-5 w-5 animate-spin text-brand-600" />
+      <p className="mt-2">Building your 3D world…</p>
+    </div>
+  ),
+});
 import FeedbackModal from "./FeedbackModal";
 import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
@@ -97,6 +112,10 @@ import {
   type LeaderboardEntry,
   type LocalArenaResult,
 } from "@/lib/arenaScores";
+import {
+  detectWebGLSupport,
+  resolveArenaWorldMode,
+} from "@/lib/arenaWorldThemes";
 import {
   applyBossCorrectAnswer,
   applyBossHit,
@@ -376,6 +395,16 @@ export default function BattleArena({
    *  Realm instead of trivia. A ref, not state, like the Blitz/Lie
    *  launch flags below. */
   const realmAfterGenerateRef = useRef(false);
+  /** WebGL probe for the 3D world (Wave 17, Job 4): null until the
+   *  client-side probe has run (first mount), then true when this
+   *  browser can really open a WebGL context, false when it cannot
+   *  — in which case the Realm shows the 2D realm and labels it as
+   *  the 2D fallback instead of pretending it is 3D. */
+  const [webglAvailable, setWebglAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    setWebglAvailable(detectWebGLSupport());
+  }, []);
+  const arenaWorldMode = resolveArenaWorldMode(webglAvailable);
   /** Player-count prompt (Wave 9, item 4d): a guide → Arena
    *  conversion asks how many people are playing BEFORE building.
    *  The pending build waits in this ref until the count is picked. */
@@ -4517,17 +4546,22 @@ export default function BattleArena({
             </div>
           )}
 
-          {/* The Realm (Wave 9, item 4): the animated board world for
-              the chosen concept. Same questions, same scoring, same
-              timer and lives as trivia — only the world around them
-              changes: tokens advance a tile per correct answer, and
-              power-up tiles grant real power-ups. Multiplayer
-              (including two-player) plays here turn by turn on the
-              shared device, with one token per player; a lobby's
-              players are the tokens when the game was started from
-              one. */}
+          {/* The Realm (Wave 9, item 4 — 3D world in Wave 17):
+              the animated world for the chosen concept. Same
+              questions, same scoring, same timer and lives as
+              trivia — only the world around them changes. On a
+              WebGL browser the game plays in the full interactive
+              3D world (ArenaWorld3D, lazily loaded); without WebGL
+              it plays in the 2D realm instead, and the banner says
+              so plainly — never pretending the 2D board is 3D.
+              Multiplayer (including two-player) plays here turn by
+              turn on the shared device, with one token per player;
+              a lobby's players are the tokens when the game was
+              started from one. */}
           {playMode === "realm" && question && !overtime && (
-            <ArenaRealm
+            <>
+              {arenaWorldMode === "3d" ? (
+                <ArenaWorld3D
               concept={chosenConcept}
               questions={game.questions}
               current={current}
@@ -4559,7 +4593,56 @@ export default function BattleArena({
               onNext={nextQuestion}
               onUsePowerUp={usePowerUp}
               onAskTutor={openTutorForCurrentMiss}
-            />
+                />
+              ) : arenaWorldMode === "2d-fallback" ? (
+                <>
+                  <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
+                    2D fallback — this browser doesn&apos;t support WebGL 3D,
+                    so you&apos;re playing the 2D realm instead. Everything
+                    else is the same: the same questions, tiles, and
+                    power-ups.
+                  </p>
+                  <ArenaRealm
+              concept={chosenConcept}
+              questions={game.questions}
+              current={current}
+              turn={turn}
+              playerLabels={
+                relayActive && relayRoster
+                  ? relayRoster
+                  : scores.map((_, i) => `Player ${i + 1}`)
+              }
+              scores={scores}
+              correctCounts={playerStats.map((s) => s.correct)}
+              lives={lives}
+              streaks={streaks}
+              powerUps={powerUps}
+              shieldActive={shieldActive}
+              removedOptions={removedOptions}
+              selected={selected}
+              timedOut={timedOut}
+              timeLeft={timeLeft}
+              timedSeconds={timedSeconds}
+              lastAward={lastAward}
+              relayActive={relayActive}
+              relayHandoff={relayHandoff}
+              relayNextName={relayNextName}
+              isLastQuestion={
+                current + 1 >= game.questions.length || lives <= 0
+              }
+              onPick={pick}
+              onNext={nextQuestion}
+              onUsePowerUp={usePowerUp}
+              onAskTutor={openTutorForCurrentMiss}
+                  />
+                </>
+              ) : (
+                <div className="mt-4 rounded-2xl border border-ink-100 bg-white p-6 text-center text-sm font-medium text-ink-400">
+                  <Loader2 className="mx-auto h-5 w-5 animate-spin text-brand-600" />
+                  <p className="mt-2">Checking for 3D support…</p>
+                </div>
+              )}
+            </>
           )}
 
           {playMode === "flashcards" && cards.length > 0 && (

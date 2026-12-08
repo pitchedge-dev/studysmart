@@ -16,13 +16,13 @@
  * the concept → full-game prompt mapping, the player-count prompt
  * values, and the play-mode list (the old modes stay listed).
  *
- * HONEST 3-D SCOPING (Dec 6): a real WebGL 3-D world is NOT built
- * here. The project has no 3-D dependency (no three.js), and a true
- * 3-D scene is out of scope for this free-tier browser build in one
- * wave. The Realm is the richest interactive 2-D world feasible
- * instead: an animated serpentine board, avatar tokens that move
- * tile by tile as players answer, power-up tiles, live effects, and
- * the study questions driving every move. Nothing is faked as 3-D.
+ * 3-D WORLD (Wave 17, Job 4): the Realm now has a real WebGL 3-D
+ * world (components/ArenaWorld3D.tsx, three.js, lazily loaded)
+ * themed to the picked concept — see lib/arenaWorldThemes.ts for
+ * the concept → world mapping. This 2-D board (ArenaRealm.tsx)
+ * stays as the honest fallback when the browser has no WebGL, and
+ * BattleArena labels it as the 2D fallback on screen. Nothing is
+ * faked as 3-D.
  */
 import { z } from "zod";
 
