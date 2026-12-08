@@ -407,6 +407,134 @@ export function clearOnboardingChoiceLocally(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Trial-role handoff (Wave 16 Job D(b)) — /?role=teacher …
+// ---------------------------------------------------------------------------
+
+/** The /?role= trial role, kept across the sign-up gap. The page
+ *  strips ?role= when the make-an-account modal opens, and the
+ *  sign-up then reloads the page (email confirmation link, or a
+ *  Google redirect) — the in-memory trialRole dies in both cases,
+ *  so the wizard's role step showed all four roles unselected
+ *  (Dec 8 re-test). This device copy survives the reload; the
+ *  wizard consumes (removes) it when it applies the role. */
+export const TRIAL_ROLE_STORAGE_KEY = "studysmart:trial-role";
+
+/** A stored trial role is a fresh handoff, not a standing
+ *  preference: older than a day it is stale (an abandoned
+ *  sign-up) and reads as absent. */
+export const TRIAL_ROLE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export function saveTrialRoleLocally(
+  storage: OnboardingChoiceStorage | null,
+  role: OnboardingRole
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(
+      TRIAL_ROLE_STORAGE_KEY,
+      JSON.stringify({ role, at: Date.now() })
+    );
+  } catch {
+    // Private mode / full storage: the in-memory trialRole still
+    // works for a sign-up that does not reload the page.
+  }
+}
+
+export function readTrialRoleLocally(
+  storage: OnboardingChoiceStorage | null
+): OnboardingRole | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(TRIAL_ROLE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      role?: unknown;
+      at?: unknown;
+    };
+    if (!isOnboardingRole(parsed.role)) return null;
+    if (
+      typeof parsed.at === "number" &&
+      Date.now() - parsed.at > TRIAL_ROLE_MAX_AGE_MS
+    ) {
+      return null;
+    }
+    return parsed.role;
+  } catch {
+    return null;
+  }
+}
+
+export function clearTrialRoleLocally(
+  storage: OnboardingChoiceStorage | null
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(TRIAL_ROLE_STORAGE_KEY);
+  } catch {
+    // Already gone or unwritable — nothing to do.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// "Skip for now" persistence (Wave 16 Job D(d))
+// ---------------------------------------------------------------------------
+
+/** "Skip for now" used to write nothing anywhere — the dismissal
+ *  was useState only, so the wizard reappeared on every fresh tab
+ *  for accounts that skipped it (Dec 8 re-test). A skip is now
+ *  persisted per account on this device, separately from
+ *  completion: it must NOT set onboarding_completed=true, which
+ *  would falsely mark setup done and flip school detection to
+ *  "individual". A skipped user can still finish setup later via
+ *  the "Finish setup" nudge on the home page. */
+export const ONBOARDING_SKIPPED_KEY_PREFIX =
+  "studysmart:onboarding-skipped:";
+
+export function onboardingSkippedKey(userId: string): string {
+  return `${ONBOARDING_SKIPPED_KEY_PREFIX}${userId}`;
+}
+
+export function markOnboardingSkippedLocally(
+  storage: OnboardingChoiceStorage | null,
+  userId: string | null | undefined
+): void {
+  if (!storage || !userId) return;
+  try {
+    storage.setItem(onboardingSkippedKey(userId), "1");
+  } catch {
+    // Private mode / full storage: the skip holds for this
+    // session only, as before.
+  }
+}
+
+/** True when this account skipped the wizard on this device. A
+ *  missing user id reads as not-skipped — the gate only hides the
+ *  wizard for a known account's own skip, never for a stranger. */
+export function wasOnboardingSkippedLocally(
+  storage: OnboardingChoiceStorage | null,
+  userId: string | null | undefined
+): boolean {
+  if (!storage || !userId) return false;
+  try {
+    return storage.getItem(onboardingSkippedKey(userId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function clearOnboardingSkippedLocally(
+  storage: OnboardingChoiceStorage | null,
+  userId: string | null | undefined
+): void {
+  if (!storage || !userId) return;
+  try {
+    storage.removeItem(onboardingSkippedKey(userId));
+  } catch {
+    // Already gone or unwritable — nothing to do.
+  }
+}
+
 /** What the wizard POSTs to /api/onboarding/complete. */
 export type OnboardingCompleteBody =
   | { individual: true }

@@ -11,6 +11,9 @@ import {
 } from "@/lib/googleSchoolAccess";
 import { joinSchool } from "@/lib/schoolSupabase";
 import {
+  clearTrialRoleLocally,
+  onboardingLocalStorage,
+  readTrialRoleLocally,
   saveOnboardingChoice,
   schoolJoinForVerifiedRole,
   type OnboardingCompleteBody,
@@ -246,35 +249,61 @@ export default function OnboardingWizard({
   // Deep link from /schools-partner (?role=teacher … — see
   // onboardingLinkForRole in lib/roleCodes.ts): preselect the role
   // and jump straight to the code step, so the user only has to
-  // type the code their school was emailed. Runs once, on mount —
-  // after that the user owns the role: Back / "Pick a different
-  // role" never re-applies the link. An unknown or missing role
-  // leaves the wizard on its normal "Are you part of a school?"
-  // first step. Read in an effect (not render) so server rendering
-  // never touches window.
+  // type the code their school was emailed. An unknown or missing
+  // role leaves the wizard on its normal "Are you part of a
+  // school?" first step. Read in an effect (not render) so server
+  // rendering never touches window.
   //
   // Wave 12 Fix 4: the initialRole prop wins over the URL — a
   // signed-out visitor's ?role= param was stripped when the
   // make-an-account modal opened, so the prop is the only copy
   // left by the time the wizard mounts after sign-up.
+  //
+  // Wave 16 Job D(b): the prop is NOT the only copy any more — it
+  // dies on the email-confirmation reload (the sign-up has no
+  // session yet, so the wizard mounts fresh with no prop and the
+  // param already stripped, and the role step showed all four
+  // roles unselected — Dec 8 re-test). The role is also persisted
+  // in localStorage when the modal opens (lib/onboarding.ts
+  // saveTrialRoleLocally); this effect reads that stored copy
+  // second, the live URL third, and CONSUMES the stored copy when
+  // it applies. It also re-runs when initialRole changes (a late
+  // handoff after mount), once per distinct value — after that
+  // the user owns the role: Back / "Pick a different role" never
+  // re-applies the link.
   const deepLinkApplied = useRef(false);
+  const appliedInitialRole = useRef<OnboardingRole | null>(null);
   useEffect(() => {
-    if (deepLinkApplied.current) return;
-    deepLinkApplied.current = true;
-    const linked =
-      initialRole ??
-      (typeof window === "undefined"
-        ? null
-        : roleFromQueryParam(
-            new URLSearchParams(window.location.search).get("role"),
-          ));
-    if (!linked) return;
-    setRole(linked);
-    setCode("");
-    setMessage(null);
-    setStep("code");
+    const applyLinked = (linked: OnboardingRole) => {
+      setRole(linked);
+      setCode("");
+      setMessage(null);
+      setStep("code");
+    };
+    if (!deepLinkApplied.current) {
+      deepLinkApplied.current = true;
+      const stored = readTrialRoleLocally(onboardingLocalStorage());
+      const linked =
+        initialRole ??
+        stored ??
+        (typeof window === "undefined"
+          ? null
+          : roleFromQueryParam(
+              new URLSearchParams(window.location.search).get("role"),
+            ));
+      if (initialRole) appliedInitialRole.current = initialRole;
+      if (linked) {
+        clearTrialRoleLocally(onboardingLocalStorage());
+        applyLinked(linked);
+      }
+      return;
+    }
+    if (initialRole && appliedInitialRole.current !== initialRole) {
+      appliedInitialRole.current = initialRole;
+      applyLinked(initialRole);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initialRole]);
 
   /** POST a /complete body with the signed-in token, shaped for
    *  saveOnboardingChoice (lib/onboarding.ts). membershipCreated
@@ -702,24 +731,44 @@ export default function OnboardingWizard({
           <div className="mt-4 space-y-3">
             <p className="text-sm font-bold">What&apos;s your role at your school?</p>
             <div className="space-y-2">
-              {ROLES.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => {
-                    setRole(r.id);
-                    setCode("");
-                    setMessage(null);
-                    setStep("code");
-                  }}
-                  className="w-full rounded-xl border border-ink-200 p-3 text-left transition hover:border-brand-400 hover:bg-brand-50"
-                >
-                  <span className="block text-sm font-bold">{r.label}</span>
-                  <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">
-                    {r.description}
-                  </span>
-                </button>
-              ))}
+              {ROLES.map((r) => {
+                // Wave 16 Job D(b): the preselected role is VISIBLE
+                // here — the old buttons had no selected state at
+                // all, so even a set role (e.g. after "← Pick a
+                // different role" from the code step) looked
+                // unselected.
+                const selected = role === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setRole(r.id);
+                      setCode("");
+                      setMessage(null);
+                      setStep("code");
+                    }}
+                    className={
+                      selected
+                        ? "w-full rounded-xl border-2 border-brand-500 bg-brand-50 p-3 text-left transition"
+                        : "w-full rounded-xl border border-ink-200 p-3 text-left transition hover:border-brand-400 hover:bg-brand-50"
+                    }
+                  >
+                    <span className="flex items-center justify-between text-sm font-bold">
+                      {r.label}
+                      {selected && (
+                        <span className="rounded-full bg-brand-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                          Selected
+                        </span>
+                      )}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">
+                      {r.description}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
             <button
               type="button"

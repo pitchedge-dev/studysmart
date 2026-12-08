@@ -95,7 +95,7 @@ import StreakWidget from "@/components/StreakWidget";
 import CommandPalette, { type PaletteAction } from "@/components/CommandPalette";
 import SectionNav from "@/components/SectionNav";
 import ReviewQueue, { BrainSaverDrip } from "@/components/ReviewQueue";
-import FocusTimer from "@/components/FocusTimer";
+import FocusTimer, { FOCUS_TIMER_STORAGE_KEY } from "@/components/FocusTimer";
 import PomodoroPill from "@/components/PomodoroPill";
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
 import StudyBuddyPact from "@/components/StudyBuddyPact";
@@ -196,16 +196,21 @@ import { authedFetch } from "@/lib/authedFetch";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import {
   clearOnboardingChoiceLocally,
+  clearOnboardingSkippedLocally,
+  clearTrialRoleLocally,
   earlyAdminRouteForPendingSignIn,
   effectiveSchoolRole,
   isRejectedNonStudentMembership,
   localChoiceToCompleteBody,
+  markOnboardingSkippedLocally,
   onboardingLocalStorage,
   readOnboardingChoiceLocally,
   resolveSchoolDetectionSource,
   saveOnboardingChoice,
+  saveTrialRoleLocally,
   shouldShowOnboarding,
   shouldWaitForWizardChoice,
+  wasOnboardingSkippedLocally,
 } from "@/lib/onboarding";
 import { strayMembershipIdsForIndividual } from "@/lib/membershipRepair";
 import {
@@ -230,6 +235,17 @@ import type { CurveballQuestion } from "@/lib/curveball";
 import AuthModal from "@/components/AuthModal";
 import { ensureProfile } from "@/lib/profileRepair";
 import { tierForGradeRange, type AgeTierId } from "@/lib/ageTier";
+import {
+  HOMEWORK_CHAT_KEY,
+  HOMEWORK_SKETCH_KEY,
+} from "@/lib/homeworkTutor";
+import {
+  PLAN_STORAGE_KEY,
+  SCHOLAR_REMINDER_STORAGE_KEY,
+  SCHOOL_CODE_STORAGE_KEY,
+  SCHOOL_NAME_STORAGE_KEY,
+  USAGE_STORAGE_KEY,
+} from "@/lib/pricing";
 import type { PanicFact } from "@/lib/panic";
 import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
@@ -575,6 +591,11 @@ export default function Home() {
   // reappears until the next page load, and onDone also refreshes
   // the profile so the gate re-evaluates from the stored row.
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  // Wave 16 Job D(d): the "Finish setup" nudge re-opens the wizard
+  // for an account that skipped it — the persisted skip (see the
+  // gate below) would otherwise hide it again. Set only by that
+  // nudge; cleared by onSkip/onDone and by sign-out.
+  const [forceShowOnboarding, setForceShowOnboarding] = useState(false);
   // School detection settlement: the wizard must never mount before
   // the detection effect has decided this user's route (a School
   // Admin pending a redirect to /school-admin must never be
@@ -699,6 +720,13 @@ export default function Home() {
   // (legacy / pre-wizard accounts were nagged on every home visit).
   // Students count via matchedSchool; teachers/admins via the
   // approved-membership flag the detection effect records.
+  //
+  // Wave 16 Job D(d): a persisted "Skip for now" also hides it —
+  // the old dismissal was useState only, so the wizard reappeared
+  // on every fresh tab for accounts that skipped it. The skip is
+  // per-account (studysmart:onboarding-skipped:<userId>), never
+  // completion, and the "Finish setup" nudge re-opens the wizard
+  // through forceShowOnboarding.
   const showOnboardingWizard =
     user !== null &&
     profile !== null &&
@@ -713,7 +741,9 @@ export default function Home() {
     ) &&
     schoolDetectionSettled &&
     !adminRouteTaken &&
-    !onboardingDismissed &&
+    (!onboardingDismissed || forceShowOnboarding) &&
+    (!wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id) ||
+      forceShowOnboarding) &&
     !peekAdminRoutePending(user.id);
   // Wave 15 Job 1 — the unregistered-school banner (AuthModal,
   // Plan & billing): the signed-in user's email is school-style
@@ -1575,15 +1605,25 @@ export default function Home() {
   // and in refreshAuth's no-session branches (covers the AuthModal
   // sign-out path, which calls onAuthChanged → refreshAuth).
   //
-  // Deliberately NOT cleared: the generate form's draft
-  // (inputText / uploadedFiles / images — usable signed out, and
-  // not a guide), device prefs (darkMode / style), and the Wave 11
+  // Wave 16 Job D(c): React state alone was NOT enough — the Dec 8
+  // re-test showed the next account inheriting the previous
+  // account's 75 XP / 1-day streak, paused focus timer and
+  // answered homework. FocusTimer and HomeworkHelp rehydrate
+  // mount-once from GLOBAL localStorage keys, and the plan /
+  // school keys are global too, so this also removes those keys
+  // (and the generate form's draft — the next account must not
+  // see the previous account's topic, files or images). The two
+  // components are also remounted per account (key={user?.id}) so
+  // they re-read fresh state on the next sign-in. Deliberately
+  // NOT cleared: device prefs (darkMode / style), and the Wave 11
   // localStorage onboarding mirror — the mirror is the signed-in
   // user's fallback for a server save that could not land, and
   // refreshAuth retries it on their next sign-in; only a completed
-  // onboarding clears it, exactly as before. The activity hook
-  // reloads its own per-user local state when user?.id changes, so
-  // its "continue where you left off" entry needs no help here.
+  // onboarding clears it, exactly as before. (Known latent gap,
+  // flagged not fixed: the mirror carries no user id, so a
+  // server-save failure followed by a different account signing
+  // in on the same device could replay the first user's choice —
+  // it only ever writes on a failed server save.)
   // Only ever called after mount (from the auth listener and from
   // refreshAuth), so the setters it references — including the ones
   // declared later in this component — are all initialised.
@@ -1598,6 +1638,31 @@ export default function Home() {
     lastEnrichInputRef.current = null;
     hubPanicGuideIdRef.current = null;
     quizShownAtRef.current = null;
+    // Per-user browser state (Wave 16 Job D(c)): global
+    // localStorage keys that no React reset ever touched. Never
+    // throws (private mode): a key that cannot be removed simply
+    // stays, and the per-account remount below still re-reads.
+    try {
+      const storage = onboardingLocalStorage();
+      if (storage) {
+        storage.removeItem(FOCUS_TIMER_STORAGE_KEY);
+        storage.removeItem(HOMEWORK_CHAT_KEY);
+        storage.removeItem(HOMEWORK_SKETCH_KEY);
+        storage.removeItem(PLAN_STORAGE_KEY);
+        storage.removeItem(USAGE_STORAGE_KEY);
+        storage.removeItem(SCHOOL_CODE_STORAGE_KEY);
+        storage.removeItem(SCHOOL_NAME_STORAGE_KEY);
+        storage.removeItem(SCHOLAR_REMINDER_STORAGE_KEY);
+        clearTrialRoleLocally(storage);
+      }
+    } catch {
+      // Storage unavailable — the React resets below still apply.
+    }
+    // The generate form's draft is per-user input, not a device
+    // preference: the next account starts with an empty topic box.
+    setInputText("");
+    setUploadedFiles([]);
+    setImages([]);
     // The guide itself, and everything that describes it.
     setResult(null);
     setSavedGuideId(null);
@@ -1649,6 +1714,7 @@ export default function Home() {
     // this tab starts clean (a stale dismissal would hide the
     // wizard from a different account).
     setOnboardingDismissed(false);
+    setForceShowOnboarding(false);
     setSchoolDetectionSettled(false);
     setAdminRouteTaken(false);
     // Back to the landing view: the generate tab with no guide.
@@ -1717,6 +1783,12 @@ export default function Home() {
   // The param is stripped from the URL as the modal opens, so a
   // reload does not re-open it; the role survives in trialRole
   // state and reaches the wizard through its initialRole prop.
+  //
+  // Wave 16 Job D(b): the role ALSO survives in localStorage
+  // (saveTrialRoleLocally) — the in-memory copy dies on the
+  // email-confirmation reload that follows sign-up, and the wizard
+  // then showed all four roles unselected (Dec 8 re-test). The
+  // wizard consumes the stored copy when it applies the role.
   useEffect(() => {
     const sb = getSupabase();
     if (!sb) return;
@@ -1731,6 +1803,7 @@ export default function Home() {
       );
       if (!linked) return;
       setTrialRole(linked);
+      saveTrialRoleLocally(onboardingLocalStorage(), linked);
       setAuthInitialMode("signup");
       setAuthOpen(true);
       try {
@@ -3866,6 +3939,42 @@ export default function Home() {
         </div>
       )}
 
+      {/* Finish setup (Wave 16 Job D(d)): the way back for an
+          account that skipped onboarding — the wizard is hidden by
+          the persisted skip, so without this there would be no way
+          to complete setup later. Only for a signed-in account
+          whose setup is still incomplete. */}
+      {section === "generate" &&
+        !result &&
+        !loading &&
+        user !== null &&
+        profile !== null &&
+        schoolDetectionSettled &&
+        !showOnboardingWizard &&
+        shouldShowOnboarding(
+          { onboarding_completed: onboardingState?.completed ?? null },
+          {
+            hasSchoolMembership:
+              matchedSchool !== null || hasApprovedMembership,
+          }
+        ) &&
+        wasOnboardingSkippedLocally(onboardingLocalStorage(), user.id) && (
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-200 bg-brand-50 p-4 shadow-sm">
+            <p className="text-sm leading-relaxed text-brand-900">
+              <strong>Your setup isn&apos;t finished yet.</strong> Finish
+              it to unlock your school portal or confirm you&apos;re
+              learning on your own.
+            </p>
+            <button
+              type="button"
+              onClick={() => setForceShowOnboarding(true)}
+              className="btn-primary justify-center"
+            >
+              Finish setup
+            </button>
+          </div>
+        )}
+
       {/* Hero */}
       {section === "generate" && !result && !loading && (
         <div className="hero-glow animate-fade-up -mx-4 px-4 pb-2 pt-10 text-center sm:-mx-6 sm:px-6 sm:pt-14">
@@ -4033,7 +4142,12 @@ export default function Home() {
             </div>
           )}
           <div id="focus-timer">
+            {/* Wave 16 Job D(c): remounted per account, so the
+                timer re-reads its (now per-sign-in-cleared)
+                storage instead of showing the previous account's
+                paused timer from mount-once memory. */}
             <FocusTimer
+              key={user?.id ?? "signed-out"}
               completedSessions={activity.totalFocusSessions}
               onFocusComplete={(tabLocked) => {
                 activity.recordFocusSession(tabLocked);
@@ -5597,7 +5711,11 @@ export default function Home() {
           never just gives the answer (homeworkMode in /api/chat). */}
       {section === "homework" && (
         <section className="mt-8 animate-fade-up">
+          {/* Wave 16 Job D(c): remounted per account, so the chat
+              and sketchpad re-read fresh (cleared) state instead of
+              showing the previous account's answered problems. */}
           <HomeworkHelp
+            key={user?.id ?? "signed-out"}
             studyGuide={
               importedHomeworkText ??
               (result ? guideContentForGame : undefined)
@@ -5896,12 +6014,29 @@ export default function Home() {
           // the same session does not inherit a stale trial role.
           initialRole={trialRole ?? undefined}
           onDone={() => {
+            // Completion clears any persisted skip for this
+            // account (Wave 16 Job D(d)): a finished setup must
+            // not leave a stale skip behind.
+            clearOnboardingSkippedLocally(
+              onboardingLocalStorage(),
+              user?.id
+            );
             setOnboardingDismissed(true);
+            setForceShowOnboarding(false);
             setTrialRole(null);
             void refreshAuth();
           }}
           onSkip={() => {
+            // Wave 16 Job D(d): "Skip for now" persists per
+            // account on this device — the old dismissal was
+            // useState only, so the wizard reappeared on every
+            // fresh tab. The "Finish setup" nudge re-opens it.
+            markOnboardingSkippedLocally(
+              onboardingLocalStorage(),
+              user?.id
+            );
             setOnboardingDismissed(true);
+            setForceShowOnboarding(false);
             setTrialRole(null);
           }}
         />

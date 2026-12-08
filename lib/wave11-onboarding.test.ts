@@ -12,14 +12,21 @@
 import assert from "node:assert";
 import {
   clearOnboardingChoiceLocally,
+  clearOnboardingSkippedLocally,
+  clearTrialRoleLocally,
   effectiveSchoolRole,
   localChoiceToCompleteBody,
+  markOnboardingSkippedLocally,
   readOnboardingChoiceLocally,
+  readTrialRoleLocally,
   resolveSchoolDetectionSource,
   routeForOnboardedSchool,
   saveOnboardingChoice,
   saveOnboardingWithProfileRepair,
   saveOnboardingChoiceLocally,
+  saveTrialRoleLocally,
+  TRIAL_ROLE_MAX_AGE_MS,
+  wasOnboardingSkippedLocally,
   type OnboardingChoiceStorage,
   type OnboardingCompleteStore,
 } from "./onboarding";
@@ -416,7 +423,47 @@ async function runSaveTests() {
 async function main() {
   await runRepairTests();
   await runSaveTests();
+  runTrialRoleAndSkipTests();
   console.log("wave11-onboarding: all assertions passed");
+}
+
+/** Wave 16 Job D(b)/(d): the trial-role handoff and the skip flag. */
+function runTrialRoleAndSkipTests() {
+  // Trial role: round-trips, is consumed on read-and-clear, and a
+  // stale (>24h) handoff reads as absent — an abandoned sign-up
+  // must not preselect a role for a later unrelated sign-up.
+  {
+    const storage = memoryStorage();
+    assert.equal(readTrialRoleLocally(storage), null);
+    saveTrialRoleLocally(storage, "teacher");
+    assert.equal(readTrialRoleLocally(storage), "teacher");
+    clearTrialRoleLocally(storage);
+    assert.equal(readTrialRoleLocally(storage), null);
+    storage.setItem(
+      "studysmart:trial-role",
+      JSON.stringify({ role: "teacher", at: Date.now() - TRIAL_ROLE_MAX_AGE_MS - 1000 })
+    );
+    assert.equal(readTrialRoleLocally(storage), null);
+    storage.setItem("studysmart:trial-role", JSON.stringify({ role: "not-a-role", at: Date.now() }));
+    assert.equal(readTrialRoleLocally(storage), null);
+    assert.equal(readTrialRoleLocally(null), null);
+  }
+  // Skip: per-account, never shared across accounts, and clearing
+  // it re-shows the wizard. A missing user id never counts as
+  // skipped — the gate must not hide the wizard from a stranger.
+  {
+    const storage = memoryStorage();
+    assert.equal(wasOnboardingSkippedLocally(storage, "user-a"), false);
+    assert.equal(wasOnboardingSkippedLocally(storage, null), false);
+    markOnboardingSkippedLocally(storage, "user-a");
+    assert.equal(wasOnboardingSkippedLocally(storage, "user-a"), true);
+    assert.equal(wasOnboardingSkippedLocally(storage, "user-b"), false);
+    clearOnboardingSkippedLocally(storage, "user-a");
+    assert.equal(wasOnboardingSkippedLocally(storage, "user-a"), false);
+    markOnboardingSkippedLocally(null, "user-a");
+    markOnboardingSkippedLocally(storage, null);
+    assert.equal(wasOnboardingSkippedLocally(null, "user-a"), false);
+  }
 }
 
 main().catch((err) => {

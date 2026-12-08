@@ -5,7 +5,9 @@ import Link from "next/link";
 import { Check, GraduationCap, Loader2, Sparkles } from "lucide-react";
 import {
   PLAN_STORAGE_KEY,
+  SCHOLAR_REMINDER_STORAGE_KEY,
   SCHOOL_CODE_STORAGE_KEY,
+  SCHOOL_NAME_STORAGE_KEY,
   SCHOLAR_PRICE_MONTHLY,
   SCHOOL_FOUNDING_MONTHLY,
   SCHOOL_FOUNDING_YEARLY,
@@ -86,9 +88,9 @@ export default function PricingTiers() {
     setUsage(loadUsage());
     try {
       const savedCode = localStorage.getItem(SCHOOL_CODE_STORAGE_KEY);
-      const savedName = localStorage.getItem("studysmart-school-name-v1");
+      const savedName = localStorage.getItem(SCHOOL_NAME_STORAGE_KEY);
       if (savedCode && savedName) setSchoolName(savedName);
-      setScholarReminder(localStorage.getItem("studysmart-scholar-reminder-v1") === "1");
+      setScholarReminder(localStorage.getItem(SCHOLAR_REMINDER_STORAGE_KEY) === "1");
     } catch {
       // Ignore storage errors — the panel still renders.
     }
@@ -161,7 +163,7 @@ export default function PricingTiers() {
           try {
             localStorage.setItem(PLAN_STORAGE_KEY, verifiedPlan);
             if (verifiedPlan === "school" && data.schoolName) {
-              localStorage.setItem("studysmart-school-name-v1", data.schoolName);
+              localStorage.setItem(SCHOOL_NAME_STORAGE_KEY, data.schoolName);
             }
           } catch {
             // Plan still applies for this session even if storage fails.
@@ -225,7 +227,7 @@ export default function PricingTiers() {
     try {
       localStorage.setItem(PLAN_STORAGE_KEY, "school");
       localStorage.setItem(SCHOOL_CODE_STORAGE_KEY, result.code);
-      localStorage.setItem("studysmart-school-name-v1", result.schoolName);
+      localStorage.setItem(SCHOOL_NAME_STORAGE_KEY, result.schoolName);
     } catch {
       // Plan still applies for this session even if storage fails.
     }
@@ -291,7 +293,7 @@ export default function PricingTiers() {
     setScholarReminder(next);
     setScholarReminderNote(null);
     try {
-      localStorage.setItem("studysmart-scholar-reminder-v1", next ? "1" : "0");
+      localStorage.setItem(SCHOLAR_REMINDER_STORAGE_KEY, next ? "1" : "0");
     } catch {
       // Ignore.
     }

@@ -63,6 +63,11 @@ export type UsageRecord = {
 export const USAGE_STORAGE_KEY = "studysmart-usage-v1";
 export const PLAN_STORAGE_KEY = "studysmart-plan-v1";
 export const SCHOOL_CODE_STORAGE_KEY = "studysmart-school-code-v1";
+/** Written by PricingTiers on a verified school code (the
+ *  school's display name) and on the Scholar reminder toggle —
+ *  both per-account, so sign-out removes them (Wave 16 Job D(c)). */
+export const SCHOOL_NAME_STORAGE_KEY = "studysmart-school-name-v1";
+export const SCHOLAR_REMINDER_STORAGE_KEY = "studysmart-scholar-reminder-v1";
 
 /** ISO week key for a date (Monday-start weeks). */
 export function isoWeekKey(date: Date): string {

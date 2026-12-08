@@ -19,7 +19,11 @@ import FocusSoundMixer from "@/components/FocusSoundMixer";
 const FOCUS_MS = 25 * 60 * 1000;
 const BREAK_MS = 5 * 60 * 1000;
 const LONG_BREAK_MS = 15 * 60 * 1000;
-const STORAGE_KEY = "studysmart-focus-timer:v1";
+/** Exported for sign-out: the home page removes this key so the
+ *  next account never inherits the previous account's paused
+ *  timer (Wave 16 Job D(c)). */
+export const FOCUS_TIMER_STORAGE_KEY = "studysmart-focus-timer:v1";
+const STORAGE_KEY = FOCUS_TIMER_STORAGE_KEY;
 
 type Mode = "focus" | "break" | "long-break";
 
