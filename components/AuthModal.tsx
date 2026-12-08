@@ -36,9 +36,17 @@ import {
 } from "@/lib/authProviders";
 import { UNREGISTERED_SCHOOL_BANNER } from "@/lib/googleSchoolAccess";
 import {
+  ROLE_CODE_EXAMPLES,
+  ROLE_LABELS,
   roleCodeLabel,
   type OnboardingRole,
 } from "@/lib/roleCodes";
+import {
+  enterSchoolRoleCode,
+  type RoleCodeCompleteResult,
+  type RoleCodeVerifyResult,
+} from "@/lib/roleCodeEntry";
+import { joinSchool as joinSchoolMembership } from "@/lib/schoolSupabase";
 import { classifySignupResponse } from "@/lib/authSignup";
 import {
   getProfileByUsername,
@@ -217,6 +225,20 @@ export default function AuthModal({
     ok: boolean;
     message: string;
   } | null>(null);
+  // School role code (Wave 18 Job A): an already-onboarded user
+  // re-verifies a school role code here, in Plan & billing next
+  // to the Scholar code box — the wizard only fires for
+  // incomplete onboarding, so without this there was no in-UI
+  // path for a student to become a Teacher. Runs the wizard's
+  // own verify → complete path (lib/roleCodeEntry.ts); on
+  // success onAuthChanged refreshes the role without a reload.
+  const [roleCodeRole, setRoleCodeRole] = useState<OnboardingRole | "">("");
+  const [roleCode, setRoleCode] = useState("");
+  const [roleCodeBusy, setRoleCodeBusy] = useState(false);
+  const [roleCodeMessage, setRoleCodeMessage] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   // Deep-link targets in the signed-in "Your Account" view, for
   // initialAccountSection (nav "You" items). "account" needs no
@@ -241,6 +263,9 @@ export default function AuthModal({
       setVersionMessage(null);
       setScholarCode("");
       setScholarCodeMessage(null);
+      setRoleCodeRole("");
+      setRoleCode("");
+      setRoleCodeMessage(null);
       setAgeTier(ageTierById(profile?.age_tier).id);
       setAvatarChoice(profile?.avatar_choice ?? null);
       // Site version (Wave 6, shared read path since Wave 7): the
@@ -584,6 +609,116 @@ export default function AuthModal({
       return { ok: false, networkError: true };
     } finally {
       setScholarCodeBusy(false);
+    }
+  }
+
+  // School role code (Wave 18 Job A): verify a school role code
+  // for this already-onboarded account and apply the new role —
+  // the wizard's own path (lib/roleCodeEntry.ts), so the
+  // messaging matches the wizard exactly ("You're in! You're
+  // set up as Teacher at Test School.") and the 0050 role-aware
+  // RPC upgrades the existing membership row in place. On
+  // success onAuthChanged() refreshes the onboarding role and
+  // re-runs school detection, so the roster, class codes and
+  // portal access follow the new role with no reload.
+  async function handleEnterRoleCode() {
+    if (roleCodeBusy) return;
+    if (!roleCodeRole) {
+      setRoleCodeMessage({
+        ok: false,
+        message:
+          "Pick a role first — Student, Teacher, Administration, or Tech Department.",
+      });
+      return;
+    }
+    const role = roleCodeRole;
+    setRoleCodeBusy(true);
+    setRoleCodeMessage(null);
+    try {
+      const result = await enterSchoolRoleCode(
+        {
+          verifyCode: async (code, verifyRole) => {
+            const res = await fetch("/api/onboarding/verify-role-code", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code, role: verifyRole }),
+            });
+            const json = (await res.json().catch(() => null)) as
+              | RoleCodeVerifyResult
+              | null;
+            return (
+              json ?? {
+                ok: false,
+                reason: "Something went wrong — try again in a moment.",
+              }
+            );
+          },
+          completeOnboarding: async (body) => {
+            const res = await authedFetch("/api/onboarding/complete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            });
+            const json = (await res.json().catch(() => null)) as
+              | RoleCodeCompleteResult
+              | null;
+            return {
+              ok: json?.ok === true,
+              reason:
+                typeof json?.reason === "string" ? json.reason : undefined,
+              membershipCreated:
+                typeof json?.membershipCreated === "boolean"
+                  ? json.membershipCreated
+                  : undefined,
+              membershipError:
+                typeof json?.membershipError === "string" &&
+                json.membershipError !== ""
+                  ? json.membershipError
+                  : undefined,
+            };
+          },
+          joinSchool: async (schoolId, userId, joinRole) => {
+            const session = (await getSupabase()?.auth.getSession())?.data
+              .session ?? null;
+            if (!session?.user || session.user.id !== userId) return false;
+            return (
+              (await joinSchoolMembership(
+                schoolId,
+                session.user.id,
+                joinRole,
+                session.access_token
+              )) !== null
+            );
+          },
+          userId: user?.id ?? null,
+        },
+        { code: roleCode, role },
+      );
+      if (!result.ok) {
+        setRoleCodeMessage({ ok: false, message: result.message });
+        return;
+      }
+      const label = ROLE_LABELS[result.role];
+      const success = result.ownerBypass
+        ? `You're in! Owner access unlocked — you're set up as ${label}.`
+        : `You're in! You're set up as ${label} at ${result.schoolName ?? "your school"}.`;
+      setRoleCodeMessage({
+        ok: true,
+        message:
+          result.rosterOk || !result.rosterNote
+            ? success
+            : `${success} ${result.rosterNote}`,
+      });
+      setRoleCode("");
+      onAuthChanged();
+    } catch {
+      setRoleCodeMessage({
+        ok: false,
+        message:
+          "Couldn't reach the server — check your connection and try again.",
+      });
+    } finally {
+      setRoleCodeBusy(false);
     }
   }
 
@@ -1032,6 +1167,88 @@ export default function AuthModal({
                 {scholarCodeMessage && (
                   <p className="feedback-neutral mt-2">
                     {scholarCodeMessage.message}
+                  </p>
+                )}
+              </div>
+              {/* School role code (Wave 18 Job A): the in-app
+                  entry point for an already-onboarded account to
+                  re-verify a school role code — the wizard only
+                  fires for incomplete onboarding, so without this
+                  a student who later gets a teacher code could
+                  never become a Teacher. Entering a code sets
+                  this account's school role (a teacher code makes
+                  a student a Teacher, with the roster and class
+                  codes). Same verify → complete path as the
+                  wizard; the 0050 role-aware RPC upgrades the
+                  existing membership row in place. */}
+              <div className="mt-3">
+                <label
+                  className="text-sm font-bold"
+                  htmlFor="auth-role-code-role"
+                >
+                  Have a school role code?
+                </label>
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  A school code sets your role at your school — for
+                  example, a student with a teacher code becomes a
+                  Teacher, with the roster and class codes.
+                </p>
+                <select
+                  id="auth-role-code-role"
+                  value={roleCodeRole}
+                  onChange={(e) =>
+                    setRoleCodeRole(e.target.value as OnboardingRole | "")
+                  }
+                  className="input mt-2"
+                >
+                  <option value="">Choose your role</option>
+                  {(
+                    [
+                      "student",
+                      "teacher",
+                      "administration",
+                      "tech_department",
+                    ] as OnboardingRole[]
+                  ).map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
+                </select>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    id="auth-role-code"
+                    value={roleCode}
+                    onChange={(e) => setRoleCode(e.target.value)}
+                    placeholder={
+                      roleCodeRole
+                        ? ROLE_CODE_EXAMPLES[roleCodeRole]
+                        : "Enter your school role code"
+                    }
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    className="input min-w-0 flex-1 uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleEnterRoleCode()}
+                    disabled={
+                      roleCodeBusy || !roleCodeRole || !roleCode.trim()
+                    }
+                    className="btn-secondary btn-sm shrink-0"
+                  >
+                    {roleCodeBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : null}
+                    Use code
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-ink-400">
+                  Codes are case-insensitive — your school gives you the code.
+                </p>
+                {roleCodeMessage && (
+                  <p className="feedback-neutral mt-2">
+                    {roleCodeMessage.message}
                   </p>
                 )}
               </div>

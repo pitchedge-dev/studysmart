@@ -87,6 +87,33 @@ export const ROLE_CODE_LABELS: Record<OnboardingRole, string> = {
   tech_department: "School Tech Department Code",
 };
 
+/**
+ * Plain role names, per role — the wizard's success screen
+ * ("You're set up as Teacher at …") and the in-app role-code
+ * entry in the Your Account modal (Wave 18 Job A) share these
+ * so the two surfaces can never drift apart.
+ */
+export const ROLE_LABELS: Record<OnboardingRole, string> = {
+  student: "Student",
+  teacher: "Teacher",
+  administration: "Administration",
+  tech_department: "Tech Department",
+};
+
+/**
+ * Format illustration per role, shown as a code-input
+ * placeholder so the user knows what a code looks like. These
+ * are examples, not real codes — the school gives each user
+ * their own code. Shared by the wizard and the in-app role-code
+ * entry (Wave 18 Job A).
+ */
+export const ROLE_CODE_EXAMPLES: Record<OnboardingRole, string> = {
+  student: "MENLO-STUDENT-7392",
+  teacher: "MENLO-TEACHER-4821",
+  administration: "MENLO-ADMIN-1234",
+  tech_department: "MENLO-TECH-1234",
+};
+
 /** A shared code is PREFIX-ROLE-4DIGITS; a permanent teacher code
  *  is PREFIX-TEACHER-3DIGITS; a freetrial code is
  *  FREETRIAL-PREFIX-3DIGITS. PREFIX is 2–12 alphanumerics. The
