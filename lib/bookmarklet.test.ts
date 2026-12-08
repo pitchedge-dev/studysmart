@@ -1,0 +1,300 @@
+/**
+ * Tests for the bookmarklet capture + transfer (Wave 15 Job 4).
+ * Pure node:assert, no browser, no network, no DB.
+ * Run: npx tsx lib/bookmarklet.test.ts
+ */
+import assert from "node:assert";
+import {
+  acceptImportMessage,
+  buildBookmarkletCode,
+  buildCompactImportUrl,
+  buildImportHandoff,
+  buildPostMessagePayload,
+  capImportText,
+  captureFromDocument,
+  consumeImportHandoff,
+  COMPACT_FALLBACK_MAX_CHARS,
+  IMPORT_HANDOFF_KEY,
+  IMPORT_MESSAGE_TYPE,
+  IMPORT_RECEIVE_TIMEOUT_MS,
+  importReceiveStatus,
+  isImportPayload,
+  MAX_IMPORT_TEXT_CHARS,
+  parseCompactFallbackParams,
+  parseImportDestination,
+  shouldUseCompactFallback,
+  writeImportHandoff,
+  type BookmarkletDocumentLike,
+  type CapturedImport,
+} from "./bookmarklet";
+
+function fakeStorage(): {
+  store: Record<string, string>;
+  getItem: (k: string) => string | null;
+  setItem: (k: string, v: string) => void;
+  removeItem: (k: string) => void;
+} {
+  const store: Record<string, string> = {};
+  return {
+    store,
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => {
+      store[k] = v;
+    },
+    removeItem: (k) => {
+      delete store[k];
+    },
+  };
+}
+
+// --- Capture: selection wins over article/body ---------------------------
+
+{
+  const doc: BookmarkletDocumentLike = {
+    title: "Photosynthesis",
+    location: { href: "https://example.org/photo" },
+    getSelection: () => ({ toString: () => "  highlighted bit  " }),
+    querySelector: () => ({ innerText: "whole article" }),
+    body: { innerText: "whole body" },
+  };
+  const got = captureFromDocument(doc);
+  assert.equal(got.text, "highlighted bit");
+  assert.equal(got.source, "selection");
+  assert.equal(got.title, "Photosynthesis");
+  assert.equal(got.url, "https://example.org/photo");
+}
+
+// --- Capture: nothing selected -> article, then body ----------------------
+
+{
+  const doc: BookmarkletDocumentLike = {
+    title: "Article page",
+    location: { href: "https://example.org/a" },
+    getSelection: () => ({ toString: () => "   " }),
+    querySelector: () => ({ innerText: "  article text  " }),
+    body: { innerText: "body text" },
+  };
+  const got = captureFromDocument(doc);
+  assert.equal(got.text, "article text");
+  assert.equal(got.source, "article");
+}
+
+{
+  const doc: BookmarkletDocumentLike = {
+    title: "No article",
+    location: { href: "https://example.org/b" },
+    getSelection: () => ({ toString: () => "" }),
+    querySelector: () => null,
+    body: { innerText: "  body text  " },
+  };
+  const got = captureFromDocument(doc);
+  assert.equal(got.text, "body text");
+  assert.equal(got.source, "body");
+}
+
+// --- Capture: title + URL are always captured ----------------------------
+
+{
+  const got = captureFromDocument({});
+  assert.equal(got.title, "");
+  assert.equal(got.url, "");
+  assert.equal(got.text, "");
+  assert.equal(got.source, "body");
+}
+
+{
+  const doc: BookmarkletDocumentLike = {
+    title: "T",
+    location: { href: "https://example.org/x" },
+    getSelection: () => null,
+  };
+  const got = captureFromDocument(doc);
+  assert.equal(got.title, "T");
+  assert.equal(got.url, "https://example.org/x");
+}
+
+// --- Transfer: compact fallback only under 1,500 chars --------------------
+
+assert.equal(COMPACT_FALLBACK_MAX_CHARS, 1500);
+assert.equal(shouldUseCompactFallback(""), true);
+assert.equal(shouldUseCompactFallback("x".repeat(1500)), true);
+assert.equal(shouldUseCompactFallback("x".repeat(1501)), false);
+assert.equal(shouldUseCompactFallback("x".repeat(100000)), false);
+
+{
+  const payload: CapturedImport = {
+    title: "T",
+    url: "https://example.org/x",
+    text: "short selection",
+    source: "selection",
+  };
+  const url = buildCompactImportUrl("https://studysmart.example/", payload);
+  assert.ok(url.startsWith("https://studysmart.example/import?source=bookmarklet"));
+  const roundTrip = parseCompactFallbackParams(new URL(url).search);
+  assert.deepEqual(roundTrip, payload);
+}
+
+// --- Transfer: a long payload never goes in a ?text= param ----------------
+
+{
+  const code = buildBookmarkletCode("https://studysmart.example");
+  assert.ok(code.startsWith("javascript:"));
+  // Capture order: selection, then article, then body.
+  assert.ok(code.includes("getSelection"));
+  assert.ok(code.includes("querySelector('article')"));
+  assert.ok(code.includes("body.innerText"));
+  // Long text goes via postMessage, guarded by the 1,500-char threshold.
+  assert.ok(code.includes("postMessage"));
+  assert.ok(code.includes(`t.length<=${COMPACT_FALLBACK_MAX_CHARS}`));
+  // The only ?text= in the code sits inside the short-text branch.
+  const textParamIndex = code.indexOf("text='+encodeURIComponent(t)");
+  assert.ok(textParamIndex > -1);
+  assert.ok(textParamIndex > code.indexOf(`t.length<=${COMPACT_FALLBACK_MAX_CHARS}`));
+  // The postMessage payload carries title, URL, and text.
+  assert.ok(code.includes(`type:'${IMPORT_MESSAGE_TYPE}'`));
+  // The bookmarklet opens /import?source=bookmarklet, never /?send=.
+  assert.ok(code.includes("/import?source=bookmarklet"));
+  assert.ok(!code.includes("?send="));
+}
+
+// --- Receiver: both transfer paths parse ---------------------------------
+
+{
+  // Compact fallback path.
+  const params = new URLSearchParams({
+    source: "bookmarklet",
+    title: "T",
+    url: "https://example.org/x",
+    text: "short text",
+  });
+  const got = parseCompactFallbackParams(params);
+  assert.ok(got);
+  assert.equal(got.text, "short text");
+  assert.equal(got.title, "T");
+  assert.equal(got.url, "https://example.org/x");
+  // Not a bookmarklet import at all.
+  assert.equal(parseCompactFallbackParams(new URLSearchParams({ text: "x" })), null);
+  // Empty text is not a payload.
+  assert.equal(
+    parseCompactFallbackParams(
+      new URLSearchParams({ source: "bookmarklet", text: "  " }),
+    ),
+    null,
+  );
+}
+
+{
+  // postMessage path.
+  const payload = buildPostMessagePayload({
+    title: "T",
+    url: "https://example.org/x",
+    text: "long text ".repeat(500),
+    source: "article",
+  });
+  assert.equal(payload.type, IMPORT_MESSAGE_TYPE);
+  assert.equal(payload.text.length, "long text ".repeat(500).length);
+  assert.ok(isImportPayload(payload));
+  assert.equal(isImportPayload({ type: "other", title: "", url: "", text: "x" }), false);
+  assert.equal(isImportPayload({ type: IMPORT_MESSAGE_TYPE, title: "", url: "", text: "  " }), false);
+  assert.equal(isImportPayload(null), false);
+
+  const opener = {};
+  const accepted = acceptImportMessage(
+    { origin: "https://example.org", source: opener, data: payload },
+    { siteOrigin: "https://studysmart.example", opener },
+  );
+  assert.equal(accepted.accepted, true);
+  assert.equal(accepted.payload?.text, payload.text);
+  // Same-origin sender (bookmarklet used on StudySMART itself).
+  assert.equal(
+    acceptImportMessage(
+      { origin: "https://studysmart.example", source: {}, data: payload },
+      { siteOrigin: "https://studysmart.example", opener: null },
+    ).accepted,
+    true,
+  );
+  // Wrong type is rejected even from the opener.
+  assert.equal(
+    acceptImportMessage(
+      { origin: "https://example.org", source: opener, data: { type: "nope" } },
+      { siteOrigin: "https://studysmart.example", opener },
+    ).accepted,
+    false,
+  );
+  // A foreign tab/frame that did not open this page is rejected.
+  assert.equal(
+    acceptImportMessage(
+      { origin: "https://evil.example", source: {}, data: payload },
+      { siteOrigin: "https://studysmart.example", opener },
+    ).accepted,
+    false,
+  );
+}
+
+// --- Receiver: timeout shows the paste fallback ---------------------------
+
+assert.equal(IMPORT_RECEIVE_TIMEOUT_MS, 10000);
+assert.equal(importReceiveStatus(0, false), "waiting");
+assert.equal(importReceiveStatus(9999, false), "waiting");
+assert.equal(importReceiveStatus(10000, false), "timed-out");
+assert.equal(importReceiveStatus(60000, false), "timed-out");
+assert.equal(importReceiveStatus(60000, true), "received");
+assert.equal(importReceiveStatus(0, true), "received");
+
+// --- Oversized text is capped, never crashed on ---------------------------
+
+{
+  const capped = capImportText("x".repeat(MAX_IMPORT_TEXT_CHARS + 5000));
+  assert.equal(capped.text.length, MAX_IMPORT_TEXT_CHARS);
+  assert.equal(capped.truncated, true);
+  const small = capImportText("short");
+  assert.equal(small.text, "short");
+  assert.equal(small.truncated, false);
+}
+
+// --- Destinations ----------------------------------------------------------
+
+assert.equal(parseImportDestination("guide"), "guide");
+assert.equal(parseImportDestination("flashcards"), "flashcards");
+assert.equal(parseImportDestination("video"), "video");
+assert.equal(parseImportDestination("homework"), "homework");
+assert.equal(parseImportDestination("GUIDE"), "guide");
+assert.equal(parseImportDestination("arena"), null);
+assert.equal(parseImportDestination(null), null);
+assert.equal(parseImportDestination(undefined), null);
+
+// --- Handoff: consumed once, invalid payloads rejected --------------------
+
+{
+  const storage = fakeStorage();
+  assert.equal(consumeImportHandoff(storage), null);
+  const handoff = buildImportHandoff(
+    { title: "T", url: "https://example.org/x", text: "some text", source: "article" },
+    "video",
+  );
+  writeImportHandoff(storage, handoff);
+  assert.ok(IMPORT_HANDOFF_KEY in storage.store);
+  const got = consumeImportHandoff(storage);
+  assert.deepEqual(got, handoff);
+  // Consumed once — a reload does not re-generate.
+  assert.equal(consumeImportHandoff(storage), null);
+  assert.ok(!(IMPORT_HANDOFF_KEY in storage.store));
+}
+
+{
+  const storage = fakeStorage();
+  storage.setItem(IMPORT_HANDOFF_KEY, "{not json");
+  assert.equal(consumeImportHandoff(storage), null);
+  storage.setItem(
+    IMPORT_HANDOFF_KEY,
+    JSON.stringify({ title: "T", url: "", text: "  ", destination: "guide" }),
+  );
+  assert.equal(consumeImportHandoff(storage), null);
+  storage.setItem(
+    IMPORT_HANDOFF_KEY,
+    JSON.stringify({ title: "T", url: "", text: "x", destination: "arena" }),
+  );
+  assert.equal(consumeImportHandoff(storage), null);
+}
+
+console.log("bookmarklet: all tests passed");

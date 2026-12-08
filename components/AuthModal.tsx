@@ -52,6 +52,7 @@ import {
 import Avatar from "@/components/Avatar";
 import ThemePicker from "@/components/ThemePicker";
 import AiHealthStatus from "@/components/AiHealthStatus";
+import BookmarkletPanel from "@/components/BookmarkletPanel";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import ManageSubscriptionButton from "@/components/ManageSubscriptionButton";
 import type { StyleId } from "@/lib/style";
@@ -1010,6 +1011,12 @@ export default function AuthModal({
               {tierMessage && (
                 <p className="feedback-neutral mt-2">{tierMessage}</p>
               )}
+            </div>
+            {/* Send to StudySMART bookmarklet (Wave 15 Job 4): the same
+                draggable pill as the Study Hub, here in Profile
+                Settings so it can be set up without scrolling the Hub. */}
+            <div id="account-bookmarklet">
+              <BookmarkletPanel />
             </div>
             <button
               type="button"

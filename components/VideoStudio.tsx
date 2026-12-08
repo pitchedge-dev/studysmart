@@ -59,10 +59,18 @@ export default function VideoStudio({
   onLaunchArena,
   /** Age & grade tier (Batch 4, B8) — shapes the narration tone. */
   ageTier,
+  /** Wave 15 Job 4 — imported text from the bookmarklet (/import):
+   *  pre-fill the topic and notes once per new import. The guard ref
+   *  below means a later re-render with the same values never wipes
+   *  the student's own edits. */
+  initialTopic,
+  initialNotes,
 }: {
   onWatchComplete?: () => void;
   onLaunchArena?: (topic: string, content: string) => void;
   ageTier?: AgeTierId;
+  initialTopic?: string;
+  initialNotes?: string;
 }) {
   const [topic, setTopic] = useState("");
   const [notes, setNotes] = useState("");
@@ -78,6 +86,21 @@ export default function VideoStudio({
   const [recording, setRecording] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
+  /** Wave 15 Job 4 — apply a bookmarklet import once per new value. */
+  const appliedInitialRef = useRef({ topic: "", notes: "" });
+  useEffect(() => {
+    const nextTopic = initialTopic ?? "";
+    const nextNotes = initialNotes ?? "";
+    if (
+      nextTopic === appliedInitialRef.current.topic &&
+      nextNotes === appliedInitialRef.current.notes
+    ) {
+      return;
+    }
+    appliedInitialRef.current = { topic: nextTopic, notes: nextNotes };
+    if (nextTopic) setTopic(nextTopic);
+    if (nextNotes) setNotes(nextNotes);
+  }, [initialTopic, initialNotes]);
   /** A picked file is being read (PDF text extraction is async). */
   const [importBusy, setImportBusy] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);

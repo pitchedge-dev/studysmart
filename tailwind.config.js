@@ -63,6 +63,20 @@ module.exports = {
           "0%": { backgroundPosition: "-200% 0" },
           "100%": { backgroundPosition: "200% 0" },
         },
+        /* Bookmarklet drag guide (Wave 15 Job 4): the ghost pill
+           floats up into the mock bookmarks bar, then fades back
+           down to where it started. */
+        "bookmarklet-drag": {
+          "0%": { transform: "translate(0, 0)", opacity: "1" },
+          "45%": { transform: "translate(0, -58px)", opacity: "1" },
+          "55%": { transform: "translate(0, -58px)", opacity: "0.25" },
+          "70%": { transform: "translate(0, 0)", opacity: "0.25" },
+          "100%": { transform: "translate(0, 0)", opacity: "1" },
+        },
+        "bookmarklet-progress": {
+          "0%": { width: "100%" },
+          "100%": { width: "0%" },
+        },
       },
       animation: {
         "fade-up": "fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both",
@@ -70,6 +84,8 @@ module.exports = {
         float: "float 5s ease-in-out infinite",
         shimmer:
           "shimmer 1.8s linear infinite",
+        "bookmarklet-drag": "bookmarklet-drag 2.5s ease-in-out infinite",
+        "bookmarklet-progress": "bookmarklet-progress 10s linear forwards",
       },
     },
   },

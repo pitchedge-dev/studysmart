@@ -1,0 +1,351 @@
+/**
+ * "Send to StudySMART" bookmarklet — capture + transfer (Wave 15 Job 4,
+ * Dec 7 2026).
+ *
+ * The old bookmarklet (components/BookmarkletPanel.tsx before this wave)
+ * only worked when text was highlighted, and it stuffed the text into a
+ * `?send=` query parameter that nothing on the home page ever read — so
+ * it failed, blanked, and hit URL length limits, exactly the bug the
+ * user reported.
+ *
+ * This module is the pure, unit-testable half of the fix:
+ *
+ * - Capture: the highlighted selection first; with nothing selected,
+ *   the main readable text (`article` then `body`) plus the page title
+ *   and URL, so the bookmarklet always sends useful content instead of
+ *   an empty string. Capture runs against a minimal document-like
+ *   interface so the tests exercise it without a browser.
+ * - Transfer: short selections (<= 1,500 chars) travel as compact
+ *   URL-encoded params on /import?source=bookmarklet; anything longer
+ *   travels via window.postMessage from the popup opener — a long
+ *   `?text=` query parameter is never built.
+ * - Receiver: the /import page accepts a postMessage payload only
+ *   from the window that opened it (event.source === window.opener)
+ *   or from the site origin itself, and only with the exact message
+ *   type. NOTE on the spec wording: "receiver checks event.origin ===
+ *   the site origin" cannot be the check — the sender is the arbitrary
+ *   webpage the bookmarklet ran on, so its origin is never the site
+ *   origin and that check would reject every real payload. The opener
+ *   check is the one that actually distinguishes the bookmarklet's
+ *   popup from any other tab or frame, and the payload only ever
+ *   pre-fills a local form the student can edit — it writes nothing
+ *   to any server.
+ * - Handoff: /import writes the payload to sessionStorage and routes
+ *   to /?imported=<destination>; the home page consumes it once and
+ *   routes it into the existing generation flows.
+ */
+
+export type ImportSource = "selection" | "article" | "body";
+
+export interface CapturedImport {
+  title: string;
+  url: string;
+  text: string;
+  source: ImportSource;
+}
+
+/** The smallest slice of Document/Window the capture logic needs. */
+export interface BookmarkletDocumentLike {
+  title?: string;
+  location?: { href?: string };
+  getSelection?: () => { toString: () => string } | null;
+  querySelector?: (selector: string) => { innerText?: string } | null;
+  body?: { innerText?: string } | null;
+}
+
+/** Short selections travel in the URL; anything longer uses postMessage. */
+export const COMPACT_FALLBACK_MAX_CHARS = 1500;
+
+/** How long /import waits for a postMessage payload before offering paste. */
+export const IMPORT_RECEIVE_TIMEOUT_MS = 10000;
+
+/** Oversized captures are capped at this many characters, never crashed on. */
+export const MAX_IMPORT_TEXT_CHARS = 100000;
+
+export const IMPORT_MESSAGE_TYPE = "studysmart-import";
+export const IMPORT_READY_TYPE = "studysmart-import-ready";
+export const IMPORT_ACK_TYPE = "studysmart-import-ack";
+
+export const IMPORT_HANDOFF_KEY = "studysmart:imported-v1";
+
+export type ImportDestination = "guide" | "flashcards" | "video" | "homework";
+
+export const IMPORT_DESTINATIONS: readonly ImportDestination[] = [
+  "guide",
+  "flashcards",
+  "video",
+  "homework",
+];
+
+/**
+ * Capture what the bookmarklet should send. Selection first; with
+ * nothing selected, the article text, then the whole body. Title and
+ * URL are always captured (empty string when the page has none), so
+ * the receiver can always show where the text came from.
+ */
+export function captureFromDocument(doc: BookmarkletDocumentLike): CapturedImport {
+  const title = typeof doc.title === "string" ? doc.title : "";
+  const url =
+    typeof doc.location?.href === "string" ? doc.location.href : "";
+  let selection = "";
+  try {
+    selection = (doc.getSelection?.()?.toString() ?? "").trim();
+  } catch {
+    selection = "";
+  }
+  if (selection) {
+    return { title, url, text: selection, source: "selection" };
+  }
+  let article = "";
+  try {
+    article = (doc.querySelector?.("article")?.innerText ?? "").trim();
+  } catch {
+    article = "";
+  }
+  if (article) {
+    return { title, url, text: article, source: "article" };
+  }
+  let body = "";
+  try {
+    body = (doc.body?.innerText ?? "").trim();
+  } catch {
+    body = "";
+  }
+  return { title, url, text: body, source: "body" };
+}
+
+/** Cap oversized text instead of crashing on it. */
+export function capImportText(text: string): { text: string; truncated: boolean } {
+  if (text.length <= MAX_IMPORT_TEXT_CHARS) return { text, truncated: false };
+  return { text: text.slice(0, MAX_IMPORT_TEXT_CHARS), truncated: true };
+}
+
+/** True when the text is short enough to travel as URL params. */
+export function shouldUseCompactFallback(text: string): boolean {
+  return text.length <= COMPACT_FALLBACK_MAX_CHARS;
+}
+
+/**
+ * The compact URL for a short selection: /import?source=bookmarklet
+ * with title, URL, and text as encoded params. Callers must check
+ * shouldUseCompactFallback first — this function never guards length
+ * itself, so a long ?text= param can only be built by misusing it.
+ */
+export function buildCompactImportUrl(
+  origin: string,
+  payload: CapturedImport,
+): string {
+  const params = new URLSearchParams({
+    source: "bookmarklet",
+    title: payload.title,
+    url: payload.url,
+    text: payload.text,
+  });
+  return `${origin.replace(/\/$/, "")}/import?${params.toString()}`;
+}
+
+/** Parse the compact fallback params back into a payload. */
+export function parseCompactFallbackParams(
+  search: string | URLSearchParams,
+): CapturedImport | null {
+  const params =
+    typeof search === "string" ? new URLSearchParams(search) : search;
+  if (params.get("source") !== "bookmarklet") return null;
+  const text = params.get("text");
+  if (text === null || !text.trim()) return null;
+  return {
+    title: params.get("title") ?? "",
+    url: params.get("url") ?? "",
+    text,
+    source: "selection",
+  };
+}
+
+/** The postMessage payload shape the bookmarklet sends and /import reads. */
+export interface ImportPostMessage {
+  type: typeof IMPORT_MESSAGE_TYPE;
+  title: string;
+  url: string;
+  text: string;
+}
+
+export function buildPostMessagePayload(
+  captured: CapturedImport,
+): ImportPostMessage {
+  return {
+    type: IMPORT_MESSAGE_TYPE,
+    title: captured.title,
+    url: captured.url,
+    text: captured.text,
+  };
+}
+
+/** Strict shape check for an incoming postMessage payload. */
+export function isImportPayload(value: unknown): value is ImportPostMessage {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v.type === IMPORT_MESSAGE_TYPE &&
+    typeof v.title === "string" &&
+    typeof v.url === "string" &&
+    typeof v.text === "string" &&
+    v.text.trim().length > 0
+  );
+}
+
+export interface ImportMessageEventLike {
+  origin: string;
+  source: unknown;
+  data: unknown;
+}
+
+/**
+ * Decide whether an incoming message event carries a bookmarklet
+ * payload /import should accept. The sender must be the window that
+ * opened this tab (the source page the bookmarklet ran on) or the
+ * site origin itself (the bookmarklet used on StudySMART), and the
+ * data must be exactly the import payload shape. Anything else —
+ * another tab, a frame, a wrong type — is ignored.
+ */
+export function acceptImportMessage(
+  event: ImportMessageEventLike,
+  opts: { siteOrigin: string; opener: unknown },
+): { accepted: boolean; payload?: CapturedImport } {
+  if (!isImportPayload(event.data)) return { accepted: false };
+  const fromOpener = opts.opener !== null && event.source === opts.opener;
+  const fromSiteOrigin = event.origin === opts.siteOrigin;
+  if (!fromOpener && !fromSiteOrigin) return { accepted: false };
+  return {
+    accepted: true,
+    payload: {
+      title: event.data.title,
+      url: event.data.url,
+      text: event.data.text,
+      source: "selection",
+    },
+  };
+}
+
+/**
+ * The receiver's waiting state, as a pure function of elapsed time so
+ * the timeout rule is testable: "received" once a payload lands,
+ * "timed-out" once the wait runs out, "waiting" in between. The page
+ * shows the paste fallback on "timed-out" — never a blank page.
+ */
+export type ImportReceiveStatus = "waiting" | "received" | "timed-out";
+
+export function importReceiveStatus(
+  elapsedMs: number,
+  received: boolean,
+): ImportReceiveStatus {
+  if (received) return "received";
+  if (elapsedMs >= IMPORT_RECEIVE_TIMEOUT_MS) return "timed-out";
+  return "waiting";
+}
+
+/** Validate a ?imported=<destination> deep link; anything else is ignored. */
+export function parseImportDestination(
+  value: string | null | undefined,
+): ImportDestination | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim().toLowerCase();
+  return (IMPORT_DESTINATIONS as readonly string[]).includes(v)
+    ? (v as ImportDestination)
+    : null;
+}
+
+export interface ImportHandoff {
+  title: string;
+  url: string;
+  text: string;
+  destination: ImportDestination;
+  receivedAt: number;
+}
+
+export function buildImportHandoff(
+  payload: CapturedImport,
+  destination: ImportDestination,
+): ImportHandoff {
+  return {
+    title: payload.title,
+    url: payload.url,
+    text: payload.text,
+    destination,
+    receivedAt: Date.now(),
+  };
+}
+
+export interface HandoffStorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
+
+export function writeImportHandoff(
+  storage: HandoffStorageLike,
+  handoff: ImportHandoff,
+): void {
+  try {
+    storage.setItem(IMPORT_HANDOFF_KEY, JSON.stringify(handoff));
+  } catch {
+    // Storage unavailable — the handoff just won't survive the navigation.
+  }
+}
+
+/**
+ * Read the handoff and delete it — a handoff is consumed once, so a
+ * reload never re-generates the same guide. Invalid or empty payloads
+ * yield null.
+ */
+export function consumeImportHandoff(
+  storage: HandoffStorageLike,
+): ImportHandoff | null {
+  let raw: string | null;
+  try {
+    raw = storage.getItem(IMPORT_HANDOFF_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    storage.removeItem(IMPORT_HANDOFF_KEY);
+  } catch {
+    // The key stays; the next read still validates the payload.
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<ImportHandoff>;
+    if (
+      typeof parsed.title !== "string" ||
+      typeof parsed.url !== "string" ||
+      typeof parsed.text !== "string" ||
+      !parsed.text.trim() ||
+      parseImportDestination(parsed.destination) === null
+    ) {
+      return null;
+    }
+    return {
+      title: parsed.title,
+      url: parsed.url,
+      text: parsed.text,
+      destination: parsed.destination as ImportDestination,
+      receivedAt:
+        typeof parsed.receivedAt === "number" ? parsed.receivedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The bookmarklet code itself: a `javascript:` URL the student drags
+ * to their bookmarks bar. It inlines the same capture and transfer
+ * rules as this module (selection → article → body; <= 1,500 chars in
+ * the URL, longer via postMessage with ready/ack retries), because a
+ * bookmarklet runs on an arbitrary page and cannot import this file.
+ * The origin is the only interpolated value.
+ */
+export function buildBookmarkletCode(origin: string): string {
+  const siteOrigin = origin.replace(/\/$/, "");
+  const body = `(function(){var d=document,w=window;var t='';try{t=(w.getSelection?w.getSelection().toString():'').trim();}catch(e){}if(!t){var a=null;try{a=d.querySelector('article');}catch(e){}if(a&&a.innerText){t=a.innerText.trim();}}if(!t){try{t=(d.body&&d.body.innerText?d.body.innerText:'').trim();}catch(e){}}var title=d.title||'';var url='';try{url=w.location.href||'';}catch(e){}var origin='${siteOrigin}';var base=origin+'/import?source=bookmarklet';if(!t){w.open(base,'_blank');return;}if(t.length<=${COMPACT_FALLBACK_MAX_CHARS}){w.open(base+'&title='+encodeURIComponent(title)+'&url='+encodeURIComponent(url)+'&text='+encodeURIComponent(t),'_blank');return;}var pop=w.open(base,'_blank');if(!pop){alert('StudySMART could not open a new tab — allow pop-ups for this site, then click the bookmark again.');return;}var payload={type:'${IMPORT_MESSAGE_TYPE}',title:title,url:url,text:t};var acked=false,tries=0,iv=null;function cleanup(){try{if(iv!==null){w.clearInterval(iv);}}catch(e){}try{w.removeEventListener('message',onMsg);}catch(e){}}function send(){if(acked){return;}tries++;try{pop.postMessage(payload,origin);}catch(e){}if(tries>=20){cleanup();}}function onMsg(e){if(!e||!e.data||e.origin!==origin){return;}var m=e.data;if(m.type==='${IMPORT_READY_TYPE}'){send();}else if(m.type==='${IMPORT_ACK_TYPE}'){acked=true;cleanup();}}w.addEventListener('message',onMsg);iv=w.setInterval(send,500);w.setTimeout(cleanup,${IMPORT_RECEIVE_TIMEOUT_MS});})();`;
+  return `javascript:${body}`;
+}
