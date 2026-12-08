@@ -408,16 +408,39 @@ export function clearOnboardingChoiceLocally(
 }
 
 // ---------------------------------------------------------------------------
-// Trial-role handoff (Wave 16 Job D(b)) — /?role=teacher …
+// Trial-role handoff (Wave 16 Job D(b), fixed Wave 18 Job B) —
+// /?role=teacher …
 // ---------------------------------------------------------------------------
 
 /** The /?role= trial role, kept across the sign-up gap. The page
  *  strips ?role= when the make-an-account modal opens, and the
  *  sign-up then reloads the page (email confirmation link, or a
  *  Google redirect) — the in-memory trialRole dies in both cases,
- *  so the wizard's role step showed all four roles unselected
- *  (Dec 8 re-test). This device copy survives the reload; the
- *  wizard consumes (removes) it when it applies the role. */
+ *  so this device copy is what the wizard's role step reads after
+ *  the reload.
+ *
+ *  Wave 18 Job B — ROOT CAUSE (Dec 8 re-test): Wave 16 consumed
+ *  this copy the first time any wizard mount applied it
+ *  (clearTrialRoleLocally inside the mount effect). But the
+ *  wizard does NOT mount once: on the confirmation reload the
+ *  page runs refreshAuth() three times (once directly on mount,
+ *  once per INITIAL_SESSION, once per the SIGNED_IN recovery
+ *  echo), each landing a FRESH onboardingState object, and the
+ *  school-detection effect ([user, onboardingState]) starts
+ *  every run with setSchoolDetectionSettled(false) — which
+ *  unmounts the wizard and destroys its role/step state. A run
+ *  that settled (wizard applied the role and consumed the copy)
+ *  followed by a later refreshAuth landing re-ran detection, the
+ *  wizard remounted fresh, and the stored copy was already gone
+ *  — with the in-memory prop dead and the URL param stripped,
+ *  nothing was left to apply, so the roles step showed all four
+ *  cards plain. The copy is therefore NOT consumed on apply: it
+ *  survives wizard remounts and is cleared only when the handoff
+ *  actually resolves — the user picks a role, chooses individual,
+ *  verifies a code, redeems a Scholar code, or the wizard is
+ *  done / skipped (components/OnboardingWizard.tsx, plus the
+ *  page's onDone/onSkip as a backstop). A copy older than a day
+ *  is stale and reads as absent. */
 export const TRIAL_ROLE_STORAGE_KEY = "studysmart:trial-role";
 
 /** A stored trial role is a fresh handoff, not a standing
@@ -474,6 +497,23 @@ export function clearTrialRoleLocally(
   } catch {
     // Already gone or unwritable — nothing to do.
   }
+}
+
+/** Which role the wizard preselects on mount: the initialRole
+ *  prop wins (a sign-up that did not reload), then the stored
+ *  /?role= copy (a sign-up that did — the confirmation reload),
+ *  then the live URL (a signed-in visitor landing on the deep
+ *  link directly). Pure precedence — it never reads or writes
+ *  storage itself, so calling it on a remount re-resolves the
+ *  same role instead of losing it (Wave 18 Job B: the old
+ *  mount effect cleared the stored copy while applying, so a
+ *  wizard remount after the first mount found nothing left). */
+export function resolveLinkedRole(
+  initialRole: OnboardingRole | null | undefined,
+  storedRole: OnboardingRole | null,
+  urlRole: OnboardingRole | null
+): OnboardingRole | null {
+  return initialRole ?? storedRole ?? urlRole;
 }
 
 // ---------------------------------------------------------------------------
