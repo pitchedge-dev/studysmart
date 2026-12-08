@@ -67,6 +67,7 @@ import {
   correctAnswerAward,
   deriveCardsFromQuestions,
   lieRoundSourceText,
+  matchingProgressLabel,
   MAX_ARENA_QUESTIONS,
   SPOT_THE_LIE_BASE_POINTS,
   validateArenaQuestionCount,
@@ -3892,7 +3893,7 @@ export default function BattleArena({
                   ? `Card ${cardIndex + 1} of ${cards.length}`
                   : playMode === "blitz"
                     ? "Blitz — 60 seconds, +3s per 5-streak"
-                    : `${matched.size} of ${cards.length} matched`}
+                    : matchingProgressLabel(matched.size, cards.length)}
             </span>
           </div>
           {game.gameDescription && (
@@ -4698,7 +4699,7 @@ export default function BattleArena({
             <div className="mt-4">
               <p className="text-sm leading-relaxed text-ink-400">
                 Tap one card on each side to make a pair. Score: {matchScore} pts
-                · {matched.size} of {cards.length} matched.
+                · {matchingProgressLabel(matched.size, cards.length)}.
               </p>
               {matchMessage && (
                 <p className="mt-2 text-sm font-bold text-ink-700">{matchMessage}</p>

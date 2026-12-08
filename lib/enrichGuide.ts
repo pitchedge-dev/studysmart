@@ -63,7 +63,19 @@ export function hasEnrichment(
   );
 }
 
-const RETRY_DELAYS_MS = [5000, 15000];
+/**
+ * Wave 18 Job C — one more delayed attempt than before. The old
+ * delays ([5s, 15s] — 3 attempts) still lost the sections whenever
+ * the chain flapped for more than ~a minute (Dec 8 re-test: a Solar
+ * System guide showed "Finishing sections couldn't load" although
+ * the guide itself was fine). The fourth attempt, a full minute
+ * after the third, gives a flapping chain time to recover — the
+ * sections then arrive on their own instead of needing a tap on
+ * Retry. Background work only: the guide is usable throughout, and
+ * the caller keeps showing its quiet "adding…" line while the
+ * retries run.
+ */
+const RETRY_DELAYS_MS = [5000, 15000, 60000];
 
 function sleep(ms: number): Promise<void> {
   // globalThis, not window: the helper must also work outside a
@@ -117,8 +129,8 @@ async function fetchEnrichmentOnce(
 
 /**
  * Fetch the finishing sections, retrying transient failures. Tries up
- * to 3 times (5s, then 15s between attempts) and returns null when
- * every attempt failed. `isStale` is checked before each attempt and
+ * to 4 times (5s, then 15s, then 60s between attempts) and returns
+ * null when every attempt failed. `isStale` is checked before each attempt and
  * after each wait — when it returns true (e.g. the student already
  * generated a newer guide) the retry loop stops and returns null, so
  * a late result can never land on the wrong guide.

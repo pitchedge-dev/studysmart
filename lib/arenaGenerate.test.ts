@@ -22,10 +22,12 @@ import {
   canGenerateGame,
   classifyGameError,
   deriveCardsFromQuestions,
+  fillWorkerCounts,
   fixGameDescription,
   formatImageNotes,
   ImageNotesSchema,
   imagesForVisionModel,
+  matchingProgressLabel,
   MAX_ARENA_QUESTIONS,
   MAX_GAME_IMAGES,
   MAX_VISION_ATTEMPTS,
@@ -917,5 +919,43 @@ assert.deepStrictEqual(rotateChain([], 2), []);
 // Four slices over a 3-model chain start at 3 distinct positions.
 const starts = [0, 1, 2, 3].map((i) => rotateChain(["p", "g", "c"], i)[0]);
 assert.deepStrictEqual(starts, ["p", "g", "c", "p"]);
+
+// --- fillWorkerCounts: Wave 18 Job C parallel fill -------------------
+// The sequential fill was the Dec 8 shortfall (37 landed at 25/37):
+// one top-up could burn 30s against the 50s deadline. A fill round
+// now splits the missing questions across concurrent 5-question
+// workers, so one round can add up to 15 for the cost of one.
+assert.deepStrictEqual(fillWorkerCounts(12, 3), [5, 5, 2]);
+assert.deepStrictEqual(fillWorkerCounts(3, 3), [3]);
+assert.deepStrictEqual(fillWorkerCounts(37, 3), [5, 5, 5]);
+assert.deepStrictEqual(fillWorkerCounts(6, 3), [5, 1]);
+assert.deepStrictEqual(fillWorkerCounts(5, 3), [5]);
+assert.deepStrictEqual(fillWorkerCounts(1, 3), [1]);
+assert.deepStrictEqual(fillWorkerCounts(0, 3), []);
+assert.deepStrictEqual(fillWorkerCounts(-4, 3), []);
+// A 2-question shortfall is one worker, not three — no fan-out for
+// a small gap. A single remaining attempt is one worker too.
+assert.deepStrictEqual(fillWorkerCounts(2, 3), [2]);
+assert.deepStrictEqual(fillWorkerCounts(12, 1), [5]);
+// Workers never ask for more than 5, and the round never asks for
+// less than the missing count while workers remain.
+for (const missing of [7, 11, 12, 13, 20, 37, 100]) {
+  const asks = fillWorkerCounts(missing, 3);
+  assert.ok(asks.length >= 1 && asks.length <= 3, `workers for ${missing}`);
+  assert.ok(asks.every((a) => a >= 1 && a <= 5), `ask sizes for ${missing}`);
+  assert.strictEqual(
+    asks.reduce((s, a) => s + a, 0),
+    Math.min(missing, 15),
+    `round total for ${missing}`
+  );
+}
+
+// --- matchingProgressLabel: Wave 18 Job C ----------------------------
+// The old chip said only "0 of 12 matched" — no noun, no verb, and
+// 12 unexplained next to a 37-question game. The label names what
+// is counted: matched PAIRS out of the pairs in play.
+assert.strictEqual(matchingProgressLabel(0, 12), "Matched 0 of 12 pairs");
+assert.strictEqual(matchingProgressLabel(5, 12), "Matched 5 of 12 pairs");
+assert.strictEqual(matchingProgressLabel(12, 12), "Matched 12 of 12 pairs");
 
 console.log("arenaGenerate.test.ts (Spot the Lie + Bounty XP): all assertions passed");

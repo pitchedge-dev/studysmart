@@ -22,6 +22,7 @@ import {
   buildImageMessage,
   classifyGameError,
   deriveCardsFromQuestions,
+  fillWorkerCounts,
   fixGameDescription,
   formatImageNotes,
   ImageNotesSchema,
@@ -882,20 +883,33 @@ export async function POST(req: NextRequest) {
     merged = firstPass.game;
     lastErr = firstPass.lastErr;
 
-    // Fill whatever the planned batches left short (Wave 16 Job D).
-    // Each top-up asks for at most five questions — the same
-    // 5-question slice size as the main batches: a 5-question
-    // top-up is far more likely to finish inside its cap than one
-    // asking for the whole missing remainder. Up to ten top-ups —
-    // a 100-question game can legitimately be 30+ short after the
-    // first pass. The 50s deadline still bounds the loop.
+    // Fill whatever the planned batches left short (Wave 16 Job D,
+    // parallelised Wave 18 Job C). Each top-up asks for at most
+    // five questions — the same 5-question slice size as the main
+    // batches: a 5-question top-up is far more likely to finish
+    // inside its cap than one asking for the whole missing
+    // remainder. Up to twelve top-up attempts — a 100-question game
+    // can legitimately be 30+ short after the first pass. The 50s
+    // deadline still bounds the loop.
     //
-    // Two changes from the old loop: a failed or empty top-up no
-    // longer BREAKS the fill (one dead provider used to end it,
-    // leaving the game short with budget unspent), and each top-up
-    // rotates its starting model so consecutive top-ups spread
-    // across providers instead of queuing on the first live one.
-    // Appends into `merged` in place.
+    // Wave 18 Job C — why parallel: the SEQUENTIAL loop was the Dec
+    // 8 shortfall (a 37-question game landed at 25/37). One
+    // sequential top-up can burn up to 30s (3 models x 10s cap)
+    // against the 50s deadline, so after a slow first pass only
+    // one or two top-ups ever ran before the deadline guard stopped
+    // the loop — with budget unspent in wall-clock terms but no
+    // attempts left to spend it on. A fill round now runs up to 3
+    // top-ups CONCURRENTLY (fillWorkerCounts, lib/arenaGenerate.ts),
+    // each asking for its own 5-question chunk and each starting at
+    // a different point in the chain, so one round can add up to 15
+    // questions for the wall-clock cost of one. Two changes from
+    // the old loop carry over: a failed or empty top-up no longer
+    // BREAKS the fill (one dead provider used to end it, leaving
+    // the game short with budget unspent), and each top-up rotates
+    // its starting model so consecutive top-ups spread across
+    // providers instead of queuing on the first live one.
+    // Appends into `merged` in place; the final slice(0, count)
+    // below trims any over-delivery from concurrent workers.
     let fillOffset = planGameBatches(count).length;
     async function fillMissing(maxAttempts: number): Promise<void> {
       let attempts = 0;
@@ -905,37 +919,47 @@ export async function POST(req: NextRequest) {
         attempts < maxAttempts &&
         deadlineLeft() > 5000
       ) {
-        attempts += 1;
-        const missing = count - merged.questions.length;
-        const ask = Math.min(5, missing);
-        const prior = merged.questions.map((q) => q.question);
-        try {
-          const part = await runBatch(
-            `${baseSystem} This is a TOP-UP for the SAME game you started — keep the same title, game type, and style. Generate exactly ${ask} NEW questions for ${players} player(s). The full game needs ${count} questions; ${merged.questions.length} are done. Do not repeat or rephrase any of these earlier questions from this same game:\n${prior
-              .map((q, i) => `${i + 1}. ${q}`)
-              .join("\n")}\nDo not include cards — part 1 already has them.`,
-            basePrompt,
-            10000,
-            rotatedModels(fillOffset++).slice(0, 3)
-          );
-          const cleaned = cleanBatch(part.questions);
-          if (cleaned.length === 0) {
-            console.warn(
-              "[/api/generate-game top-up] empty after clean, continuing:",
-              { have: merged.questions.length, want: count }
+        const game = merged;
+        const missing = count - game.questions.length;
+        const asks = fillWorkerCounts(
+          missing,
+          Math.min(3, maxAttempts - attempts)
+        );
+        const have = game.questions.length;
+        const prior = game.questions.map((q) => q.question);
+        const round = await Promise.allSettled(
+          asks.map((ask) => {
+            attempts += 1;
+            return runBatch(
+              `${baseSystem} This is a TOP-UP for the SAME game you started — keep the same title, game type, and style. Generate exactly ${ask} NEW questions for ${players} player(s). The full game needs ${count} questions; ${have} are done. Do not repeat or rephrase any of these earlier questions from this same game:\n${prior
+                .map((q, i) => `${i + 1}. ${q}`)
+                .join("\n")}\nDo not include cards — part 1 already has them.`,
+              basePrompt,
+              8000,
+              rotatedModels(fillOffset++).slice(0, 2)
             );
-            continue;
+          })
+        );
+        for (const s of round) {
+          if (s.status === "fulfilled") {
+            const cleaned = cleanBatch(s.value.questions);
+            if (cleaned.length > 0) {
+              game.questions = [...game.questions, ...cleaned];
+            }
+          } else {
+            lastErr = s.reason;
+            console.error("[/api/generate-game top-up] attempt failed:", s.reason);
           }
-          merged.questions = [...merged.questions, ...cleaned];
-        } catch (err) {
-          lastErr = err;
-          console.error("[/api/generate-game top-up] attempt failed:", err);
-          // Continue, don't break: one dead provider must not end
-          // the fill while budget and attempts remain.
+        }
+        if (round.length > 0 && round.every((s) => s.status === "rejected")) {
+          console.warn(
+            "[/api/generate-game top-up] whole fill round failed, continuing:",
+            { have: game.questions.length, want: count }
+          );
         }
       }
     }
-    await fillMissing(10);
+    await fillMissing(12);
 
     // ONE automatic server-side retry (Dec 5 fix): the first build
     // failed on a transient error — the live re-test showed a

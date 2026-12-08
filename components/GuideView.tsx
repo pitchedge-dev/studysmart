@@ -1184,9 +1184,14 @@ export default function GuideView({
 
       {/* Finishing sections arrive in the background (see the
           enrich-on-open effect above). While they are on their way
-          the guide shows a subtle line; if every retry failed it
-          offers a Retry button instead of silently leaving the
-          sections out. */}
+          the guide shows a subtle line.
+          Wave 18 Job C: when every retry failed, the old amber box
+          ("Finishing sections couldn't load. The guide is complete
+          without them…") alarmed the student over sections they
+          never asked for — and claimed the guide was complete while
+          offering a Retry for the missing parts. Now it is a quiet
+          muted line with a Retry link: the guide itself is
+          unaffected. */}
       {enrichmentStatus === "pending" && (
         <p className="mt-5 flex items-center gap-2 text-sm font-medium text-ink-500">
           <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
@@ -1194,22 +1199,18 @@ export default function GuideView({
         </p>
       )}
       {enrichmentStatus === "failed" && (
-        <div className="mt-5 flex flex-wrap items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50/70 p-4 text-sm leading-relaxed text-ink-700">
-          <p className="flex-1">
-            <strong className="font-bold">
-              Finishing sections couldn&apos;t load.
-            </strong>{" "}
-            The guide is complete without them — objectives, cheat sheet,
-            FAQ and final review can be added now.
-          </p>
+        <p className="mt-5 text-sm text-ink-500">
+          The finishing sections (objectives, cheat sheet, FAQ, final
+          review) didn&apos;t load yet — your guide is still here to
+          study.{" "}
           <button
             type="button"
             onClick={() => void runEnrichment()}
-            className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-600"
+            className="inline-flex items-center gap-1 font-bold text-brand-600 underline underline-offset-2 hover:text-brand-700"
           >
             <RotateCcw className="h-3.5 w-3.5" /> Retry
           </button>
-        </div>
+        </p>
       )}
 
       {/* Sticky in-guide nav bar — the guide's own navigation: back to
