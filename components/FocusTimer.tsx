@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Coffee, Pause, Play, RotateCcw, Timer, Zap } from "lucide-react";
 import FocusSoundMixer from "@/components/FocusSoundMixer";
 
@@ -19,11 +19,28 @@ import FocusSoundMixer from "@/components/FocusSoundMixer";
 const FOCUS_MS = 25 * 60 * 1000;
 const BREAK_MS = 5 * 60 * 1000;
 const LONG_BREAK_MS = 15 * 60 * 1000;
-/** Exported for sign-out: the home page removes this key so the
- *  next account never inherits the previous account's paused
- *  timer (Wave 16 Job D(c)). */
+/** Base storage key. The live key is per account — see
+ *  focusTimerKeyForUser. Sign-out no longer deletes a signed-in
+ *  account's timer: the Wave 16 sign-out clearing removed this one
+ *  global key, so a paused timer reset to 25:00 Ready on the next
+ *  sign-in (Dec 8 re-test). Per-account keys survive sign-out; a
+ *  different account reads its own (missing) key and starts fresh,
+ *  which is what Wave 16 was protecting. */
 export const FOCUS_TIMER_STORAGE_KEY = "studysmart-focus-timer:v1";
-const STORAGE_KEY = FOCUS_TIMER_STORAGE_KEY;
+
+/**
+ * The storage key for one account's timer. Signed-out (no user id)
+ * keeps the legacy global key, exactly as before. Two accounts never
+ * share a key, so one's paused timer can never leak into the other's
+ * view — and deleting nothing on sign-out means the same account
+ * finds its paused timer waiting when it signs back in.
+ */
+export function focusTimerKeyForUser(
+  userId: string | null | undefined
+): string {
+  if (!userId) return FOCUS_TIMER_STORAGE_KEY;
+  return `${FOCUS_TIMER_STORAGE_KEY}:${userId}`;
+}
 
 type Mode = "focus" | "break" | "long-break";
 
@@ -111,10 +128,10 @@ export function serializeFocusTimer(
   });
 }
 
-function loadStored(): FocusTimerStoredState | null {
+function loadStored(storageKey: string): FocusTimerStoredState | null {
   try {
     return parseStoredFocusTimer(
-      window.localStorage.getItem(STORAGE_KEY),
+      window.localStorage.getItem(storageKey),
       Date.now()
     );
   } catch {
@@ -132,6 +149,7 @@ function formatMs(ms: number): string {
 export default function FocusTimer({
   onFocusComplete,
   completedSessions,
+  userId,
 }: {
   /** Called once when a 25-minute focus block finishes. Receives
    *  true when the student stayed on this tab for the whole session
@@ -146,7 +164,18 @@ export default function FocusTimer({
    *  showed "0 focus sessions done" right after a session the
    *  Achievements section counted as 1 (2026-11-25). */
   completedSessions: number;
+  /** The signed-in account, or null when signed out. The timer
+   *  state is stored under this account's own key
+   *  (focusTimerKeyForUser), so a paused timer survives sign-out
+   *  and sign-in for the same account, and a different account
+   *  never inherits it. */
+  userId?: string | null;
 }) {
+  /** Per-account storage key — the whole fix for the Dec 8 re-test
+   *  (paused timer resetting to 25:00 after sign-out/sign-in):
+   *  the key is namespaced per account and sign-out never deletes
+   *  it, so the same account resumes exactly where it paused. */
+  const storageKey = useMemo(() => focusTimerKeyForUser(userId), [userId]);
   const [mode, setMode] = useState<Mode>("focus");
   const [endAt, setEndAt] = useState<number | null>(null);
   const [remaining, setRemaining] = useState<number>(FOCUS_MS);
@@ -185,9 +214,30 @@ export default function FocusTimer({
   }, []);
 
   // Resume a running timer after reload — or a paused one, from
-  // exactly where it was paused.
+  // exactly where it was paused. The state lives under this
+  // account's key, so a sign-out/sign-in round-trip resumes it too
+  // (the key is never deleted on sign-out — Wave 18 Job D).
+  // One-time migration: a timer paused before the per-account keys
+  // existed lives under the legacy global key. The first account to
+  // sign in after this change adopts it into its own key and the
+  // legacy key is removed, so it can only ever be adopted once.
   useEffect(() => {
-    const stored = loadStored();
+    let stored = loadStored(storageKey);
+    if (!stored && userId) {
+      const legacy = loadStored(FOCUS_TIMER_STORAGE_KEY);
+      if (legacy) {
+        try {
+          window.localStorage.setItem(
+            storageKey,
+            JSON.stringify(legacy)
+          );
+          window.localStorage.removeItem(FOCUS_TIMER_STORAGE_KEY);
+        } catch {
+          // Timer still works in memory.
+        }
+        stored = legacy;
+      }
+    }
     if (!stored) return;
     setMode(stored.mode);
     setRounds(stored.rounds);
@@ -205,7 +255,7 @@ export default function FocusTimer({
       // standard 25 XP.
       if (stored.mode === "focus") tabLeftRef.current = true;
     }
-  }, []);
+  }, [storageKey, userId]);
 
   const persist = useCallback(
     (m: Mode, end: number | null, r: number, paused: number | null = null) => {
@@ -216,13 +266,13 @@ export default function FocusTimer({
           rounds: r,
           pausedMs: paused,
         });
-        if (serialised === null) window.localStorage.removeItem(STORAGE_KEY);
-        else window.localStorage.setItem(STORAGE_KEY, serialised);
+        if (serialised === null) window.localStorage.removeItem(storageKey);
+        else window.localStorage.setItem(storageKey, serialised);
       } catch {
         // Timer still works in memory.
       }
     },
-    []
+    [storageKey]
   );
 
   const start = useCallback(

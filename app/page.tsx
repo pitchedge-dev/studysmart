@@ -169,8 +169,11 @@ import GuideNavBar, { type GuideNavSection } from "@/components/GuideNavBar";
 import FeedbackModal from "@/components/FeedbackModal";
 import {
   FEEDBACK_PROMPT_DELAY_MS,
+  hasPromptedToday,
   hasSubmittedFeedback,
+  localPromptStorage,
   markGuidePrompted,
+  markPromptedToday,
   readPromptedGuideKeys,
   sessionPromptStorage,
   shouldPromptAfterFocusSession,
@@ -464,6 +467,11 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  // Whether the open feedback prompt is the automatic one: it
+  // renders as the small corner toast (never over buttons),
+  // while a prompt the student opened on purpose renders as the
+  // full modal. Reset whenever the prompt closes.
+  const [feedbackToast, setFeedbackToast] = useState(false);
   // Current prompt state for the delayed automatic triggers below:
   // the 1.5s timer fires after the render that scheduled it, so it
   // must not re-open a prompt the student just closed by hand.
@@ -488,42 +496,62 @@ export default function Home() {
       document.body.style.overflow = prevOverflow;
     };
   }, [menuOpen]);
-  // Automatic feedback prompts (Wave 9 item 5) — see
-  // lib/feedbackPrompt.ts for the rules. One prompt per trigger
-  // event, never twice for the same guide, never again in this
-  // session once the student has submitted feedback, and never
-  // while the prompt is already open. Dismissing is "not now", not
-  // "never": the next new guide or completed focus session may
-  // prompt again.
+  // Automatic feedback prompts (Wave 9 item 5, anti-nag tightened
+  // Wave 18 Job D) — see lib/feedbackPrompt.ts for the rules. One
+  // prompt per trigger event, never twice for the same guide, never
+  // again in this session once the student has submitted feedback,
+  // never while the prompt is already open — and at most ONE
+  // automatic prompt per day across both triggers. The per-guide
+  // rule alone nagged: every generation mints a fresh guide key,
+  // so every generation prompted 1.5s later (Dec 8 re-test). The
+  // daily cap is marked the moment a prompt is scheduled, so a
+  // guide and a focus session finishing together still prompt
+  // once. The automatic prompt opens as the corner toast, never
+  // the full-screen modal — it cannot cover buttons, and any click
+  // outside it dismisses it. Dismissing is "not now", not "never":
+  // the next day may prompt again, and the menu's "Give feedback"
+  // is always there.
   function promptFeedbackForGuide(guideKey: string) {
     const storage = sessionPromptStorage();
+    const dayStorage = localPromptStorage();
     if (
       !shouldPromptForGuide({
         guideKey,
         promptedGuideKeys: readPromptedGuideKeys(storage),
         submittedThisSession: hasSubmittedFeedback(storage),
         promptOpen: feedbackOpenRef.current,
+        promptedToday: hasPromptedToday(dayStorage),
       })
     ) {
       return;
     }
     markGuidePrompted(guideKey, storage);
+    markPromptedToday(dayStorage);
     window.setTimeout(() => {
-      if (!feedbackOpenRef.current) setFeedbackOpen(true);
+      if (!feedbackOpenRef.current) {
+        setFeedbackToast(true);
+        setFeedbackOpen(true);
+      }
     }, FEEDBACK_PROMPT_DELAY_MS);
   }
   function promptFeedbackAfterFocusSession() {
     const storage = sessionPromptStorage();
+    const dayStorage = localPromptStorage();
     if (
       !shouldPromptAfterFocusSession({
         submittedThisSession: hasSubmittedFeedback(storage),
         promptOpen: feedbackOpenRef.current,
+        promptedToday: hasPromptedToday(dayStorage),
       })
     ) {
       return;
     }
+    markPromptedToday(dayStorage);
     window.setTimeout(() => {
-      if (!feedbackOpenRef.current) setFeedbackOpen(true);
+      if (!feedbackOpenRef.current) {
+        setFeedbackToast(true);
+        setFeedbackOpen(true);
+      }
     }, FEEDBACK_PROMPT_DELAY_MS);
   }
   const [welcomeOpen, setWelcomeOpen] = useState(false);
@@ -1309,7 +1337,7 @@ export default function Home() {
     },
     { id: "open-tutor", label: "Open AI tutor", group: "Actions", run: () => setTutorOpen(true) },
     { id: "show-welcome", label: "Show welcome — how StudySMART works", group: "Help", run: () => setWelcomeOpen(true) },
-    { id: "give-feedback", label: "Give feedback", group: "Help", run: () => setFeedbackOpen(true) },
+    { id: "give-feedback", label: "Give feedback", group: "Help", run: () => { setFeedbackToast(false); setFeedbackOpen(true); } },
   ];
 
   // AI Edit
@@ -1614,7 +1642,17 @@ export default function Home() {
   // (and the generate form's draft — the next account must not
   // see the previous account's topic, files or images). The two
   // components are also remounted per account (key={user?.id}) so
-  // they re-read fresh state on the next sign-in. Deliberately
+  // they re-read fresh state on the next sign-in.
+  //
+  // Wave 18 Job D — the focus timer is the exception to the
+  // clearing above: its key is now namespaced per account
+  // (focusTimerKeyForUser), so the previous account's paused timer
+  // can no longer leak into the next account — and deleting the
+  // key on sign-out was itself the Dec 8 bug (a paused timer
+  // reset to 25:00 Ready on sign-in for the SAME account). Sign-out
+  // removes only the legacy global key (a timer paused before the
+  // per-account keys existed); each account's own key survives,
+  // so the same account resumes exactly where it paused.
   // NOT cleared: device prefs (darkMode / style), and the Wave 11
   // localStorage onboarding mirror — the mirror is the signed-in
   // user's fallback for a server save that could not land, and
@@ -1642,6 +1680,11 @@ export default function Home() {
     // localStorage keys that no React reset ever touched. Never
     // throws (private mode): a key that cannot be removed simply
     // stays, and the per-account remount below still re-reads.
+    // The focus timer is deliberately NOT cleared here (Wave 18
+    // Job D): its key is per account, so the next account cannot
+    // inherit it, and the same account must find its paused timer
+    // waiting on sign-in. Only the legacy global key is removed —
+    // a timer paused before the per-account keys existed.
     try {
       const storage = onboardingLocalStorage();
       if (storage) {
@@ -1707,6 +1750,7 @@ export default function Home() {
     setCelebration(null);
     setDueCount(0);
     setFeedbackOpen(false);
+    setFeedbackToast(false);
     setMenuOpen(false);
     setWorkspaceOpen(false);
     setWelcomeOpen(false);
@@ -2991,12 +3035,14 @@ export default function Home() {
       setSection("generate");
       setResultView("guide");
       setWorkspaceOpen(false);
-      // Automatic feedback prompt (Wave 9 item 5): ask once for this
-      // guide, 1.5s after it lands — never on the blank landing page.
-      // The rules (once per guide, silent once feedback was submitted
-      // this session) live in lib/feedbackPrompt.ts; the old
-      // once-per-tab-session flag is gone, so dismissing the prompt
-      // no longer silences it for every later guide.
+      // Automatic feedback prompt (Wave 9 item 5, anti-nag
+      // tightened Wave 18 Job D): ask once for this guide, 1.5s
+      // after it lands — never on the blank landing page. The rules
+      // (once per guide, at most one automatic prompt per day, silent
+      // once feedback was submitted this session) live in
+      // lib/feedbackPrompt.ts; the prompt opens as a small corner
+      // toast that never covers buttons, and dismissing it snoozes
+      // automatic prompts until tomorrow.
       promptFeedbackForGuide(guideKey);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
@@ -3578,7 +3624,10 @@ export default function Home() {
             </div>
             {/* Pomodoro pill (Dec 3 restructure): live timer readout in
                 the header — tap it to jump to the Study Hub timer. */}
-            <PomodoroPill onOpen={() => goToSection("generate")} />
+            <PomodoroPill
+              onOpen={() => goToSection("generate")}
+              userId={user?.id ?? null}
+            />
             <div className="hidden lg:block">
               <ThemePicker
                 style={style}
@@ -3822,6 +3871,7 @@ export default function Home() {
               type="button"
               onClick={() => {
                 setMenuOpen(false);
+                setFeedbackToast(false);
                 setFeedbackOpen(true);
               }}
               className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold text-ink-600 transition hover:bg-ink-100/70"
@@ -4143,11 +4193,16 @@ export default function Home() {
           )}
           <div id="focus-timer">
             {/* Wave 16 Job D(c): remounted per account, so the
-                timer re-reads its (now per-sign-in-cleared)
-                storage instead of showing the previous account's
-                paused timer from mount-once memory. */}
+                timer re-reads fresh state on the next sign-in
+                instead of showing the previous account's paused
+                timer from mount-once memory. Wave 18 Job D: the
+                timer state itself is namespaced per account
+                (focusTimerKeyForUser), so the same account's paused
+                timer survives sign-out and the next account starts
+                fresh — sign-out no longer deletes the key. */}
             <FocusTimer
               key={user?.id ?? "signed-out"}
+              userId={user?.id ?? null}
               completedSessions={activity.totalFocusSessions}
               onFocusComplete={(tabLocked) => {
                 activity.recordFocusSession(tabLocked);
@@ -5962,7 +6017,11 @@ export default function Home() {
           feedback". With no guide, the modal stays generic. */}
       <FeedbackModal
         open={feedbackOpen}
-        onClose={() => setFeedbackOpen(false)}
+        onClose={() => {
+          setFeedbackOpen(false);
+          setFeedbackToast(false);
+        }}
+        variant={feedbackToast ? "toast" : "modal"}
         topic={result?.guideTitle}
         userId={user?.id ?? null}
       />

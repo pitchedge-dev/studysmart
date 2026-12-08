@@ -2,25 +2,25 @@
 
 import { useEffect, useState } from "react";
 import { Lock, Timer } from "lucide-react";
+import { focusTimerKeyForUser } from "@/components/FocusTimer";
 
 /**
  * Pomodoro pill (Dec 3 nav restructure, Batch 4 A2) — a compact
  * focus-timer readout in the header, next to the theme controls.
- * It reads the same localStorage key the FocusTimer card persists
- * ("studysmart-focus-timer:v1"), so it always agrees with the card
- * on the Study Hub, and it polls once a second while it is visible.
- * Clicking it jumps to the Study Hub, where the full timer lives.
- * When no timer is running it shows "Focus" with the Tab-Lock hint:
- * staying on the tab for a whole session earns double XP (50).
+ * It reads the same per-account localStorage key the FocusTimer
+ * card persists (focusTimerKeyForUser), so it always agrees with
+ * the card on the Study Hub, and it polls once a second while it
+ * is visible. Clicking it jumps to the Study Hub, where the full
+ * timer lives. When no timer is running it shows "Focus" with the
+ * Tab-Lock hint: staying on the tab for a whole session earns
+ * double XP (50).
  */
-
-const STORAGE_KEY = "studysmart-focus-timer:v1";
 
 type Stored = { mode?: "focus" | "break" | "long-break"; endAt?: number };
 
-function loadStored(): Stored | null {
+function loadStored(storageKey: string): Stored | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Stored;
     if (!parsed.endAt || parsed.endAt <= Date.now()) return null;
@@ -37,15 +37,24 @@ function formatMs(ms: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export default function PomodoroPill({ onOpen }: { onOpen: () => void }) {
+export default function PomodoroPill({
+  onOpen,
+  userId,
+}: {
+  onOpen: () => void;
+  /** The signed-in account, or null when signed out — the pill
+   *  reads that account's timer key, never another account's. */
+  userId?: string | null;
+}) {
   const [stored, setStored] = useState<Stored | null>(null);
+  const storageKey = focusTimerKeyForUser(userId);
 
   useEffect(() => {
-    const refresh = () => setStored(loadStored());
+    const refresh = () => setStored(loadStored(storageKey));
     refresh();
     const id = window.setInterval(refresh, 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [storageKey]);
 
   const running = stored !== null;
   const remaining = running ? stored.endAt! - Date.now() : 0;
