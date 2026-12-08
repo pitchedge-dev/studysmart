@@ -1,5 +1,5 @@
 -- StudySMART — Daily AI Health Check runs + repair queue (Wave 15 Job 3, Dec 7 2026).
--- Apply in the Supabase SQL editor after 0046. The parent applies
+-- Apply in the Supabase SQL editor after 0048. The parent applies
 -- it live; nothing in this file is applied by the agent.
 --
 -- ai_health_check_runs: one row per health-check run (daily cron or

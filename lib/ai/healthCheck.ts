@@ -493,7 +493,7 @@ async function persistRun(run: HealthCheckRun): Promise<void> {
       .insert(rows);
     if (resultsError) return;
     // Repair queue: one open row per failed gate (deduped by the
-    // unique index on (service, gate, status) in migration 0047).
+    // unique index on (service, gate, status) in migration 0049).
     const repairRows = run.services.flatMap((s) =>
       s.gates
         .filter((g) => g.status === "fail")

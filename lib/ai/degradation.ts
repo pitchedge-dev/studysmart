@@ -21,7 +21,7 @@
  *
  * State is in-memory per serverless instance, like the breaker and
  * health stats. The durable copy lives in the ai_repair_queue
- * table (migration 0047, written best-effort by the endpoint) —
+ * table (migration 0049, written best-effort by the endpoint) —
  * the lab reads the table, not this registry.
  */
 
