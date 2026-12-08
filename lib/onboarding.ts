@@ -440,7 +440,37 @@ export function clearOnboardingChoiceLocally(
  *  verifies a code, redeems a Scholar code, or the wizard is
  *  done / skipped (components/OnboardingWizard.tsx, plus the
  *  page's onDone/onSkip as a backstop). A copy older than a day
- *  is stale and reads as absent. */
+ *  is stale and reads as absent.
+ *
+ *  Wave 19 Job B — ROOT CAUSE, the real one (Dec 8 re-test):
+ *  Wave 18 was necessary but NOT sufficient — the copy never
+ *  reaches the wizard at all. It is deleted on the FIRST visit,
+ *  before sign-up, by the page's sign-out cleanup:
+ *  clearSignedInClientState() (app/page.tsx) unconditionally
+ *  deletes this key, and it runs inside refreshAuth()'s
+ *  no-session branch — which the auth-state listener calls on
+ *  EVERY event, including the INITIAL_SESSION event auth-js
+ *  2.119.2 delivers to every new subscriber after init
+ *  (onAuthStateChange's IIFE awaits initializePromise, then
+ *  _emitInitialSession fires the callback). On a signed-out
+ *  visit to /?role=teacher the order is deterministic:
+ *  mount refreshAuth() clears (harmless — nothing saved yet) →
+ *  the /?role= effect saves the role → the INITIAL_SESSION
+ *  callback fires refreshAuth() again → no session → the cleanup
+ *  deletes the just-saved copy. The INITIAL_SESSION clear can
+ *  only run after initializePromise resolves, while the /?role=
+ *  save was queued on that same promise — so the save always
+ *  lands first and the clear always lands second. The modal
+ *  banner still shows (in-memory trialRole survives), so
+ *  everything looks fine — but the only copy that survives the
+ *  confirmation reload is already gone, and the wizard mounts
+ *  with resolveLinkedRole(undefined, null, null) = null: the
+ *  "ask" step, then all four role cards plain. The fix:
+ *  the handoff is NOT signed-in state — it belongs to an account
+ *  that does not exist yet — so the session-loss cleanup may
+ *  delete it only when a signed-in user is actually being signed
+ *  out (clearTrialRoleOnSessionLoss below). A fresh signed-out
+ *  load, where no user was ever signed in, keeps it. */
 export const TRIAL_ROLE_STORAGE_KEY = "studysmart:trial-role";
 
 /** A stored trial role is a fresh handoff, not a standing
@@ -497,6 +527,33 @@ export function clearTrialRoleLocally(
   } catch {
     // Already gone or unwritable — nothing to do.
   }
+}
+
+/**
+ * Wave 19 Job B — the session-loss cleanup may delete the
+ * pending /?role= handoff ONLY when a signed-in user is actually
+ * being signed out. The handoff is not signed-in state: it was
+ * saved for an account that does not exist yet, and the
+ * confirmation reload is the moment it is needed. "No session"
+ * is not a sign-out — a fresh signed-out load runs the same
+ * cleanup twice (mount refreshAuth + the INITIAL_SESSION echo)
+ * with no user ever signed in, and the echo runs AFTER the
+ * /?role= effect saved the role, so an unconditional clear here
+ * deletes the only surviving copy before sign-up (Dec 8
+ * re-test: wizard showed "ask", then all four role cards plain).
+ * `hadSignedInUser` is the page's record of whether a session
+ * user was ever seen in this tab (app/page.tsx
+ * hadSignedInUserRef): true for a genuine sign-out (the stale
+ * handoff must not leak into the next account on this device),
+ * false for a load that was never signed in (the handoff
+ * survives to the wizard). Never throws.
+ */
+export function clearTrialRoleOnSessionLoss(
+  storage: OnboardingChoiceStorage | null,
+  hadSignedInUser: boolean
+): void {
+  if (!hadSignedInUser) return;
+  clearTrialRoleLocally(storage);
 }
 
 /** Which role the wizard preselects on mount: the initialRole
