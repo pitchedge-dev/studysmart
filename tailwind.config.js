@@ -77,6 +77,15 @@ module.exports = {
           "0%": { width: "100%" },
           "100%": { width: "0%" },
         },
+        /* Explainer live-player glow sweep (Wave 19 Job D): the
+           accent glow travels left to right across the scene,
+           looping every 2.4s — the same timing as the download
+           canvas's accent sweep (lib/videoExplainer.ts accentX),
+           so the player and the download move together. */
+        "explainer-sweep": {
+          "0%": { left: "-320px" },
+          "100%": { left: "100%" },
+        },
       },
       animation: {
         "fade-up": "fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both",
@@ -86,6 +95,7 @@ module.exports = {
           "shimmer 1.8s linear infinite",
         "bookmarklet-drag": "bookmarklet-drag 2.5s ease-in-out infinite",
         "bookmarklet-progress": "bookmarklet-progress 10s linear forwards",
+        "explainer-sweep": "explainer-sweep 2.4s linear infinite",
       },
     },
   },

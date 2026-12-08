@@ -157,8 +157,13 @@ import {
 } from "@/lib/arenaExport";
 /** Wave 15 Job 4 — bookmarklet import handoff from /import. */
 import {
+  buildImportedTextRecord,
   consumeImportHandoff,
+  importTextKey,
   parseImportDestination,
+  readImportedText,
+  updateImportedTextGuide,
+  writeImportedText,
 } from "@/lib/bookmarklet";
 import type { GivenResource } from "@/lib/guideSchema";
 import { citationCoverage, conceptSourceRef } from "@/lib/sourceGrounding";
@@ -973,6 +978,19 @@ export default function Home() {
   // guides, so Flashcards first needs the guide to exist; signed-out
   // students still get the guide, and Flashcards shows its usual
   // sign-in note until they sign in.
+  //
+  // Wave 19 Job D — two fixes on top of that:
+  // (a) PERSISTENCE: the consume-once handoff fed exactly ONE
+  // destination, so the text vanished for the other three and the
+  // student had to re-paste per route. The handoff is now ALSO
+  // written to the persistent session record (lib/bookmarklet.ts),
+  // and ALL FOUR destinations are prefilled from it at once — the
+  // guide form, the video studio notes, and the homework helper —
+  // so the same import serves every route until the tab closes.
+  // (b) DEDUPE: a second import of the SAME text reuses the guide
+  // the first import already created (its row id is stored in the
+  // persistent record) instead of generating — and saving — a
+  // duplicate guide entry.
   const importHandoffConsumedRef = useRef(false);
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -993,20 +1011,104 @@ export default function Home() {
     );
     const text = handoff.text.trim();
     if (!text) return;
+    // Read the PREVIOUS persistent record FIRST: it remembers the
+    // guide row a same-text import already created. (Reading it
+    // after the write below would find only the fresh record, whose
+    // savedGuideId is still null.)
+    let priorGuideId: string | null = null;
+    try {
+      const prior = readImportedText(window.sessionStorage);
+      if (prior && prior.key === importTextKey(text)) {
+        priorGuideId = prior.savedGuideId;
+      }
+    } catch {
+      priorGuideId = null;
+    }
+    // (a) Persist the text for the session AND prefill every
+    // destination from it — whichever route the student visits
+    // next already has the text, with no re-paste. The prior guide
+    // id carries forward on the new record, so the dedupe memory
+    // survives the rewrite.
+    try {
+      writeImportedText(
+        window.sessionStorage,
+        buildImportedTextRecord(
+          {
+            title: handoff.title,
+            url: handoff.url,
+            text,
+            source: "selection",
+          },
+          priorGuideId
+        )
+      );
+    } catch {
+      // Storage unavailable — this import still works for its own
+      // destination; only the cross-route persistence is lost.
+    }
+    setInputText(text);
+    setVideoImport({ topic: handoff.title, notes: text });
+    setImportedHomeworkText(text);
     if (destination === "guide" || destination === "flashcards") {
-      setInputText(text);
-      void generate(text).then(() => {
+      // (b) Reuse the guide this text already created, when there
+      // is one: the persistent record remembers its row id, and
+      // the row is loaded back into the guide view instead of
+      // generating (and saving) a second copy of the same guide.
+      void (async () => {
+        if (priorGuideId) {
+          const row = await getGuideById(priorGuideId);
+          if (row) {
+            openGuide(row.guide as unknown as GenerateResult, row.id);
+            if (destination === "flashcards") goToSection("flashcards");
+            return;
+          }
+        }
+        const savedId = await generate(text);
+        if (savedId) {
+          try {
+            updateImportedTextGuide(window.sessionStorage, savedId);
+          } catch {
+            // The guide is saved; only the dedupe memory is lost.
+          }
+        }
         if (destination === "flashcards") goToSection("flashcards");
-      });
+      })();
     } else if (destination === "video") {
-      setVideoImport({ topic: handoff.title, notes: text });
       goToSection("video-studio");
     } else if (destination === "homework") {
-      setImportedHomeworkText(text);
       goToSection("homework");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onboardingState]);
+
+  // Wave 19 Job D — prefill from the persistent imported text when
+  // the home page loads WITHOUT an ?imported= handoff (for example
+  // after navigating back from /import, or a reload mid-session):
+  // the guide form, video studio, and homework helper pick up the
+  // session's import instead of starting empty. Runs once per
+  // mount, and only into fields the student has not already typed
+  // in — it never overwrites their own text.
+  const importTextPrefillRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (importTextPrefillRef.current) return;
+    importTextPrefillRef.current = true;
+    if (parseImportDestination(new URLSearchParams(window.location.search).get("imported"))) return;
+    let record: ReturnType<typeof readImportedText> = null;
+    try {
+      record = readImportedText(window.sessionStorage);
+    } catch {
+      return;
+    }
+    if (!record || !record.text.trim()) return;
+    const imported = record;
+    setInputText((prev) => (prev.trim() ? prev : imported.text));
+    setVideoImport((prev) =>
+      prev ? prev : { topic: imported.title, notes: imported.text }
+    );
+    setImportedHomeworkText((prev) => prev ?? imported.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // How many weak concepts are due for review (nav badge).
   useEffect(() => {
@@ -2872,9 +2974,17 @@ export default function Home() {
     }
   }
 
-  async function generate(notesOverride?: string) {
+  /**
+   * Generate a guide from the notes (or the override) and save it
+   * when signed in. Returns the saved guide row id, or null when
+   * nothing was saved (signed out, or the run never produced a
+   * guide) — the bookmarklet import flow uses it to remember which
+   * guide this text already created, so a second import of the same
+   * text reuses it instead of saving a duplicate (Wave 19 Job D).
+   */
+  async function generate(notesOverride?: string): Promise<string | null> {
     const notes = notesOverride ?? combinedNotes;
-    if ((!notes && images.length === 0) || loading) return;
+    if ((!notes && images.length === 0) || loading) return null;
     // Wave 13 Fix 4 — the sign-out count at the start of this run:
     // if the user signs out while the stream is still awaiting,
     // the guide below must never land on the signed-out view.
@@ -2929,7 +3039,7 @@ export default function Home() {
       // was in flight: drop the result instead of showing the
       // previous user's guide to whoever is looking now. The
       // finally below still closes the "Generating" popup.
-      if (signOutCountRef.current !== signOutCountAtStart) return;
+      if (signOutCountRef.current !== signOutCountAtStart) return null;
       // Attach the exact test date (when given) so the guide's
       // day-by-day plan can use the real calendar date instead of a
       // timing bucket. It is client-side metadata, like studyHours.
@@ -3033,7 +3143,7 @@ export default function Home() {
         // Wave 13 Fix 4, same guard as the stream above: the
         // session ended while the held top-up was in flight — drop
         // the result instead of showing the previous user's guide.
-        if (signOutCountRef.current !== signOutCountAtStart) return;
+        if (signOutCountRef.current !== signOutCountAtStart) return null;
         if (topped) {
           guideToShow = topped;
           const toppedTotal = countGuideQuestions(topped).total;
@@ -3117,12 +3227,14 @@ export default function Home() {
       // toast that never covers buttons, and dismissing it snoozes
       // automatic prompts until tomorrow.
       promptFeedbackForGuide(guideKey);
+      return savedId;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
       // A Free-plan limit refusal carries the marker from
       // lib/generationStream.ts — the banner then offers the Scholar
       // upgrade button next to the message.
       setLimitError(isLimitError(e));
+      return null;
     } finally {
       setLoading(false);
     }

@@ -33,6 +33,7 @@ import {
   planGameBatches,
   rotateChain,
   shortfallFor,
+  shouldCacheArenaGame,
   validateArenaQuestionCount,
 } from "@/lib/arenaGenerate";
 import { modelLabel } from "@/lib/providers";
@@ -400,9 +401,27 @@ export async function POST(req: NextRequest) {
     });
     const cachedGame = await getCached("arena-generation", serviceTier, cacheKeyInput);
     if (cachedGame) {
-      // A cached game still serves a game — count it (full step only).
-      await recordArenaUse();
-      return NextResponse.json({ ...(cachedGame as Record<string, unknown>), cached: true });
+      // Wave 19 Job D — a SHORT game cached before the no-cache-
+      // short rule below must not be re-served either: a cached
+      // full game whose questions fall short of the count asked
+      // for is ignored and rebuilt below, so the fill gets its
+      // chance. (Cached games written after this fix are always
+      // full, so this only ever bites a stale entry inside its
+      // 1-hour TTL.)
+      const cachedRecord = cachedGame as Record<string, unknown>;
+      const cachedQuestions = Array.isArray(cachedRecord.questions)
+        ? cachedRecord.questions
+        : null;
+      const cachedShort =
+        cachedQuestions !== null &&
+        (step === undefined || step === "full") &&
+        typeof questionCount === "number" &&
+        cachedQuestions.length < questionCount;
+      if (!cachedShort) {
+        // A cached game still serves a game — count it (full step only).
+        await recordArenaUse();
+        return NextResponse.json({ ...cachedRecord, cached: true });
+      }
     }
     slot = await acquireServiceSlot("arena-generation", serviceTier);
 
@@ -1064,7 +1083,15 @@ export async function POST(req: NextRequest) {
       // the shortfall instead of silently dropping the photo.
       ...(imageWarning ? { imageWarning } : {}),
     };
-    await setCached("arena-generation", serviceTier, cacheKeyInput, response);
+    // Wave 19 Job D — a SHORT game is never cached. The Dec 8
+    // re-test's 19/20 Bastille build stayed 19/20 because the
+    // short game was cached and every retry was served it from
+    // cache, so the fill never ran again. Only a game that reached
+    // the exact requested count is cached; a short one is rebuilt
+    // next time (and the client retries once, see BattleArena).
+    if (shouldCacheArenaGame(response, count)) {
+      await setCached("arena-generation", serviceTier, cacheKeyInput, response);
+    }
     // The game landed — only now is the use counted, so a failed
     // build never eats quota.
     await recordArenaUse();

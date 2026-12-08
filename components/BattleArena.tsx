@@ -69,6 +69,7 @@ import {
   lieRoundSourceText,
   matchingProgressLabel,
   MAX_ARENA_QUESTIONS,
+  shouldRetryShortGame,
   SPOT_THE_LIE_BASE_POINTS,
   validateArenaQuestionCount,
   validateSpotTheLieRound,
@@ -1382,10 +1383,14 @@ export default function BattleArena({
    * 30) in chunked batches — never a template preview — and answers
    * honestly when it comes up short (`shortfall`), which is shown as
    * a plain notice instead of pretending the game is complete.
-   * `publishAfter` (the Publish button on a template card) publishes
-   * the game to Browse right after it saves — one tap, build +
-   * publish. Both entry points share this: "Build classic game" (no
-   * template) and a template pick (with one).
+   * When the build lands short, the fetch retries the same request
+   * ONCE (Wave 19 Job D — short games are no longer cached, so the
+   * retry is a fresh build with a fresh fill); a second short
+   * landing is kept and shown honestly. `publishAfter` (the Publish
+   * button on a template card) publishes the game to Browse right
+   * after it saves — one tap, build + publish. Both entry points
+   * share this: "Build classic game" (no template) and a template
+   * pick (with one).
    */
   async function runFullGame(
     body: Record<string, unknown>,
@@ -1405,13 +1410,47 @@ export default function BattleArena({
     setGameShortfall(null);
     setGameImageWarning(null);
     try {
-      const res = await authedFetch("/api/generate-game", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to generate the game.");
+      // Wave 19 Job D — one automatic retry when the build lands
+      // SHORT. The route's fill runs inside a 50s budget, so a
+      // slow first pass can starve it and serve 19/20 — and before
+      // this wave that short game was then cached, so retrying the
+      // same concept build re-served the same short game. Short
+      // games are no longer cached (see the route), so this retry
+      // is a genuinely fresh build with a fresh fill, and it runs
+      // at most once: a second short landing is shown honestly
+      // with its shortfall instead of looping. The save below
+      // happens once, for the final game — never once per attempt.
+      let data: Record<string, unknown> | null = null;
+      let retried = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const res = await authedFetch("/api/generate-game", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const attemptData = (await res.json()) as Record<string, unknown>;
+        if (!res.ok)
+          throw new Error(
+            (typeof attemptData.error === "string" && attemptData.error) ||
+              "Failed to generate the game."
+          );
+        data = attemptData;
+        const shortfall =
+          typeof attemptData.shortfall === "number" && attemptData.shortfall > 0
+            ? attemptData.shortfall
+            : 0;
+        if (
+          !shouldRetryShortGame({
+            shortfall,
+            alreadyRetried: retried,
+            servedFromCache: attemptData.cached === true,
+          })
+        ) {
+          break;
+        }
+        retried = true;
+      }
+      if (!data) throw new Error("Failed to generate the game.");
       const g = cleanGame(data as GameData);
       setGame(g);
       // A new game means a new ghost: the old one raced a different
