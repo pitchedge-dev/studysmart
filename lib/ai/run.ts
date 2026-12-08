@@ -60,6 +60,7 @@ import {
   selectFallbackChain,
 } from "./router";
 import { queueFailedRequest } from "./retryQueue";
+import { isServiceDegraded } from "./degradation";
 import {
   dispatch,
   tierConfig,
@@ -179,10 +180,21 @@ export function resolveServiceModels(
     };
   }
   const chain = selectFallbackChain(available);
+  // Degradation handling (Daily AI Health Check, Wave 15 Job 3):
+  // a service that failed a health-check gate is deprioritized —
+  // its PRIMARY model is skipped so the fallback chain carries the
+  // traffic from the backups. Only when a backup exists to fall
+  // back to (chain depth ≥ 2): a single-model chain keeps its only
+  // model, and the breaker still cools it on failure. The
+  // degradation clears when a later health-check run passes.
+  const effectiveChain =
+    chain.length >= 2 && isServiceDegraded(serviceId)
+      ? chain.slice(1)
+      : chain;
   return {
-    models: chain,
-    depth: chain.length,
-    distinctProviders: distinctProviders(chain),
+    models: effectiveChain,
+    depth: effectiveChain.length,
+    distinctProviders: distinctProviders(effectiveChain),
     allCooledDown: false,
     retryAfterMs: 0,
   };
@@ -333,6 +345,14 @@ export type RunServiceOptions<T> = {
    * a network call. Never set in production code.
    */
   models?: LanguageModel[];
+  /**
+   * Set false for simulations (the load harness) so stubbed calls
+   * never pollute live health/breaker stats: a stubbed success must
+   * not clear a real model's consecutive failures, and 100 stubbed
+   * calls must not inflate a service's call counts. Default true —
+   * real calls (including health-check probes) always record.
+   */
+  recordHealth?: boolean;
   /** One attempt against one model — the route's own call lives here. */
   attempt: ServiceAttempt<T>;
 };
@@ -404,6 +424,9 @@ export async function runService<T>(
   }
   const config = tierConfig(service, tier);
   const key = tierServiceId(serviceId, tier);
+  // Simulations (load harness) opt out of health/breaker recording
+  // via recordHealth: false — see RunServiceOptions.
+  const record = opts.recordHealth !== false;
 
   // 1. Cache: identical requests to this service tier skip the providers.
   let cacheKey: string | null = null;
@@ -414,7 +437,7 @@ export async function runService<T>(
   ) {
     cacheKey = cacheKeyFor(serviceId, opts.cacheKeyInput, config.weight, tier);
     const lookup = await aiCacheGet(cacheKey);
-    recordCacheOutcome(key, lookup.hit);
+    if (record) recordCacheOutcome(key, lookup.hit);
     if (lookup.hit) {
       return {
         result: lookup.value as T,
@@ -427,7 +450,7 @@ export async function runService<T>(
       };
     }
   } else if (opts.cacheKeyInput !== undefined) {
-    recordCacheOutcome(key, false);
+    if (record) recordCacheOutcome(key, false);
   }
 
   // 2. Queue + model loop, inside this tier's concurrency cap.
@@ -470,7 +493,7 @@ export async function runService<T>(
           AbortSignal.timeout(timeoutMs)
         );
         const ms = Date.now() - startedAt;
-        recordServiceAttempt(serviceId, tier, model, ms, true);
+        if (record) recordServiceAttempt(serviceId, tier, model, ms, true);
         if (cacheKey) {
           await aiCacheSet(cacheKey, key, result);
         }
@@ -488,7 +511,7 @@ export async function runService<T>(
         };
       } catch (err) {
         const ms = Date.now() - startedAt;
-        recordServiceAttempt(serviceId, tier, model, ms, false);
+        if (record) recordServiceAttempt(serviceId, tier, model, ms, false);
         attempts.push({ model: label, ms, kind: "failed" });
         lastError = err;
         if (isStopChain(err)) break;

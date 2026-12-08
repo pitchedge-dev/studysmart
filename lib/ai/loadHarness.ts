@@ -130,6 +130,9 @@ export async function runLoadSimulation(
         cacheKeyInput: prompt,
         models,
         timeoutMs: 30_000,
+        // Stubbed attempts are a simulation, not real provider
+        // traffic: they must not pollute live health/breaker stats.
+        recordHealth: false,
         attempt: async () => {
           attemptCalls += 1;
           callAttempts += 1;
