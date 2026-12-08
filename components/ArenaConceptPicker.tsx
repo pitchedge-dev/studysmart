@@ -67,7 +67,10 @@ export default function ArenaConceptPicker({
     <div className="mt-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-base font-extrabold tracking-tight">
+          <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
+            Step 2 of 3 — Pick your game mode
+          </p>
+          <h3 className="mt-1 text-base font-extrabold tracking-tight">
             Pick your game
           </h3>
           <p className="text-sm text-ink-400">
@@ -115,6 +118,12 @@ export default function ArenaConceptPicker({
               <p className="mt-1.5 text-sm leading-relaxed text-ink-400">
                 {c.howItPlays}
               </p>
+              {c.pointsAndPowerUps && (
+                <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900 ring-1 ring-inset ring-amber-100">
+                  <span className="font-bold">Points, power-ups &amp; strategy: </span>
+                  {c.pointsAndPowerUps}
+                </p>
+              )}
               {c.realmLook && (
                 <p className="mt-2 rounded-xl bg-ink-50 px-3 py-2 text-xs leading-relaxed text-ink-600">
                   <span className="font-bold">The world: </span>

@@ -52,7 +52,9 @@ import {
   correctAnswerAward,
   deriveCardsFromQuestions,
   lieRoundSourceText,
+  MAX_ARENA_QUESTIONS,
   SPOT_THE_LIE_BASE_POINTS,
+  validateArenaQuestionCount,
   validateSpotTheLieRound,
 } from "@/lib/arenaGenerate";
 import {
@@ -223,11 +225,18 @@ function shuffle<T>(arr: T[]): T[] {
 }
 
 /** Game length: Quick 10 / Standard 20 (default) / Marathon 30. */
-type GameLength = 10 | 20 | 30;
+/** Wave 15, Job 2 — the question count is the student's EXACT
+ *  choice, any whole number 1–100 (no 20-question floor — that is
+ *  a GUIDE floor — and no cap at 5 or 30). Presets cover the
+ *  common counts; a custom number covers the rest. */
+type GameLength = number;
 const GAME_LENGTHS: { value: GameLength; label: string; hint: string }[] = [
   { value: 10, label: "Quick", hint: "10 questions" },
+  { value: 15, label: "Short", hint: "15 questions" },
   { value: 20, label: "Standard", hint: "20 questions" },
   { value: 30, label: "Marathon", hint: "30 questions" },
+  { value: 50, label: "Epic", hint: "50 questions" },
+  { value: 100, label: "Mega", hint: "100 questions" },
 ];
 
 type PlayerStats = {
@@ -431,6 +440,26 @@ export default function BattleArena({
 
   // Bigger, more immersive games: length choice, sound, lives, streaks.
   const [gameLength, setGameLength] = useState<GameLength>(20);
+  // Wave 15, Job 2 — the custom question count (any whole number
+  // 1–100). The text stays as typed so an out-of-range value can
+  // be corrected; countError names the limit instead of silently
+  // clamping the number the student asked for.
+  const [customCount, setCustomCount] = useState("");
+  const [countError, setCountError] = useState<string | null>(null);
+  function applyCustomCount(raw: string) {
+    setCustomCount(raw);
+    if (raw.trim() === "") {
+      setCountError(null);
+      return;
+    }
+    const validated = validateArenaQuestionCount(Number(raw));
+    if ("error" in validated) {
+      setCountError(validated.error);
+      return;
+    }
+    setCountError(null);
+    setGameLength(validated.count);
+  }
 
   // Arena generation options — the SAME options as the study-guide form
   // (education level, test timing, study time, file upload, and the two
@@ -906,7 +935,13 @@ export default function BattleArena({
     if (!initialSetup || initialSetupKey === undefined) return;
     if (game !== null) return; // mid-game deep-link: ignore it
     const setup = initialSetup;
-    if (setup.gameLength !== undefined) setGameLength(setup.gameLength);
+    if (setup.gameLength !== undefined) {
+      // A deep-link count outside 1–100 is ignored, not clamped —
+      // the student asked for a number and the setup form shows the
+      // default instead of a silently different count.
+      const validated = validateArenaQuestionCount(setup.gameLength);
+      if (!("error" in validated)) setGameLength(validated.count);
+    }
     if (setup.mode !== undefined) setMode(setup.mode);
     if (setup.bounty !== undefined) setBountyMode(setup.bounty);
     if (setup.relay !== undefined) setRelayEnabled(setup.relay);
@@ -1085,8 +1120,8 @@ export default function BattleArena({
       // Images go through the homework uploader (resize + data URL)
       // and are sent to vision-capable models with the game request.
       if (file.type.startsWith("image/")) {
-        if (arenaImages.length + doneImages.length >= 3) {
-          setArenaFileNotice("Up to 3 images per game — remove one to add another.");
+        if (arenaImages.length + doneImages.length >= 6) {
+          setArenaFileNotice("Up to 6 images per game — remove one to add another.");
           continue;
         }
         const result = await processHomeworkFile(file);
@@ -1144,10 +1179,11 @@ export default function BattleArena({
   // Secondary path: fast, incomplete template previews — three game
   // ideas in a few seconds, generated on demand from the topic
   // (lightest model first). "Browse game ideas" only; the primary
-  // "Generate Game" button builds the full game directly (see
-  // generateFullGame). `opts` lets a guide export pass the guide's
-  // own options even before the form state has caught up; otherwise
-  // the form's options are used.
+  // "Choose your game mode" button dreams up concepts first (see
+  // generateConcepts), and "Build classic game" builds the full
+  // game directly (see generateFullGame). `opts` lets a guide
+  // export pass the guide's own options even before the form state
+  // has caught up; otherwise the form's options are used.
   async function generateTemplates(source: string, opts?: ArenaOptions) {
     if (
       (!source.trim() && arenaImages.length === 0) ||
@@ -1318,7 +1354,7 @@ export default function BattleArena({
    * a plain notice instead of pretending the game is complete.
    * `publishAfter` (the Publish button on a template card) publishes
    * the game to Browse right after it saves — one tap, build +
-   * publish. Both entry points share this: "Generate Game" (no
+   * publish. Both entry points share this: "Build classic game" (no
    * template) and a template pick (with one).
    */
   async function runFullGame(
@@ -1446,13 +1482,14 @@ export default function BattleArena({
   }
 
   /**
-   * PRIMARY generation path (Dec 5 fix): "Generate Game" builds the
-   * FULL game straight from the topic — step=full with the exact
-   * question count for the chosen length — no template pick needed.
-   * The same call serves "60-Second Blitz": the blitz flag is kept
-   * in a ref and opens the finished game straight in the Blitz
-   * round. `opts` lets a guide export pass the guide's own options
-   * even before the form state has caught up.
+   * Direct full-game build (Dec 5 fix; Wave 15: now the secondary
+   * "Build classic game" path): builds the FULL game straight from
+   * the topic — step=full with the exact question count chosen —
+   * no template or concept pick needed. The same call serves
+   * "60-Second Blitz": the blitz flag is kept in a ref and opens
+   * the finished game straight in the Blitz round. `opts` lets a
+   * guide export pass the guide's own options even before the form
+   * state has caught up.
    */
   async function generateFullGame(
     source: string,
@@ -2711,8 +2748,9 @@ export default function BattleArena({
         <div>
           <h2 className="text-xl font-extrabold tracking-tight">Battle Arena</h2>
           <p className="text-sm leading-relaxed text-ink-400">
-            Dream up a few fun game ideas, pick your favourite, and play
-            the full game realm — or build a classic game straight away.
+            Three steps, then you play: <strong className="text-ink-700">1 — your material &amp; how many questions</strong> (any number up to {MAX_ARENA_QUESTIONS}),{" "}
+            <strong className="text-ink-700">2 — pick a game mode</strong> from the ideas the AI dreams up,{" "}
+            <strong className="text-ink-700">3 — play the full game</strong> with every question you asked for.
           </p>
         </div>
         <button
@@ -2733,6 +2771,9 @@ export default function BattleArena({
 
       {!game && !loading && !templates && !templatesLoading && !concepts && !conceptsLoading && (
         <div className="mt-4 space-y-3">
+          <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
+            Step 1 of 3 — Your material &amp; question count
+          </p>
           {guideContent && (
             <div className="rounded-2xl bg-gradient-to-br from-brand-50 to-accent-50 p-4 ring-1 ring-inset ring-brand-100">
               <p className="text-sm font-bold text-brand-800">
@@ -2933,7 +2974,7 @@ export default function BattleArena({
               }}
             />
             <span className="ml-2 text-xs leading-relaxed text-ink-400">
-              .pdf, .txt, .md, .csv, or up to 3 images — the game is built from your files too, and vision models read the images.
+              .pdf, .txt, .md, .csv, or up to 6 images — the game is built from your files too, and vision models read the images.
               A photo alone is enough — you don't need to type a topic.
               Your files are never published.
             </span>
@@ -3015,16 +3056,20 @@ export default function BattleArena({
                 </button>
               )
             )}
-            {/* Generate Game (Dec 5 fix) — the PRIMARY path: the API
-                builds the FULL game straight from the topic, with the
-                exact question count for the chosen length. It used to
-                ask only for three template ideas first; the ideas are
-                now the secondary "Browse game ideas" path below. */}
+            {/* Choose your game mode (Wave 15, Job 2) — the PRIMARY
+                path and step 2 of the 3-step flow: the AI dreams up
+                3–4 game-mode ideas from the material (each with how
+                points, power-ups, and strategy work), the student
+                picks one, and only then is the FULL game built — with
+                the exact question count chosen below, never capped.
+                The old direct build is the secondary "Build classic
+                game" button next to it. */}
             <button
               type="button"
               onClick={() => {
                 blitzAfterGenerateRef.current = false;
-                void generateFullGame(topic);
+                lieAfterGenerateRef.current = false;
+                void generateConcepts(topic);
               }}
               // A photo alone is enough — the topic may be empty when
               // images are attached (Dec 5 fix: the buttons used to
@@ -3036,18 +3081,20 @@ export default function BattleArena({
                 })
               }
               className="btn-primary ml-auto"
+              title="Dream up a few fun game ideas from your topic, pick your favourite, and play the full game built for it — with every question you asked for."
             >
-              <Play className="h-4 w-4" /> Generate Game
+              <Sparkles className="h-4 w-4" /> Choose your game mode
             </button>
-            {/* Build a game realm (Wave 9, item 4) — the NEW front
-                door: dream up a few fun game concepts first, pick
-                one, then play the full realm built for it. */}
+            {/* Build classic game — the OLD direct path (Dec 5 fix):
+                the API builds the FULL game straight from the topic,
+                with the exact question count for the chosen length,
+                no game-mode pick first. Kept for players who want a
+                classic game right away. */}
             <button
               type="button"
               onClick={() => {
                 blitzAfterGenerateRef.current = false;
-                lieAfterGenerateRef.current = false;
-                void generateConcepts(topic);
+                void generateFullGame(topic);
               }}
               disabled={
                 !canGenerateGame({
@@ -3055,10 +3102,10 @@ export default function BattleArena({
                   imageCount: arenaImages.length,
                 })
               }
-              className="btn-primary"
-              title="Dream up a few fun game ideas from your topic, pick your favourite, and play the full game realm built for it."
+              className="btn-secondary"
+              title="Build the full game straight from your topic, with the exact question count chosen below — no game-mode pick first."
             >
-              <Sparkles className="h-4 w-4" /> Build a game realm
+              <Play className="h-4 w-4" /> Build classic game
             </button>
             {/* 60-Second Blitz (Dec 5 fix) — the setup screen only
                 offered Quick / Standard / Marathon, so Blitz was
@@ -3133,16 +3180,20 @@ export default function BattleArena({
           )}
           <div>
             <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
-              Game length
+              How many questions?
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               {GAME_LENGTHS.map((l) => (
                 <button
                   key={l.value}
                   type="button"
-                  onClick={() => setGameLength(l.value)}
+                  onClick={() => {
+                    setGameLength(l.value);
+                    setCustomCount("");
+                    setCountError(null);
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${
-                    gameLength === l.value
+                    gameLength === l.value && customCount === ""
                       ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
                       : "bg-ink-100 text-ink-700 hover:bg-ink-200"
                   }`}
@@ -3150,14 +3201,35 @@ export default function BattleArena({
                   {l.label} · {l.hint}
                 </button>
               ))}
+              <label className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-700">
+                Custom
+                <input
+                  type="number"
+                  min={1}
+                  max={MAX_ARENA_QUESTIONS}
+                  step={1}
+                  inputMode="numeric"
+                  value={customCount}
+                  placeholder="1–100"
+                  aria-label="Custom number of questions (1 to 100)"
+                  onChange={(e) => applyCustomCount(e.target.value)}
+                  className="input w-20 px-2 py-1.5 text-center"
+                />
+              </label>
             </div>
-            <p className="mt-1.5 text-xs text-ink-400">
-              Standard is 20 questions. Marathon builds in three parts and
-              can take a little longer.
-              {arenaStudyHours &&
-                lengthForStudyHours(arenaStudyHours) === gameLength &&
-                ` Length set from your ${studyHoursLabel(arenaStudyHours) ?? arenaStudyHours} — change it if you like.`}
-            </p>
+            {countError ? (
+              <p className="feedback-wrong mt-1.5">{countError}</p>
+            ) : (
+              <p className="mt-1.5 text-xs text-ink-400">
+                Your game will have exactly {gameLength} question
+                {gameLength === 1 ? "" : "s"} — no cap, no minimum.
+                {gameLength > 30 &&
+                  " Bigger games build in parts and can take a little longer."}
+                {arenaStudyHours &&
+                  lengthForStudyHours(arenaStudyHours) === gameLength &&
+                  ` Length set from your ${studyHoursLabel(arenaStudyHours) ?? arenaStudyHours} — change it if you like.`}
+              </p>
+            )}
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
@@ -3468,8 +3540,10 @@ export default function BattleArena({
         </div>
       )}
 
-      {/* Step 1 result (new front door): the generated game concepts
-          to choose from — ArenaConceptPicker. */}
+      {/* Step 2 of the 3-step flow (Wave 15): the generated game
+          concepts to choose from — ArenaConceptPicker. Step 3 is
+          the game itself, built from the picked concept with the
+          full chosen question count. */}
       {!game && !loading && concepts && (
         <ArenaConceptPicker
           concepts={concepts}
