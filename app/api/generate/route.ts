@@ -72,6 +72,11 @@ import { isPollinationsModel } from "@/lib/strictSchema";
 import { selectRepairModel } from "@/lib/repairModel";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { getCached, setCached } from "@/lib/ai/cache";
+import {
+  canonicalCacheText,
+  topicFromText,
+  topicFromTitle,
+} from "@/lib/guideCacheKey";
 import { dispatch } from "@/lib/ai/dispatcher";
 import {
   acquireServiceSlot,
@@ -353,8 +358,16 @@ export async function POST(req: NextRequest) {
     // (hashed by the cache layer), so two different homework photos
     // never share a guide. Private content never caches (see
     // lib/ai/cache.ts).
-    const cacheKeyInput = JSON.stringify({
-      text: typeof text === "string" ? text : "",
+    //
+    // Wave 16 Job C: the text is canonicalised first (file-wrapper
+    // lines stripped, case/whitespace folded — see
+    // lib/guideCacheKey.ts), so the same notes re-uploaded under a
+    // different filename hash the same. A short retyped topic also
+    // gets a second, topic-level key (the guide is stored under
+    // its title's topic when it lands): a repeat of the same topic
+    // loads from cache instead of rebuilding for ~55s.
+    const keyFields = {
+      text: canonicalCacheText(typeof text === "string" ? text : ""),
       images: Array.isArray(images) ? images : [],
       files: files ?? null,
       includeQuiz: !!includeQuiz,
@@ -363,7 +376,15 @@ export async function POST(req: NextRequest) {
       testTiming: testTiming ?? "",
       studyHours: studyHours ?? "",
       ageTier: tier,
-    });
+    };
+    const cacheKeyInput = JSON.stringify(keyFields);
+    const requestTopic = topicFromText(
+      typeof text === "string" ? text : ""
+    );
+    const topicCacheKeyInput =
+      requestTopic && requestTopic !== keyFields.text
+        ? JSON.stringify({ ...keyFields, text: requestTopic })
+        : null;
 
     const level =
       typeof educationLevel === "string" &&
@@ -526,19 +547,57 @@ export async function POST(req: NextRequest) {
       try {
         // Cache first: an identical generation request is served
         // from the Guide AI's cache without calling any provider.
-        const cachedGuide = await getCached("guide-generation", serviceTier, cacheKeyInput);
+        // A short retyped topic also tries the topic-level key
+        // (Wave 16 Job C): the first generation stored the guide
+        // under its title's topic, so "French Revolution" typed
+        // again loads it instead of rebuilding.
+        let cachedGuide = await getCached("guide-generation", serviceTier, cacheKeyInput);
+        let cacheHitKind: "exact" | "topic" | null = cachedGuide
+          ? "exact"
+          : null;
+        if (!cachedGuide && topicCacheKeyInput) {
+          cachedGuide = await getCached(
+            "guide-generation",
+            serviceTier,
+            topicCacheKeyInput
+          );
+          if (cachedGuide) cacheHitKind = "topic";
+        }
+        // A cached guide at the 20-question floor serves as-is.
+        // A THIN cached guide is NOT served thin: it becomes the
+        // core below, so the repair/top-up passes grow it to the
+        // floor first (a cache hit leaves ~48s of wall clock, so
+        // the in-route top-up that a late core pass misses can run
+        // here) and the grown guide is re-cached before it ships.
+        // Serving the thin guide and relying on the client top-up
+        // is what the Dec 8 re-test caught at 15 questions.
+        let cachedCore: z.infer<typeof GenerateResultSchema> | null = null;
         if (cachedGuide) {
-          // A cached guide still serves a guide — count it.
-          await recordGuideUse();
-          progress.emit({ type: "done", guide: cachedGuide });
-          progress.close();
-          return;
+          if (missingQuestionCount(cachedGuide) === 0) {
+            await recordGuideUse();
+            console.log("[/api/generate] cache hit:", { kind: cacheHitKind });
+            progress.emit({ type: "done", guide: cachedGuide });
+            progress.close();
+            return;
+          }
+          console.log("[/api/generate] thin cache hit — topping up:", {
+            kind: cacheHitKind,
+            questions: countGuideQuestions(cachedGuide).total,
+          });
+          cachedCore = cachedGuide as z.infer<typeof GenerateResultSchema>;
         }
         const corePromise = (async (): Promise<{
       core: z.infer<typeof GenerateResultSchema> | null;
       modelUsed: LanguageModel | null;
       lastErr: unknown;
     }> => {
+      // Thin cache hit (see above): no provider call — the cached
+      // guide is the core, and the top-up pass below grows it to
+      // the floor. modelUsed is null, so the repair pass (which
+      // needs a serving model) is skipped by selectRepairModel.
+      if (cachedCore) {
+        return { core: cachedCore, modelUsed: null, lastErr: null };
+      }
       let lastErr: unknown = null;
       // One pass per model in the chain: the for loop itself bounds the
       // walk to one attempt per model. An earlier version counted
@@ -1024,6 +1083,20 @@ export async function POST(req: NextRequest) {
     // cache first, so an identical request next time never calls a
     // provider.
     await setCached("guide-generation", serviceTier, cacheKeyInput, doneGuide);
+    // Topic-level key (Wave 16 Job C): also store the guide under
+    // its title's topic, so a later short retype of the same topic
+    // ("French Revolution") finds it without rebuilding. Only when
+    // the topic differs from the full request text — otherwise the
+    // key above already IS the topic key.
+    const guideTopic = topicFromTitle(doneGuide.guideTitle ?? "");
+    if (guideTopic && guideTopic !== keyFields.text) {
+      await setCached(
+        "guide-generation",
+        serviceTier,
+        JSON.stringify({ ...keyFields, text: guideTopic }),
+        doneGuide
+      );
+    }
     // The guide landed — only now is the use counted, so a failed
     // generation never eats quota.
     await recordGuideUse();

@@ -2468,10 +2468,26 @@ export default function Home() {
     };
     // The merged guide is built once, here, so the caller can chain
     // the question top-up on exactly the guide now on screen (the
-    // final-review questions count toward the floor). The identity
-    // check keeps the merge from landing on a newer guide.
+    // final-review questions count toward the floor).
+    //
+    // Wave 16 Job C: the top-up now runs IN PARALLEL with
+    // enrichment (see generate()), so the guide on screen may
+    // already be the topped-up guide — a different object from
+    // args.generated. The merge therefore matches on CONTENT
+    // (title + study text), not object identity, and overlays the
+    // finishing sections onto whatever the current guide is, so
+    // the top-up's added questions survive. The generation token
+    // above still keeps a late result off a newer guide.
+    const sameGuide = (
+      a: GenerateResult | null | undefined,
+      b: GenerateResult
+    ): boolean =>
+      !!a && a.guideTitle === b.guideTitle && a.studyGuide === b.studyGuide;
     const merged: GenerateResult = { ...args.generated, ...fields };
-    setResult((prev) => (prev === args.generated ? merged : prev));
+    setResult((prev) => {
+      if (!prev || !sameGuide(prev, args.generated)) return prev;
+      return { ...prev, ...fields };
+    });
     setEnrichmentStatus("done");
     if (args.savedId && user) {
       const current = await getGuideById(args.savedId);
@@ -2536,10 +2552,19 @@ export default function Home() {
         total: topped.total,
       });
       if (args.savedId && user) {
+        // Merge-save, not overwrite (Wave 16 Job C): the top-up
+        // runs in parallel with enrichment, so the saved copy may
+        // already carry the finishing sections — overwriting it
+        // with the topped guide (built from the pre-enrichment
+        // base) would delete them. Only the question-bearing
+        // fields the top-up changed (quiz + modules) are overlaid
+        // onto the saved copy; everything else is kept.
+        const current = await getGuideById(args.savedId);
+        const savedBase = (current?.guide ?? topped.guide) as unknown as GenerateResult;
         await updateGuideContent({
           id: args.savedId,
           userId: user.id,
-          guide: topped.guide,
+          guide: { ...savedBase, quiz: next.quiz, modules: next.modules } as unknown as Record<string, unknown>,
           quiz: next.quiz,
         });
       }
@@ -2842,12 +2867,26 @@ export default function Home() {
       // finishing pass can no longer push the generation past the
       // 60s timeout. Fire-and-forget: enrichGuideInBackground
       // merges the sections in when they arrive and never throws.
-      // Once they land, the question top-up runs in the background
-      // too (Dec 5 fix): the floor is enforced AFTER generation,
-      // outside the /api/generate wall clock, so a thin guide is
-      // grown to 20 questions with no user click. The chain only
-      // runs while this is still the newest generation.
+      //
+      // Wave 16 Job C: the question top-up ALSO starts here, in
+      // PARALLEL with enrichment — not chained behind it. The old
+      // chain waited for enrichment (up to ~155s of retries)
+      // before the top-up even started, so a thin guide sat on
+      // screen at 15 questions with the floor note (Dec 8
+      // re-test). The top-up and the enrichment merge are both
+      // written to compose (the merge matches on guide content,
+      // the top-up's save overlays only quiz + modules), so
+      // whichever lands second keeps the first's work. The .then
+      // below still runs the top-up a second time on the enriched
+      // guide — it no-ops when the floor is already met (the
+      // final-review questions count), and tops up when the
+      // parallel run failed or was discarded as stale.
       const generation = ++enrichmentTokenRef.current;
+      // Point the ref at the guide now on screen before the
+      // top-up's staleness checks run: the effect that syncs the
+      // ref only fires after a render, which may not have happened
+      // yet for a signed-out guide.
+      resultRef.current = generated;
       const enrichPromise = enrichGuideInBackground({
         notes,
         images,
@@ -2856,6 +2895,7 @@ export default function Home() {
         generation,
         ageTier: effectiveAgeTier,
       });
+      void topUpGuideAfterGenerate({ base: generated, savedId, generation });
       void enrichPromise.then((enriched) => {
         if (enrichmentTokenRef.current !== generation) return;
         const base = enriched ?? generated;
@@ -2934,6 +2974,7 @@ export default function Home() {
       });
     } else {
       const generation = ++enrichmentTokenRef.current;
+      resultRef.current = saved;
       const enrichPromise = enrichGuideInBackground({
         notes: saved.studyGuide,
         images: [],
@@ -2941,6 +2982,15 @@ export default function Home() {
         savedId: guideId ?? null,
         generation,
         ageTier: effectiveAgeTier,
+      });
+      // Wave 16 Job C: same parallel top-up as a fresh generation
+      // — a thin saved guide must not sit thin while enrichment
+      // retries. The serial run below is the second chance on the
+      // enriched guide.
+      void topUpGuideAfterGenerate({
+        base: saved,
+        savedId: guideId ?? null,
+        generation,
       });
       void enrichPromise.then((enriched) => {
         if (enrichmentTokenRef.current !== generation) return;

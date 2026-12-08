@@ -188,8 +188,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ kind, ...(cached as Record<string, unknown>), cached: true });
     }
     slot = await acquireServiceSlot("guide-extras", serviceTier);
+    // Wave 16 Job C (Hint Ladder timeout): the model loop below
+    // used to have only a per-attempt 20s abort and no overall
+    // wall clock — with up to 5 models in the chain, a cold chain
+    // could run ~100s behind a 60s Vercel kill while the client
+    // sat on a hung "Writing hints…" spinner (Dec 8 re-test).
+    // The whole route now answers inside 40s: attempts are cut to
+    // the wall remaining, and hints — three short strings — try at
+    // most the first 2 models of the chain instead of all 5.
+    const startedAt = Date.now();
+    const GUIDE_EXTRA_WALL_MS = 40000;
+    const GUIDE_EXTRA_ATTEMPT_MS = 20000;
+    const attemptModels =
+      kind === "hints" ? models.slice(0, 2) : models;
     let lastErr: unknown = null;
-    for (const model of models) {
+    for (const model of attemptModels) {
+      if (Date.now() - startedAt >= GUIDE_EXTRA_WALL_MS) break;
       try {
         const { object } = await attemptWithService(
           "guide-extras",
@@ -203,7 +217,12 @@ export async function POST(req: NextRequest) {
               messages: [{ role: "user", content: "Generate it from the supplied material." }],
               maxTokens: 2048,
               maxRetries: 0,
-              abortSignal: AbortSignal.timeout(20000),
+              abortSignal: AbortSignal.timeout(
+                Math.min(
+                  GUIDE_EXTRA_ATTEMPT_MS,
+                  Math.max(1000, GUIDE_EXTRA_WALL_MS - (Date.now() - startedAt))
+                )
+              ),
             }),
           { isRetryable: isRetryableProviderError }
         );

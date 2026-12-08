@@ -28,16 +28,33 @@ import { daysUntilTest, extractKeyTerms, guideContextText, isNightBeforeMode } f
 import type { AgeTierId } from "@/lib/ageTier";
 import type { GenerateResult } from "@/app/page";
 
-/** One AI call to /api/guide-extra. Returns the parsed JSON or an error string. */
+/** One AI call to /api/guide-extra. Returns the parsed JSON or an error string.
+ *  Wave 16 Job C: the fetch is bounded — without a timeout a hung
+ *  provider chain left the Hint Ladder on "Writing hints…" with no
+ *  error and no retry (Dec 8 re-test). 45s covers the route's 40s
+ *  wall clock with margin; a timeout surfaces as a retryable error
+ *  instead of a frozen spinner. */
 async function callExtra(kind: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const res = await fetch("/api/guide-extra", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind, ...payload }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "The generator could not respond.");
-  return data as Record<string, unknown>;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const res = await fetch("/api/guide-extra", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, ...payload }),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "The generator could not respond.");
+    return data as Record<string, unknown>;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("That took too long — try again.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function useExtra() {
