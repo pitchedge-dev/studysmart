@@ -152,6 +152,11 @@ import {
   writePendingArenaExport,
   type ArenaExportSource,
 } from "@/lib/arenaExport";
+/** Wave 15 Job 4 — bookmarklet import handoff from /import. */
+import {
+  consumeImportHandoff,
+  parseImportDestination,
+} from "@/lib/bookmarklet";
 import type { GivenResource } from "@/lib/guideSchema";
 import { citationCoverage, conceptSourceRef } from "@/lib/sourceGrounding";
 import PreTest from "@/components/PreTest";
@@ -869,6 +874,53 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Wave 15 Job 4 — bookmarklet import handoff from /import:
+  // /?imported=guide|flashcards|video|homework plus a sessionStorage
+  // payload. Waits until auth has settled (onboardingState !==
+  // undefined) so a guide generated here is saved to the right
+  // account — generate() reads `user` from its closure, and on a cold
+  // load that is still null. Consumed once (the ref + the handoff's
+  // own delete), so a reload never re-generates the same guide. The
+  // ?imported= param is stripped once read. Guide and Flashcards both
+  // run the existing generate() flow — flashcards come from saved
+  // guides, so Flashcards first needs the guide to exist; signed-out
+  // students still get the guide, and Flashcards shows its usual
+  // sign-in note until they sign in.
+  const importHandoffConsumedRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (onboardingState === undefined) return;
+    if (importHandoffConsumedRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const destination = parseImportDestination(params.get("imported"));
+    if (!destination) return;
+    const handoff = consumeImportHandoff(window.sessionStorage);
+    if (!handoff || handoff.destination !== destination) return;
+    importHandoffConsumedRef.current = true;
+    params.delete("imported");
+    const rest = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + (rest ? `?${rest}` : "")
+    );
+    const text = handoff.text.trim();
+    if (!text) return;
+    if (destination === "guide" || destination === "flashcards") {
+      setInputText(text);
+      void generate(text).then(() => {
+        if (destination === "flashcards") goToSection("flashcards");
+      });
+    } else if (destination === "video") {
+      setVideoImport({ topic: handoff.title, notes: text });
+      goToSection("video-studio");
+    } else if (destination === "homework") {
+      setImportedHomeworkText(text);
+      goToSection("homework");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onboardingState]);
+
   // How many weak concepts are due for review (nav badge).
   useEffect(() => {
     let cancelled = false;
@@ -1282,6 +1334,11 @@ export default function Home() {
     tool: HomeworkToolId;
     nonce: number;
   } | null>(null);
+  /** Wave 15 Job 4 — bookmarklet import: the text /import handed off
+   *  as Homework Help context (used as the helper's studyGuide until
+   *  a guide exists), and the topic + notes pre-fill for Video Studio. */
+  const [importedHomeworkText, setImportedHomeworkText] = useState<string | null>(null);
+  const [videoImport, setVideoImport] = useState<{ topic: string; notes: string } | null>(null);
   function goToHomeworkTool(tool: HomeworkToolId) {
     setHomeworkToolRequest((prev) => ({
       tool,
@@ -5438,7 +5495,10 @@ export default function Home() {
       {section === "homework" && (
         <section className="mt-8 animate-fade-up">
           <HomeworkHelp
-            studyGuide={result ? guideContentForGame : undefined}
+            studyGuide={
+              importedHomeworkText ??
+              (result ? guideContentForGame : undefined)
+            }
             requestedTool={homeworkToolRequest?.tool ?? null}
             requestedToolNonce={homeworkToolRequest?.nonce ?? 0}
             hintsBlocked={activeStudyMode?.locks.blockHints ?? false}
@@ -5598,6 +5658,8 @@ export default function Home() {
         <section className="mt-8 animate-fade-up">
           <VideoStudio
             ageTier={effectiveAgeTier}
+            initialTopic={videoImport?.topic}
+            initialNotes={videoImport?.notes}
             onWatchComplete={() => {
               activity.recordSectionCompleted();
               setCelebration("Video watched to the end — +15 XP");

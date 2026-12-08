@@ -1,0 +1,318 @@
+"use client";
+
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  BookOpen,
+  ClipboardPaste,
+  Globe,
+  GraduationCap,
+  Layers,
+  Lightbulb,
+  Loader2,
+  Play,
+} from "lucide-react";
+import {
+  acceptImportMessage,
+  buildImportHandoff,
+  capImportText,
+  IMPORT_ACK_TYPE,
+  IMPORT_READY_TYPE,
+  IMPORT_RECEIVE_TIMEOUT_MS,
+  importReceiveStatus,
+  parseCompactFallbackParams,
+  writeImportHandoff,
+  type CapturedImport,
+  type ImportDestination,
+  type ImportReceiveStatus,
+} from "@/lib/bookmarklet";
+
+/**
+ * /import — the bookmarklet receiver (Wave 15 Job 4).
+ *
+ * The "Send to StudySMART" bookmarklet opens this page as
+ * /import?source=bookmarklet and passes the captured title, URL, and
+ * text either as compact URL params (short selections) or via
+ * window.postMessage (long captures). This page shows a clean
+ * pre-filled "Imported from Web" card and routes the text into the
+ * existing generation flows with one click — it never generates
+ * anything itself.
+ *
+ * Honest failure: if no payload arrives within the timeout, the page
+ * says so and offers a paste box instead of blanking or silently
+ * failing. Oversized text is capped with a note, never a crash.
+ */
+
+const DESTINATIONS: Array<{
+  id: ImportDestination;
+  label: string;
+  detail: string;
+  icon: typeof BookOpen;
+}> = [
+  {
+    id: "guide",
+    label: "Full Study Guide",
+    detail: "20+ questions & day-by-day modules",
+    icon: BookOpen,
+  },
+  {
+    id: "flashcards",
+    label: "Flashcard Deck",
+    detail: "Cards from a guide built from this text",
+    icon: Layers,
+  },
+  {
+    id: "video",
+    label: "Narrated Explainer Video",
+    detail: "A narrated video that explains this text",
+    icon: Play,
+  },
+  {
+    id: "homework",
+    label: "Hint-Only Homework Helper",
+    detail: "Hints about this text — never the answer",
+    icon: Lightbulb,
+  },
+];
+
+function ImportReceiver() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const [payload, setPayload] = useState<CapturedImport | null>(null);
+  const [status, setStatus] = useState<ImportReceiveStatus>("waiting");
+  const [text, setText] = useState("");
+  const [truncated, setTruncated] = useState(false);
+  const [isBookmarklet, setIsBookmarklet] = useState(false);
+  const receivedRef = useRef(false);
+  const mountedAtRef = useRef(Date.now());
+
+  function acceptPayload(next: CapturedImport) {
+    if (receivedRef.current) return;
+    receivedRef.current = true;
+    const capped = capImportText(next.text);
+    setPayload(next);
+    setText(capped.text);
+    setTruncated(capped.truncated);
+    setStatus("received");
+  }
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const fromBookmarklet = searchParams.get("source") === "bookmarklet";
+    setIsBookmarklet(fromBookmarklet);
+    if (!fromBookmarklet) {
+      // Opened directly (no bookmarklet): skip the wait and go
+      // straight to the paste box.
+      setStatus("timed-out");
+      return;
+    }
+    // Compact fallback: short selections arrive as URL params.
+    const compact = parseCompactFallbackParams(searchParams);
+    if (compact) {
+      acceptPayload(compact);
+      return;
+    }
+    // Long captures arrive via postMessage from the opener. Tell the
+    // opener we are ready, accept only a payload from the window
+    // that opened us (or the site origin itself), and ack it back so
+    // the bookmarklet stops re-sending.
+    const siteOrigin = window.location.origin;
+    function onMessage(event: MessageEvent) {
+      const { accepted, payload: incoming } = acceptImportMessage(
+        { origin: event.origin, source: event.source, data: event.data },
+        { siteOrigin, opener: window.opener },
+      );
+      if (!accepted || !incoming) return;
+      try {
+        (event.source as Window | null)?.postMessage(
+          { type: IMPORT_ACK_TYPE },
+          event.origin,
+        );
+      } catch {
+        // The ack is best-effort — the payload already landed.
+      }
+      acceptPayload(incoming);
+    }
+    window.addEventListener("message", onMessage);
+    try {
+      window.opener?.postMessage({ type: IMPORT_READY_TYPE }, "*");
+    } catch {
+      // No opener (opened by hand) — the timeout below covers it.
+    }
+    const timer = window.setTimeout(() => {
+      if (!receivedRef.current) {
+        setStatus(
+          importReceiveStatus(Date.now() - mountedAtRef.current, false),
+        );
+      }
+    }, IMPORT_RECEIVE_TIMEOUT_MS);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function go(destination: ImportDestination) {
+    const body = text.trim();
+    if (!body) return;
+    const handoff = buildImportHandoff(
+      {
+        title: payload?.title ?? "",
+        url: payload?.url ?? "",
+        text: body,
+        source: payload?.source ?? "selection",
+      },
+      destination,
+    );
+    try {
+      writeImportHandoff(window.sessionStorage, handoff);
+    } catch {
+      // Storage unavailable — the home page will open without the text.
+    }
+    router.push(`/?imported=${destination}`);
+  }
+
+  const hasText = text.trim().length > 0;
+
+  return (
+    <main className="mx-auto w-full max-w-2xl px-4 py-10">
+      <p className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-brand-600">
+        <Globe className="h-4 w-4" /> Imported from Web
+      </p>
+      <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">
+        {payload ? "Ready to study this page" : "Import a webpage"}
+      </h1>
+
+      {status === "waiting" && (
+        <div className="card mt-6 flex items-center gap-3 p-5">
+          <Loader2 className="h-5 w-5 animate-spin text-brand-600" />
+          <p className="text-sm font-medium text-ink-600">
+            Waiting for the page you bookmarked — this takes a second.
+          </p>
+        </div>
+      )}
+
+      {status === "timed-out" && !payload && (
+        <div className="card mt-6 space-y-3 p-5">
+          <p className="flex items-start gap-2 text-sm font-bold text-ink-900">
+            <ClipboardPaste className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
+            Nothing arrived from the bookmarklet.
+          </p>
+          <p className="text-sm leading-relaxed text-ink-600">
+            {isBookmarklet
+              ? "The page you bookmarked didn't send its text in time — pop-ups or a slow tab can block it. Paste the text below instead; nothing is lost."
+              : "Paste any article text below and turn it into a study guide, flashcards, a video, or homework hints."}
+          </p>
+        </div>
+      )}
+
+      {(status === "received" || status === "timed-out") && (
+        <div className="card mt-6 space-y-4 p-5">
+          {payload && (
+            <div>
+              <p className="text-lg font-extrabold tracking-tight text-ink-900">
+                {payload.title || "Untitled page"}
+              </p>
+              {payload.url ? (
+                <a
+                  href={payload.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 inline-block max-w-full truncate text-sm font-medium text-brand-600 underline decoration-brand-300 underline-offset-2 hover:text-brand-700"
+                >
+                  {payload.url}
+                </a>
+              ) : (
+                <p className="mt-1 text-sm font-medium text-ink-400">
+                  Pasted text — no source page.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="import-text"
+              className="text-xs font-extrabold uppercase tracking-wider text-ink-400"
+            >
+              {payload ? "Captured text — edit it before you study it" : "Text to study"}
+            </label>
+            <textarea
+              id="import-text"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setTruncated(false);
+              }}
+              rows={10}
+              placeholder="Paste the article text here…"
+              className="input mt-1.5 w-full font-normal"
+            />
+            <p className="mt-1 text-xs font-medium text-ink-400">
+              {text.length.toLocaleString()} characters
+              {truncated
+                ? " — this page was longer than we keep, so the text was capped; the start is intact."
+                : ""}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-ink-400">
+              Turn it into
+            </p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {DESTINATIONS.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => go(d.id)}
+                  disabled={!hasText}
+                  className="btn-secondary flex items-start gap-3 rounded-2xl p-3 text-left disabled:opacity-50"
+                >
+                  <d.icon className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
+                  <span>
+                    <span className="block text-sm font-bold text-ink-900">
+                      {d.label}
+                    </span>
+                    <span className="block text-xs font-medium leading-relaxed text-ink-500">
+                      {d.detail}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+            {!hasText && (
+              <p className="mt-2 text-xs font-medium text-ink-400">
+                Add or paste some text above to continue.
+              </p>
+            )}
+          </div>
+
+          <p className="flex items-center gap-1.5 text-xs font-medium text-ink-400">
+            <GraduationCap className="h-4 w-4" />
+            StudySMART generates everything fresh from this text — nothing
+            is pre-filled or made up.
+          </p>
+        </div>
+      )}
+    </main>
+  );
+}
+
+export default function ImportPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto w-full max-w-2xl px-4 py-10">
+          <p className="flex items-center gap-2 text-sm font-medium text-ink-600">
+            <Loader2 className="h-5 w-5 animate-spin text-brand-600" />
+            Opening your import…
+          </p>
+        </main>
+      }
+    >
+      <ImportReceiver />
+    </Suspense>
+  );
+}
