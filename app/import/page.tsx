@@ -304,11 +304,53 @@ export default function ImportPage() {
   return (
     <Suspense
       fallback={
+        // Wave 19 Job D — this fallback is the whole page until the
+        // client bundle loads and hydrates, so a bare spinner was
+        // all a cold first load showed ("Opening your import…" for
+        // 30+ seconds, fixed only by a reload once the bundle was
+        // cached). The fallback is now the real page shell — the
+        // same heading, the paste box (read-only until the page is
+        // interactive, so nothing typed can be lost when hydration
+        // takes over), and a reload link as the escape hatch — so a
+        // slow first load still shows the student what this page is
+        // and what to do, instead of a spinner with no way forward.
         <main className="mx-auto w-full max-w-2xl px-4 py-10">
-          <p className="flex items-center gap-2 text-sm font-medium text-ink-600">
-            <Loader2 className="h-5 w-5 animate-spin text-brand-600" />
-            Opening your import…
+          <p className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-brand-600">
+            <Globe className="h-4 w-4" /> Imported from Web
           </p>
+          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">
+            Import a webpage
+          </h1>
+          <div className="card mt-6 space-y-4 p-5">
+            <p className="flex items-center gap-3 text-sm font-medium text-ink-600">
+              <Loader2 className="h-5 w-5 shrink-0 animate-spin text-brand-600" />
+              Opening your import… the page is still loading its
+              interactive parts on this first visit.
+            </p>
+            <div>
+              <label
+                htmlFor="import-text-loading"
+                className="text-xs font-extrabold uppercase tracking-wider text-ink-400"
+              >
+                Text to study
+              </label>
+              <textarea
+                id="import-text-loading"
+                readOnly
+                rows={10}
+                placeholder="Paste the article text here…"
+                className="input mt-1.5 w-full font-normal"
+              />
+            </div>
+            <p className="text-sm leading-relaxed text-ink-600">
+              If this stays here for more than a few seconds,{" "}
+              <a href="/import" className="font-bold text-brand-600 underline underline-offset-2">
+                reload the page
+              </a>{" "}
+              — the first load can be slow, and a reload picks up
+              where it left off.
+            </p>
+          </div>
         </main>
       }
     >

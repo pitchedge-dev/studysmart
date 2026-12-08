@@ -24,6 +24,13 @@ import {
   parseImportDestination,
   shouldUseCompactFallback,
   writeImportHandoff,
+  buildImportedTextRecord,
+  clearImportedText,
+  IMPORT_TEXT_KEY,
+  importTextKey,
+  readImportedText,
+  updateImportedTextGuide,
+  writeImportedText,
   type BookmarkletDocumentLike,
   type CapturedImport,
 } from "./bookmarklet";
@@ -295,6 +302,53 @@ assert.equal(parseImportDestination(undefined), null);
     JSON.stringify({ title: "T", url: "", text: "x", destination: "arena" }),
   );
   assert.equal(consumeImportHandoff(storage), null);
+}
+
+// --- Persistent imported text: Wave 19 Job D --------------------------
+// The consume-once handoff fed one destination; the persistent
+// record is what lets all four destinations share one import —
+// and lets a second import of the same text reuse the guide the
+// first one already created.
+{
+  // The key ignores case, punctuation, and whitespace — the same
+  // article pasted twice hashes the same.
+  assert.equal(importTextKey("The French Revolution!"), importTextKey("  the   french  revolution "));
+  assert.notEqual(importTextKey("The French Revolution"), importTextKey("The Russian Revolution"));
+  assert.equal(importTextKey(""), importTextKey(""));
+
+  const storage = fakeStorage();
+  assert.equal(readImportedText(storage), null);
+  const record = buildImportedTextRecord(
+    { title: "T", url: "https://example.test", text: "Some article text.", source: "article" },
+  );
+  assert.equal(record.key, importTextKey("Some article text."));
+  assert.equal(record.savedGuideId, null);
+  writeImportedText(storage, record);
+  // The record survives reads (unlike the consume-once handoff) —
+  // that is the point: every destination reads the same text.
+  const first = readImportedText(storage);
+  assert.ok(first && first.text === "Some article text.");
+  assert.ok(readImportedText(storage) !== null);
+  assert.ok(IMPORT_TEXT_KEY in storage.store);
+  // Recording the created guide lets the next import reuse it.
+  updateImportedTextGuide(storage, "guide-row-1");
+  assert.equal(readImportedText(storage)?.savedGuideId, "guide-row-1");
+  // A corrupt record, an empty text, or a key that does not match
+  // its text reads as no import — never as a different text.
+  storage.setItem(IMPORT_TEXT_KEY, "{not json");
+  assert.equal(readImportedText(storage), null);
+  storage.setItem(IMPORT_TEXT_KEY, JSON.stringify({ ...record, text: "  " }));
+  assert.equal(readImportedText(storage), null);
+  storage.setItem(IMPORT_TEXT_KEY, JSON.stringify({ ...record, key: "deadbeef" }));
+  assert.equal(readImportedText(storage), null);
+  // Clearing removes it.
+  writeImportedText(storage, record);
+  clearImportedText(storage);
+  assert.equal(readImportedText(storage), null);
+  assert.ok(!(IMPORT_TEXT_KEY in storage.store));
+  // Updating with no record stored is a no-op, not a throw.
+  updateImportedTextGuide(storage, "guide-row-1");
+  assert.equal(readImportedText(storage), null);
 }
 
 console.log("bookmarklet: all tests passed");

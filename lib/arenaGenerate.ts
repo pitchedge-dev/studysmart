@@ -412,6 +412,50 @@ export function shortfallFor(
 }
 
 /**
+ * Wave 19 Job D — whether a built arena game may be cached.
+ *
+ * The Dec 8 re-test's Bastille Breakout build landed 19/20 and
+ * stayed 19/20: the route cached the SHORT game, so every retry of
+ * the same concept + topic + count was served the same short game
+ * from cache and the fill never ran again. A short game is never
+ * cached — only a game that actually reached the requested count.
+ * A full game is cached as before; anything else (short, empty, or
+ * a count that disagrees with what was asked for) is rebuilt next
+ * time, which is exactly what lets a retry reach the exact count.
+ */
+export function shouldCacheArenaGame(
+  game: ArenaGeneratedGame | null | undefined,
+  requestedCount: number
+): boolean {
+  if (!game) return false;
+  const questions = game.questions ?? [];
+  if (questions.length === 0) return false;
+  if (questions.length !== requestedCount) return false;
+  return shortfallFor(game, requestedCount) === 0;
+}
+
+/**
+ * Wave 19 Job D — whether a full-game build that landed short gets
+ * ONE automatic client-side retry of the same request. The retry is
+ * bounded (alreadyRetried) and never fires for a game served from
+ * cache — a cached game is always full now (see
+ * shouldCacheArenaGame), so a short cached game would mean a stale
+ * entry, not a build worth repeating. A short fresh build retries
+ * once: the providers get a second chance to fill the last
+ * question(s) instead of the student staring at a shortfall notice
+ * for a game that was one question away.
+ */
+export function shouldRetryShortGame(input: {
+  shortfall: number;
+  alreadyRetried: boolean;
+  servedFromCache: boolean;
+}): boolean {
+  if (input.alreadyRetried) return false;
+  if (input.servedFromCache) return false;
+  return input.shortfall > 0;
+}
+
+/**
  * Wave 18 Job C — how one parallel fill round splits the missing
  * questions across concurrent top-up workers. Each worker asks for
  * at most 5 questions (the slice size that reliably finishes inside

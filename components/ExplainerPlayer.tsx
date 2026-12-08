@@ -336,15 +336,18 @@ export default function ExplainerPlayer({
     <div className="overflow-hidden rounded-2xl border border-ink-200 bg-ink-900 text-white dark:border-ink-700">
       {/* Animated scene slide — a fade-up on every scene change,
           then the scene itself keeps moving while it plays: the
-          backdrop drifts across the scene, the key phrase pops
-          in, steps slide + fade in one at a time with the current
-          step pulsing, and the equalizer moves while the
-          narration speaks. (Wave 17 Job 3 — before this wave the
-          fade-up was the ONLY motion and the step reveal was an
-          instant colour swap.) */}
+          backdrop drifts across the scene, an accent glow sweeps
+          across it every 2.4s (Wave 19 Job D — the live player had
+          no sweep at all before this wave, and the drift alone is
+          too slow to see in stills), the key phrase pops in, steps
+          slide + fade in one at a time with the current step
+          pulsing, and the equalizer moves while the narration
+          speaks. (Wave 17 Job 3 — before this wave the fade-up was
+          the ONLY motion and the step reveal was an instant colour
+          swap.) */}
       <div
         key={sceneIndex}
-        className="animate-fade-up relative flex min-h-[280px] flex-col items-center justify-center gap-4 px-6 py-8 text-center"
+        className="animate-fade-up relative flex min-h-[280px] items-center justify-center overflow-hidden px-6 py-8 text-center"
         style={{
           backgroundImage: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%)",
           backgroundSize: "200% 200%",
@@ -352,6 +355,29 @@ export default function ExplainerPlayer({
           transition: "background-position 0.5s linear",
         }}
       >
+        {/* Sweeping accent glow (Wave 19 Job D) — the element that
+            keeps moving for the whole scene, looping every 2.4s,
+            exactly like the download canvas's accent sweep
+            (lib/videoExplainer.ts accentX). The live player had no
+            sweep at all, and its gradient drift is a slow shift of
+            a smooth blend — invisible in stills — so the motion
+            read as absent. Runs only while playing (paused with
+            the video, like the equalizer); pointer-events-none and
+            under the content, so it never covers the words. */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+        >
+          <div
+            className="absolute top-0 h-full w-[320px] animate-explainer-sweep"
+            style={{
+              background:
+                "radial-gradient(ellipse 320px 320px at center, rgba(255,255,255,0.14), rgba(255,255,255,0))",
+              animationPlayState: playing ? "running" : "paused",
+            }}
+          />
+        </div>
+        <div className="relative z-10 flex w-full flex-col items-center justify-center gap-4 text-center">
         {isPractice ? (
           <>
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-200">
@@ -555,6 +581,7 @@ export default function ExplainerPlayer({
             </div>
           </>
         )}
+        </div>
       </div>
 
       {/* Captions */}

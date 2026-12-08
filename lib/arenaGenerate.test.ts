@@ -39,6 +39,8 @@ import {
   POLLINATIONS_FREE_MAX_CHARS,
   rotateChain,
   shortfallFor,
+  shouldCacheArenaGame,
+  shouldRetryShortGame,
   validateArenaQuestionCount,
   validateFullGame,
   type ArenaGeneratedGame,
@@ -957,5 +959,28 @@ for (const missing of [7, 11, 12, 13, 20, 37, 100]) {
 assert.strictEqual(matchingProgressLabel(0, 12), "Matched 0 of 12 pairs");
 assert.strictEqual(matchingProgressLabel(5, 12), "Matched 5 of 12 pairs");
 assert.strictEqual(matchingProgressLabel(12, 12), "Matched 12 of 12 pairs");
+
+// --- shouldCacheArenaGame + shouldRetryShortGame: Wave 19 Job D -----
+// A 19/20 Bastille build stayed 19/20 because the short game was
+// cached and re-served; the fill never ran again. Only a game that
+// reached the exact requested count may be cached, and a short
+// fresh build gets exactly one client retry.
+{
+  const full20 = { title: "t", questions: Array.from({ length: 20 }, (_, i) => ({ question: `Q${i}`, options: ["a", "b", "c", "d"], correctAnswer: "a" })) };
+  const short19 = { title: "t", questions: full20.questions.slice(0, 19) };
+  assert.equal(shouldCacheArenaGame(full20, 20), true);
+  assert.equal(shouldCacheArenaGame(short19, 20), false);
+  assert.equal(shouldCacheArenaGame({ title: "t", questions: [] }, 20), false);
+  assert.equal(shouldCacheArenaGame(null, 20), false);
+  // Over-delivery is not cached either — the served game is sliced
+  // to the count, so the cached shape must match the ask exactly.
+  assert.equal(shouldCacheArenaGame(full20, 19), false);
+  // One retry for a short fresh build; never a second, never for a
+  // cached serve, never when there is no shortfall.
+  assert.equal(shouldRetryShortGame({ shortfall: 1, alreadyRetried: false, servedFromCache: false }), true);
+  assert.equal(shouldRetryShortGame({ shortfall: 1, alreadyRetried: true, servedFromCache: false }), false);
+  assert.equal(shouldRetryShortGame({ shortfall: 1, alreadyRetried: false, servedFromCache: true }), false);
+  assert.equal(shouldRetryShortGame({ shortfall: 0, alreadyRetried: false, servedFromCache: false }), false);
+}
 
 console.log("arenaGenerate.test.ts (Spot the Lie + Bounty XP): all assertions passed");

@@ -22,6 +22,8 @@ import {
   type ArenaWorldPropKind,
   type ArenaWorldTheme,
 } from "@/lib/arenaWorldThemes";
+import { resolveTapTarget } from "@/lib/arenaWorldTap";
+import { roamFacingAngle, stepRoamOffset } from "@/lib/arenaWorldRoam";
 import ArenaQuestionPanel from "./ArenaQuestionPanel";
 import type { ArenaRealmQuestion } from "./ArenaRealm";
 
@@ -47,7 +49,10 @@ import type { ArenaRealmQuestion } from "./ArenaRealm";
  *   - One avatar per player. The current player's avatar walks
  *     (WASD / arrow keys, or the on-screen pad — touch-friendly)
  *     around its tile, and advances a tile per correct answer.
- *     Drag to orbit the camera around the avatar.
+ *     The camera sits over the avatar's tile (not glued to the
+ *     avatar itself), so free-roam walking is visible on screen
+ *     instead of being cancelled out by the camera. Drag to orbit
+ *     the camera around the avatar.
  *   - The world is interactive: golden coins scattered through
  *     the realm can be clicked to collect them (a cosmetic
  *     exploration counter — never points), and props bounce when
@@ -399,6 +404,16 @@ export default function ArenaWorld3D({
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Wave 19 Job D — the canvas MUST sit under the overlays. It
+    // used to be appended last in DOM order with no positioning, so
+    // it painted OVER the movement pad, the power-up buttons, and
+    // the world note: pad taps hit the canvas instead of the pad,
+    // and a prop tap's note rendered invisibly behind the opaque
+    // canvas. Absolute + z-0 pins it to the back; the overlays
+    // below carry z-10.
+    renderer.domElement.style.position = "absolute";
+    renderer.domElement.style.inset = "0";
+    renderer.domElement.style.zIndex = "0";
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -458,8 +473,13 @@ export default function ArenaWorld3D({
       tileMaterials.push(material);
     }
 
-    // Finish flag.
+    // Finish flag — tagged as a prop (it bounces and names itself
+    // when tapped, like every other prop) and registered in the
+    // props list so the bounce animation drives it. Before this
+    // wave it carried no tap identity at all, so tapping it did
+    // nothing.
     const finishFlag = buildProp("flag", tilePosition(total).add(new THREE.Vector3(0, 0.2, 0)), theme);
+    finishFlag.userData.propKind = "flag";
     scene.add(finishFlag);
 
     // Power-up orbs above power-up tiles.
@@ -475,6 +495,12 @@ export default function ArenaWorld3D({
           roughness: 0.2,
         })
       );
+      // Wave 19 Job D — the orb is a tap target: the green shield
+      // orb is the most tappable-looking thing in the world, and
+      // the old raycast walk only knew coins and scenery props, so
+      // tapping it resolved to nothing at all.
+      orb.userData.orbKind = kind;
+      orb.userData.orbTile = q + 1;
       const pos = tilePosition(q + 1);
       orb.position.set(pos.x, 1.5, pos.z);
       scene.add(orb);
@@ -550,6 +576,10 @@ export default function ArenaWorld3D({
       scene.add(prop);
       props.push({ group: prop, kind, baseY: 0 });
     }
+    // The finish flag bounces when tapped, like every other prop.
+    // Its base height is 0.2 (it sits on the finish tile), so the
+    // bounce loop restores baseY, not 0.
+    props.push({ group: finishFlag, kind: "flag", baseY: 0.2 });
 
     // Collectible coins in the world (clickable — cosmetic finds).
     const coins: SceneHandles["coins"] = [];
@@ -602,13 +632,14 @@ export default function ArenaWorld3D({
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(scene.children, true);
       for (const hit of hits) {
-        let obj: THREE.Object3D | null = hit.object;
-        while (obj && obj.userData.coinId === undefined && obj.userData.propKind === undefined) {
-          obj = obj.parent;
-        }
-        if (!obj) continue;
-        if (obj.userData.coinId !== undefined) {
-          const coin = coins.find((c) => c.id === obj.userData.coinId);
+        // Wave 19 Job D — one resolver for every tappable thing
+        // (lib/arenaWorldTap.ts): coins, scenery props, power-up
+        // orbs, and the finish flag. A hit with no identity (ground,
+        // path tile, avatar) is skipped, not returned.
+        const target = resolveTapTarget(hit.object);
+        if (!target) continue;
+        if (target.kind === "coin") {
+          const coin = coins.find((c) => c.id === target.id);
           if (coin && !coin.taken) {
             coin.taken = true;
             coin.mesh.visible = false;
@@ -617,10 +648,27 @@ export default function ArenaWorld3D({
           }
           return;
         }
-        if (obj.userData.propKind) {
-          flashNote(`You found ${PROP_LABELS[obj.userData.propKind as ArenaWorldPropKind]}.`);
-          // A little bounce for the tapped prop.
-          obj.userData.bounceUntil = performance.now() + 500;
+        if (target.kind === "prop") {
+          flashNote(`You found ${PROP_LABELS[target.propKind]}.`);
+          // A little bounce for the tapped prop (progress-based,
+          // so the hop always starts at the tap, not mid-swing).
+          // The bounce is driven per prop group in the animation
+          // loop — find the group this hit belongs to.
+          let group: THREE.Object3D | null = hit.object;
+          while (group && group.userData.propKind === undefined) {
+            group = group.parent;
+          }
+          if (group) group.userData.bounceStart = performance.now();
+          return;
+        }
+        if (target.kind === "orb") {
+          flashNote(
+            `Power-up orb: ${POWER_UP_LABELS[target.orbKind]} — answer this tile's question right to earn it.`
+          );
+          // A visible pop for the tapped orb (the animation loop
+          // scales it up while popUntil is in the future).
+          (hit.object as THREE.Object3D).userData.popUntil =
+            performance.now() + 450;
           return;
         }
       }
@@ -683,35 +731,25 @@ export default function ArenaWorld3D({
       const live = liveRef.current;
       const turnIdx = Math.min(live.turn, avatars.length - 1);
       const avatar = avatars[turnIdx];
+      // The current player's tile — the camera follows THIS, not
+      // the avatar's roam offset (Wave 19 Job D): the camera used
+      // to track the avatar 1:1, so roaming kept the avatar dead
+      // centre on screen and the movement read as nothing moving
+      // at all. Now the camera sits over the tile and the avatar
+      // visibly walks around the frame; a correct answer still
+      // moves the camera, because the tile itself advances.
+      const turnTile = realmTileForCorrectCount(
+        live.correctCounts[turnIdx] ?? 0,
+        total
+      );
+      const turnBase = tilePosition(turnTile);
 
       // Move the current player's avatar: keyboard / pad roam
-      // (an offset around its tile) + the tile itself, which
-      // follows the correct-answer count.
+      // (an offset around its tile, via lib/arenaWorldRoam.ts) +
+      // the tile itself, which follows the correct-answer count.
       if (avatar) {
-        const tile = realmTileForCorrectCount(
-          live.correctCounts[turnIdx] ?? 0,
-          total
-        );
-        const base = tilePosition(tile);
-        const keys = keysRef.current;
-        const speed = 5;
-        let mx = 0;
-        let mz = 0;
-        if (keys.has("w") || keys.has("arrowup")) mz -= 1;
-        if (keys.has("s") || keys.has("arrowdown")) mz += 1;
-        if (keys.has("a") || keys.has("arrowleft")) mx -= 1;
-        if (keys.has("d") || keys.has("arrowright")) mx += 1;
-        if (mx !== 0 || mz !== 0) {
-          const len = Math.hypot(mx, mz);
-          roamRef.current.x += (mx / len) * speed * dt;
-          roamRef.current.z += (mz / len) * speed * dt;
-          const r = Math.hypot(roamRef.current.x, roamRef.current.z);
-          const maxR = 3.2;
-          if (r > maxR) {
-            roamRef.current.x *= maxR / r;
-            roamRef.current.z *= maxR / r;
-          }
-        }
+        const base = turnBase;
+        roamRef.current = stepRoamOffset(roamRef.current, keysRef.current, dt);
         const target = new THREE.Vector3(
           base.x + roamRef.current.x,
           0.16,
@@ -719,9 +757,14 @@ export default function ArenaWorld3D({
         );
         avatar.position.lerp(target, Math.min(1, dt * 5));
         // Face the movement direction.
-        if (mx !== 0 || mz !== 0) {
-          avatar.rotation.y = Math.atan2(mx, mz);
-        }
+        const mx =
+          (keysRef.current.has("d") || keysRef.current.has("arrowright") ? 1 : 0) -
+          (keysRef.current.has("a") || keysRef.current.has("arrowleft") ? 1 : 0);
+        const mz =
+          (keysRef.current.has("s") || keysRef.current.has("arrowdown") ? 1 : 0) -
+          (keysRef.current.has("w") || keysRef.current.has("arrowup") ? 1 : 0);
+        const facing = roamFacingAngle(mx, mz);
+        if (facing !== null) avatar.rotation.y = facing;
       }
 
       // Other players' avatars sit on their own tiles.
@@ -764,8 +807,13 @@ export default function ArenaWorld3D({
       });
       orbs.forEach((o) => {
         o.mesh.position.y = 1.5 + Math.sin(t * 2.5 + o.tile) * 0.18;
-        const s = o.tile === live.current + 1 ? 1.35 + Math.sin(t * 5) * 0.15 : 1;
-        o.mesh.scale.setScalar(s);
+        const baseScale =
+          o.tile === live.current + 1 ? 1.35 + Math.sin(t * 5) * 0.15 : 1;
+        // A tapped orb pops (Wave 19 Job D) — the visible response
+        // to tapping a power-up orb.
+        const popUntil = o.mesh.userData.popUntil as number | undefined;
+        const pop = popUntil !== undefined && performance.now() < popUntil ? 1.6 : 1;
+        o.mesh.scale.setScalar(baseScale * pop);
       });
 
       // Earned power-ups orbit the current player's avatar.
@@ -802,7 +850,12 @@ export default function ArenaWorld3D({
         orb.visible = true;
       });
 
-      // Coins spin; props with a bounce tap hop once.
+      // Coins spin; props with a bounce tap hop once. The hop is
+      // progress-based (Wave 19 Job D): it starts at the tap and
+      // rises and falls over 500ms, then the prop rests back at
+      // its own base height — the old version read the absolute
+      // clock modulo pi, so the hop could start mid-swing, and it
+      // reset every prop to y=0 even when its base was not 0.
       coins.forEach((c) => {
         if (c.taken) return;
         const spin = c.mesh.userData.spin as THREE.Mesh | undefined;
@@ -812,24 +865,33 @@ export default function ArenaWorld3D({
       props.forEach((p) => {
         const spin = p.group.userData.spin as THREE.Mesh | undefined;
         if (spin) spin.rotation.y += dt * 0.8;
-        const until = p.group.userData.bounceUntil as number | undefined;
-        if (until && performance.now() < until) {
-          p.group.position.y = Math.abs(Math.sin((performance.now() / 120) % Math.PI)) * 0.5;
-        } else if (p.group.position.y !== 0) {
-          p.group.position.y = 0;
+        const start = p.group.userData.bounceStart as number | undefined;
+        if (start !== undefined) {
+          const progress = (performance.now() - start) / 500;
+          if (progress < 1) {
+            p.group.position.y =
+              p.baseY + Math.sin(progress * Math.PI) * 0.5;
+          } else {
+            p.group.position.y = p.baseY;
+            delete p.group.userData.bounceStart;
+          }
+        } else if (p.group.position.y !== p.baseY) {
+          p.group.position.y = p.baseY;
         }
       });
 
-      // Camera follows the current player's avatar, orbiting on drag.
+      // Camera follows the current player's TILE (Wave 19 Job D —
+      // see turnBase above), so free-roam movement is visible on
+      // screen instead of being cancelled out by the camera.
       if (avatar) {
         const yaw = yawRef.current;
         const camTarget = new THREE.Vector3(
-          avatar.position.x + Math.sin(yaw) * 9,
+          turnBase.x + Math.sin(yaw) * 9,
           6.5,
-          avatar.position.z + Math.cos(yaw) * 9
+          turnBase.z + Math.cos(yaw) * 9
         );
         camera.position.lerp(camTarget, Math.min(1, dt * 3));
-        camera.lookAt(avatar.position.x, 1.2, avatar.position.z);
+        camera.lookAt(turnBase.x, 1.2, turnBase.z);
       }
 
       renderer.render(scene, camera);
@@ -912,8 +974,10 @@ export default function ArenaWorld3D({
           className="relative h-[420px] w-full touch-none sm:h-[480px]"
           aria-label={`${theme.label} — interactive 3D world. Move with WASD or arrow keys, drag to look around, tap coins to collect them.`}
         >
-          {/* Scoreboard + lives + timer, over the world. */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-center gap-2 p-3">
+          {/* Scoreboard + lives + timer, over the world. z-10 puts
+              it above the canvas (Wave 19 Job D — the canvas is
+              z-0; without this the overlays painted underneath it). */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-center gap-2 p-3">
             {playerLabels.map((label, i) => (
               <span
                 key={`${label}-${i}`}
@@ -954,9 +1018,11 @@ export default function ArenaWorld3D({
             )}
           </div>
 
-          {/* Power-ups, over the world (bottom-left). */}
+          {/* Power-ups, over the world (bottom-left). z-10: these
+              are buttons — under the canvas they could never be
+              tapped (Wave 19 Job D). */}
           {(powerUps.length > 0 || shieldActive) && (
-            <div className="absolute bottom-3 left-3 flex max-w-[70%] flex-wrap items-center gap-2">
+            <div className="absolute bottom-3 left-3 z-10 flex max-w-[70%] flex-wrap items-center gap-2">
               {shieldActive && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 shadow-md">
                   <Shield className="h-3.5 w-3.5" /> Shield armed — next correct
@@ -983,9 +1049,13 @@ export default function ArenaWorld3D({
             </div>
           )}
 
-          {/* On-screen movement pad (touch / mouse). */}
+          {/* On-screen movement pad (touch / mouse). z-10 puts it
+              above the canvas: before this wave the pad sat under
+              the canvas and no tap ever reached a button (Wave 19
+              Job D). onPointerCancel releases the key if the press
+              is interrupted, so the avatar never keeps walking. */}
           <div
-            className="absolute bottom-3 right-3 grid grid-cols-3 gap-1"
+            className="absolute bottom-3 right-3 z-10 grid grid-cols-3 gap-1"
             aria-label="Move your avatar"
           >
             <span />
@@ -996,6 +1066,7 @@ export default function ArenaWorld3D({
               onPointerDown={padDown("w")}
               onPointerUp={padUp("w")}
               onPointerLeave={padUp("w")}
+              onPointerCancel={padUp("w")}
             >
               ▲
             </button>
@@ -1007,6 +1078,7 @@ export default function ArenaWorld3D({
               onPointerDown={padDown("a")}
               onPointerUp={padUp("a")}
               onPointerLeave={padUp("a")}
+              onPointerCancel={padUp("a")}
             >
               ◀
             </button>
@@ -1017,6 +1089,7 @@ export default function ArenaWorld3D({
               onPointerDown={padDown("s")}
               onPointerUp={padUp("s")}
               onPointerLeave={padUp("s")}
+              onPointerCancel={padUp("s")}
             >
               ▼
             </button>
@@ -1027,14 +1100,17 @@ export default function ArenaWorld3D({
               onPointerDown={padDown("d")}
               onPointerUp={padUp("d")}
               onPointerLeave={padUp("d")}
+              onPointerCancel={padUp("d")}
             >
               ▶
             </button>
           </div>
 
-          {/* World note (coin found / prop tapped). */}
+          {/* World note (coin found / prop tapped). z-10: under the
+              canvas this note was invisible even when the tap
+              handler fired (Wave 19 Job D). */}
           {worldNote && (
-            <p className="absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink-900/85 px-4 py-1.5 text-xs font-bold text-white shadow-lg">
+            <p className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink-900/85 px-4 py-1.5 text-xs font-bold text-white shadow-lg">
               {worldNote}
             </p>
           )}

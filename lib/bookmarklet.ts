@@ -337,6 +337,147 @@ export function consumeImportHandoff(
 }
 
 /**
+ * The PERSISTENT imported text (Wave 19 Job D) — separate from the
+ * consume-once handoff above.
+ *
+ * The Dec 8 re-test found pasted text did not survive navigation:
+ * the handoff is deleted on first read, so it fed exactly ONE
+ * destination (guide, flashcards, video, or homework) and the other
+ * three saw nothing — re-paste per route. This record keeps the
+ * imported text for the browser session (sessionStorage, so it dies
+ * with the tab) so all four destinations can use the same import,
+ * and so a second import of the SAME text can reuse the guide the
+ * first import already created instead of generating (and saving) a
+ * duplicate. `key` is a hash of the normalized text — the dedupe
+ * identity. `savedGuideId` is filled in once the import's guide is
+ * saved; null while signed out (nothing to reuse then).
+ */
+export const IMPORT_TEXT_KEY = "studysmart:imported-text-v1";
+
+export interface ImportedTextRecord {
+  title: string;
+  url: string;
+  text: string;
+  /** Hash of the normalized text (importTextKey) — the dedupe identity. */
+  key: string;
+  /** The guide row this import created, once saved (null until then). */
+  savedGuideId: string | null;
+  receivedAt: number;
+}
+
+/**
+ * Dedupe identity for imported text: case, punctuation, and
+ * whitespace no longer matter, so the same article pasted twice —
+ * or pasted once and re-imported — hashes the same. FNV-1a, small
+ * and client-safe (no node:crypto — this module runs in the
+ * browser). Never throws; empty text hashes to a stable value.
+ */
+export function importTextKey(text: string): string {
+  const normalized = (text ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+export function buildImportedTextRecord(
+  payload: CapturedImport,
+  savedGuideId: string | null = null
+): ImportedTextRecord {
+  return {
+    title: payload.title ?? "",
+    url: payload.url ?? "",
+    text: payload.text,
+    key: importTextKey(payload.text),
+    savedGuideId,
+    receivedAt: Date.now(),
+  };
+}
+
+export function writeImportedText(
+  storage: HandoffStorageLike,
+  record: ImportedTextRecord
+): void {
+  try {
+    storage.setItem(IMPORT_TEXT_KEY, JSON.stringify(record));
+  } catch {
+    // Storage unavailable — the text just won't persist.
+  }
+}
+
+/**
+ * Read the persistent imported text. Returns null when there is
+ * none, when it is corrupt, or when the stored key does not match
+ * the stored text (a half-written or tampered record) — the caller
+ * then treats it as no import, never as a different text.
+ */
+export function readImportedText(
+  storage: HandoffStorageLike
+): ImportedTextRecord | null {
+  let raw: string | null;
+  try {
+    raw = storage.getItem(IMPORT_TEXT_KEY);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<ImportedTextRecord>;
+    if (
+      typeof parsed.title !== "string" ||
+      typeof parsed.url !== "string" ||
+      typeof parsed.text !== "string" ||
+      !parsed.text.trim() ||
+      typeof parsed.key !== "string" ||
+      parsed.key !== importTextKey(parsed.text)
+    ) {
+      return null;
+    }
+    return {
+      title: parsed.title,
+      url: parsed.url,
+      text: parsed.text,
+      key: parsed.key,
+      savedGuideId:
+        typeof parsed.savedGuideId === "string" ? parsed.savedGuideId : null,
+      receivedAt:
+        typeof parsed.receivedAt === "number" ? parsed.receivedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remember which guide row this import created, so a later import
+ * of the same text reuses it instead of generating a duplicate.
+ * No-ops when no record is stored.
+ */
+export function updateImportedTextGuide(
+  storage: HandoffStorageLike,
+  savedGuideId: string
+): void {
+  const record = readImportedText(storage);
+  if (!record) return;
+  writeImportedText(storage, { ...record, savedGuideId });
+}
+
+export function clearImportedText(storage: HandoffStorageLike): void {
+  try {
+    storage.removeItem(IMPORT_TEXT_KEY);
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
  * The bookmarklet code itself: a `javascript:` URL the student drags
  * to their bookmarks bar. It inlines the same capture and transfer
  * rules as this module (selection → article → body; <= 1,500 chars in
