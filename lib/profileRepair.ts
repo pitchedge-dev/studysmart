@@ -80,14 +80,20 @@ export type RepairIdentity = {
   displayName: string;
   /** Age tier from sign-up metadata (Batch 4, B8); "middle" default. */
   ageTier: string;
+  /** Google profile photo (avatar_url / picture in user_metadata),
+   *  null when the provider did not supply one — never invented. */
+  avatarUrl: string | null;
 };
 
 /**
  * Work out the username + display name a repaired profile should get.
  * Username: the username stored in user_metadata at sign-up, else the
  * email prefix (before the @), else "student". Display name: the display
- * name stored in user_metadata, else the username. Nothing here invents
- * a person's name — it only reuses what the student already entered.
+ * name stored in user_metadata, else the Google full_name / name
+ * (Google OAuth supplies full_name, never a typed display_name),
+ * else the username. Avatar: Google's avatar_url / picture, else
+ * null. Nothing here invents a person's name or photo — it only
+ * reuses what the student already entered or what Google supplied.
  */
 export function deriveProfileIdentity(user: {
   email?: string | null;
@@ -103,6 +109,15 @@ export function deriveProfileIdentity(user: {
   );
   const metaDisplay =
     typeof meta.display_name === "string" ? meta.display_name.trim() : "";
+  // Google OAuth (Wave 15 Job 1): Supabase stores the Google
+  // profile's full_name in user_metadata — a Google sign-in has no
+  // typed display_name, so this is the name the profile gets.
+  const metaFullName =
+    typeof meta.full_name === "string"
+      ? meta.full_name.trim()
+      : typeof meta.name === "string"
+        ? meta.name.trim()
+        : "";
   // Age tier picked at sign-up (Batch 4, B8) — stored in metadata so
   // a profile repaired after email confirmation still gets it.
   const metaTier =
@@ -111,7 +126,20 @@ export function deriveProfileIdentity(user: {
     ["early-elementary", "upper-elementary", "middle", "high", "college-adult"].includes(metaTier)
       ? metaTier
       : "middle";
-  return { username, displayName: metaDisplay || username, ageTier };
+  // Google profile photo (Wave 15 Job 1): avatar_url, falling back
+  // to picture — both are values Google itself supplied.
+  const avatarUrl =
+    typeof meta.avatar_url === "string" && meta.avatar_url.trim() !== ""
+      ? meta.avatar_url.trim()
+      : typeof meta.picture === "string" && meta.picture.trim() !== ""
+        ? meta.picture.trim()
+        : null;
+  return {
+    username,
+    displayName: metaDisplay || metaFullName || username,
+    ageTier,
+    avatarUrl,
+  };
 }
 
 export type ProfileStore = {
@@ -122,12 +150,20 @@ export type ProfileStore = {
     username: string;
     display_name: string;
     age_tier?: string;
+    /** Google profile photo (migration 0047). Absent when the
+     *  provider supplied none, or the column is not live yet. */
+    avatar_url?: string | null;
   }) => Promise<{
     ok: boolean;
     code?: string;
     message?: string;
     profile?: Profile | null;
   }>;
+  /** Best-effort backfill of a Google photo onto an existing
+   *  profile that has none (Wave 15 Job 1). Optional — fake stores
+   *  in tests omit it, and a missing implementation just skips the
+   *  backfill. Never blocks sign-in. */
+  updateAvatarUrl?: (userId: string, avatarUrl: string) => Promise<boolean>;
 };
 
 /**
@@ -147,8 +183,27 @@ export async function ensureProfileWithDeps(
   }
 ): Promise<Profile | null> {
   const existing = await store.loadProfile(user.id).catch(() => null);
-  if (existing) return existing;
   const identity = deriveProfileIdentity(user);
+  if (existing) {
+    // Wave 15 Job 1: an account created before Google sign-in (or
+    // before the avatar column existed) gets its Google photo
+    // backfilled — only when the profile has none yet, only the
+    // photo (never the display name: that is already theirs), and
+    // only when the update actually lands. A failed backfill
+    // (column not live yet, network down) returns the profile
+    // unchanged and the next sign-in retries it.
+    if (
+      !existing.avatar_url &&
+      identity.avatarUrl &&
+      store.updateAvatarUrl
+    ) {
+      const saved = await store
+        .updateAvatarUrl(user.id, identity.avatarUrl)
+        .catch(() => false);
+      if (saved) return { ...existing, avatar_url: identity.avatarUrl };
+    }
+    return existing;
+  }
   for (const username of usernameCandidates(identity.username)) {
     const result: {
       ok: boolean;
@@ -162,6 +217,7 @@ export async function ensureProfileWithDeps(
         username,
         display_name: identity.displayName,
         age_tier: identity.ageTier,
+        ...(identity.avatarUrl ? { avatar_url: identity.avatarUrl } : {}),
       })
       .catch(() => ({ ok: false as const }));
     if (result.ok && result.profile) return result.profile;
@@ -233,6 +289,7 @@ export async function ensureProfile(
           username: string;
           display_name: string;
           age_tier?: string;
+          avatar_url?: string | null;
         } = row;
         // Keep the column set literal-typed (not `string`): the
         // Supabase builder infers the returned row from it, and a
@@ -255,20 +312,29 @@ export async function ensureProfile(
           }
           const missingColumn =
             error.code === "42703" ||
-            /age_tier|avatar_choice|site_version|version_toggle_unlocked/i.test(
+            /age_tier|avatar_choice|site_version|version_toggle_unlocked|avatar_url/i.test(
               error.message ?? ""
             );
           if (!missingColumn) {
             return { ok: false, code: error.code, message: error.message };
           }
-          // age_tier is migration 0020: until it is applied live,
-          // retry the repair insert without it instead of stranding
-          // the account.
+          // age_tier is migration 0020, avatar_url migration 0047:
+          // until either is applied live the column does not exist
+          // — drop the named one from the row and retry so the
+          // profile still gets created now (the value is repaired
+          // on next sign-in from the auth metadata above).
+          let dropped = false;
           if (/age_tier/i.test(error.message ?? "") && "age_tier" in currentRow) {
             const { age_tier: _dropped, ...withoutTier } = currentRow;
             currentRow = withoutTier;
-            continue;
+            dropped = true;
           }
+          if (/avatar_url/i.test(error.message ?? "") && "avatar_url" in currentRow) {
+            const { avatar_url: _dropped, ...withoutAvatar } = currentRow;
+            currentRow = withoutAvatar;
+            dropped = true;
+          }
+          if (dropped) continue;
           // Otherwise the select names the missing column — retry
           // with the oldest set, which only names pre-migration
           // columns.
@@ -280,6 +346,28 @@ export async function ensureProfile(
           return { ok: false, code: error.code, message: error.message };
         }
         return { ok: false };
+      },
+      // Wave 15 Job 1: backfill a Google photo onto an existing
+      // profile that has none. A 42703 (migration 0047 not applied
+      // live yet) is a clean false — the next sign-in retries it.
+      updateAvatarUrl: async (userId, avatarUrl) => {
+        try {
+          const { error } = await sb
+            .from("profiles")
+            .update({ avatar_url: avatarUrl })
+            .eq("user_id", userId);
+          if (!error) return true;
+          if (
+            error.code === "42703" ||
+            /avatar_url/i.test(error.message ?? "")
+          ) {
+            return false;
+          }
+          console.error("[profileRepair] avatar backfill failed:", error.message);
+          return false;
+        } catch {
+          return false;
+        }
       },
     },
     user

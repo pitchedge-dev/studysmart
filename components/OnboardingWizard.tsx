@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { Loader2, X } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
 import { getSupabase } from "@/lib/supabase";
+import {
+  UNREGISTERED_SCHOOL_BANNER,
+  shouldShowUnregisteredSchoolBanner,
+} from "@/lib/googleSchoolAccess";
 import { joinSchool } from "@/lib/schoolSupabase";
 import {
   saveOnboardingChoice,
@@ -171,6 +175,7 @@ async function postJson(
 export default function OnboardingWizard({
   email,
   initialRole,
+  verifiedSchoolName,
   onDone,
   onSkip,
 }: {
@@ -187,6 +192,16 @@ export default function OnboardingWizard({
    * picks the starting step.
    */
   initialRole?: OnboardingRole;
+  /**
+   * Wave 15 Job 1: the verified active school the home page's
+   * school detection already matched for this email (a paid
+   * School Plan or an active 30-day pilot — never a bare domain
+   * match). When present the ask step names the school and
+   * highlights Yes — the user still chooses; picking No goes to
+   * Free. When absent (unregistered domain, expired pilot, or a
+   * plain personal email) the ask step is unchanged.
+   */
+  verifiedSchoolName?: string | null;
   onDone: () => void;
   onSkip: () => void;
 }) {
@@ -523,6 +538,19 @@ export default function OnboardingWizard({
               your school gave you — it unlocks your school portal. If
               not, pick No and learn on your own.
             </p>
+            {/* Wave 15 Job 1: Google / email domain matched a
+                VERIFIED ACTIVE school (paid plan or active pilot —
+                the home page's detection already checked this, so
+                the name here is never a bare domain guess). The
+                school path is highlighted, not forced: the user
+                still picks Yes or No, and No goes to Free. */}
+            {verifiedSchoolName && (
+              <p className="rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-sm leading-relaxed text-brand-900">
+                Your email looks like it&apos;s from{" "}
+                <strong>{verifiedSchoolName}</strong>, which has an active
+                StudySMART School Plan — pick Yes below to join it.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -584,6 +612,22 @@ export default function OnboardingWizard({
               </a>{" "}
               anytime for unlimited access.
             </p>
+            {/* Wave 15 Job 1: a school-style email with no active
+                School Plan behind it gets the same banner as
+                profile/settings — the school is named nowhere here
+                because none verified. A verified school would have
+                shown its name on the ask step instead. */}
+            {shouldShowUnregisteredSchoolBanner({
+              email,
+              hasActiveSchoolAccess: !!verifiedSchoolName,
+            }) && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-900">
+                {UNREGISTERED_SCHOOL_BANNER}{" "}
+                <a href="/schools-partner" className="font-semibold underline">
+                  Share the school partner link
+                </a>
+              </p>
+            )}
             {/* The choice is already saved by the time this screen
                 shows (tapping "No" saved it) — "Start learning"
                 just closes the wizard. When the server could not be

@@ -9,8 +9,9 @@
  *
  *   - resolvePlan: subscriptions first (an active Scholar row wins),
  *     then an approved school_memberships row on a school whose
- *     subscription_status is active/pilot (school plan, exempt from
- *     Free limits), else free.
+ *     subscription_status is active or on an ACTIVE pilot (Wave 15
+ *     Job 1: an expired pilot reverts the account to Free limits —
+ *     pilot_redeemed_at + 30 days), else free.
  *   - enforcePlanLimit: before a route serves a guide / homework
  *     reply / arena game, count this user's usage in the current
  *     window and refuse with HTTP 429 + an honest limit message when
@@ -37,6 +38,7 @@
 
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { getSupabaseWithToken, isSupabaseConfigured } from "./supabase";
+import { isPilotActive } from "./school";
 import {
   SCHOLAR_PRICE_MONTHLY,
   TIER_LIMITS,
@@ -116,21 +118,29 @@ export type SubscriptionRowLike = { plan: string; status: string } | null;
 export type SchoolMembershipRowLike = {
   /** The school's subscription_status, or null when unknown. */
   schoolSubscriptionStatus: string | null;
+  /** The school's pilot_redeemed_at (Wave 15 Job 1): a pilot
+   *  membership only exempts while the 30-day clock is still
+   *  running. Null = the pilot was never activated, so no clock
+   *  is running yet and the membership still counts. */
+  pilotRedeemedAt?: string | null;
 };
 
 /**
  * Effective plan from the rows a route read: an active subscription
  * wins — Scholar when its plan is scholar, School when its plan is
  * school; otherwise an approved membership on a school whose
- * subscription is active or on pilot (pilot schools are included,
- * not charged) exempts the user from Free limits; anything else —
- * cancelled/past_due subscription, past_due/cancelled school,
- * pending membership, no rows at all — is free. A cancelled
- * subscription therefore reverts the user cleanly to Free limits.
+ * subscription is active or on an ACTIVE pilot (pilot schools are
+ * included, not charged) exempts the user from Free limits; anything
+ * else — cancelled/past_due subscription, past_due/cancelled school,
+ * EXPIRED pilot (Wave 15 Job 1: pilot expiry reverts the account
+ * to standard Free limits), pending membership, no rows at all — is
+ * free. A cancelled subscription therefore reverts the user cleanly
+ * to Free limits.
  */
 export function resolvePlanFromRows(
   subscription: SubscriptionRowLike,
-  memberships: SchoolMembershipRowLike[]
+  memberships: SchoolMembershipRowLike[],
+  now: Date = new Date()
 ): PlanId {
   // "active" and "trialing" both grant: a trialing subscription is a
   // Stripe trial with access (the webhook maps Stripe "trialing" to
@@ -140,11 +150,16 @@ export function resolvePlanFromRows(
     if (subscription.plan === "scholar") return "scholar";
     if (subscription.plan === "school") return "school";
   }
-  const schoolMember = (memberships ?? []).some(
-    (m) =>
-      m.schoolSubscriptionStatus === "active" ||
-      m.schoolSubscriptionStatus === "pilot"
-  );
+  const schoolMember = (memberships ?? []).some((m) => {
+    if (m.schoolSubscriptionStatus === "active") return true;
+    if (m.schoolSubscriptionStatus !== "pilot") return false;
+    // Pilot: live only while the 30-day clock runs. A null redeemed
+    // date means the pilot was never activated — no clock yet, so
+    // the membership still counts (same rule as the role-code
+    // expiry check and isSchoolPlanActive in lib/school.ts).
+    if (!m.pilotRedeemedAt) return true;
+    return isPilotActive(m.pilotRedeemedAt, now);
+  });
   if (schoolMember) return "school";
   return "free";
 }
@@ -236,15 +251,17 @@ export async function getPlanContext(
         const ids = rows.map((r) => r.school_id);
         const { data: schools, error: schoolsError } = await sb
           .from("schools")
-          .select("id, subscription_status")
+          .select("id, subscription_status, pilot_redeemed_at")
           .in("id", ids);
         if (schoolsError) {
           planResolved = false;
         } else {
           memberships = ((schools ?? []) as Array<{
             subscription_status: string | null;
+            pilot_redeemed_at: string | null;
           }>).map((s) => ({
             schoolSubscriptionStatus: s.subscription_status,
+            pilotRedeemedAt: s.pilot_redeemed_at,
           }));
         }
       }

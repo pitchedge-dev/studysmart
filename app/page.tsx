@@ -114,11 +114,14 @@ import {
   clearAdminRoutePending,
   consumeAdminRoutePending,
   detectSchoolAccess,
+  emailDomain,
   isGenuineSignIn,
+  isSchoolPlanActive,
   markAdminRoutePending,
   type RegisteredSchool,
   type SchoolDetectResult,
 } from "@/lib/school";
+import { isSchoolStyleDomain } from "@/lib/googleSchoolAccess";
 import {
   askTeacher,
   findSchoolByEmail,
@@ -522,6 +525,15 @@ export default function Home() {
   // this job: it resets on every remount, so every reload bounced
   // the admin away again — Dec 5, Wave 3 fix.)
   const [matchedSchool, setMatchedSchool] = useState<RegisteredSchool | null>(null);
+  // Wave 15 Job 1: the verified active school the detection effect
+  // matched for this email while the user still has no membership
+  // (waiting-for-wizard-choice). Passed to the wizard so its ask
+  // step can name the school and highlight the school path — the
+  // name here is never a bare domain guess: the detect route only
+  // returns matched schools with an ACTIVE plan (paid or active
+  // pilot). Null whenever there is no such match, so the wizard's
+  // ask step and the unregistered-school banner below stay honest.
+  const [wizardSchoolHint, setWizardSchoolHint] = useState<string | null>(null);
   // Wave 12 Fix 7: whether the signed-in user holds an APPROVED
   // school membership. Students get this via matchedSchool above
   // (a matched school implies an approved membership); teachers
@@ -594,6 +606,9 @@ export default function Home() {
     // Wave 12 Fix 4: the role a signed-out /?role= deep link
     // preselected, so the wizard jumps to that role's code step.
     initialRole?: OnboardingRole;
+    // Wave 15 Job 1: the verified active school detection matched
+    // for this email — the wizard names it on the ask step.
+    verifiedSchoolName?: string | null;
     onDone: () => void;
     onSkip: () => void;
   }> | null>(null);
@@ -700,6 +715,19 @@ export default function Home() {
     !adminRouteTaken &&
     !onboardingDismissed &&
     !peekAdminRoutePending(user.id);
+  // Wave 15 Job 1 — the unregistered-school banner (AuthModal,
+  // Plan & billing): the signed-in user's email is school-style
+  // but detection settled with no active School Plan behind it —
+  // no matched school, no approved membership, and no verified
+  // school waiting in the wizard. An individual learner with a
+  // .edu address gets it; a member of an active school never does.
+  const showUnregisteredSchoolBanner =
+    user !== null &&
+    schoolDetectionSettled &&
+    isSchoolStyleDomain(emailDomain(user.email)) &&
+    matchedSchool === null &&
+    !hasApprovedMembership &&
+    wizardSchoolHint === null;
   const [authOpen, setAuthOpen] = useState(false);
   // Wave 12 Fix 4: the role a signed-out /?role=<role> deep link
   // preselected (validated by roleFromQueryParam — only the four
@@ -1837,6 +1865,10 @@ export default function Home() {
     // every run, never carried across users or runs.
     setHasApprovedMembership(false);
     setAdminRouteTaken(false);
+    // Wave 15 Job 1: the wizard's verified-school hint is
+    // re-derived every run too — a stale school name must never
+    // survive into another user's wizard.
+    setWizardSchoolHint(null);
     const clearSchool = () => {
       if (cancelled) return;
       setMatchedSchool(null);
@@ -2005,6 +2037,13 @@ export default function Home() {
         // through to the normal handling below (legacy A/B/C keep
         // working — the detect call above is read-only).
         if (shouldWaitForWizardChoice(detectionSource, api.hasMembership)) {
+          // Wave 15 Job 1: detection matched a VERIFIED ACTIVE
+          // school (the route only returns matched schools with an
+          // active plan) but this user holds no membership yet —
+          // the wizard names it on the ask step so the school path
+          // is pre-selected, not guessed. The user still chooses;
+          // No goes to Free (with the banner).
+          if (api.school) setWizardSchoolHint(api.school.name);
           clearSchool();
           return;
         }
@@ -2073,6 +2112,13 @@ export default function Home() {
           clearSchool();
           return;
         }
+        // Wave 15 Job 1 — ACCESS SECURITY RULE (fallback path):
+        // an onboarded school whose plan is no longer active
+        // (expired pilot, lapsed subscription) loads nothing.
+        if (!isSchoolPlanActive(school)) {
+          clearSchool();
+          return;
+        }
         const membership = await getMySchoolMembership(
           school.id,
           user.id,
@@ -2094,6 +2140,13 @@ export default function Home() {
       const school = await findSchoolByEmail(user.email, token);
       if (cancelled) return;
       if (!school) {
+        clearSchool();
+        return;
+      }
+      // Wave 15 Job 1 — ACCESS SECURITY RULE (fallback path): a
+      // domain match on a school whose plan is not active loads
+      // nothing — the email domain alone never grants school access.
+      if (!isSchoolPlanActive(school)) {
         clearSchool();
         return;
       }
@@ -5762,6 +5815,9 @@ export default function Home() {
         // Wave 12 Fix 4: the role the /?role= trial link
         // preselected, shown on the sign-up form.
         initialRole={trialRole ?? undefined}
+        // Wave 15 Job 1: the unregistered-school banner in the
+        // Plan & billing block (see the flag above).
+        showUnregisteredSchoolBanner={showUnregisteredSchoolBanner}
         user={user}
         profile={profile}
         onAuthChanged={refreshAuth}
@@ -5780,6 +5836,10 @@ export default function Home() {
       {showOnboardingWizard && OnboardingWizard !== null && (
         <OnboardingWizard
           email={user?.email ?? null}
+          // Wave 15 Job 1: the verified active school detection
+          // matched for this email — the wizard names it on the
+          // ask step. Null when no verified school matched.
+          verifiedSchoolName={wizardSchoolHint ?? undefined}
           // Wave 12 Fix 4: the role the signed-out /?role= deep
           // link preselected — the wizard jumps to that role's
           // code step. Cleared here so a later manual sign-up in

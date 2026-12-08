@@ -547,6 +547,8 @@ export type OnboardingCompleteStore = {
     username: string;
     display_name: string;
     age_tier?: string;
+    /** Google profile photo (migration 0047, Wave 15 Job 1). */
+    avatar_url?: string | null;
   }) => Promise<{ ok: boolean; code?: string; message?: string }>;
 };
 
@@ -602,6 +604,7 @@ export async function saveOnboardingWithProfileRepair(
           username,
           display_name: identity.displayName,
           age_tier: identity.ageTier,
+          ...(identity.avatarUrl ? { avatar_url: identity.avatarUrl } : {}),
         })
         .catch(() => ({ ok: false as const }));
     if (inserted.ok) {
@@ -609,20 +612,37 @@ export async function saveOnboardingWithProfileRepair(
       break;
     }
     if (inserted.code === "23505") continue;
-    // A missing age_tier column (42703) — retry this username
-    // without it instead of stranding the account.
+    // A missing age_tier (42703) or avatar_url column — retry this
+    // username without the named column instead of stranding the
+    // account. (age_tier is migration 0020, avatar_url 0047.)
     if (
       inserted.code === "42703" &&
-      /age_tier/i.test(inserted.message ?? "")
+      /age_tier|avatar_url/i.test(inserted.message ?? "")
     ) {
+      const retryRow: {
+        id: string;
+        user_id: string;
+        username: string;
+        display_name: string;
+        age_tier?: string;
+        avatar_url?: string | null;
+      } = {
+        id: user.id,
+        user_id: user.id,
+        username,
+        display_name: identity.displayName,
+        age_tier: identity.ageTier,
+        ...(identity.avatarUrl ? { avatar_url: identity.avatarUrl } : {}),
+      };
+      if (/age_tier/i.test(inserted.message ?? "")) {
+        delete retryRow.age_tier;
+      }
+      if (/avatar_url/i.test(inserted.message ?? "")) {
+        delete retryRow.avatar_url;
+      }
       const retried: { ok: boolean; code?: string; message?: string } =
         await store
-          .insertProfile({
-            id: user.id,
-            user_id: user.id,
-            username,
-            display_name: identity.displayName,
-          })
+          .insertProfile(retryRow)
           .catch(() => ({ ok: false as const }));
       if (retried.ok) {
         repaired = true;

@@ -83,7 +83,13 @@ export type MembershipFailureReason =
   | "membership-error"
   /** The membership RPC ran and returned false — its own guard
    *  refused (no signed-in user it could attribute the row to). */
-  | "membership-refused";
+  | "membership-refused"
+  /** Wave 15 Job 1: the school's 30-day pilot already has 5
+   *  teachers — the membership RPC (migration 0048) refused this
+   *  6th teacher seat. The code verified, but the portal is NOT
+   *  open for this teacher (unlike the other reasons, which keep
+   *  the "portal is open" line). */
+  | "teacher-seat-cap";
 
 export type MembershipCreationResult =
   | { created: true }
@@ -98,7 +104,8 @@ export type MembershipCreationResult =
 /** The plain sentence the wizard shows for a failure reason —
  *  specific about the cause, never the generic "couldn't add you"
  *  on its own. The code verified, so every sentence also says the
- *  portal is open. */
+ *  portal is open — EXCEPT the teacher-seat-cap, where the portal
+ *  is genuinely not open for this teacher. */
 export function membershipFailureMessage(reason: MembershipFailureReason): string {
   switch (reason) {
     case "verify-failed":
@@ -113,6 +120,8 @@ export function membershipFailureMessage(reason: MembershipFailureReason): strin
       return "We couldn't add you to your school's roster just yet — the roster update failed. Your code is verified and your portal is open.";
     case "membership-refused":
       return "We couldn't add you to your school's roster just yet — the roster update couldn't confirm your sign-in. Your code is verified and your portal is open.";
+    case "teacher-seat-cap":
+      return "Your school's 30-day pilot already has 5 teachers, so this teacher code can't add another seat yet. Ask your school admin about upgrading to the School Plan — your code is verified.";
   }
 }
 
@@ -121,6 +130,12 @@ function reasonForRpcError(error: {
   message?: string;
 }): MembershipFailureReason {
   if (isRpcFunctionMissing(error)) return "membership-missing";
+  // Wave 15 Job 1: the membership RPC (migration 0048) raises
+  // 'pilot_teacher_cap_reached' when a pilot school already has 5
+  // teachers — the trigger backstop raises the same message.
+  if (/pilot_teacher_cap_reached/i.test(error.message ?? "")) {
+    return "teacher-seat-cap";
+  }
   // 42501 is the Postgres RLS/permission-denied code; the message
   // match covers PostgREST's rendering of the same denial.
   if (

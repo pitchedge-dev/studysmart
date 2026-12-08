@@ -34,6 +34,7 @@ import {
   isOAuthProviderEnabled,
   type OAuthProvider,
 } from "@/lib/authProviders";
+import { UNREGISTERED_SCHOOL_BANNER } from "@/lib/googleSchoolAccess";
 import {
   roleCodeLabel,
   type OnboardingRole,
@@ -59,6 +60,41 @@ import type { StyleId } from "@/lib/style";
 
 function isValidUsername(value: string): boolean {
   return /^[a-zA-Z0-9_]{3,20}$/.test(value);
+}
+
+/**
+ * The Google "G" mark for the prominent Continue with Google
+ * button (Wave 15 Job 1) — the official four-colour mark, drawn
+ * inline so the button looks like Google's own sign-in button
+ * instead of a generic secondary button.
+ */
+function GoogleMark() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 48 48"
+      aria-hidden
+      className="shrink-0"
+    >
+      <path
+        fill="#FFC107"
+        d="M43.611 20.083H42V20H24v8h11.303C33.654 32.657 29.223 36 24 36c-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"
+      />
+      <path
+        fill="#FF3D00"
+        d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z"
+      />
+      <path
+        fill="#4CAF50"
+        d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238C29.211 35.091 26.715 36 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z"
+      />
+      <path
+        fill="#1976D2"
+        d="M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571.001-.001.002-.001.003-.002l6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z"
+      />
+    </svg>
+  );
 }
 
 /**
@@ -94,6 +130,7 @@ export default function AuthModal({
   initialMode = "signin",
   initialAccountSection,
   initialRole,
+  showUnregisteredSchoolBanner,
 }: {
   open: boolean;
   onClose: () => void;
@@ -123,6 +160,14 @@ export default function AuthModal({
    * Display only — it changes nothing about the account created.
    */
   initialRole?: OnboardingRole;
+  /**
+   * Wave 15 Job 1: the home page sets this when the signed-in
+   * user's email is school-style (.edu / .org / district) but
+   * they have no active School Plan access — the unregistered-
+   * school banner (lib/googleSchoolAccess.ts) shows in the Plan
+   * & billing block below. False / unset hides it.
+   */
+  showUnregisteredSchoolBanner?: boolean;
 }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
@@ -736,6 +781,7 @@ export default function AuthModal({
               <Avatar
                 displayName={profile?.display_name ?? user.email}
                 avatarChoice={profile?.avatar_choice ?? null}
+                photoUrl={profile?.avatar_url ?? null}
                 size={40}
               />
               <p className="text-sm leading-relaxed text-ink-600">
@@ -899,6 +945,22 @@ export default function AuthModal({
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
                 Plan &amp; billing
               </p>
+              {/* Wave 15 Job 1: the unregistered-school banner — the
+                  user's school-style email has no active School Plan
+                  behind it, so this account is on Free. Exact
+                  wording from the spec; the link goes to the school
+                  partner page to share with a teacher/principal. */}
+              {showUnregisteredSchoolBanner && (
+                <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm leading-relaxed text-amber-900">
+                  {UNREGISTERED_SCHOOL_BANNER}{" "}
+                  <a
+                    href="/schools-partner"
+                    className="font-semibold underline"
+                  >
+                    Share the school partner link
+                  </a>
+                </p>
+              )}
               <p className="mt-1 text-xs leading-relaxed text-ink-500">
                 Free gives you 2 study guides a week, 4 homework problems a
                 day, and 10 Battle Arena games a week. Scholar ($5.99/month)
@@ -1056,13 +1118,41 @@ export default function AuthModal({
                 </button>
               ))}
             </div>
-            {/* OAuth sign-in (Wave 8): Google / Apple / Microsoft via
-                Supabase Auth, above the email/password form in both
-                modes. A provider whose flag is off renders visibly
-                disabled with "not connected yet" — it never pretends
-                to sign in. Email sign-in below always works. */}
+            {/* OAuth sign-in (Wave 8, prominent Google Wave 15 Job 1):
+                Google / Apple / Microsoft via Supabase Auth, above
+                the email/password form in both modes. Google is the
+                prominent official-style button at the TOP — white,
+                with the Google "G" — because it is the sign-in most
+                students already have; Apple / Microsoft stay as
+                smaller secondary buttons below it. A provider whose
+                flag is off renders visibly disabled with "not
+                connected yet" — it never pretends to sign in. Email
+                sign-in below always works. */}
             <div className="space-y-2">
-              {OAUTH_PROVIDERS.map((p) => {
+              {(() => {
+                const google = OAUTH_PROVIDERS.find((p) => p.id === "google");
+                const googleEnabled = google
+                  ? isOAuthProviderEnabled("google")
+                  : false;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => void handleOAuthSignIn("google")}
+                    disabled={!googleEnabled || busy || oauthBusy !== null}
+                    className="flex w-full items-center justify-center gap-3 rounded-xl border border-ink-300 bg-white px-4 py-2.5 text-sm font-semibold text-ink-800 shadow-soft transition hover:bg-ink-50 disabled:opacity-60"
+                  >
+                    {oauthBusy === "google" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <GoogleMark />
+                    )}
+                    {googleEnabled
+                      ? "Continue with Google"
+                      : "Continue with Google — not connected yet"}
+                  </button>
+                );
+              })()}
+              {OAUTH_PROVIDERS.filter((p) => p.id !== "google").map((p) => {
                 const enabled = isOAuthProviderEnabled(p.id);
                 return (
                   <button
@@ -1079,11 +1169,19 @@ export default function AuthModal({
                   </button>
                 );
               })}
-              {OAUTH_PROVIDERS.some((p) => !isOAuthProviderEnabled(p.id)) && (
+              {!isOAuthProviderEnabled("google") && (
                 <p className="text-xs leading-relaxed text-ink-400">
-                  Google / Apple / Microsoft sign-in needs to be connected
-                  in Supabase first — ask a parent or admin to set it up.
-                  Email sign-in works now.
+                  Google sign-in needs to be connected in Supabase first —
+                  ask a parent or admin to set it up. Email sign-in works
+                  now.
+                </p>
+              )}
+              {OAUTH_PROVIDERS.some(
+                (p) => p.id !== "google" && !isOAuthProviderEnabled(p.id)
+              ) && (
+                <p className="text-xs leading-relaxed text-ink-400">
+                  Apple / Microsoft sign-in needs to be connected in
+                  Supabase first — ask a parent or admin to set it up.
                 </p>
               )}
               {oauthMessage && (

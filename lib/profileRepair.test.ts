@@ -350,22 +350,125 @@ async function main(): Promise<void> {
     username: "testuser",
     displayName: "Test User",
     ageTier: "middle",
+    avatarUrl: null,
   });
   assert.deepEqual(
     deriveProfileIdentity({ email: "Someone@Example.com", user_metadata: {} }),
-    { username: "someone", displayName: "someone", ageTier: "middle" },
+    { username: "someone", displayName: "someone", ageTier: "middle", avatarUrl: null },
   );
   assert.deepEqual(
     deriveProfileIdentity({ email: null, user_metadata: null }),
-    { username: "student", displayName: "student", ageTier: "middle" },
+    { username: "student", displayName: "student", ageTier: "middle", avatarUrl: null },
   );
   assert.deepEqual(
     deriveProfileIdentity({
       email: "x@y.com",
       user_metadata: { username: "Kid", display_name: "  ", age_tier: "high" },
     }),
-    { username: "kid", displayName: "kid", ageTier: "high" },
+    { username: "kid", displayName: "kid", ageTier: "high", avatarUrl: null },
   );
+
+  // Wave 15 Job 1 — Google sign-in metadata: full_name becomes the
+  // display name (a Google sign-in has no typed display_name) and
+  // avatar_url / picture becomes the photo. Nothing is invented:
+  // no name or photo from Google means null, never a guess.
+  assert.deepEqual(
+    deriveProfileIdentity({
+      email: "ada@rivers.org",
+      user_metadata: {
+        full_name: "Ada Lovelace",
+        avatar_url: "https://lh3.googleusercontent.com/a-/photo",
+      },
+    }),
+    {
+      username: "ada",
+      displayName: "Ada Lovelace",
+      ageTier: "middle",
+      avatarUrl: "https://lh3.googleusercontent.com/a-/photo",
+    },
+  );
+  assert.deepEqual(
+    deriveProfileIdentity({
+      email: "bob@gmail.com",
+      user_metadata: {
+        name: "Bob Builder",
+        picture: "https://lh3.googleusercontent.com/a-/pic2",
+      },
+    }),
+    {
+      username: "bob",
+      displayName: "Bob Builder",
+      ageTier: "middle",
+      avatarUrl: "https://lh3.googleusercontent.com/a-/pic2",
+    },
+  );
+  // A typed display_name still wins over Google's full_name.
+  assert.deepEqual(
+    deriveProfileIdentity({
+      email: "ada@rivers.org",
+      user_metadata: { display_name: "Ada L.", full_name: "Ada Lovelace" },
+    }),
+    {
+      username: "ada",
+      displayName: "Ada L.",
+      ageTier: "middle",
+      avatarUrl: null,
+    },
+  );
+
+  // Wave 15 Job 1 — avatar backfill onto an existing profile that
+  // has none: the Google photo lands and the returned profile
+  // carries it; a failed backfill returns the profile unchanged
+  // and the next sign-in retries it.
+  {
+    const existingProfile = {
+      user_id: "user-1",
+      username: "ada",
+      display_name: "Ada Lovelace",
+      avatar_url: null,
+    } as Profile;
+    let savedUrl: string | null = null;
+    const backfilled = await ensureProfileWithDeps(
+      {
+        loadProfile: async () => existingProfile,
+        insertProfile: async () => {
+          throw new Error("insert must not run for an existing profile");
+        },
+        updateAvatarUrl: async (_id, url) => {
+          savedUrl = url;
+          return true;
+        },
+      },
+      {
+        id: "user-1",
+        email: "ada@rivers.org",
+        user_metadata: {
+          full_name: "Ada Lovelace",
+          avatar_url: "https://lh3.googleusercontent.com/a-/photo",
+        },
+      },
+    );
+    assert.equal(savedUrl, "https://lh3.googleusercontent.com/a-/photo");
+    assert.equal(backfilled?.avatar_url, "https://lh3.googleusercontent.com/a-/photo");
+    const notBackfilled = await ensureProfileWithDeps(
+      {
+        loadProfile: async () => existingProfile,
+        insertProfile: async () => {
+          throw new Error("insert must not run for an existing profile");
+        },
+        updateAvatarUrl: async () => false,
+      },
+      {
+        id: "user-1",
+        email: "ada@rivers.org",
+        user_metadata: {
+          full_name: "Ada Lovelace",
+          avatar_url: "https://lh3.googleusercontent.com/a-/photo",
+        },
+      },
+    );
+    assert.equal(notBackfilled?.avatar_url, null);
+  }
 
   console.log("profileRepair: all assertions passed");
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { detectSchoolAccess, type SchoolDetectResult } from "@/lib/school";
+import { detectSchoolAccess, isSchoolPlanActive, type SchoolDetectResult } from "@/lib/school";
 import {
   findSchoolByEmail,
   findSchoolById,
@@ -46,6 +46,12 @@ import {
  * "waiting for approval" state); a rejected teacher/admin request
  * stays on "standard" (the /school-admin page itself tells them the
  * request was declined if they visit it).
+ *
+ * Wave 15 Job 1 (access security rule): a matched school whose plan
+ * is NOT active — expired 30-day pilot, past_due / cancelled
+ * subscription — returns matched: false / route "standard", exactly
+ * like an unregistered domain. A school-style email alone never
+ * grants school access; see lib/googleSchoolAccess.ts.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -66,6 +72,23 @@ export async function POST(req: NextRequest) {
     if (schoolId) {
       const school = await findSchoolById(schoolId, accessToken);
       if (!school) {
+        const out: SchoolDetectResult = {
+          matched: false,
+          school: null,
+          role: null,
+          membershipStatus: null,
+          hasMembership: false,
+          route: "standard",
+        };
+        return NextResponse.json(out);
+      }
+      // Wave 15 Job 1 — ACCESS SECURITY RULE: an onboarded school
+      // whose plan is not active any more (expired 30-day pilot,
+      // lapsed subscription) grants nothing. The user keeps their
+      // membership row, but routes to the standard Free/Scholar app
+      // until the school renews — a domain/code match from before
+      // the expiry must never keep the portals open.
+      if (!isSchoolPlanActive(school)) {
         const out: SchoolDetectResult = {
           matched: false,
           school: null,
@@ -116,6 +139,21 @@ export async function POST(req: NextRequest) {
 
     const school = await findSchoolByEmail(email, accessToken);
     if (!school) {
+      const out: SchoolDetectResult = {
+        matched: false,
+        school: null,
+        role: null,
+        membershipStatus: null,
+        hasMembership: false,
+        route: "standard",
+      };
+      return NextResponse.json(out);
+    }
+    // Wave 15 Job 1 — ACCESS SECURITY RULE: a domain match on a
+    // school whose plan is not active (expired pilot, lapsed
+    // subscription) is not a match at all. The email domain alone
+    // never grants school access — see lib/googleSchoolAccess.ts.
+    if (!isSchoolPlanActive(school)) {
       const out: SchoolDetectResult = {
         matched: false,
         school: null,
