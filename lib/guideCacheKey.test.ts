@@ -44,4 +44,13 @@ assert.equal(
 );
 assert.equal(topicFromTitle(""), null);
 
+// Wave 19 Job A: the title carries its article — "The Water
+// Cycle Study Guide" must give the same topic as the retyped
+// "Water Cycle", or the stored topic key and the lookup key never
+// match (Dec 8 live miss).
+assert.equal(topicFromTitle("The Water Cycle Study Guide"), "water cycle");
+assert.equal(topicFromText("Water Cycle"), "water cycle");
+assert.equal(topicFromTitle("A Brief History of Time Study Guide"), "brief history of time");
+assert.equal(topicFromText("An Introduction to Biology"), "introduction to biology");
+
 console.log("guideCacheKey.test: OK");

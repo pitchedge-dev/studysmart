@@ -45,6 +45,8 @@ import {
 } from "@/lib/enrichGuide";
 import {
   countGuideQuestions,
+  describeQuestionGrowth,
+  guideQuestionTotal,
   MIN_GUIDE_QUESTIONS,
   questionFloorNote,
 } from "@/lib/questionCount";
@@ -331,6 +333,15 @@ export default function GuideView({
   const [enrichmentStatus, setEnrichmentStatus] = useState<
     "idle" | "pending" | "done" | "failed"
   >("idle");
+  // Honest growth note (Wave 19 Job A): same as the inline view —
+  // when the finishing sections land after first render, the
+  // question total rises (final-review questions), and the Dec 8
+  // re-test caught that rise happening with no note. Names exactly
+  // what arrived. Cleared when a different guide opens.
+  const [growthNote, setGrowthNote] = useState<string | null>(null);
+  useEffect(() => {
+    setGrowthNote(null);
+  }, [guideId]);
 
   async function runEnrichment(): Promise<boolean> {
     if (!isOwner || !guideId || !userId) return false;
@@ -345,6 +356,18 @@ export default function GuideView({
       return false;
     }
     const merged = { ...result, ...fields };
+    // Wave 19 Job A: name the growth, never silently — the merged
+    // guide can carry more questions than the one first shown (the
+    // final-review quiz arrives with the finishing sections).
+    const growth = describeQuestionGrowth(
+      countGuideQuestions(result),
+      countGuideQuestions(merged),
+    );
+    if (growth) {
+      setGrowthNote(
+        `This guide grew after it first opened: ${growth} arrived with the finishing sections.`
+      );
+    }
     await updateGuideContent({
       id: guideId,
       userId,
@@ -696,17 +719,17 @@ export default function GuideView({
    *  so nothing is shown then. */
   const studyFitNote = studyTimeFitNote(readingMinutes, result.studyHours);
 
-  const totalPracticeProblems = modules.reduce(
-    (n, m) => n + m.practice.reduce((a, g) => a + g.problems.length, 0),
-    0
-  );
   const totalCheckpointQuestions = modules.reduce(
     (n, m) => n + (m.checkpoint?.questions.length ?? 0),
     0
   );
-  const totalFinalReview = result.finalReview?.questions.length ?? 0;
-  const totalQuestions =
-    totalPracticeProblems + totalCheckpointQuestions + totalFinalReview + quiz.length;
+  // Wave 19 Job A: the ONE total (lib/questionCount.ts) — practice
+  // + checkpoints + quiz + final review + curveballs — so "Your
+  // progress" agrees with the floor banner's count and with the
+  // inline view's "Topics to master". The old sum left the
+  // curveballs out and counted raw lengths (including empty
+  // questions the canonical count filters).
+  const totalQuestions = guideQuestionTotal(result);
   const checkpointProgress = Object.values(checkpointByModule).reduce(
     (acc, v) => ({ answered: acc.answered + v.answered, correct: acc.correct + v.correct }),
     { answered: 0, correct: 0 }
@@ -1376,6 +1399,15 @@ export default function GuideView({
                   <Plus className="h-3.5 w-3.5" /> Generate more questions
                 </button>
               )}
+            </div>
+          )}
+          {/* Honest growth note (Wave 19 Job A): the total above can
+              rise after first render when the finishing sections
+              land — the note names what arrived, so the new number
+              is never a silent change. */}
+          {growthNote && (
+            <div className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+              {growthNote}
             </div>
           )}
           {coverage.note && (

@@ -30,12 +30,15 @@ import { tierConfig } from "./dispatcher";
 
 export type AiTaskWeight = "light" | "standard" | "heavy";
 
-const MEMORY_TTL_MS = 60 * 60 * 1000; // 1 hour
+const MEMORY_TTL_MS = 60 * 60 * 1000; // 1 hour (default — see cacheTtlMs)
 const MEMORY_MAX_ENTRIES = 500;
 
 type MemoryEntry = {
   value: unknown;
   storedAtMs: number;
+  /** When this entry stops being served (per-service TTL — a
+   *  guide lives 7 days, most services 1 hour). */
+  expiresAtMs: number;
   hits: number;
 };
 
@@ -100,7 +103,7 @@ export function isCacheableRequest(
 function memoryGet(key: string, nowMs: number = Date.now()): unknown | null {
   const entry = memoryStore.get(key);
   if (!entry) return null;
-  if (nowMs - entry.storedAtMs > MEMORY_TTL_MS) {
+  if (nowMs > entry.expiresAtMs) {
     memoryStore.delete(key);
     return null;
   }
@@ -108,13 +111,18 @@ function memoryGet(key: string, nowMs: number = Date.now()): unknown | null {
   return entry.value;
 }
 
-function memorySet(key: string, value: unknown, nowMs: number = Date.now()): void {
+function memorySet(
+  key: string,
+  value: unknown,
+  ttlMs: number = MEMORY_TTL_MS,
+  nowMs: number = Date.now(),
+): void {
   if (memoryStore.size >= MEMORY_MAX_ENTRIES) {
     // Evict the oldest entry (Map keeps insertion order).
     const oldest = memoryStore.keys().next();
     if (!oldest.done) memoryStore.delete(oldest.value);
   }
-  memoryStore.set(key, { value, storedAtMs: nowMs, hits: 0 });
+  memoryStore.set(key, { value, storedAtMs: nowMs, expiresAtMs: nowMs + ttlMs, hits: 0 });
 }
 
 /** Test/ops reset for the memory tier. */
@@ -187,13 +195,14 @@ async function supabaseGet(key: string): Promise<unknown | null> {
 async function supabaseSet(
   key: string,
   serviceId: string,
-  value: unknown
+  value: unknown,
+  ttlMs: number = MEMORY_TTL_MS,
 ): Promise<void> {
   try {
     const { getSupabase } = await import("../supabase");
     const sb = getSupabase();
     if (!sb) return;
-    const expiresAt = new Date(Date.now() + MEMORY_TTL_MS).toISOString();
+    const expiresAt = new Date(Date.now() + ttlMs).toISOString();
     await sb.from("ai_cache").upsert(
       {
         key,
@@ -239,11 +248,29 @@ export async function aiCacheGet(key: string): Promise<CacheLookup> {
 export async function aiCacheSet(
   key: string,
   serviceId: string,
-  value: unknown
+  value: unknown,
+  ttlMs: number = MEMORY_TTL_MS,
 ): Promise<void> {
-  memorySet(key, value);
+  memorySet(key, value, ttlMs);
   if (await checkSupabaseCacheTable()) {
-    await supabaseSet(key, serviceId, value);
+    await supabaseSet(key, serviceId, value, ttlMs);
+  }
+}
+
+/**
+ * How long a service's cached answers live (ms). Most services
+ * keep the 1-hour default; guide-generation keeps 7 days — a
+ * generated guide is stable content, and a repeat topic hours or
+ * days later must still load from cache in seconds instead of
+ * rebuilding (Wave 19 Job A: the 1-hour TTL was the second reason
+ * the Dec 8 "Water Cycle" repeat missed — the guide it repeated
+ * was generated the day before).
+ */
+export function cacheTtlMsForService(serviceId: string): number {
+  try {
+    return getService(serviceId).cacheTtlMs ?? MEMORY_TTL_MS;
+  } catch {
+    return MEMORY_TTL_MS;
   }
 }
 
@@ -270,7 +297,8 @@ export async function getCached(
 /**
  * Route-friendly cache store. No-op for prompts with private
  * content and for services that do not allow caching — so a lookup
- * can never return another student's data. Never throws.
+ * can never return another student's data. Never throws. The
+ * entry lives for the service's TTL (guide-generation: 7 days).
  */
 export async function setCached(
   serviceId: string,
@@ -282,7 +310,7 @@ export async function setCached(
     const service = getService(serviceId);
     if (!isCacheableRequest(service.cacheable, prompt)) return;
     const key = cacheKeyFor(serviceId, prompt, tierConfig(service, tier).weight, tier);
-    await aiCacheSet(key, serviceId, value);
+    await aiCacheSet(key, serviceId, value, cacheTtlMsForService(serviceId));
   } catch {
     // Cache is best-effort; a failure never fails the request.
   }

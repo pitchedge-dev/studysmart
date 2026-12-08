@@ -100,6 +100,52 @@ export function meetsQuestionFloor(guide: CountableGuide | null | undefined): bo
   return countGuideQuestions(guide).total >= MIN_GUIDE_QUESTIONS;
 }
 
+/**
+ * THE total — the one number every "how many questions does this
+ * guide have" display uses (Wave 19 Job A). The Dec 8 re-test
+ * caught three different totals on one page (header 21, "Topics
+ * to master" 26, "Practice questions 0/35"): the inline view,
+ * GuideExtras and GuideView each summed a different subset —
+ * practice + checkpoint + quiz here, plus final review there,
+ * never the curveballs, raw `.length` instead of the filtered
+ * count — and enrichment landing after first render grew the
+ * live total silently on top. Every display now reads this
+ * function, so the number can only change when the guide really
+ * gains questions, and then the growth is named (see
+ * describeQuestionGrowth), never silent.
+ */
+export function guideQuestionTotal(
+  guide: CountableGuide | null | undefined,
+): number {
+  return countGuideQuestions(guide).total;
+}
+
+/**
+ * Name what grew between two breakdowns of the same guide, for
+ * the honest growth note shown when the count rises after first
+ * render (Wave 19 Job A): e.g. "+5 final-review questions" when
+ * the finishing sections land, "+3 practice questions" when a
+ * top-up lands. Null when nothing grew. Only growth is named —
+ * a count never shrinks on screen, so a shrink is not papered
+ * over here either (it cannot happen through enrichment or
+ * top-up, which only add).
+ */
+export function describeQuestionGrowth(
+  before: QuestionBreakdown,
+  after: QuestionBreakdown,
+): string | null {
+  const parts: string[] = [];
+  const add = (n: number, label: string) => {
+    if (n > 0) parts.push(`+${n} ${label}`);
+  };
+  add(after.practice - before.practice, "practice questions");
+  add(after.moduleQuiz - before.moduleQuiz, "checkpoint questions");
+  add(after.quiz - before.quiz, "quiz questions");
+  add(after.finalReview - before.finalReview, "final-review questions");
+  add(after.curveball - before.curveball, "curveball questions");
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
 /** How many more questions the guide needs to reach the floor (0 when it meets it). */
 export function missingQuestionCount(guide: CountableGuide | null | undefined): number {
   return Math.max(0, MIN_GUIDE_QUESTIONS - countGuideQuestions(guide).total);

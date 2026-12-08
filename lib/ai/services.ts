@@ -41,6 +41,12 @@ export type AiServiceDefinition = {
   concurrency: number;
   /** Whether identical requests may be served from the shared cache. */
   cacheable: boolean;
+  /** How long this service's cached answers live (ms). When
+   *  omitted, the 1-hour default in lib/ai/cache.ts applies.
+   *  Guide generation keeps 7 days — a generated guide is stable
+   *  content, and a repeat topic hours or days later must still
+   *  load from cache (Wave 19 Job A). */
+  cacheTtlMs?: number;
   /** What the service does, in one plain sentence. */
   description: string;
 };
@@ -53,6 +59,7 @@ export const AI_SERVICES: AiServiceDefinition[] = [
     weight: "standard",
     concurrency: 2,
     cacheable: true,
+    cacheTtlMs: 7 * 24 * 60 * 60 * 1000, // 7 days
     description: "Builds full study guides from notes, text or images.",
   },
   {

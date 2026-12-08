@@ -80,6 +80,8 @@ import { getTheme, toggleTheme } from "@/lib/theme";
  *  that is what the progress counters actually track. */
 import {
   countGuideQuestions,
+  describeQuestionGrowth,
+  guideQuestionTotal,
   MIN_GUIDE_QUESTIONS,
   questionFloorNote,
 } from "@/lib/questionCount";
@@ -1081,6 +1083,15 @@ export default function Home() {
     state: "running" | "done" | "failed";
     total: number;
   } | null>(null);
+  // Honest growth note (Wave 19 Job A): the question total can
+  // legitimately rise AFTER first render — the finishing sections
+  // land in the background and add final-review questions — and
+  // the Dec 8 re-test caught the count growing 21 → 26 with no
+  // note at all. When enrichment adds questions, this names
+  // exactly what arrived ("+5 final-review questions"), so the
+  // new total in "Topics to master" is never a silent change.
+  // Cleared whenever a new guide shows.
+  const [growthNote, setGrowthNote] = useState<string | null>(null);
   // Latest guide on screen, for the background top-up to check
   // before applying: a Builder Bot edit or a newer generation
   // changes the object, and the top-up must never clobber it.
@@ -2609,6 +2620,23 @@ export default function Home() {
     ): boolean =>
       !!a && a.guideTitle === b.guideTitle && a.studyGuide === b.studyGuide;
     const merged: GenerateResult = { ...args.generated, ...fields };
+    // Wave 19 Job A: name the growth, never silently. The merged
+    // guide can carry more questions than the one first shown —
+    // the final-review quiz (5–10 questions) arrives with the
+    // finishing sections — so the count in "Topics to master"
+    // rises after first render. The note states exactly what
+    // arrived; the live total next to it shows the new number.
+    // (The top-up's own growth already has its "Added questions"
+    // banner, so this note only ever names enrichment growth.)
+    const growth = describeQuestionGrowth(
+      countGuideQuestions(args.generated),
+      countGuideQuestions(merged),
+    );
+    if (growth) {
+      setGrowthNote(
+        `This guide grew after it first opened: ${growth} arrived with the finishing sections.`
+      );
+    }
     setResult((prev) => {
       if (!prev || !sameGuide(prev, args.generated)) return prev;
       return { ...prev, ...fields };
@@ -2891,6 +2919,7 @@ export default function Home() {
     setGeneratingElapsedMs(0);
     setGeneratingPopupHidden(false);
     setResult(null);
+    setGrowthNote(null);
     setSaveNote(null);
     setSavedGuideId(null);
     try {
@@ -3130,6 +3159,7 @@ export default function Home() {
 
   function openGuide(saved: GenerateResult, guideId?: string | null) {
     setResult(saved);
+    setGrowthNote(null);
     // Keep the top-up staleness ref in step synchronously: the
     // effect that syncs it only runs after a render, and a
     // background top-up finishing in that window must see the
@@ -5064,7 +5094,7 @@ export default function Home() {
                         <p className="text-sm text-ink-400">
                           {modules.length} module
                           {modules.length === 1 ? "" : "s"} ·{" "}
-                          {countGuideQuestions(result).total}{" "}
+                          {guideQuestionTotal(result)}{" "}
                           practice questions
                         </p>
                       </div>
@@ -5103,6 +5133,16 @@ export default function Home() {
                     />
                   </div>
                 </div>
+              )}
+
+              {/* Honest growth note (Wave 19 Job A): the total above
+                  can rise after first render when the finishing
+                  sections land — the note names what arrived, so
+                  the new number is never a silent change. */}
+              {growthNote && (
+                <p className="rounded-xl bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                  {growthNote}
+                </p>
               )}
 
               {modules.length > 0 &&
@@ -5597,7 +5637,12 @@ export default function Home() {
                 }
                 answeredTotal={practiceProgress.answered + checkpointProgress.answered + answeredCount}
                 correctTotal={practiceProgress.correct + checkpointProgress.correct + correctCount}
-                totalQuestions={totalPracticeProblems + totalCheckpointQuestions + quiz.length}
+                // Wave 19 Job A: the ONE total (lib/questionCount.ts)
+                // — practice + checkpoints + quiz + final review +
+                // curveballs — so the readiness meter's question
+                // count agrees with "Topics to master" above. The
+                // old sum left the final review and curveballs out.
+                totalQuestions={guideQuestionTotal(result)}
                 checkpointsPassed={checkpointProgress.correct}
                 checkpointsTotal={totalCheckpointQuestions}
                 studyModeLocks={activeStudyMode?.locks}
