@@ -4,16 +4,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getSupabase } from "@/lib/supabase";
 
 /**
- * ClassCodeGenerator — the teacher's class codes (Wave 8, Dec 6 2026).
+ * ClassCodeGenerator — the school's class codes (Wave 8, Dec 6 2026).
  *
  * Mounted in the portal's Schedule & Rosters tab. On mount it loads
- * the teacher's codes from GET /api/classes/list; when the teacher
- * has none, it issues an initial code automatically (POST
- * /api/classes/create { auto: true } → name "CLASS-1") so there is
- * always one code to write on the board. "+ Create New Class Code"
- * opens a name input — the teacher names each code themselves
- * (e.g. ALGEBRA-P2, BIO-HONORS) and the server reports the code
- * actually issued (a collision appends -2, -3, …).
+ * the whole school's codes from GET /api/classes/list (Wave 19 Job
+ * A: teachers see every teacher's codes, with the creator shown —
+ * a teacher with no code of their own used to see an empty panel
+ * while the admin view listed the school's codes); when the teacher
+ * has none of their own, it issues an initial code automatically
+ * (POST /api/classes/create { auto: true } → name "CLASS-1") so
+ * there is always one code to write on the board. "+ Create New
+ * Class Code" opens a name input — the teacher names each code
+ * themselves (e.g. ALGEBRA-P2, BIO-HONORS) and the server reports
+ * the code actually issued (a collision appends -2, -3, …).
  *
  * All errors are shown inline, honestly — a failed load or create
  * never silently renders an empty list.
@@ -192,7 +195,7 @@ export default function ClassCodeGenerator({
         name — one per period or section, e.g. ALGEBRA-P2, BIO-HONORS.
         {isAdminView
           ? " As School Admin you see every teacher's codes for the school."
-          : ""}
+          : " You see every teacher's codes for the school — the name next to each code is the teacher who made it."}
       </p>
       {error && (
         <p
@@ -219,13 +222,17 @@ export default function ClassCodeGenerator({
                 {c.code}
               </span>
               {(() => {
+                // Wave 19 Job A: the creator is shown on every row,
+                // for teachers as well as admins — the list is the
+                // whole school's codes now, so a teacher needs to
+                // tell whose code is whose.
                 const parts = [
                   c.studentCount === null
                     ? null
                     : c.studentCount === 1
                       ? "1 student joined"
                       : `${c.studentCount} students joined`,
-                  isAdminView ? c.teacherName : null,
+                  c.teacherName,
                 ].filter((part): part is string => part !== null);
                 return parts.length > 0 ? (
                   <span className="text-ink-500 dark:text-ink-400">

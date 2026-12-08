@@ -20,6 +20,25 @@
  * toggles/tier, so a different age tier or quiz setting never
  * shares a guide. Nothing here invents content — a topic hit
  * returns a guide that was genuinely generated for that topic.
+ *
+ * Wave 19 Job A (Dec 8): the topic key STILL missed live — the
+ * repeat of "Water Cycle" rebuilt from scratch. Two more key
+ * defects, both in how the title-derived topic and the retyped
+ * topic were compared:
+ *
+ *  1. The title carries its article — "The Water Cycle Study
+ *     Guide" gives the topic "the water cycle", while the retyped
+ *     "Water Cycle" gives "water cycle". Different strings, so the
+ *     stored topic key and the lookup key never matched.
+ *     canonicalTopic strips a leading article (the/a/an) on both
+ *     sides, so a title and a retype of the same topic agree.
+ *  2. The topic lookup was skipped whenever the request WAS the
+ *     topic (`requestTopic === keyFields.text`), on the assumption
+ *     that the exact key already IS the topic key. It is not: the
+ *     stored topic key was built from the TITLE, which can differ
+ *     from the request text (see 1) — so the exact lookup missed
+ *     and no topic lookup ever ran. The topic lookup now runs on
+ *     every exact miss when the request has a topic.
  */
 
 /** One uploaded-file marker line, as app/page.tsx wraps file text. */
@@ -46,27 +65,95 @@ function stripGuideSuffix(topic: string): string {
   return topic.replace(/\s+study\s+guide$/, "").trim();
 }
 
+/** A leading article a guide title can carry ("The Water Cycle
+ *  Study Guide") that a retyped topic does not ("Water Cycle"). */
+const LEADING_ARTICLE_RE = /^(the|a|an)\s+/;
+
+/**
+ * One canonical form for a topic, shared by the title side
+ * (topicFromTitle) and the request side (topicFromText): lower
+ * case, single spaces, no "study guide" suffix, no leading
+ * article. "The Water Cycle Study Guide" and "Water Cycle" both
+ * become "water cycle" — so a guide stored under its title is
+ * found by retyping its topic.
+ */
+export function canonicalTopic(topic: string): string {
+  return stripGuideSuffix(
+    topic.toLowerCase().replace(/\s+/g, " ").trim(),
+  )
+    .replace(LEADING_ARTICLE_RE, "")
+    .trim();
+}
+
 /**
  * The topic of a generated guide, from its title
- * ("French Revolution Study Guide" -> "french revolution").
+ * ("The Water Cycle Study Guide" -> "water cycle").
  * Null when the title carries no usable topic.
  */
 export function topicFromTitle(title: string): string | null {
-  const topic = stripGuideSuffix(
-    title.toLowerCase().replace(/\s+/g, " ").trim()
-  );
+  const topic = canonicalTopic(title);
   if (!topic || topic.length > MAX_TOPIC_CHARS) return null;
   return topic;
 }
 
 /**
  * The topic of a generation request, when the request IS a short
- * topic ("French Revolution" -> "french revolution"). Long notes
- * return null — their topic is only known once the guide has a
- * title, which is when the topic key is written.
+ * topic ("Water Cycle" -> "water cycle"). Long notes return null
+ * — their topic is only known once the guide has a title, which
+ * is when the topic key is written.
  */
 export function topicFromText(text: string): string | null {
-  const canonical = canonicalCacheText(text);
-  if (!canonical || canonical.length > MAX_TOPIC_CHARS) return null;
-  return stripGuideSuffix(canonical) || null;
+  const topic = canonicalTopic(canonicalCacheText(text));
+  if (!topic || topic.length > MAX_TOPIC_CHARS) return null;
+  return topic;
+}
+
+/**
+ * The fields a guide-generation cache key is built from
+ * (/api/generate's keyFields): the request text plus every
+ * toggle that changes the guide (quiz, concepts, level, timing,
+ * study hours, age tier). Images/files are NOT in the topic key
+ * — a file upload of Water Cycle notes and a typed "Water Cycle"
+ * are the same topic — but they stay in the exact key, so two
+ * different homework photos never share a guide.
+ */
+export type GuideCacheKeyFields = {
+  text: string;
+  images: string[];
+  files: unknown;
+  includeQuiz: boolean;
+  extractConcepts: boolean;
+  educationLevel: string;
+  testTiming: string;
+  studyHours: string;
+  ageTier: string;
+};
+
+/**
+ * The topic-level cache key for a request: the topic plus the
+ * toggles that change the guide (quiz, concepts, level, timing,
+ * study hours, age tier) — but NOT the images or files. A file
+ * upload of Water Cycle notes and a typed "Water Cycle" are the
+ * same topic, so they must share the topic key; the exact key
+ * still carries images/files, so two different homework photos
+ * never share a guide. Null when there is no topic (long notes —
+ * their topic key is written from the title once the guide
+ * exists). The store side and the lookup side MUST both build
+ * the key here, so a stored topic key and a lookup topic key can
+ * never drift apart again.
+ */
+export function topicCacheKeyInput(
+  keyFields: GuideCacheKeyFields,
+  topic: string | null,
+): string | null {
+  if (!topic) return null;
+  return JSON.stringify({
+    text: topic,
+    includeQuiz: keyFields.includeQuiz,
+    extractConcepts: keyFields.extractConcepts,
+    educationLevel: keyFields.educationLevel,
+    testTiming: keyFields.testTiming,
+    studyHours: keyFields.studyHours,
+    ageTier: keyFields.ageTier,
+  });
 }

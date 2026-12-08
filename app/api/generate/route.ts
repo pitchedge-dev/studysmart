@@ -74,8 +74,10 @@ import { generateObjectSafe } from "@/lib/safeGenerate";
 import { getCached, setCached } from "@/lib/ai/cache";
 import {
   canonicalCacheText,
+  topicCacheKeyInput as buildTopicCacheKeyInput,
   topicFromText,
   topicFromTitle,
+  type GuideCacheKeyFields,
 } from "@/lib/guideCacheKey";
 import { dispatch } from "@/lib/ai/dispatcher";
 import {
@@ -366,7 +368,7 @@ export async function POST(req: NextRequest) {
     // gets a second, topic-level key (the guide is stored under
     // its title's topic when it lands): a repeat of the same topic
     // loads from cache instead of rebuilding for ~55s.
-    const keyFields = {
+    const keyFields: GuideCacheKeyFields = {
       text: canonicalCacheText(typeof text === "string" ? text : ""),
       images: Array.isArray(images) ? images : [],
       files: files ?? null,
@@ -381,10 +383,21 @@ export async function POST(req: NextRequest) {
     const requestTopic = topicFromText(
       typeof text === "string" ? text : ""
     );
-    const topicCacheKeyInput =
-      requestTopic && requestTopic !== keyFields.text
-        ? JSON.stringify({ ...keyFields, text: requestTopic })
-        : null;
+    // Wave 19 Job A: the topic lookup runs on EVERY exact miss
+    // when the request has a topic — even when the request IS the
+    // topic. The old guard (`requestTopic !== keyFields.text`)
+    // assumed the exact key already IS the topic key, but the
+    // stored topic key was built from the TITLE ("The Water Cycle
+    // Study Guide" -> "the water cycle"), which differs from the
+    // retyped request ("Water Cycle" -> "water cycle") — so the
+    // exact lookup missed and no topic lookup ever ran, and the
+    // repeat rebuilt from scratch. Both sides now build the key
+    // through buildTopicCacheKeyInput (lib/guideCacheKey.ts),
+    // which canonicalises the topic and leaves images/files out.
+    const topicCacheKeyInput = buildTopicCacheKeyInput(
+      keyFields,
+      requestTopic
+    );
 
     const level =
       typeof educationLevel === "string" &&
@@ -1085,17 +1098,31 @@ export async function POST(req: NextRequest) {
     await setCached("guide-generation", serviceTier, cacheKeyInput, doneGuide);
     // Topic-level key (Wave 16 Job C): also store the guide under
     // its title's topic, so a later short retype of the same topic
-    // ("French Revolution") finds it without rebuilding. Only when
-    // the topic differs from the full request text — otherwise the
-    // key above already IS the topic key.
+    // ("Water Cycle") finds it without rebuilding. Built through
+    // the same buildTopicCacheKeyInput as the lookup side (Wave 19
+    // Job A), so the two can never drift apart; the topic is
+    // canonicalised there ("The Water Cycle Study Guide" ->
+    // "water cycle"), and images/files are left out, so an
+    // upload-derived guide is found by a typed repeat of its
+    // topic. The topic key is ALWAYS written when the guide has a
+    // topic — even when the topic equals the request text — because
+    // it is not the same key as the exact key above (no
+    // images/files), and a later repeat without those attachments
+    // still needs to find it.
     const guideTopic = topicFromTitle(doneGuide.guideTitle ?? "");
-    if (guideTopic && guideTopic !== keyFields.text) {
-      await setCached(
-        "guide-generation",
-        serviceTier,
-        JSON.stringify({ ...keyFields, text: guideTopic }),
-        doneGuide
+    if (guideTopic) {
+      const storedTopicKey = buildTopicCacheKeyInput(
+        keyFields,
+        guideTopic
       );
+      if (storedTopicKey) {
+        await setCached(
+          "guide-generation",
+          serviceTier,
+          storedTopicKey,
+          doneGuide
+        );
+      }
     }
     // The guide landed — only now is the use counted, so a failed
     // generation never eats quota.

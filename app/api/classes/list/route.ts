@@ -6,6 +6,7 @@ import {
 import { truncateUserId } from "@/lib/school";
 import type { SchoolRole } from "@/lib/school";
 import {
+  classCodeListScope,
   lookupApprovedMembership,
   resolveClassesCaller,
 } from "@/lib/classCodesServer";
@@ -13,11 +14,14 @@ import {
 /**
  * GET /api/classes/list
  *
- * The caller's class codes for their school (school from their
- * membership, never from a query param). Teachers see only their
- * own codes; a school_admin sees every code in the school, with
- * the owning teacher's display name when a profile exists — the
- * truncated user id otherwise, never an invented name.
+ * The caller's SCHOOL's class codes (school from their
+ * membership, never from a query param). Teachers and the
+ * school_admin alike see every code in the school, with the
+ * owning teacher's display name when a profile exists — the
+ * truncated user id otherwise, never an invented name. (Wave 19
+ * Job A: teachers used to see only their own codes, so a teacher
+ * with no code of their own saw an empty panel while the admin
+ * view listed the school's codes.)
  *
  * → { ok, isAdmin, codes: [{ id, code, name, teacherId,
  *      teacherName, studentCount, createdAt }] }
@@ -76,7 +80,7 @@ export async function GET(req: NextRequest) {
       { status: caller.status },
     );
   }
-  const { userId, schoolId } = caller;
+  const { schoolId } = caller;
   const role = caller.role as SchoolRole;
   const isAdmin = role === "school_admin";
   if (role !== "teacher" && !isAdmin) {
@@ -86,12 +90,16 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // Wave 19 Job A: the whole school's codes for teachers and
+  // admins alike (classCodeListScope) — never just the caller's
+  // own. A teacher with no code of their own still sees the
+  // school's codes; the panel auto-issues them one separately.
   let query = userClient
     .from("class_codes")
     .select("id, code, name, teacher_id, created_at")
     .eq("school_id", schoolId)
     .order("created_at", { ascending: true });
-  if (!isAdmin) query = query.eq("teacher_id", userId);
+  if (classCodeListScope(role) === "own") query = query.eq("teacher_id", caller.userId);
   const { data: codes, error: cErr } = await query;
   if (cErr) {
     return NextResponse.json(

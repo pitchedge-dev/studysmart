@@ -75,6 +75,19 @@ async function main() {
   await setCached("tutor-chat", "easy", "My name is Aarav, help me study", { reply: "hi" });
   assert.equal(await getCached("tutor-chat", "easy", "My name is Aarav, help me study"), null);
 
+  // Per-entry TTL (Wave 19 Job A): an entry stored with a 1ms TTL
+  // is gone a few ms later, while a default-TTL entry still serves.
+  // This is the mechanism the 7-day guide-generation TTL rides on.
+  const shortKey = cacheKeyFor("guide-generation", "ttl-probe", "standard", "complex");
+  await aiCacheSet(shortKey, "guide-generation", { probe: 1 }, 1);
+  assert.equal((await aiCacheGet(shortKey)).hit, true);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(
+    (await aiCacheGet(shortKey)).hit,
+    false,
+    "an expired entry must miss, not serve stale"
+  );
+
   console.log("cache.test.ts: all assertions passed");
 }
 

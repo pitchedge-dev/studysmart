@@ -200,3 +200,25 @@ export function panelMembershipForRoster<T extends { user_id: string }>(
     rosterMembers.find((m) => m.user_id === userId) ?? portalMembership
   );
 }
+
+/**
+ * How much of the school's class-code list a role sees
+ * (Wave 19 Job A, Dec 8 2026).
+ *
+ * ROOT CAUSE (combined Waves 18+17 re-test): a teacher saw only
+ * their OWN codes — /api/classes/list filtered
+ * `teacher_id = caller` for every non-admin — so B, freshly
+ * upgraded to Teacher, saw an empty panel ("No class codes yet")
+ * and was auto-issued CLASS-1-4, while the admin view listed the
+ * school's real codes (CLASS-1, CLASS-1-2). Codes are join keys,
+ * not secrets (migration 0038: any signed-in user may select
+ * class_codes), and a teacher needs the school's codes to tell a
+ * class which code to use — so teachers see the whole school's
+ * list, exactly like a school_admin, with the creating teacher
+ * shown on each row. Students never reach the list (the route
+ * 403s them first); the "own" branch below is the defensive
+ * default for any other role.
+ */
+export function classCodeListScope(role: SchoolRole): "school" | "own" {
+  return role === "teacher" || role === "school_admin" ? "school" : "own";
+}
