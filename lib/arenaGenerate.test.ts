@@ -15,6 +15,7 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {
+  ARENA_QUESTION_COUNT_OPTIONS,
   buildFullGameRequest,
   buildImageMessage,
   buildTemplatesRequest,
@@ -25,13 +26,17 @@ import {
   formatImageNotes,
   ImageNotesSchema,
   imagesForVisionModel,
+  MAX_ARENA_QUESTIONS,
+  MAX_GAME_IMAGES,
   MAX_VISION_ATTEMPTS,
   mergeGameBatches,
+  MIN_ARENA_QUESTIONS,
   parseGameImages,
   parseImageNotesText,
   planGameBatches,
   POLLINATIONS_FREE_MAX_CHARS,
   shortfallFor,
+  validateArenaQuestionCount,
   validateFullGame,
   type ArenaGeneratedGame,
   // Spot the Lie round + Bounty Hunter XP (Wave 2)
@@ -273,6 +278,101 @@ for (const n of [1, 7, 10, 11, 19, 20, 21, 29, 30]) {
   assert.strictEqual(plans[plans.length - 1].to, n);
 }
 
+// --- Wave 15, Job 2: exact question counts, 1–100, no cap -----------
+// The user reported Arena games coming back with 5 questions. The
+// caps were: the route clamped the count to 30, and the rescue
+// retry built a single 5-question batch — so a game whose slices
+// all failed and whose rescue landed WAS a 5-question game. Both
+// are gone: the count is validated 1–100 (over 100 rejected, not
+// shrunk) and the rescue re-runs the same chunked plan.
+assert.strictEqual(MAX_ARENA_QUESTIONS, 100);
+assert.strictEqual(MIN_ARENA_QUESTIONS, 1);
+assert.deepStrictEqual([...ARENA_QUESTION_COUNT_OPTIONS], [10, 15, 20, 30, 50, 100]);
+// Every preset and the custom bounds validate.
+for (const n of [1, 10, 15, 20, 30, 50, 100]) {
+  assert.deepStrictEqual(validateArenaQuestionCount(n), { count: n });
+}
+// Over 100 is REJECTED with the limit named — never silently cut
+// to 100. Zero, fractions, strings, and missing values are rejected
+// too. No 20-question minimum: that floor is a GUIDE floor.
+assert.ok("error" in validateArenaQuestionCount(101));
+assert.match(
+  (validateArenaQuestionCount(101) as { error: string }).error,
+  /100/
+);
+assert.ok("error" in validateArenaQuestionCount(0));
+assert.ok("error" in validateArenaQuestionCount(1.5));
+assert.ok("error" in validateArenaQuestionCount("20"));
+assert.ok("error" in validateArenaQuestionCount(undefined));
+assert.ok("error" in validateArenaQuestionCount(NaN));
+// The full-game request carries the exact chosen count — 50 and
+// 100 included — and refuses an over-100 count instead of
+// building a silently shorter game.
+assert.strictEqual(
+  buildFullGameRequest({ ...baseInput, gameLength: 50 }).questionCount,
+  50
+);
+assert.strictEqual(
+  buildFullGameRequest({ ...baseInput, gameLength: 100 }).questionCount,
+  100
+);
+assert.throws(
+  () => buildFullGameRequest({ ...baseInput, gameLength: 101 }),
+  /100/
+);
+assert.throws(
+  () => buildFullGameRequest({ ...baseInput, gameLength: 0 }),
+  /at least 1/
+);
+// Chunking scales to the top of the range: 100 questions plan 20
+// five-question slices; every slice still covers its own range.
+{
+  const plans = planGameBatches(100);
+  assert.strictEqual(plans.length, 20);
+  assert.ok(plans.every((p) => p.wanted === 5));
+  assert.strictEqual(plans[0].from, 1);
+  assert.strictEqual(plans[19].to, 100);
+  assert.strictEqual(
+    plans.reduce((sum, p) => sum + p.wanted, 0),
+    100
+  );
+  const ragged = planGameBatches(55);
+  assert.strictEqual(ragged.length, 11);
+  assert.strictEqual(ragged[10].wanted, 5);
+  assert.strictEqual(ragged[10].to, 55);
+}
+// A request for 20 ACTUALLY produces 20 questions: four
+// five-question chunks merge into 20 different questions, and the
+// validator confirms the game is exactly what was asked for.
+{
+  const chunks = [0, 1, 2, 3].map((c) =>
+    Array.from({ length: 5 }, (_, i) => validQuestion(c * 5 + i))
+  );
+  const game = validGame(0);
+  game.questions = mergeGameBatches(chunks);
+  assert.strictEqual(game.questions.length, 20);
+  assert.deepStrictEqual(validateFullGame(game, 20), []);
+  // …and the same 20-question game asked for as 25 is short, not
+  // silently complete.
+  assert.ok(validateFullGame(game, 25).some((p) => p.includes("Expected 25")));
+}
+// Images: the per-game cap is 6 (was 3) — text files were already
+// uncapped in count, so the step-1 "upload images/PDFs" input can
+// carry more photos into the vision read.
+{
+  assert.strictEqual(MAX_GAME_IMAGES, 6);
+  const six = Array.from(
+    { length: 6 },
+    (_, i) => `data:image/png;base64,AAA${i}`
+  );
+  assert.strictEqual(parseGameImages({ images: six }).images.length, 6);
+  assert.strictEqual(
+    parseGameImages({ images: [...six, "data:image/png;base64,AAA6"] }).images
+      .length,
+    6
+  );
+}
+
 // --- canGenerateGame: the image-only failure ---------------------------
 // The Dec 5 live re-test: clearing the topic textbox disabled
 // Generate Game, 60-Second Blitz and Browse ideas, so a photo of
@@ -461,7 +561,23 @@ assert.ok(
   parseGameImages({ images: ["data:image/png;base64," + "A".repeat(2_000_001)] })
     .error !== undefined
 );
-assert.strictEqual(parseGameImages({ images: [realDataUrl, realDataUrl, realDataUrl, realDataUrl] }).images.length, 3);
+assert.strictEqual(parseGameImages({ images: [realDataUrl, realDataUrl, realDataUrl, realDataUrl] }).images.length, 4);
+// Wave 15: the per-game image cap is 6 (was 3) — seven images keep
+// the first six.
+assert.strictEqual(
+  parseGameImages({
+    images: [
+      realDataUrl,
+      realDataUrl,
+      realDataUrl,
+      realDataUrl,
+      realDataUrl,
+      realDataUrl,
+      realDataUrl,
+    ],
+  }).images.length,
+  6
+);
 // The message sent to the vision model carries the image as an
 // image content part (not inlined into the text).
 const visionMsg = buildImageMessage("Read the notes.", [realDataUrl]);

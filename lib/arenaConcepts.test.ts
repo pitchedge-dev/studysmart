@@ -37,6 +37,8 @@ const goodConcept = (over: Partial<ArenaConcept> = {}): ArenaConcept => ({
   howItPlays:
     "Players race up a volcano; a correct answer moves you a tile, a wrong one lets the lava catch up. First to the summit wins.",
   realmLook: "A volcano board with lava at the bottom and climber tokens.",
+  pointsAndPowerUps:
+    "Harder questions pay more points (up to 500); every 5th tile grants a power-up like a Double Points Shield or Freeze. Save your Freeze for the final climb, when the lava moves fastest.",
   ...over,
 });
 
@@ -186,6 +188,139 @@ const goodConcept = (over: Partial<ArenaConcept> = {}): ArenaConcept => ({
   assert.equal(body.educationLevel, "Middle School");
   // No question count: concepts are ideas, not a game build.
   assert.equal(body.questionCount, undefined);
+}
+
+// --- Wave 15, Job 2: every idea says how points, power-ups, and
+// strategy work. ---
+
+{
+  // A concept with no points/power-ups/strategy description is
+  // refused — the picker must show a mechanic the student can
+  // understand, not just a name.
+  const { concepts, problems } = validateConcepts({
+    concepts: [
+      goodConcept(),
+      goodConcept({ name: "Gem Grab", mechanic: "capture" }),
+      goodConcept({
+        name: "Tower Guard",
+        mechanic: "tower defence",
+        pointsAndPowerUps: "",
+      }),
+    ],
+  });
+  assert.equal(concepts, null);
+  assert.ok(problems.some((p) => p.includes("points, power-ups")));
+}
+
+{
+  // A description that never mentions points is refused, and a
+  // one-word description is too short to pick a game from.
+  assert.equal(
+    validateConcepts({
+      concepts: [
+        goodConcept(),
+        goodConcept({ name: "Gem Grab", mechanic: "capture" }),
+        goodConcept({
+          name: "Tower Guard",
+          mechanic: "tower defence",
+          pointsAndPowerUps: "Grab gems and dodge traps to win.",
+        }),
+      ],
+    }).concepts,
+    null
+  );
+  assert.equal(
+    validateConcepts({
+      concepts: [
+        goodConcept(),
+        goodConcept({ name: "Gem Grab", mechanic: "capture" }),
+        goodConcept({
+          name: "Tower Guard",
+          mechanic: "tower defence",
+          pointsAndPowerUps: "Points!",
+        }),
+      ],
+    }).concepts,
+    null
+  );
+}
+
+{
+  // The 3-step flow's idea set: 3–4 ideas, each with a distinct
+  // mechanic AND a points/power-ups/strategy description that
+  // actually covers points, a power-up, and a strategy call.
+  const { concepts, problems } = validateConcepts({
+    concepts: [
+      goodConcept({
+        name: "Gold Quest",
+        mechanic: "heist",
+        pitch: "Steal the gold before the vault locks.",
+        pointsAndPowerUps:
+          "Correct answers earn gold points (100–500 by difficulty); a heist power-up doubles the next vault. Strategy: save the double for the hardest vault questions.",
+      }),
+      goodConcept({
+        name: "Tower Defense",
+        mechanic: "tower defence",
+        pitch: "Hold the tower against waves of questions.",
+        pointsAndPowerUps:
+          "Each wave cleared earns points; a shield power-up blocks one wrong answer. Strategy: spend points on tower upgrades between waves, not all at once.",
+      }),
+      goodConcept({
+        name: "Factory Tycoon",
+        mechanic: "resource builder",
+        pitch: "Build a factory from correct answers.",
+        pointsAndPowerUps:
+          "Correct answers earn resource points to buy machines; a boost power-up doubles production for a round. Strategy: invest early in machines that pay points every round.",
+      }),
+      goodConcept({
+        name: "Space Race",
+        mechanic: "lava climb",
+        pitch: "Climb past the lava to reach orbit.",
+        pointsAndPowerUps:
+          "Climbing earns points per tile, faster answers pay more; a freeze power-up stops the lava for one round. Strategy: freeze when the lava is one tile behind you.",
+      }),
+    ],
+  });
+  assert.deepEqual(problems, []);
+  assert.ok(concepts && concepts.length === 4);
+  for (const c of concepts) {
+    assert.ok(c.pointsAndPowerUps.length >= 20);
+    assert.match(c.pointsAndPowerUps, /point/i);
+    assert.match(c.pointsAndPowerUps, /power-up|shield|freeze|boost|double/i);
+    assert.match(c.pointsAndPowerUps, /strateg/i);
+  }
+}
+
+{
+  // The chosen concept's points/power-ups/strategy rides into the
+  // full-game build instruction — and the build keeps the real
+  // power-up tiles (every 5th question) behind it.
+  const instruction = conceptGameInstruction(goodConcept());
+  assert.ok(instruction.includes("Double Points Shield"));
+  assert.ok(instruction.includes("every 5th question is a power-up tile"));
+  // A concept from before Wave 15 (no such field) still builds —
+  // the instruction just omits that line.
+  const legacy = conceptGameInstruction({
+    ...goodConcept(),
+    pointsAndPowerUps: "",
+  });
+  assert.ok(legacy.includes("Volcano Sprint"));
+  assert.ok(!legacy.includes("Points, power-ups, and strategy"));
+}
+
+{
+  // Game launch uses the FULL chosen count with the picked concept
+  // — no cap anywhere in the path: a 100-question game from a
+  // picked idea asks for 100 questions.
+  const body = buildFullGameRequest({
+    source: "Photosynthesis notes",
+    gameLength: 100,
+    playerCount: 2,
+    chosenConcept: goodConcept(),
+  });
+  assert.equal(body.step, "full");
+  assert.equal(body.questionCount, 100);
+  assert.equal((body.chosenConcept as ArenaConcept).name, "Volcano Sprint");
 }
 
 // --- Player-count prompt values. ---

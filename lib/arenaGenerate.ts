@@ -21,8 +21,52 @@ import type { CoreMessage } from "ai";
 import { normalizeAnswer } from "./arenaQuestions";
 import type { AgeTierId } from "./ageTier";
 
-/** Game lengths the setup screen offers (BattleArena GAME_LENGTHS). */
-export type ArenaGameLength = 10 | 20 | 30;
+/**
+ * Wave 15, Job 2 — Battle Arena rebuild: the student chooses the
+ * EXACT number of questions for a game. There is no 20-question
+ * floor here (that floor is a GUIDE floor, not an Arena floor) and
+ * no 5-question ceiling: a game can be any whole number from 1 to
+ * 100. Preset buttons offer the common counts; a custom number
+ * covers anything in between.
+ */
+/** The largest game the Arena builds: 100 questions. */
+export const MAX_ARENA_QUESTIONS = 100;
+/** The smallest game: a single question. No minimum is forced. */
+export const MIN_ARENA_QUESTIONS = 1;
+/** Preset question counts on the setup screen (plus a custom
+ *  number up to MAX_ARENA_QUESTIONS). */
+export const ARENA_QUESTION_COUNT_OPTIONS = [10, 15, 20, 30, 50, 100] as const;
+
+/**
+ * Validate a requested Arena question count. Returns the count when
+ * it is a whole number inside [MIN_ARENA_QUESTIONS,
+ * MAX_ARENA_QUESTIONS]; otherwise an error naming the limit. Over
+ * 100 is REJECTED, not silently clamped — the student asked for a
+ * number and must know it cannot be built.
+ */
+export function validateArenaQuestionCount(value: unknown):
+  | { count: number }
+  | { error: string } {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    return { error: "Pick a whole number of questions." };
+  }
+  if (value < MIN_ARENA_QUESTIONS) {
+    return { error: "A game needs at least 1 question." };
+  }
+  if (value > MAX_ARENA_QUESTIONS) {
+    return {
+      error: `Arena games have up to ${MAX_ARENA_QUESTIONS} questions — pick ${MAX_ARENA_QUESTIONS} or fewer.`,
+    };
+  }
+  return { count: value };
+}
+
+/** @deprecated The old fixed lengths (10/20/30) — the Arena now
+ *  takes any count 1–100 (see MAX_ARENA_QUESTIONS). Kept as a
+ *  number alias so older callers still type-check. */
+export type ArenaGameLength = number;
+/** @deprecated The old fixed lengths — use
+ *  ARENA_QUESTION_COUNT_OPTIONS. */
 export const ARENA_GAME_LENGTHS: ArenaGameLength[] = [10, 20, 30];
 
 /** One playable question of a generated game. */
@@ -55,8 +99,9 @@ export type ArenaGeneratedGame = {
 export type FullGameRequestInput = {
   /** Topic or notes (or guide content) to build the game from. */
   source: string;
-  /** Chosen length — the question count must match this exactly. */
-  gameLength: ArenaGameLength;
+  /** Chosen question count — any whole number 1–100 (Wave 15:
+   *  the exact count the student picked, never a fixed length). */
+  gameLength: number;
   /** 1, 2, or 4 players. */
   playerCount: number;
   topicType?: string;
@@ -115,6 +160,14 @@ function resolveArenaAgeTier(
 export function buildFullGameRequest(
   input: FullGameRequestInput
 ): Record<string, unknown> {
+  // The count is validated here, not clamped: a request for 101
+  // questions is a caller bug, and silently building 100 would
+  // lie about the count. The UI validates first with the same
+  // helper and shows the error; the route 400s with it.
+  const validated = validateArenaQuestionCount(input.gameLength);
+  if ("error" in validated) {
+    throw new Error(validated.error);
+  }
   const resolvedAgeTier = resolveArenaAgeTier(
     input.ageTier,
     input.educationLevel
@@ -123,7 +176,7 @@ export function buildFullGameRequest(
     topicOrNotes: input.source,
     step: "full",
     playerCount: input.playerCount,
-    questionCount: input.gameLength,
+    questionCount: validated.count,
     topicType: input.topicType,
     educationLevel: input.educationLevel || undefined,
     ...(resolvedAgeTier ? { ageTier: resolvedAgeTier } : {}),
@@ -382,6 +435,10 @@ export type GameBatchPlan = {
 
 /** Split a requested question count into 5-question slices.
  *
+ * Wave 15: the count is now any whole number 1–100 (not just
+ * 10/20/30), so a 100-question game plans 20 slices. The slice
+ * size stays 5 — the smallest useful unit (see below).
+ *
  * SECOND SHORTFALL FIX (live re-test Dec 5 10:25–11:06): with
  * 10-question slices, Marathon built 20/30 and Standard 10/20 —
  * exactly one slice each landed and the rest failed. The batching
@@ -483,10 +540,13 @@ export function fixGameDescription(
 /** Max facts kept from one photo read (matches the prompt's ask). */
 export const IMAGE_NOTES_MAX_FACTS = 12;
 
-/** Max images per game request (the browser downscales them first;
- *  the hosted function body limit is ~4.5 MB, so each image is also
- *  capped by length). */
-export const MAX_GAME_IMAGES = 3;
+/** Max images per game request (Wave 15: raised from 3 to 6 — the
+ *  browser downscales them first; the hosted function body limit is
+ *  ~4.5 MB, so each image is also capped by length. Text files
+ *  (.pdf/.txt/.md/.csv) have no per-file count cap — only the 50 MB
+ *  total — so "unlimited images/PDFs" holds for files; images are
+ *  capped by what the vision payload can carry). */
+export const MAX_GAME_IMAGES = 6;
 export const MAX_GAME_IMAGE_CHARS = 2_000_000;
 
 /** The vision read of attached photos: what the notes actually show. */
