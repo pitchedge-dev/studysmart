@@ -31,6 +31,7 @@ import {
   parseImageNotesText,
   planGameBatches,
   shortfallFor,
+  validateArenaQuestionCount,
 } from "@/lib/arenaGenerate";
 import { modelLabel } from "@/lib/providers";
 import { ageTierById, tierGuidance, type AgeTierId } from "@/lib/ageTier";
@@ -629,7 +630,7 @@ export async function POST(req: NextRequest) {
               generateObjectSafe({
                 model,
                 zodSchema: ArenaConceptsSchema,
-                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), and one line on what the game world looks like. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
+                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
                 ...(attachImages
                   ? { messages: buildImageMessage(conceptPrompt, images) }
                   : { prompt: conceptPrompt }),
@@ -685,10 +686,22 @@ export async function POST(req: NextRequest) {
     // ---- Step 2: full game (from a chosen template, or the old direct way) ----
     // (Models were resolved once above, shared by both steps.)
 
-    const count =
-      typeof questionCount === "number" && questionCount > 0
-        ? Math.min(Math.max(Math.floor(questionCount), 1), 30)
-        : 20;
+    // Wave 15, Job 2 — the question count is the student's EXACT
+    // choice, 1–100. The old clamp (…, 30) silently shrank a
+    // 50-question ask to 30, and the old rescue below built a
+    // 5-question game whenever the planned batches all failed —
+    // that is where the "games cap at 5 questions" the user saw
+    // came from. Over 100 is now a 400 with the limit named, not
+    // a silent shrink; absent stays 20 (Standard). No 20-question
+    // minimum: that floor is a GUIDE floor, not an Arena floor.
+    let count = 20;
+    if (typeof questionCount === "number") {
+      const validated = validateArenaQuestionCount(questionCount);
+      if ("error" in validated) {
+        return NextResponse.json({ error: validated.error }, { status: 400 });
+      }
+      count = validated.count;
+    }
 
     const players =
       typeof playerCount === "number" && playerCount > 0
@@ -719,16 +732,17 @@ export async function POST(req: NextRequest) {
       templateInstruction += conceptGameInstruction(parsedConcept.data);
     }
 
-    // Build the full game (Dec 5 fix — the Marathon 30 failure):
-    // short games (10 questions) are one batch; longer games (20–30)
-    // are split into 10-question slices by planGameBatches and built
-    // IN PARALLEL behind the one loading state. The old code built
-    // the slices SEQUENTIALLY — up to 5 models x 15s per slice —
-    // so a Marathon could burn 225s of provider time against the
-    // 60s function limit and die with no game at all. Parallel
-    // slices share one wall-clock deadline, and the merge below
-    // dedupes across slices; top-ups fill whatever is still
-    // missing. Cards come from the first fulfilled slice.
+    // Build the full game (Dec 5 fix — the Marathon 30 failure,
+    // extended Wave 15 to any count 1–100): the requested count is
+    // split into 5-question slices by planGameBatches and built IN
+    // PARALLEL behind the one loading state — a 100-question game
+    // is 20 slices. The old code built the slices SEQUENTIALLY —
+    // up to 5 models x 15s per slice — so a Marathon could burn
+    // 225s of provider time against the 60s function limit and die
+    // with no game at all. Parallel slices share one wall-clock
+    // deadline, and the merge below dedupes across slices; top-ups
+    // fill whatever is still missing. Cards come from the first
+    // fulfilled slice.
     async function runBatch(
       system: string,
       prompt: string,
@@ -806,46 +820,64 @@ export async function POST(req: NextRequest) {
     // the top-ups below try to fill the gaps. Parallel slices
     // cannot see each other's questions, so a question repeated in
     // another slice is dropped by the shared cleanBatch dedup.
-    const plans = planGameBatches(count);
-    const settled = await Promise.allSettled(
-      plans.map((plan) => {
-        const system =
-          plans.length === 1
-            ? `${baseSystem} Generate exactly ${plan.wanted} questions for ${players} player(s).`
-            : plan.part === 1
-              ? `${baseSystem} This is PART 1 of ${plans.length} of one game — generate exactly ${plan.wanted} questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s).`
-              : `${baseSystem} This is PART ${plan.part} of ${plans.length} of the SAME game — keep the same title, game type, and style. Generate exactly ${plan.wanted} NEW questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s). The other parts cover the same topic, so vary the angles and the specific facts tested — do not repeat a question another part would ask. Do not include cards — part 1 already has them.`;
-        return runBatch(system, basePrompt);
-      })
-    );
-    for (const s of settled) {
-      if (s.status === "fulfilled") {
-        const cleaned = cleanBatch(s.value.questions);
-        if (!merged) {
-          merged = { ...s.value, questions: cleaned };
+    // Factored out (Wave 15) because the rescue retry below runs
+    // the SAME chunked build again — the old rescue asked for a
+    // single 5-question batch, so a game whose slices all failed
+    // came back as a 5-question game: the "5-question cap".
+    async function runPlannedBatches(
+      abortCapMs = 12000
+    ): Promise<{ game: z.infer<typeof GameSchema> | null; lastErr: unknown }> {
+      const plans = planGameBatches(count);
+      const settled = await Promise.allSettled(
+        plans.map((plan) => {
+          const system =
+            plans.length === 1
+              ? `${baseSystem} Generate exactly ${plan.wanted} questions for ${players} player(s).`
+              : plan.part === 1
+                ? `${baseSystem} This is PART 1 of ${plans.length} of one game — generate exactly ${plan.wanted} questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s).`
+                : `${baseSystem} This is PART ${plan.part} of ${plans.length} of the SAME game — keep the same title, game type, and style. Generate exactly ${plan.wanted} NEW questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s). The other parts cover the same topic, so vary the angles and the specific facts tested — do not repeat a question another part would ask. Do not include cards — part 1 already has them.`;
+          return runBatch(system, basePrompt, abortCapMs);
+        })
+      );
+      let game: z.infer<typeof GameSchema> | null = null;
+      let err: unknown = null;
+      for (const s of settled) {
+        if (s.status === "fulfilled") {
+          const cleaned = cleanBatch(s.value.questions);
+          if (!game) {
+            game = { ...s.value, questions: cleaned };
+          } else {
+            game.questions = [...game.questions, ...cleaned];
+          }
         } else {
-          merged.questions = [...merged.questions, ...cleaned];
+          err = s.reason;
+          console.error("[/api/generate-game batch] part failed:", s.reason);
         }
-      } else {
-        lastErr = s.reason;
-        console.error("[/api/generate-game batch] part failed:", s.reason);
       }
+      return { game, lastErr: err };
     }
+
+    const firstPass = await runPlannedBatches();
+    merged = firstPass.game;
+    lastErr = firstPass.lastErr;
 
       // Still short after the planned batches (duplicates or broken
       // questions were dropped, or a batch came back short)? Top up
-      // with at most three extra batches, each asking for at most
-      // five questions — the same 5-question slice size as the main
-      // batches (see planGameBatches): a 5-question top-up is far
-      // more likely to finish inside the 12s per-attempt cap than
-      // one asking for the whole missing remainder. If a top-up
-      // fails, serve the shorter game rather than failing the
-      // whole build.
+      // with extra batches, each asking for at most five questions
+      // — the same 5-question slice size as the main batches (see
+      // planGameBatches): a 5-question top-up is far more likely to
+      // finish inside the 12s per-attempt cap than one asking for
+      // the whole missing remainder. Wave 15: up to ten top-ups, not
+      // three — a 100-question game can legitimately be 30+ short
+      // after the first pass, and three 5-question top-ups could
+      // never close that gap. The 50s deadline still bounds the
+      // loop; if a top-up fails, serve the shorter game rather than
+      // failing the whole build.
       let topUps = 0;
       while (
         merged &&
         merged.questions.length < count &&
-        topUps < 3 &&
+        topUps < 10 &&
         deadlineLeft() > 8000
       ) {
         topUps += 1;
@@ -872,9 +904,13 @@ export async function POST(req: NextRequest) {
     // ONE automatic server-side retry (Dec 5 fix): the first build
     // failed on a transient error — the live re-test showed a
     // Standard game failing once at ~90s and succeeding on a manual
-    // retry. Try once more with a single fast batch before telling
-    // the student the game failed; a retry that also fails returns
-    // the error below.
+    // retry. Try once more with the SAME chunked build before
+    // telling the student the game failed. Wave 15: the old retry
+    // asked for a single batch of min(5, count) questions — a
+    // 20-question game that failed its slices and succeeded on
+    // rescue came back with 5 questions, which is exactly the
+    // "5-question cap" the user reported. The retry now re-runs the
+    // full chunked plan, so a rescued game is a FULL game.
     if (
       !merged &&
       lastErr &&
@@ -883,14 +919,11 @@ export async function POST(req: NextRequest) {
         classifyGameError(lastErr) === "timeout")
     ) {
       try {
-        const rescue = await runBatch(
-          `${baseSystem} Generate exactly ${Math.min(5, count)} questions for ${players} player(s).`,
-          basePrompt,
-          10000
-        );
-        const cleaned = cleanBatch(rescue.questions);
-        if (cleaned.length > 0) {
-          merged = { ...rescue, questions: cleaned };
+        const rescue = await runPlannedBatches(10000);
+        if (rescue.game && rescue.game.questions.length > 0) {
+          merged = rescue.game;
+        } else if (rescue.lastErr) {
+          lastErr = rescue.lastErr;
         }
       } catch (err) {
         lastErr = err;

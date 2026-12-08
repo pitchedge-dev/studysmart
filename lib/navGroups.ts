@@ -121,7 +121,8 @@ export type SectionId =
 
 export type ArenaSetup = {
   mode?: "1 Player" | "2 Player Local" | "Multiplayer";
-  gameLength?: 10 | 20 | 30;
+  /** Exact question count for the game (Wave 15: any number 1–100). */
+  gameLength?: number;
   bounty?: boolean;
   relay?: boolean;
   boss?: boolean;

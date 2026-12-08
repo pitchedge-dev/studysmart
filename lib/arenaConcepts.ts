@@ -39,6 +39,13 @@ export type ArenaConcept = {
   howItPlays: string;
   /** One line: what the game world looks like. */
   realmLook: string;
+  /** Wave 15, Job 2 — one or two sentences: how POINTS,
+   *  POWER-UPS/upgrades, and STRATEGY work in this game (e.g.
+   *  harder questions pay more, a power-up tile grants a shield,
+   *  saving a freeze for the boss round wins). The picker shows
+   *  this on every idea card, so the student picks a mechanic they
+   *  understand — not just a name. */
+  pointsAndPowerUps: string;
 };
 
 /** How many concepts the generator is asked for (4); 3 is accepted
@@ -75,6 +82,16 @@ export const ArenaConceptSchema = z.object({
     .describe(
       "One line describing what the game world looks like — the board, the setting, the player tokens."
     ),
+  // Optional in the SCHEMA so a concept generated before Wave 15
+  // (no such field) still parses and still builds a game — the
+  // field is REQUIRED by validateConcepts for fresh generations
+  // below, so new idea sets always carry it.
+  pointsAndPowerUps: z
+    .string()
+    .optional()
+    .describe(
+      "One or two sentences: how points, power-ups/upgrades, and strategy work in this game — how points are earned, what power-ups do, and what smart play looks like."
+    ),
 });
 
 export const ArenaConceptsSchema = z.object({
@@ -88,8 +105,41 @@ export const ArenaConceptsSchema = z.object({
 });
 
 /**
+ * Problems with one concept's points / power-ups / strategy
+ * description (Wave 15): it must say, in at least a sentence, how
+ * points work — the word "point" has to appear, so a description
+ * that never mentions scoring cannot pass as one. Power-ups and
+ * strategy wording varies too much to keyword-gate (shield, boost,
+ * freeze, upgrade, save, risk, plan…), so the prompt instructs
+ * them and this check pins the scoring half plus a real sentence
+ * of content. Empty when the description is fine.
+ */
+export function mechanicsDetailProblems(
+  text: unknown,
+  conceptIndex: number
+): string[] {
+  const label = `Concept ${conceptIndex + 1}`;
+  if (typeof text !== "string" || !text.trim()) {
+    return [`${label} does not say how points, power-ups, and strategy work.`];
+  }
+  const trimmed = text.trim();
+  if (trimmed.length < 20) {
+    return [
+      `${label}'s points, power-ups, and strategy description is too short to pick a game from.`,
+    ];
+  }
+  if (!/point/i.test(trimmed)) {
+    return [
+      `${label}'s points, power-ups, and strategy description never says how points are earned.`,
+    ];
+  }
+  return [];
+}
+
+/**
  * Validate a generated concept set: 3–4 concepts, each with a
- * non-empty name, pitch, mechanic and how-it-plays, and DISTINCT
+ * non-empty name, pitch, mechanic and how-it-plays, a points /
+ * power-ups / strategy description (Wave 15), and DISTINCT
  * mechanics (case-insensitive) — four concepts that are all "race"
  * are not four concepts. Returns the cleaned concepts only when
  * fully valid; a malformed set is never shown to the picker.
@@ -123,11 +173,16 @@ export function validateConcepts(data: unknown): {
       typeof obj.howItPlays === "string" ? obj.howItPlays.trim() : "";
     const realmLook =
       typeof obj.realmLook === "string" ? obj.realmLook.trim() : "";
+    const pointsAndPowerUps =
+      typeof obj.pointsAndPowerUps === "string"
+        ? obj.pointsAndPowerUps.trim()
+        : "";
     if (!name) problems.push(`Concept ${i + 1} has no name.`);
     if (!pitch) problems.push(`Concept ${i + 1} has no pitch.`);
     if (!mechanic) problems.push(`Concept ${i + 1} has no mechanic.`);
     if (!howItPlays)
       problems.push(`Concept ${i + 1} does not say how it plays.`);
+    problems.push(...mechanicsDetailProblems(pointsAndPowerUps, i));
     const key = mechanic.toLowerCase();
     if (key) {
       if (mechanics.has(key)) {
@@ -137,7 +192,7 @@ export function validateConcepts(data: unknown): {
       }
       mechanics.add(key);
     }
-    clean.push({ name, pitch, mechanic, howItPlays, realmLook });
+    clean.push({ name, pitch, mechanic, howItPlays, realmLook, pointsAndPowerUps });
   });
   if (problems.length > 0) return { concepts: null, problems };
   return { concepts: clean, problems: [] };
@@ -149,12 +204,24 @@ export function validateConcepts(data: unknown): {
  * keep this concept's name, mechanic and style, and build the FULL
  * game as it. The questions still come strictly from the supplied
  * material; the concept only decides how the game plays.
+ * `pointsAndPowerUps` is optional here because the zod schema
+ * leaves it optional (a concept generated before Wave 15 has no
+ * such field) — the instruction just omits that line then.
  */
-export function conceptGameInstruction(concept: ArenaConcept): string {
+export function conceptGameInstruction(
+  concept: Omit<ArenaConcept, "pointsAndPowerUps"> & {
+    pointsAndPowerUps?: string;
+  }
+): string {
   return (
     `The user chose this game concept — build the FULL game as this concept, keeping its name, mechanic, and style: ` +
     `concept "${concept.name}" (${concept.mechanic}) — ${concept.pitch} ` +
     `How it plays: ${concept.howItPlays} ` +
+    (concept.pointsAndPowerUps
+      ? `Points, power-ups, and strategy: ${concept.pointsAndPowerUps} ` +
+        `Build the game so those points and power-ups are real: questions carry 100–500 points by difficulty, and every 5th question is a power-up tile (50/50, Double Points Shield, Freeze). ` +
+        ``
+      : ``) +
     `The world looks like: ${concept.realmLook || "a game board"}. ` +
     `Keep the concept's title and mechanic; the questions must still come strictly from the supplied material.`
   );
