@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseServiceRole } from "@/lib/supabase";
+import { authenticateSchoolCaller } from "@/lib/schoolAdminServer";
 import { truncateUserId, type SchoolRole } from "@/lib/school";
 
 /**
@@ -42,67 +43,12 @@ const MEMBERSHIP_ROLES: SchoolRole[] = [
 ];
 const MEMBERSHIP_STATUSES = ["pending", "approved", "rejected"] as const;
 
-type Caller = { userId: string; schoolId: string; role: SchoolRole };
-
-async function authenticateCaller(
-  req: NextRequest
-): Promise<
-  | { ok: true; caller: Caller }
-  | { ok: false; status: number; error: string }
-> {
-  const sb = getSupabaseServiceRole();
-  if (!sb) {
-    return {
-      ok: false,
-      status: 503,
-      error:
-        "Account tools aren't wired up yet — SUPABASE_SERVICE_ROLE_KEY isn't set in the environment.",
-    };
-  }
-  const header = req.headers.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ")
-    ? header.slice("Bearer ".length).trim()
-    : "";
-  if (!token) {
-    return {
-      ok: false,
-      status: 401,
-      error: "Sign in again — no session token was sent.",
-    };
-  }
-  const { data, error } = await sb.auth.getUser(token);
-  if (error || !data?.user) {
-    return {
-      ok: false,
-      status: 401,
-      error: "That session isn't valid any more — sign in again.",
-    };
-  }
-  const userId = data.user.id;
-  const { data: membership, error: mErr } = await sb
-    .from("school_memberships")
-    .select("school_id, role")
-    .eq("user_id", userId)
-    .eq("status", "approved")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (mErr || !membership) {
-    return {
-      ok: false,
-      status: 403,
-      error: "You don't belong to a school yet — join your school first.",
-    };
-  }
-  return {
-    ok: true,
-    caller: {
-      userId,
-      schoolId: (membership as { school_id: string }).school_id,
-      role: (membership as { role: string }).role as SchoolRole,
-    },
-  };
-}
+// Caller auth lives in lib/schoolAdminServer.ts (Wave 16 Job A):
+// user-client first, service role only as a fallback — the old
+// service-only lookup folded ANY read failure into "You don't
+// belong to a school yet", which is what hid a real approved admin
+// from the executive roster in the Dec 8 re-test.
+const authenticateCaller = authenticateSchoolCaller;
 
 async function writeAuditLog(
   schoolId: string,
@@ -136,24 +82,27 @@ export async function GET(req: NextRequest) {
       { status: 403 }
     );
   }
-  const sb = getSupabaseServiceRole();
-  if (!sb) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          "Account tools aren't wired up yet — SUPABASE_SERVICE_ROLE_KEY isn't set in the environment.",
-      },
-      { status: 503 }
-    );
-  }
+  // Roster read (Wave 16 Job A): the caller's OWN client first —
+  // RLS 0016 ("Members can view their school roster") lets a school
+  // admin read the roster, and "Anyone can view profiles" covers
+  // the display names — so a broken Preview service key can no
+  // longer hide the roster. The service client is only the fallback
+  // when the user-client read errors. Email matching still needs
+  // the service client (auth.admin) and degrades to name/username
+  // matching without it, as before.
   const q = (req.nextUrl.searchParams.get("q") ?? "").trim().toLowerCase();
-  const { data: members, error } = await sb
-    .from("school_memberships")
-    .select("user_id, role, status")
-    .eq("school_id", caller.schoolId)
-    .order("created_at", { ascending: true })
-    .limit(200);
+  const readRoster = async (client: typeof auth.userClient) =>
+    client
+      .from("school_memberships")
+      .select("user_id, role, status")
+      .eq("school_id", caller.schoolId)
+      .order("created_at", { ascending: true })
+      .limit(200);
+  let rosterRes = await readRoster(auth.userClient);
+  if (rosterRes.error && auth.service) {
+    rosterRes = await readRoster(auth.service);
+  }
+  const { data: members, error } = rosterRes;
   if (error) {
     return NextResponse.json(
       { ok: false, error: "Couldn't load the roster.", detail: error.message },
@@ -168,10 +117,16 @@ export async function GET(req: NextRequest) {
   const ids = rows.map((r) => r.user_id);
   const profiles = new Map<string, { displayName: string | null; username: string | null }>();
   if (ids.length > 0) {
-    const { data: profRows } = await sb
-      .from("profiles")
-      .select("user_id, display_name, username")
-      .in("user_id", ids);
+    const readProfiles = async (client: typeof auth.userClient) =>
+      client
+        .from("profiles")
+        .select("user_id, display_name, username")
+        .in("user_id", ids);
+    let profRes = await readProfiles(auth.userClient);
+    if (profRes.error && auth.service) {
+      profRes = await readProfiles(auth.service);
+    }
+    const { data: profRows } = profRes;
     for (const p of (profRows ?? []) as Array<{
       user_id: string;
       display_name: string | null;
@@ -185,7 +140,8 @@ export async function GET(req: NextRequest) {
   // does not expose other members' emails). If the auth-admin list
   // fails, name/username matching still works.
   const emails = new Map<string, string>();
-  if (q) {
+  const sb = auth.service;
+  if (q && sb) {
     try {
       const { data: users, error: uErr } = await sb.auth.admin.listUsers({
         perPage: 1000,

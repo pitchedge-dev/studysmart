@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseServiceRole } from "@/lib/supabase";
+import { authenticateSchoolCaller } from "@/lib/schoolAdminServer";
 import {
   generateRoleCodesForSchool,
   type OnboardingRole,
@@ -57,6 +58,18 @@ const ONBOARDING_ROLES: OnboardingRole[] = [
 ];
 
 export async function POST(req: NextRequest) {
+  // Caller auth lives in lib/schoolAdminServer.ts (Wave 16 Job A):
+  // user-client first, service role only as a fallback — the old
+  // service-only lookup folded ANY read failure into "You don't
+  // belong to a school yet".
+  const auth = await authenticateSchoolCaller(req);
+  if (!auth.ok) {
+    return NextResponse.json(
+      { ok: false, error: auth.error },
+      { status: auth.status }
+    );
+  }
+  const { schoolId, role, userId } = auth.caller;
   const sb = getSupabaseServiceRole();
   if (!sb) {
     return NextResponse.json(
@@ -68,40 +81,6 @@ export async function POST(req: NextRequest) {
       { status: 503 }
     );
   }
-  const header = req.headers.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ")
-    ? header.slice("Bearer ".length).trim()
-    : "";
-  if (!token) {
-    return NextResponse.json(
-      { ok: false, error: "Sign in again — no session token was sent." },
-      { status: 401 }
-    );
-  }
-  const { data, error } = await sb.auth.getUser(token);
-  if (error || !data?.user) {
-    return NextResponse.json(
-      { ok: false, error: "That session isn't valid any more — sign in again." },
-      { status: 401 }
-    );
-  }
-  const userId = data.user.id;
-  const { data: membership, error: mErr } = await sb
-    .from("school_memberships")
-    .select("school_id, role")
-    .eq("user_id", userId)
-    .eq("status", "approved")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (mErr || !membership) {
-    return NextResponse.json(
-      { ok: false, error: "You don't belong to a school yet — join your school first." },
-      { status: 403 }
-    );
-  }
-  const schoolId = (membership as { school_id: string }).school_id;
-  const role = (membership as { role: string }).role as SchoolRole;
   if (!hasSchoolPermission(role, "manageRoleCodes")) {
     return NextResponse.json(
       { ok: false, error: "Only your school's admin can regenerate the role codes." },

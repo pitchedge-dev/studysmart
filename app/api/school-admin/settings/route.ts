@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseServiceRole } from "@/lib/supabase";
+import { authenticateSchoolCaller } from "@/lib/schoolAdminServer";
 import {
   dbRowToSettings,
   diffSchoolSettings,
@@ -27,67 +28,11 @@ import { hasSchoolPermission, type SchoolRole } from "@/lib/school";
 
 export const dynamic = "force-dynamic";
 
-type Caller = { userId: string; schoolId: string; role: SchoolRole };
-
-async function authenticateCaller(
-  req: NextRequest
-): Promise<
-  | { ok: true; caller: Caller }
-  | { ok: false; status: number; error: string }
-> {
-  const sb = getSupabaseServiceRole();
-  if (!sb) {
-    return {
-      ok: false,
-      status: 503,
-      error:
-        "School settings aren't wired up yet — SUPABASE_SERVICE_ROLE_KEY isn't set in the environment.",
-    };
-  }
-  const header = req.headers.get("authorization") ?? "";
-  const token = header.startsWith("Bearer ")
-    ? header.slice("Bearer ".length).trim()
-    : "";
-  if (!token) {
-    return {
-      ok: false,
-      status: 401,
-      error: "Sign in again — no session token was sent.",
-    };
-  }
-  const { data, error } = await sb.auth.getUser(token);
-  if (error || !data?.user) {
-    return {
-      ok: false,
-      status: 401,
-      error: "That session isn't valid any more — sign in again.",
-    };
-  }
-  const userId = data.user.id;
-  const { data: membership, error: mErr } = await sb
-    .from("school_memberships")
-    .select("school_id, role")
-    .eq("user_id", userId)
-    .eq("status", "approved")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (mErr || !membership) {
-    return {
-      ok: false,
-      status: 403,
-      error: "You don't belong to a school yet — join your school first.",
-    };
-  }
-  return {
-    ok: true,
-    caller: {
-      userId,
-      schoolId: (membership as { school_id: string }).school_id,
-      role: (membership as { role: string }).role as SchoolRole,
-    },
-  };
-}
+// Caller auth lives in lib/schoolAdminServer.ts (Wave 16 Job A):
+// user-client first, service role only as a fallback — the old
+// service-only lookup folded ANY read failure into "You don't
+// belong to a school yet".
+const authenticateCaller = authenticateSchoolCaller;
 
 async function writeAuditLog(
   schoolId: string,
