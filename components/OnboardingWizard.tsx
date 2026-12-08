@@ -20,6 +20,8 @@ import {
 } from "@/lib/onboarding";
 import {
   EMAILED_CODES_NOTICE,
+  ROLE_CODE_EXAMPLES,
+  ROLE_LABELS,
   roleFromQueryParam,
   roleRoute,
   type OnboardingRole,
@@ -125,22 +127,9 @@ const ROLES: {
   },
 ];
 
-/** Format illustration per role, shown under the code input so the
- *  user knows what a code looks like. These are examples, not real
- *  codes — the school gives each user their own code. */
-const CODE_EXAMPLES: Record<OnboardingRole, string> = {
-  student: "MENLO-STUDENT-7392",
-  teacher: "MENLO-TEACHER-4821",
-  administration: "MENLO-ADMIN-1234",
-  tech_department: "MENLO-TECH-1234",
-};
-
-const ROLE_LABELS: Record<OnboardingRole, string> = {
-  student: "Student",
-  teacher: "Teacher",
-  administration: "Administration",
-  tech_department: "Tech Department",
-};
+/** (ROLE_LABELS and ROLE_CODE_EXAMPLES now live in
+ *  lib/roleCodes.ts, shared with the in-app role-code entry in
+ *  the Your Account modal — Wave 18 Job A.) */
 
 /** Shown when the choice could only be saved on this device (the
  *  server was unreachable): honest about what happened, and the
@@ -536,7 +525,7 @@ export default function OnboardingWizard({
   // The code hint names the role word the school's code carries
   // (STUDENT / TEACHER / ADMIN / TECH — lib/roleCodes.ts).
   const codeHint = role
-    ? `Codes look like ${CODE_EXAMPLES[role]} — your school gives you the code.`
+    ? `Codes look like ${ROLE_CODE_EXAMPLES[role]} — your school gives you the code.`
     : "";
 
   return (
@@ -803,7 +792,7 @@ export default function OnboardingWizard({
                 id="onboarding-code"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                placeholder={CODE_EXAMPLES[role]}
+                placeholder={ROLE_CODE_EXAMPLES[role]}
                 autoCapitalize="characters"
                 autoComplete="off"
                 className="input mt-1 uppercase"

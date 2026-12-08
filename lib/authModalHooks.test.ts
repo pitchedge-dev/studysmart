@@ -86,3 +86,54 @@ assert.ok(
   ),
   "the modal must explain that Google sign-in is not connected yet"
 );
+
+// School role code entry (Wave 18 Job A) — the in-app path for an
+// already-onboarded account to re-verify a school role code, in
+// the Your Account modal's Plan & billing block (the Dec 8
+// re-test found NO such entry point anywhere). Pins the wiring,
+// not a browser render:
+//   - the section exists with its label, role picker and code input;
+//   - it runs the wizard's own verify → complete path (same URLs),
+//     never a duplicated verification;
+//   - success uses the wizard's exact wording and refreshes auth
+//     (onAuthChanged → refreshAuth → detection re-runs), so the
+//     roster, class codes and portal access follow the new role
+//     with no reload.
+assert.ok(
+  source.includes("Have a school role code?"),
+  "the Plan & billing block must offer a school role code entry point"
+);
+assert.ok(
+  source.includes('id="auth-role-code-role"'),
+  "the role-code entry must have a role picker"
+);
+assert.ok(
+  source.includes('id="auth-role-code"'),
+  "the role-code entry must have a code input"
+);
+assert.ok(
+  source.includes("handleEnterRoleCode"),
+  "the role-code entry must have a submit handler"
+);
+assert.ok(
+  source.includes('"/api/onboarding/verify-role-code"'),
+  "the role-code entry must verify through the wizard's /api/onboarding/verify-role-code route"
+);
+assert.ok(
+  source.includes('"/api/onboarding/complete"'),
+  "the role-code entry must apply the role through the wizard's /api/onboarding/complete route"
+);
+assert.ok(
+  source.includes("enterSchoolRoleCode"),
+  "the role-code entry must share the wizard's verify → complete helper (lib/roleCodeEntry.ts)"
+);
+assert.ok(
+  source.includes("You're in! You're set up as ${label} at"),
+  "role-code success must use the wizard's exact success wording"
+);
+assert.ok(
+  source.includes("onAuthChanged();"),
+  "role-code success must refresh auth so the new role shows without a reload"
+);
+
+console.log("authModalHooks.test: hook order + role-code entry wiring — OK");
