@@ -29,6 +29,10 @@ import {
   loadSavedTemplates,
   serviceRoleClient,
 } from "@/lib/outreachServer";
+import {
+  runDailyHealthCheckSafe,
+  runScheduledCronJobs,
+} from "@/lib/ai/dailyRun";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /**
@@ -50,13 +54,26 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  *
  * SCHEDULING — there is no per-timezone cron job (that would need a
  * scheduler per zone, which does not exist here). Instead:
- * - Vercel Cron hits GET /api/outreach/drip?scheduled=1 HOURLY
- *   (see vercel.json). NOTE: the Vercel Hobby plan only allows one
- *   cron per day — an hourly cron needs the Pro plan. On Hobby, set
- *   the schedule to once daily instead; the route still works, just
- *   with coarser timing (a school's 7:30 AM slot is picked up at the
- *   next daily run). Either way the route computes who is due from
- *   the stored slots.
+ * - Vercel Cron hits GET /api/outreach/drip?scheduled=1 ONCE DAILY
+ *   (see vercel.json — the Vercel Hobby plan only allows one cron
+ *   per day). The route still works, just with coarser timing (a
+ *   school's 7:30 AM slot is picked up at the next daily run).
+ *   Either way the route computes who is due from the stored slots.
+ * - DAILY AI HEALTH CHECK (Wave 24): the same daily cron invocation
+ *   ALSO triggers the Daily AI Health Check across every section AI
+ *   (lib/ai/dailyRun.ts runScheduledCronJobs). The check runs on
+ *   EVERY invocation, unconditionally — even while the outreach
+ *   campaign is on hold. The campaign-hold gate (executeSend's
+ *   paused check) gates ONLY the email sending, never the health
+ *   check: the check starts before the send engine runs, the two
+ *   run concurrently, and a health-check failure never fails the
+ *   cron invocation (it is logged and reported in the response's
+ *   `healthCheck` summary). The run is persisted where
+ *   /admin/ai-lab reads it.
+ * - Each run computes who is due: a row is due when its
+ *   next_send_at (a 7:30 AM local slot in the recipient's zone,
+ *   weekdays only) has passed, the drip isn't finished, and the
+ *   campaign isn't terminal for that row.
  * - Each run computes who is due: a row is due when its
  *   next_send_at (a 7:30 AM local slot in the recipient's zone,
  *   weekdays only) has passed, the drip isn't finished, and the
@@ -495,10 +512,18 @@ export async function GET(req: NextRequest) {
   // secret (or the founder cookie) executes the send engine exactly
   // like POST, including the paused check. Without the flag this is
   // the dry-run list only.
+  //
+  // WAVE 24: the scheduled invocation ALSO runs the Daily AI Health
+  // Check (runScheduledCronJobs starts the check unconditionally
+  // before the send engine runs, so a paused campaign never skips
+  // it — the paused gate inside executeSend stops only emails).
   const scheduled = new URL(req.url).searchParams.get("scheduled") === "1";
   if (scheduled) {
     const { templates, saved } = await loadTemplates(sb);
-    return executeSend(sb, templates, saved, new Date(), false, false);
+    return runScheduledCronJobs({
+      runHealthCheck: () => runDailyHealthCheckSafe("cron"),
+      sendDrip: () => executeSend(sb, templates, saved, new Date(), false, false),
+    });
   }
   const { templates, saved } = await loadTemplates(sb);
   const { drafts: allDrafts, error, status } = await dueDrafts(sb, templates, new Date(), {

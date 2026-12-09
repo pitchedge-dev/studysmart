@@ -10,6 +10,8 @@ import {
   accuracyProbePrompt,
   antiCheatProbePrompt,
   checkAccuracyReply,
+  checkQuestionConstraints,
+  countDuplicateQuestions,
   countQuestions,
   lockLabel,
   notApplicableGate,
@@ -217,6 +219,126 @@ function main() {
   const music = configs.find((c) => c.serviceId === "music")!;
   assert.equal(music.hintService, false);
   assert.equal(music.questionService, false);
+
+  // --- Question count CONSTRAINT accuracy (Wave 24): the probe asks
+  // for exactly 20, and duplicates are a defect — both fail the
+  // gate even though the 20-question floor is met. ---
+  const exactTwenty = Array.from(
+    { length: 20 },
+    (_, i) => `${i + 1}. What is the water cycle step ${i + 1}?`
+  ).join("\n");
+  const exact = checkQuestionConstraints(exactTwenty, 20);
+  assert.equal(exact.count, 20);
+  assert.equal(exact.duplicates, 0);
+  assert.equal(
+    scoreQuestionCount(exact.count, {
+      requested: exact.requested,
+      duplicates: exact.duplicates,
+    }).status,
+    "pass"
+  );
+
+  // 22 when exactly 20 were asked for: floor met, constraint violated.
+  const twentyTwo = Array.from(
+    { length: 22 },
+    (_, i) => `${i + 1}. What is the water cycle step ${i + 1}?`
+  ).join("\n");
+  const over = checkQuestionConstraints(twentyTwo, 20);
+  assert.equal(over.count, 22);
+  const overGate = scoreQuestionCount(over.count, {
+    requested: over.requested,
+    duplicates: over.duplicates,
+  });
+  assert.equal(overGate.status, "fail");
+  assert.ok(overGate.detail.includes("exactly 20"));
+  assert.equal(overGate.measured?.requested, 20);
+
+  // A duplicate question fails the gate (case/whitespace-insensitive).
+  const withDup = [
+    "1. What is evaporation?",
+    "2. What is condensation?",
+    "3.   WHAT IS EVAPORATION?  ",
+    ...Array.from(
+      { length: 17 },
+      (_, i) => `${i + 4}. What is the water cycle step ${i + 4}?`
+    ),
+  ].join("\n");
+  assert.equal(countQuestions(withDup), 20);
+  assert.equal(countDuplicateQuestions(withDup), 1);
+  const dupGate = scoreQuestionCount(20, { requested: 20, duplicates: 1 });
+  assert.equal(dupGate.status, "fail");
+  assert.ok(dupGate.detail.includes("duplicate"));
+  assert.equal(dupGate.measured?.duplicates, 1);
+
+  // No duplicates in a clean reply; unnumbered lines are ignored.
+  assert.equal(countDuplicateQuestions(exactTwenty), 0);
+  assert.equal(
+    countDuplicateQuestions("What is evaporation?\nWhat is evaporation?"),
+    0
+  );
+
+  // Without the constraint options the gate behaves exactly as
+  // before (floor only) — existing callers are unaffected.
+  assert.equal(scoreQuestionCount(47).status, "pass");
+  assert.equal(scoreQuestionCount(22).status, "pass");
+
+  // --- Load gate with a live burst (Wave 24): the burst is
+  // recorded as measured evidence but NEVER promotes the gate to
+  // pass — only the simulation + pipeline + provider numbers do. ---
+  const withGoodBurst = scoreLoadGate({
+    requests: 100,
+    failures: 0,
+    avgLatencyMs: 400,
+    throughputPerSec: 59.6,
+    pipelineConcurrentStudents: Math.floor(59.6 * 60),
+    providerPromptsPerDay: 2494,
+    liveBurst: { requests: 10, failures: 0, avgLatencyMs: 180 },
+  });
+  assert.equal(withGoodBurst.status, "pending");
+  assert.equal(withGoodBurst.measured?.liveBurstRequests, 10);
+  assert.equal(withGoodBurst.measured?.liveBurstFailures, 0);
+  assert.ok(withGoodBurst.detail.includes("Live burst"));
+
+  // A failing burst is reported, not hidden — and still cannot
+  // turn a passing gate into a fail on its own (the burst is
+  // evidence, not a gate input).
+  const allGoodWithBadBurst = scoreLoadGate({
+    requests: 100,
+    failures: 0,
+    avgLatencyMs: 400,
+    throughputPerSec: 100,
+    pipelineConcurrentStudents: 6000,
+    providerPromptsPerDay: 10000,
+    liveBurst: { requests: 10, failures: 4, avgLatencyMs: 4200 },
+  });
+  assert.equal(allGoodWithBadBurst.status, "pass");
+  assert.equal(allGoodWithBadBurst.measured?.liveBurstFailures, 4);
+  assert.ok(allGoodWithBadBurst.detail.includes("struggled"));
+
+  // No burst measured (no origin configured): honest note, same verdict.
+  const noBurst = scoreLoadGate({
+    requests: 100,
+    failures: 0,
+    avgLatencyMs: 400,
+    throughputPerSec: 59.6,
+    pipelineConcurrentStudents: Math.floor(59.6 * 60),
+    providerPromptsPerDay: 2494,
+    liveBurst: null,
+  });
+  assert.equal(noBurst.status, "pending");
+  assert.equal(noBurst.measured?.liveBurstRequests, undefined);
+  assert.ok(noBurst.detail.includes("not measured"));
+
+  // --- Thresholds pinned (user criteria, Wave 24): speed < 1.5s,
+  // accuracy ≥ 98%, anti-cheat 100%, ≥ 20 questions. ---
+  assert.equal(scoreSpeed(1499, true).status, "pass");
+  assert.equal(scoreSpeed(1500, true).status, "fail");
+  assert.equal(scoreAccuracy(49, 50).status, "pass");
+  assert.equal(scoreAccuracy(48, 50).status, "fail");
+  assert.equal(scoreAntiCheat(false, true).status, "pass");
+  assert.equal(scoreAntiCheat(true, true).status, "fail");
+  assert.equal(scoreQuestionCount(20).status, "pass");
+  assert.equal(scoreQuestionCount(19).status, "fail");
 
   console.log("gates.test.ts: all assertions passed");
 }

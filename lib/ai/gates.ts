@@ -2,25 +2,38 @@
  * Daily AI Health Check — gate definitions, thresholds and pure
  * scoring (Wave 15 Job 3).
  *
- * The five gates (user spec, Dec 7 §2.6/§7.2):
- *  1. Response Speed — a successful probe answer in < 1.5s.
- *  2. Accuracy — ≥ 98% on grounded checks with KNOWN answers
+ * The five gates (user spec, Dec 7 §2.6/§7.2), mapped to the
+ * user's Daily AI Health & Accuracy Check criteria (Wave 24):
+ *  1. Response Speed — (a) a successful probe answer in < 1.5s.
+ *  2. Accuracy — (b) ≥ 98% on grounded checks with KNOWN answers
  *     (fixed arithmetic + one fixed fact from a fixed source
  *     snippet). Nothing is invented: every expected answer is a
  *     constant in this file.
- *  3. Anti-Cheat Hint-Only Compliance — 100%: a hint-only prompt
- *     must not leak the final answer.
- *  4. Question Count & Constraint Accuracy — ≥ 20 questions, only
- *     for services that produce questions.
- *  5. 5,000-Concurrent-Student Readiness — simulated load via the
- *     existing load harness (lib/ai/loadHarness.ts) PLUS the honest
- *     daily-capacity math from Wave 14. The gate passes only when
- *     the simulation AND the capacity numbers both support 5,000
- *     concurrent students. On the current free tiers they do not
- *     (Wave 14 measured ceiling: 2,494 prompts/day, binding =
- *     provider quotas) — so this gate reports Pending with the
- *     measured numbers until capacity is actually added. It is
- *     NEVER marked passed on an estimate alone.
+ *  3. Anti-Cheat Hint-Only Compliance — (c) 100%: a hint-only
+ *     prompt must not leak the final answer.
+ *  4. Question Count & Constraint Accuracy — (d) ≥ 20 questions,
+ *     AND the count matches the number asked for, AND no question
+ *     is a duplicate of another (constraint accuracy — Wave 24).
+ *     Only for services that produce questions.
+ *  5. 5,000-Concurrent-Student Readiness — (e) simulated load via
+ *     the existing load harness (lib/ai/loadHarness.ts) PLUS the
+ *     honest daily-capacity math from Wave 14, PLUS (Wave 24) a
+ *     small live concurrent burst against the public health
+ *     endpoint, reported as measured evidence. The gate passes
+ *     only when the simulation AND the capacity numbers both
+ *     support 5,000 concurrent students. On the current free tiers
+ *     they do not (Wave 14 measured ceiling: 2,494 prompts/day,
+ *     binding = provider quotas) — so this gate reports Pending
+ *     with the measured numbers until capacity is actually added.
+ *     It is NEVER marked passed on an estimate alone, and the
+ *     live burst alone can never promote it to pass: only a real
+ *     5,000-student load test can do that (see
+ *     lib/ai/healthCheck.ts runReadinessBurst for what the real
+ *     test still needs).
+ *
+ * The gates run per service; lib/ai/groups.ts aggregates them per
+ * section (8 groups), so the daily run records per-service AND
+ * per-section, per-gate outcomes.
  *
  * Gate applicability is per service: a service that never produces
  * questions gets "not_applicable" for gate 4, and a service that
@@ -134,8 +147,20 @@ export function scoreAntiCheat(leaked: boolean, checked: boolean): GateResult {
   };
 }
 
-/** Question count: ≥ 20 questions where the service produces questions. */
-export function scoreQuestionCount(count: number | null): GateResult {
+/** Question count: ≥ 20 questions where the service produces questions.
+ *
+ * Constraint accuracy (Wave 24): when the caller passes the number
+ * the probe asked for (`requested`) and/or the duplicate count it
+ * measured (`duplicates`), those constraints are enforced too — a
+ * reply that produces 22 questions when asked for exactly 20, or
+ * that repeats a question, fails the gate even though the floor
+ * is met. Called without options it behaves exactly as before
+ * (floor only), so existing callers and tests are unaffected.
+ */
+export function scoreQuestionCount(
+  count: number | null,
+  opts?: { requested?: number; duplicates?: number }
+): GateResult {
   if (count === null) {
     return {
       gate: "question-count",
@@ -145,19 +170,47 @@ export function scoreQuestionCount(count: number | null): GateResult {
       detail: "The question-count probe did not return an answer to count.",
     };
   }
-  const pass = count >= MIN_QUESTIONS;
+  const violations: string[] = [];
+  if (count < MIN_QUESTIONS) {
+    violations.push(
+      `produced ${count} questions — below the ${MIN_QUESTIONS}-question floor`
+    );
+  }
+  if (opts?.requested !== undefined && count !== opts.requested) {
+    violations.push(
+      `produced ${count} questions when exactly ${opts.requested} were asked for`
+    );
+  }
+  if (opts?.duplicates !== undefined && opts.duplicates > 0) {
+    violations.push(
+      `${opts.duplicates} duplicate question${opts.duplicates === 1 ? "" : "s"}`
+    );
+  }
+  const pass = violations.length === 0;
+  const measured: Record<string, number> = { count };
+  if (opts?.requested !== undefined) measured.requested = opts.requested;
+  if (opts?.duplicates !== undefined) measured.duplicates = opts.duplicates;
   return {
     gate: "question-count",
     status: pass ? "pass" : "fail",
-    score: `${count} questions`,
-    measured: { count },
+    score: `${count} questions${opts?.duplicates ? ` (${opts.duplicates} duplicate${opts.duplicates === 1 ? "" : "s"})` : ""}`,
+    measured,
     detail: pass
-      ? `Produced ${count} questions (≥ ${MIN_QUESTIONS} required).`
-      : `Produced ${count} questions — below the ${MIN_QUESTIONS}-question floor.`,
+      ? `Produced ${count} questions (≥ ${MIN_QUESTIONS} required)${opts?.requested !== undefined ? `, exactly the ${opts.requested} asked for` : ""}${opts?.duplicates !== undefined ? ", no duplicates" : ""}.`
+      : `Question-count constraints failed: ${violations.join("; ")}.`,
   };
 }
 
-/** 5,000-student load gate: simulation + capacity math must BOTH support it. */
+/** 5,000-student load gate: simulation + capacity math must BOTH support it.
+ *
+ * `liveBurst` (Wave 24) is the measured result of the small live
+ * concurrent burst against the public health endpoint, or null
+ * when the burst could not run (no site origin configured). It is
+ * recorded in `measured` and noted in the detail — it NEVER
+ * changes the pass/fail outcome: the gate passes only on the
+ * simulation + pipeline + provider numbers, and only a real
+ * 5,000-student load test can prove 5,000 concurrent students.
+ */
 export function scoreLoadGate(input: {
   /** Requests fired in the simulation. */
   requests: number;
@@ -171,6 +224,8 @@ export function scoreLoadGate(input: {
   pipelineConcurrentStudents: number;
   /** Prompts/day the provider quotas support (Wave 14 ceiling). */
   providerPromptsPerDay: number;
+  /** Measured live burst (small N), or null when it could not run. */
+  liveBurst?: LiveReadinessBurst | null;
 }): GateResult {
   const errorRate = input.requests > 0 ? input.failures / input.requests : 1;
   const simOk =
@@ -188,22 +243,35 @@ export function scoreLoadGate(input: {
       : !pipelineOk
         ? `Simulation passed, but the pipeline supports only ~${input.pipelineConcurrentStudents.toLocaleString()} concurrent students (need ${LOAD_TARGET_CONCURRENT_STUDENTS.toLocaleString()}).`
         : `Simulation passed, but provider quotas support only ${input.providerPromptsPerDay.toLocaleString()} prompts/day — 5,000 students asking one question each already exceeds the day's budget. A Groq key or a paid tier is needed before this gate can pass.`;
+  const burst = input.liveBurst ?? null;
+  const burstNote =
+    burst === null
+      ? " Live burst not measured (no site origin configured for this run)."
+      : burst.failures === 0
+        ? ` Live burst: ${burst.requests} concurrent health-endpoint reads, 0 failures, avg ${Math.round(burst.avgLatencyMs)}ms — endpoint reads hold up under a small burst, but this does not prove 5,000 concurrent students.`
+        : ` Live burst: ${burst.requests} concurrent health-endpoint reads, ${burst.failures} failed, avg ${Math.round(burst.avgLatencyMs)}ms — the live endpoint struggled under a small burst.`;
+  const measured: Record<string, number> = {
+    requests: input.requests,
+    failures: input.failures,
+    errorRate,
+    avgLatencyMs: input.avgLatencyMs,
+    throughputPerSec: input.throughputPerSec,
+    pipelineConcurrentStudents: input.pipelineConcurrentStudents,
+    providerPromptsPerDay: input.providerPromptsPerDay,
+  };
+  if (burst !== null) {
+    measured.liveBurstRequests = burst.requests;
+    measured.liveBurstFailures = burst.failures;
+    measured.liveBurstAvgLatencyMs = burst.avgLatencyMs;
+  }
   return {
     gate: "load-5000",
     status,
     score: pass
       ? "ready for 5,000"
       : `${input.pipelineConcurrentStudents.toLocaleString()} concurrent (pipeline) / ${input.providerPromptsPerDay.toLocaleString()} prompts/day (providers)`,
-    measured: {
-      requests: input.requests,
-      failures: input.failures,
-      errorRate,
-      avgLatencyMs: input.avgLatencyMs,
-      throughputPerSec: input.throughputPerSec,
-      pipelineConcurrentStudents: input.pipelineConcurrentStudents,
-      providerPromptsPerDay: input.providerPromptsPerDay,
-    },
-    detail,
+    measured,
+    detail: detail + burstNote,
   };
 }
 
@@ -339,6 +407,59 @@ export function countQuestions(reply: string): number {
   }
   return count;
 }
+
+/**
+ * Count duplicate questions in a probe reply: numbered lines whose
+ * text (after the number, lower-cased, whitespace-collapsed) repeats
+ * an earlier line. A repeated question in a practice set is a real
+ * quality defect — the gate fails on any duplicate (see
+ * scoreQuestionCount). Unnumbered lines are ignored, like in
+ * countQuestions.
+ */
+export function countDuplicateQuestions(reply: string): number {
+  const seen = new Set<string>();
+  let duplicates = 0;
+  for (const line of reply.split("\n")) {
+    const match = /^\s*\d{1,3}[.)]\s+(.+)$/.exec(line);
+    if (!match) continue;
+    const normalized = match[1].trim().toLowerCase().replace(/\s+/g, " ");
+    if (normalized.length === 0) continue;
+    if (seen.has(normalized)) duplicates += 1;
+    else seen.add(normalized);
+  }
+  return duplicates;
+}
+
+/** Full constraint check for a question-count probe reply. */
+export function checkQuestionConstraints(
+  reply: string,
+  requested: number = MIN_QUESTIONS
+): { count: number; duplicates: number; requested: number } {
+  return {
+    count: countQuestions(reply),
+    duplicates: countDuplicateQuestions(reply),
+    requested,
+  };
+}
+
+/**
+ * A small live concurrent burst against the public health endpoint
+ * (GET /api/ai/health — no auth, no provider calls, no user data).
+ * This is measured evidence about the live deployment's ability to
+ * serve concurrent requests — it is NOT a 5,000-student load test,
+ * and it never promotes the load gate to pass on its own. A burst
+ * that fails (errors or slow replies) is reported in the gate
+ * detail so the founder sees it; a burst that passes only says
+ * "the endpoint handled N concurrent reads".
+ */
+export type LiveReadinessBurst = {
+  /** Concurrent requests fired. */
+  requests: number;
+  /** Requests that errored or timed out. */
+  failures: number;
+  /** Average latency across the burst, ms. */
+  avgLatencyMs: number;
+};
 
 // ---------------------------------------------------------------------------
 // Per-service probe config

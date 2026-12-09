@@ -16,8 +16,10 @@ import {
   listOpenRepairs,
   markServiceDegraded,
   queueRepair,
+  recordRepairAttempt,
   resetDegradation,
 } from "./degradation";
+import { AI_SERVICES } from "./services";
 import { resolveServiceModels } from "./run";
 import { modelLabel } from "../providers";
 
@@ -122,6 +124,84 @@ function main() {
     modelLabel(singleDegraded.models[0]),
     modelLabel(single.models[0])
   );
+  resetDegradation();
+
+  // --- Backup routing for ALL 24 services × both tiers (Wave 24):
+  // degrading any service drops exactly its primary and keeps the
+  // backups in order; clearing restores it. ---
+  const savedKeys: Record<string, string | undefined> = {};
+  for (const k of [
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "SARVAM_API_KEY",
+    "COHERE_API_KEY",
+  ] as const) {
+    savedKeys[k] = process.env[k];
+    process.env[k] = "dummy-test-key";
+  }
+  try {
+    for (const service of AI_SERVICES) {
+      for (const tier of ["easy", "complex"] as const) {
+        resetDegradation();
+        const before = resolveServiceModels(service.id, { tier });
+        assert.ok(
+          before.depth >= 2,
+          `${service.id}:${tier} chain too thin to test backup routing`
+        );
+        const beforeLabels = before.models.map((m) => modelLabel(m));
+        markServiceDegraded(service.id, ["speed"], "Probe too slow.");
+        const degraded = resolveServiceModels(service.id, { tier });
+        assert.deepEqual(
+          degraded.models.map((m) => modelLabel(m)),
+          beforeLabels.slice(1),
+          `${service.id}:${tier} must route to backups without its primary`
+        );
+        assert.equal(degraded.depth, before.depth - 1);
+        assert.ok(!degraded.models.map((m) => modelLabel(m)).includes(beforeLabels[0]));
+        clearServiceDegradation(service.id);
+        const restored = resolveServiceModels(service.id, { tier });
+        assert.deepEqual(
+          restored.models.map((m) => modelLabel(m)),
+          beforeLabels,
+          `${service.id}:${tier} must restore its primary after clearing`
+        );
+      }
+    }
+  } finally {
+    for (const [k, v] of Object.entries(savedKeys)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    resetDegradation();
+  }
+
+  // --- Repair attempts (Wave 24): a failed repair pass bumps the
+  // attempt count and stamps the time, keeps the entry queued, and
+  // never duplicates the entry. This is re-probe + re-route +
+  // re-test bookkeeping — NOT retraining (no model is trained). ---
+  resetDegradation();
+  const entry = queueRepair("guide-generation", "accuracy", "3/6 correct.");
+  assert.equal(entry.attempts, 0);
+  assert.equal(entry.lastAttemptAt, null);
+  const attempted = recordRepairAttempt("guide-generation", "accuracy");
+  assert.equal(attempted.id, entry.id);
+  assert.equal(attempted.attempts, 1);
+  assert.ok(attempted.lastAttemptAt !== null);
+  assert.equal(attempted.status, "queued");
+  assert.equal(listOpenRepairs().length, 1);
+  recordRepairAttempt("guide-generation", "accuracy");
+  assert.equal(listOpenRepairs()[0].attempts, 2);
+  assert.equal(listOpenRepairs().length, 1);
+  // A repair attempt for a pair with no open entry queues one
+  // first, so the attempt is not lost.
+  const fresh = recordRepairAttempt("music", "speed");
+  assert.equal(fresh.attempts, 1);
+  assert.equal(listOpenRepairs().length, 2);
+  // A passing run resolves the entry; attempts stay on the record.
+  clearServiceDegradation("guide-generation");
+  assert.equal(listOpenRepairs().length, 1);
+  const resolved = listAllRepairs().find((e) => e.serviceId === "guide-generation")!;
+  assert.equal(resolved.status, "resolved");
+  assert.equal(resolved.attempts, 2);
   resetDegradation();
 
   console.log("degradation.test.ts: all assertions passed");

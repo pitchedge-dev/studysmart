@@ -1,7 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { HealthCheckRun, RunSummary } from "@/lib/ai/healthCheck";
+import type {
+  HealthAlert,
+  HealthCheckRun,
+  RunSummary,
+} from "@/lib/ai/healthCheck";
+import type { GroupGateSummary } from "@/lib/ai/groups";
 import type { GateResult } from "@/lib/ai/gates";
 import type { DegradedService, RepairQueueEntry } from "@/lib/ai/degradation";
 
@@ -42,6 +47,7 @@ type LabData = {
   history: RunSummary[];
   repairs: RepairQueueEntry[];
   degraded: DegradedService[];
+  alerts: HealthAlert[];
   note?: string;
 };
 
@@ -130,6 +136,7 @@ export default function AiLabPage() {
         history: Array.isArray(body.history) ? body.history : [],
         repairs: Array.isArray(body.repairs) ? body.repairs : [],
         degraded: Array.isArray(body.degraded) ? body.degraded : [],
+        alerts: Array.isArray(body.alerts) ? body.alerts : [],
         note: body.note,
       });
     } catch {
@@ -213,6 +220,7 @@ export default function AiLabPage() {
         history: Array.isArray(body.history) ? body.history : [],
         repairs: Array.isArray(body.repairs) ? body.repairs : [],
         degraded: Array.isArray(body.degraded) ? body.degraded : [],
+        alerts: Array.isArray(body.alerts) ? body.alerts : [],
       });
       setRunMessage(
         body.run?.partial
@@ -345,6 +353,105 @@ export default function AiLabPage() {
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {data && data.alerts.length > 0 && (
+        <section className="mt-6 rounded-lg border border-red-200 bg-red-50 p-4">
+          <h2 className="text-sm font-bold text-red-800">
+            Active alerts — {data.alerts.length} open
+          </h2>
+          <p className="mt-1 text-xs text-red-700">
+            Durable flags from failed gates. Each failing service stays routed to its backup
+            live API until a later run passes — nothing breaks for live students. An alert
+            resolves automatically when a later health-check run passes for that service.
+          </p>
+          <ul className="mt-2 space-y-1 text-sm text-red-800">
+            {data.alerts.map((a) => (
+              <li key={a.id}>
+                <span
+                  className={`inline-block rounded px-2 py-0.5 text-xs font-semibold ${a.severity === "critical" ? "bg-red-600 text-white" : "bg-amber-100 text-amber-800"}`}
+                >
+                  {a.severity === "critical" ? "CRITICAL" : "warning"}
+                </span>{" "}
+                <span className="font-semibold">{a.serviceId}</span> — {a.gate}:{" "}
+                {a.message}{" "}
+                <span className="text-xs text-red-600">
+                  ({formatRunTime(a.createdAt)})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {run && run.groups && run.groups.length > 0 && (
+        <section className="mt-6 overflow-x-auto rounded-lg border border-gray-200">
+          <h2 className="px-4 pt-3 text-sm font-bold text-gray-900">
+            Sections — per-section, per-gate outcomes
+          </h2>
+          <p className="px-4 pb-2 text-xs text-gray-500">
+            A section is green on a gate only when every one of its services is green on it.
+          </p>
+          <table className="w-full min-w-[720px] text-left text-sm">
+            <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+              <tr>
+                <th className="px-4 py-3">Section</th>
+                <th className="px-4 py-3">Speed (&lt; 1.5s)</th>
+                <th className="px-4 py-3">Accuracy (≥ 98%)</th>
+                <th className="px-4 py-3">Anti-Cheat (100%)</th>
+                <th className="px-4 py-3">Questions (≥ 20)</th>
+                <th className="px-4 py-3">5,000 Students</th>
+                <th className="px-4 py-3">Ready</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {run.groups.map((g: GroupGateSummary) => {
+                const gate = (id: GateResult["gate"]) =>
+                  g.gates.find((x) => x.gate === id) ?? null;
+                const cell = (id: GateResult["gate"]) => {
+                  const gr = gate(id);
+                  if (!gr) return <span className="text-gray-400">not run</span>;
+                  return (
+                    <>
+                      <span
+                        className={`inline-block rounded px-2 py-0.5 text-xs font-semibold ${statusChip(gr.status)}`}
+                      >
+                        {statusLabel(gr.status)}
+                      </span>
+                      <span className="ml-2 text-gray-700">{gr.score}</span>
+                    </>
+                  );
+                };
+                return (
+                  <tr key={g.groupId} className="align-top">
+                    <td className="px-4 py-3 font-semibold text-gray-900">
+                      {g.groupName}
+                      <span className="block text-xs font-normal text-gray-500">
+                        {g.readyCount}/{g.totalServices} services Ready to Publish
+                      </span>
+                    </td>
+                    <td className="px-4 py-3">{cell("speed")}</td>
+                    <td className="px-4 py-3">{cell("accuracy")}</td>
+                    <td className="px-4 py-3">{cell("anti-cheat")}</td>
+                    <td className="px-4 py-3">{cell("question-count")}</td>
+                    <td className="px-4 py-3">{cell("load-5000")}</td>
+                    <td className="px-4 py-3">
+                      {g.readyCount === g.totalServices ? (
+                        <span className="inline-block rounded bg-green-600 px-2 py-0.5 text-xs font-bold text-white">
+                          READY
+                        </span>
+                      ) : (
+                        <span className="inline-block rounded bg-gray-800 px-2 py-0.5 text-xs font-bold text-white">
+                          LOCKED
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </section>
       )}
 
@@ -503,9 +610,11 @@ export default function AiLabPage() {
       </section>
 
       <p className="mt-8 text-xs text-gray-500">
-        The daily run is wired by the founder after the preview re-test — this page runs checks
-        on demand until then. One full run costs about 36 small provider calls (roughly 1% of
-        the measured free-tier daily budget).
+        The daily run is wired to the Vercel cron (once daily, via the outreach drip
+        endpoint — it runs the health check on every cron invocation even while the
+        outreach campaign is on hold). One full run costs about 36 small provider calls
+        (roughly 1% of the measured free-tier daily budget), plus one repair re-probe
+        per failing service.
       </p>
     </main>
   );
