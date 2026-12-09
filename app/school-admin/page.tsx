@@ -699,13 +699,22 @@ export default function SchoolAdminPage() {
       </main>
 
       {/* Account settings (Wave 6 nav avatar menu): the real "Your
-          Account" modal from the Study Hub, opened in-portal. */}
+          Account" modal from the Study Hub, opened in-portal.
+          Wave 27 Job C — pass the membership role the portal
+          already knows (a School Admin's onboarding columns are
+          null, so without it the modal read the device mirror and
+          showed "Student"), the loaded signal (profile + membership
+          both landed), and the school name for the School Plan line
+          (a School Plan account must never be presented as Free). */}
       <AuthModal
         open={authOpen}
         onClose={() => setAuthOpen(false)}
         initialAccountSection="account"
         user={user}
         profile={profile}
+        profileLoaded={profile !== null && membership !== null}
+        membershipRole={role}
+        schoolPlanName={school.name}
         onAuthChanged={() => {
           load();
         }}

@@ -59,6 +59,7 @@ import {
 } from "@/lib/guideProgress";
 import {
   resolveEffectiveSiteVersion,
+  resolveKnownSiteVersion,
   SITE_VERSION_LABELS,
 } from "@/lib/accessCodes";
 import { isEducationLevel } from "@/lib/videoHub";
@@ -136,6 +137,7 @@ import {
   markAdminRoutePending,
   type RegisteredSchool,
   type SchoolDetectResult,
+  type SchoolRole,
 } from "@/lib/school";
 import { isSchoolStyleDomain } from "@/lib/googleSchoolAccess";
 import {
@@ -670,6 +672,22 @@ export default function Home() {
   // quiet for existing members. Reset every detection run and
   // re-derived from the detect result — never carried across users.
   const [hasApprovedMembership, setHasApprovedMembership] = useState(false);
+  // Wave 27 Job C — the signed-in user's APPROVED school-membership
+  // role + school name, as the detect result reports them. The
+  // onboarding columns are NOT this source: an account can hold an
+  // approved membership while profiles.onboarding_school_role is
+  // null (the School Admin who created the school — registerSchool
+  // writes school_memberships, never the onboarding columns), and
+  // the version badge / Account modal / Plan & billing all read
+  // their role from here when the onboarding role is missing. The
+  // name feeds the modal's School Plan line (a School Plan account
+  // must never be presented as Free). Reset every detection run
+  // and re-derived from the detect result — never carried across
+  // users. The name is set only for an APPROVED membership: a
+  // waiting-for-choice user matched to a school by domain has not
+  // joined it, so naming it as their plan would be a lie.
+  const [membershipRole, setMembershipRole] = useState<SchoolRole | null>(null);
+  const [membershipSchoolName, setMembershipSchoolName] = useState<string | null>(null);
   const [schoolTasks, setSchoolTasks] = useState<SchoolTask[]>([]);
   const [schoolProgressByTask, setSchoolProgressByTask] = useState<Record<string, TaskProgress | undefined>>({});
   const [schoolFeedbackByTask, setSchoolFeedbackByTask] = useState<Record<string, SchoolFeedback[]>>({});
@@ -983,6 +1001,45 @@ export default function Home() {
     if (showOnboardingWizard) setAuthOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showOnboardingWizard]);
+  // Wave 27 Job C — the Wave 26 effect above fires only when the
+  // wizard MOUNTS, and the wizard mounts only after school
+  // detection settles — a network round-trip that cold-starts for
+  // seconds. The Dec 9 re-test's modal was still open from sign-up
+  // through those seconds (it "self-dismissed after a few seconds"
+  // for signups 45/46, and signup 47 had to close it by hand):
+  // the modal was on top of the page the whole time, and on top
+  // of the wizard the moment it appeared. Close it as soon as the
+  // wizard is PENDING instead — profile + onboarding loaded, setup
+  // incomplete, not skipped or dismissed, no admin redirect
+  // pending — i.e. showOnboardingWizard minus the detection gate.
+  // The wizard then appears over a clean page seconds later. The
+  // Wave 26 effect stays as the backstop for a wizard that mounts
+  // without this firing (e.g. a detection re-run remount). A user
+  // who skipped setup is untouched (the wizard gate's skip /
+  // dismissal checks are in here too), so a returning account that
+  // chose "Skip for now" keeps the Wave 19 behaviour: the modal
+  // stays open until they close it.
+  const wizardPending =
+    user !== null &&
+    profile !== null &&
+    shouldShowOnboarding(
+      {
+        onboarding_completed: onboardingState?.completed ?? null,
+      },
+      {
+        hasSchoolMembership:
+          matchedSchool !== null || hasApprovedMembership,
+      },
+    ) &&
+    !adminRouteTaken &&
+    (!onboardingDismissed || forceShowOnboarding) &&
+    (!wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id) ||
+      forceShowOnboarding) &&
+    !peekAdminRoutePending(user.id);
+  useEffect(() => {
+    if (wizardPending) setAuthOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wizardPending]);
   // Sign out from the You menu (Wave 19 Job C): the SIGNED_OUT
   // listener above clears the previous account's client state and
   // the guest buckets, then refreshAuth sets the user to null.
@@ -1000,9 +1057,38 @@ export default function Home() {
   // the device mirror, otherwise student. The header badge below
   // shows this version for every signed-in account (Wave 21 Job C
   // — Student accounts used to show no badge at all).
+  //
+  // Wave 27 Job C — the role fed in here is the account's role
+  // from EVERY per-account source, in precedence order: the
+  // onboarding columns first, then the approved membership role
+  // (the detect result — an approved School Admin's membership
+  // says "school_admin" while the onboarding columns are null).
+  // The badge and the modal must NEVER render a role label until
+  // the version is KNOWN for this user (knownVersion below): the
+  // old gate (profileUserId === user.id) passed while the role
+  // sources were still null, so the pill resolved from the shared
+  // device mirror and flashed "Student" right after sign-in — the
+  // Dec 9 re-test saw it twice, right after sign-in and on the
+  // Arena page. While unknown the pill shows a neutral
+  // "Loading…" instead (and the modal its "Loading your version…"
+  // line). knownVersion is null exactly while a source is still
+  // in flight; once every source has reported, a role-less account
+  // is a genuine individual learner and the mirror / student
+  // default is the true version, not a guess.
+  const knownVersion =
+    user !== null && profileUserId === user.id
+      ? resolveKnownSiteVersion(
+          profile,
+          onboardingState?.role ?? profile?.onboarding_school_role ?? null,
+          membershipRole,
+          schoolDetectionSettled,
+        )
+      : null;
+  const versionReady = knownVersion !== null;
   const effectiveSiteVersion = resolveEffectiveSiteVersion(
     profile,
     onboardingState?.role ?? profile?.onboarding_school_role ?? null,
+    membershipRole,
   );
   // Account modal deep-link (Wave 5, nav "You" items): which
   // signed-in account block the modal lands on. Cleared when the
@@ -2188,6 +2274,11 @@ export default function Home() {
     // The school / friends data that belongs to the signed-in user.
     setMatchedSchool(null);
     setHasApprovedMembership(false);
+    // Wave 27 Job C — the membership role / school name belong to
+    // the signed-in user too: a stale "school_admin" must never
+    // survive into the next account's version badge or Plan line.
+    setMembershipRole(null);
+    setMembershipSchoolName(null);
     setSchoolTasks([]);
     setSchoolProgressByTask({});
     setSchoolFeedbackByTask({});
@@ -2510,6 +2601,12 @@ export default function Home() {
     // Wave 12 Fix 7: the approved-membership flag is re-derived
     // every run, never carried across users or runs.
     setHasApprovedMembership(false);
+    // Wave 27 Job C — same for the membership role / school name
+    // (see the state comment): a run that ends without a
+    // membership must not keep the previous run's admin role on
+    // the version badge.
+    setMembershipRole(null);
+    setMembershipSchoolName(null);
     setAdminRouteTaken(false);
     // Wave 15 Job 1: the wizard's verified-school hint is
     // re-derived every run too — a stale school name must never
@@ -2631,6 +2728,13 @@ export default function Home() {
             token,
           );
           if (cancelled) return;
+          // Wave 27 Job C — record the approved membership role
+          // for the version badge / Account modal (same rule as
+          // the API path below: approved only — a pending or
+          // rejected membership grants no school access yet).
+          if (existing?.status === "approved" && existing.role) {
+            setMembershipRole(existing.role);
+          }
           if (
             !isRejectedNonStudentMembership(
               existing
@@ -2666,6 +2770,26 @@ export default function Home() {
         if (!res.ok) throw new Error(`school detect ${res.status}`);
         const api = (await res.json()) as SchoolDetectResult;
         if (cancelled) return;
+        // Wave 27 Job C — record the APPROVED membership role for
+        // the version badge / Account modal / Plan line: the
+        // onboarding columns can be null for an approved member
+        // (the School Admin who created the school — registerSchool
+        // writes school_memberships, never the onboarding columns),
+        // and this is the per-account source that saves the badge
+        // from the device mirror. Pending / rejected memberships
+        // are NOT recorded: the member has no school access yet,
+        // so the onboarding role (or the individual default) is
+        // the honest version until approval lands. A matched user
+        // with no membership reports the onboarding role as
+        // api.role — that source already feeds the badge through
+        // onboardingState, so it needs no second copy here.
+        if (
+          api.hasMembership &&
+          api.membershipStatus === "approved" &&
+          api.role
+        ) {
+          setMembershipRole(api.role);
+        }
         // The once-per-sign-in routing decision is made now, whatever
         // the route turns out to be — consume the flag so a reload or
         // a return to the Hub later can never bounce the admin away.
@@ -2704,6 +2828,12 @@ export default function Home() {
           // Read-only: this never writes onboarding or membership.
           if (api.hasMembership && api.membershipStatus === "approved") {
             setHasApprovedMembership(true);
+            // Wave 27 Job C — the school name for the Account
+            // modal's School Plan line (a School Plan account must
+            // never be presented as Free). Only for an approved
+            // membership: the name is the plan holder, not a
+            // domain guess.
+            if (api.school) setMembershipSchoolName(api.school.name);
           }
           if (routePending) {
             // Wave 8: the admin redirect is about to fire — the
@@ -2771,6 +2901,13 @@ export default function Home() {
           token
         );
         if (cancelled) return;
+        // Wave 27 Job C — approved membership role for the version
+        // badge / Account modal (fallback path; same approved-only
+        // rule as the API path above).
+        if (membership?.status === "approved" && membership.role) {
+          setMembershipRole(membership.role);
+          setMembershipSchoolName(school.name);
+        }
         if (
           effectiveSchoolRole(
             membership?.role ?? null,
@@ -2806,6 +2943,17 @@ export default function Home() {
       if (!membership) {
         clearSchool();
         return;
+      }
+      // Wave 27 Job C — approved membership role for the version
+      // badge / Account modal (fallback path; same approved-only
+      // rule as the API path above). A student member's school
+      // name comes from matchedSchool via loadStudentSchool
+      // below; a non-student member's comes from here.
+      if (membership.status === "approved" && membership.role) {
+        setMembershipRole(membership.role);
+        if (membership.role !== "student") {
+          setMembershipSchoolName(school.name);
+        }
       }
       const access = detectSchoolAccess(user.email, [school], membership?.role ?? null);
       if (!access.matched || access.role !== "student") {
@@ -4465,8 +4613,26 @@ export default function Home() {
                   badge while the role is unknown beats a wrong
                   badge — and a failed onboarding read degrades to
                   null instead of leaving the badge hidden forever
-                  (see refreshAuth). */}
-              {user && profileUserId === user.id && (
+                  (see refreshAuth). Wave 27 Job C: the Wave 23
+                  gate was not enough — profileUserId lands while
+                  the role sources are still null (a failed
+                  onboarding read, or the membership role still
+                  in flight from detection), and the badge then
+                  resolved from the shared device mirror: the Dec
+                  9 re-test still saw "Student" right after
+                  sign-in and on the Arena page, before it
+                  resolved to Teacher. The badge now renders only
+                  when the version is KNOWN for this user
+                  (knownVersion — a stored choice, a role from
+                  either source, or every source settled with no
+                  role); until then it shows a neutral "Loading…"
+                  pill, never a guessed role. */}
+              {user && !versionReady && (
+                <span className="rounded-full bg-ink-100 px-1.5 py-0.5 text-[10px] font-bold text-ink-500 ring-1 ring-inset ring-ink-200">
+                  Loading…
+                </span>
+              )}
+              {user && versionReady && (
                 <span className="rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
                   {SITE_VERSION_LABELS[effectiveSiteVersion]}
                 </span>
@@ -7001,6 +7167,20 @@ export default function Home() {
         // also passed for the stale signed-out null. See
         // AuthModal's currentVersion.
         profileLoaded={user !== null && profileUserId === user.id}
+        // Wave 27 Job C — the approved membership role (the detect
+        // result) and whether the version is KNOWN for this user:
+        // the modal resolves its version from the membership role
+        // when the onboarding columns are null (the School Admin
+        // who created the school), and stays on "Loading your
+        // version…" until every role source has reported instead
+        // of guessing from the device mirror. schoolPlanName is
+        // the School Plan line: a School Plan account must never
+        // be presented as Free in Plan & billing.
+        membershipRole={membershipRole ?? undefined}
+        versionReady={versionReady}
+        schoolPlanName={
+          matchedSchool?.name ?? membershipSchoolName ?? undefined
+        }
         onAuthChanged={refreshAuth}
         style={style}
         onStyleChange={setStyle}

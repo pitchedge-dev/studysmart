@@ -18,9 +18,9 @@ import {
 import type { AccountSection } from "@/lib/navGroups";
 import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
-  resolveEffectiveSiteVersion,
   resolveEffectiveToggleUnlocked,
   resolveEnteredCode,
+  resolveKnownSiteVersion,
   routeAfterVersionSwitch,
   SITE_VERSION_DESCRIPTIONS,
   SITE_VERSION_LABELS,
@@ -134,6 +134,9 @@ export default function AuthModal({
   user,
   profile,
   profileLoaded,
+  membershipRole,
+  versionReady,
+  schoolPlanName,
   onAuthChanged,
   style,
   onStyleChange,
@@ -160,6 +163,38 @@ export default function AuthModal({
    * fallbacks apply.
    */
   profileLoaded?: boolean;
+  /**
+   * Wave 27 Job C — the signed-in user's APPROVED school-membership
+   * role (e.g. "school_admin"), as the caller's school detection /
+   * membership load reports it. The onboarding columns can be null
+   * for an approved member (the School Admin who created the school
+   * — registerSchool writes school_memberships, never the onboarding
+   * columns), so without this the modal resolved from the shared
+   * device mirror and showed "Student" for an approved School Admin
+   * (Dec 9 re-test). The membership role is the account's own role:
+   * it outranks the mirror exactly like the onboarding role does.
+   */
+  membershipRole?: string | null;
+  /**
+   * Wave 27 Job C — whether the version is KNOWN for this user
+   * (every per-account role source has reported). When the caller
+   * passes it, it governs the version block's loading state
+   * instead of profileLoaded: profileLoaded can be true while the
+   * membership role is still in flight from detection, and the
+   * modal would then guess from the device mirror. While false the
+   * modal shows "Loading your version…", never a guessed version.
+   * When omitted, profileLoaded (or a non-null profile) is the
+   * signal, as before.
+   */
+  versionReady?: boolean;
+  /**
+   * Wave 27 Job C — the name of the school whose School Plan
+   * covers this account (an approved membership). When set, Plan &
+   * billing names the School Plan instead of presenting the
+   * account as Free — the Dec 9 re-test's School Admin saw Free
+   * copy despite holding an approved School Admin membership.
+   */
+  schoolPlanName?: string | null;
   onAuthChanged: () => void;
   style: StyleId;
   onStyleChange: (id: StyleId) => void;
@@ -305,7 +340,7 @@ export default function AuthModal({
       // Site version (Wave 6, shared read path since Wave 7): the
       // profile wins when migration 0035 is applied; otherwise the
       // per-device fallback from the last switch on this device.
-      // resolveEffectiveSiteVersion / resolveEffectiveToggleUnlocked
+      // resolveKnownSiteVersion / resolveEffectiveToggleUnlocked
       // (lib/accessCodes.ts) implement that rule once for both
       // surfaces — never read profile-or-storage inline here.
       // Never default a teacher to student silently — the stored
@@ -327,15 +362,29 @@ export default function AuthModal({
       // the signed-out "student" stayed on screen until a
       // profile field happened to change: the Dec 9 re-test's
       // flash, with "Loading your version…" never shown.
+      // Wave 27 Job C: the approved membership role is a second
+      // per-account role source (see the membershipRole prop):
+      // an approved School Admin's onboarding columns are null,
+      // so without it the modal read the device mirror and
+      // showed "Student". And the settled signal is versionReady
+      // when the caller passes it — profileLoaded can be true
+      // while the membership role is still in flight from
+      // detection, and resolving then would guess from the
+      // mirror. While unsettled the version stays null and the
+      // render shows "Loading your version…".
       if (!user) {
         setCurrentVersion(null);
-      } else if ((profileLoaded ?? profile !== null) === false) {
+      } else if (
+        (versionReady ?? profileLoaded ?? profile !== null) === false
+      ) {
         setCurrentVersion(null);
       } else {
         setCurrentVersion(
-          resolveEffectiveSiteVersion(
+          resolveKnownSiteVersion(
             profile,
             profile?.onboarding_school_role ?? null,
+            membershipRole ?? null,
+            versionReady ?? profileLoaded ?? profile !== null,
           ),
         );
       }
@@ -362,7 +411,7 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.onboarding_school_role]);
+  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.onboarding_school_role]);
 
   // A Scholar code typed at sign-up — before the account existed,
   // or while email confirmation was still pending — waits in
@@ -1209,11 +1258,31 @@ export default function AuthModal({
                   </a>
                 </p>
               )}
-              <p className="mt-1 text-xs leading-relaxed text-ink-500">
-                Free gives you 2 study guides a week, 4 homework problems a
-                day, and 10 Battle Arena games a week. Scholar ($5.99/month)
-                makes everything unlimited.
-              </p>
+              {/* Wave 27 Job C — a School Plan account (an approved
+                  membership at the named school) is NOT a Free
+                  account: the old copy below presented every
+                  account as Free, so the Dec 9 re-test's School
+                  Admin saw "Free" in Plan & billing despite
+                  holding an approved School Admin membership.
+                  The School Plan line names the school; Scholar
+                  stays offered below as a separate individual
+                  upgrade. When no school covers the account the
+                  Free copy is the honest one. */}
+              {schoolPlanName ? (
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  School Plan — {schoolPlanName}: your school covers
+                  StudySMART, so school features are included.
+                  Scholar (${SCHOLAR_PRICE_MONTHLY}/month) is a
+                  separate individual upgrade that makes everything
+                  unlimited.
+                </p>
+              ) : (
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  Free gives you 2 study guides a week, 4 homework problems a
+                  day, and 10 Battle Arena games a week. Scholar ($5.99/month)
+                  makes everything unlimited.
+                </p>
+              )}
               <div className="mt-2 flex flex-wrap items-start gap-2">
                 <ScholarCheckoutButton />
                 <ManageSubscriptionButton />
