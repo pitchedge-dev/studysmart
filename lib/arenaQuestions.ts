@@ -220,5 +220,124 @@ export function cleanQuestions<T extends ArenaQuestionLike>(
 export function dedupeQuestions<T extends ArenaQuestionLike>(
   questions: T[]
 ): T[] {
-  return cleanQuestions(questions);
+  return scrubGameQuestions(questions);
+}
+
+// ---------------------------------------------------------------------------
+// Same-fact / contradiction scrub (Wave 21 Job C).
+//
+// The Dec 8 re-test caught one Arena 3D game contradicting itself:
+// tile 12 accepted Saturn for "most moons", tile 15 marked Saturn
+// WRONG with correct answer Jupiter. (Saturn is correct — 274
+// confirmed moons vs Jupiter's 95.) The two questions were
+// paraphrases of the same fact, so the exact-text dedupe in
+// cleanQuestions never saw them as duplicates, and nothing else
+// compared their answers.
+//
+// A prompt tweak alone cannot guarantee this — the model can always
+// rephrase. So the built question bank is scrubbed AFTER generation
+// and BEFORE the game starts (a post-build validation step, not a
+// prompt): any later question that asks the same fact as an earlier
+// one is dropped, whether its answer agrees (a boring repeat) or
+// disagrees (a contradiction — the game would grade the same fact
+// two ways). The first occurrence always wins: it is the one that
+// was already repaired and validated.
+//
+// "Same fact" is a word-overlap rule on the question text's
+// distinctive words (stopwords out, see contentWords): two
+// questions are the same fact when they share at least 2
+// distinctive words AND either their Jaccard similarity is over
+// 0.5 or the smaller word set is at least 80% covered by the
+// larger. That catches the re-test pair — "Which planet has the
+// most moons?" {planet, moons} vs "Which planet has the largest
+// number of confirmed moons?" {planet, largest, number, confirmed,
+// moons}: 2 shared words, the smaller set fully covered — while
+// sparing genuinely different questions that merely share topic
+// words: "Which planet is known as the Red Planet?" {planet,
+// known, red} shares only 1 word with the moons question, and
+// "How many moons does Saturn have?" vs "How many moons does
+// Jupiter have?" share 2 words but at Jaccard 0.5 and 67%
+// coverage — different facts, different answers, both kept.
+//
+// The rule is deliberately conservative in the OTHER direction:
+// two near-duplicate questions about genuinely different facts
+// (e.g. "What is the largest planet?" vs the moons paraphrase)
+// can be dropped as the same fact. That costs one question slot,
+// never a contradiction — and the server refills dropped slots in
+// its top-up loop, so the served game still reaches its count.
+// A dropped question is always the safe failure; a kept
+// contradiction is the bug.
+/** Distinctive words of a question's text (stopwords out). */
+export function questionFactWords(text: string): string[] {
+  return contentWords(text);
+}
+
+/** The overlap rule above: do these two question texts ask the
+ *  same fact? Pure text comparison — no AI, no network. */
+export function sameFactQuestion(a: string, b: string): boolean {
+  const wordsA = contentWords(a);
+  const wordsB = contentWords(b);
+  if (wordsA.length === 0 || wordsB.length === 0) return false;
+  const setA = new Set(wordsA);
+  const setB = new Set(wordsB);
+  let shared = 0;
+  for (const w of setA) if (setB.has(w)) shared += 1;
+  if (shared < 2) return false;
+  const union = new Set([...setA, ...setB]).size;
+  const jaccard = union === 0 ? 0 : shared / union;
+  const overlap = shared / Math.min(setA.size, setB.size);
+  return jaccard > 0.5 || overlap >= 0.8;
+}
+
+/**
+ * Pairs of questions in one game that ask the same fact but give
+ * DIFFERENT correct answers — the contradictions that would make
+ * the game grade one fact two ways. Each pair is { first, second }
+ * (0-based indexes, first < second); the second is the one the
+ * scrub drops. A same-fact pair with the SAME answer is a repeat,
+ * not a contradiction, so it is not listed here — scrubGameQuestions
+ * still drops it, but the validator only flags contradictions.
+ */
+export function findContradictoryQuestions<T extends ArenaQuestionLike>(
+  questions: T[]
+): Array<{ first: number; second: number }> {
+  const out: Array<{ first: number; second: number }> = [];
+  const list = questions ?? [];
+  for (let j = 1; j < list.length; j += 1) {
+    for (let i = 0; i < j; i += 1) {
+      if (!sameFactQuestion(list[i]?.question ?? "", list[j]?.question ?? "")) {
+        continue;
+      }
+      if (!sameAnswer(list[i]?.correctAnswer ?? "", list[j]?.correctAnswer ?? "")) {
+        out.push({ first: i, second: j });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Scrub a built question bank before the game starts: exact
+ * dedupe + repair (cleanQuestions), then drop every later question
+ * that asks the same fact as one already kept — same answer (a
+ * repeat) or different answer (a contradiction). The first
+ * occurrence always wins. Order is preserved; a bank with no
+ * repeats comes back unchanged.
+ */
+export function scrubGameQuestions<T extends ArenaQuestionLike>(
+  questions: T[]
+): T[] {
+  const cleaned = cleanQuestions(questions);
+  const out: T[] = [];
+  for (const q of cleaned) {
+    let duplicate = false;
+    for (const kept of out) {
+      if (sameFactQuestion(kept.question, q.question)) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (!duplicate) out.push(q);
+  }
+  return out;
 }

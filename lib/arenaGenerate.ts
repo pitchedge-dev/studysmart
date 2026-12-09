@@ -18,7 +18,7 @@
  */
 import { z } from "zod";
 import type { CoreMessage } from "ai";
-import { normalizeAnswer } from "./arenaQuestions";
+import { findContradictoryQuestions, normalizeAnswer } from "./arenaQuestions";
 import type { AgeTierId } from "./ageTier";
 
 /**
@@ -342,10 +342,12 @@ export function deriveCardsFromQuestions(
  * problem found — empty means the game is exactly what the student
  * asked for: the FULL question count for the chosen length, each
  * question with exactly 4 distinct options, one correct answer among
- * them, an explanation, points in the 100–500 band, and no repeated
- * question. A game with problems is still playable where possible;
- * the caller shows the shortfall honestly instead of pretending the
- * game is complete.
+ * them, an explanation, points in the 100–500 band, no repeated
+ * question, and no two questions asking the same fact with different
+ * answers (Wave 21 Job C — the Dec 8 "most moons" contradiction:
+ * one tile graded Saturn right, another graded it wrong). A game
+ * with problems is still playable where possible; the caller shows
+ * the shortfall honestly instead of pretending the game is complete.
  */
 export function validateFullGame(
   game: ArenaGeneratedGame | null | undefined,
@@ -399,6 +401,17 @@ export function validateFullGame(
       problems.push(`${label} has no points value in the 100–500 range.`);
     }
   });
+  // Wave 21 Job C — same-fact contradictions: two questions asking
+  // the same thing with different answers would grade one fact two
+  // ways in a single game. The scrub in lib/arenaQuestions.ts
+  // removes these before play; the validator flags them so a game
+  // that was never scrubbed (a saved / browsed game) is caught
+  // here instead of reaching a player.
+  for (const pair of findContradictoryQuestions(questions)) {
+    problems.push(
+      `Question ${pair.second + 1} contradicts Question ${pair.first + 1}: both ask the same thing but give different answers.`
+    );
+  }
   return problems;
 }
 

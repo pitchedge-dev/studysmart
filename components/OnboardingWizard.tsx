@@ -810,12 +810,25 @@ export default function OnboardingWizard({
                 );
               })}
             </div>
+            {/* Wave 21 Job C — one back label for the role flow.
+                The code step's back button reads "← Pick a different
+                role", but this screen — the screen you reach BY
+                picking a different role — used to read "← Back"
+                (Dec 8 re-test: the teacher /?role= flow showed
+                "← Back" while the student flow showed "← Pick a
+                different role"). When a role is already selected
+                (deep link, or back from the code step) this screen
+                IS the pick-a-different-role screen, so its back
+                button says so; with no role picked yet it is a
+                plain back to the "Are you part of a school?" step.
+                The destination is unchanged (the ask step) — only
+                the label is consistent now. */}
             <button
               type="button"
               onClick={() => setStep("ask")}
               className="text-xs font-semibold text-ink-500 underline"
             >
-              ← Back
+              {role ? "← Pick a different role" : "← Back"}
             </button>
           </div>
         )}

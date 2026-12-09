@@ -17,13 +17,22 @@
  * 1.5s later, and dismissing was explicitly "not now, not never",
  * so the next guide prompted again. Only submitting silenced it.
  * The per-guide rule is kept, but it no longer stands alone):
- *   - At most ONE automatic prompt per day, across both triggers —
- *     the first auto-prompt of the day marks the day, and no
- *     further automatic prompt fires until tomorrow, whether the
- *     student submitted or dismissed ("Not now" / X). The menu's
- *     "Give feedback" button and the Suggestions board stay
- *     available any time — this cap only throttles the automatic
- *     pop-up, never the feature itself.
+ *   - At most ONE automatic prompt per day, PER ACCOUNT, across
+ *     both triggers — the first auto-prompt of the day marks the
+ *     day, and no further automatic prompt fires until tomorrow,
+ *     whether the student submitted or dismissed ("Not now" / X).
+ *     The menu's "Give feedback" button and the Suggestions board
+ *     stay available any time — this cap only throttles the
+ *     automatic pop-up, never the feature itself.
+ *     (Wave 21 Job C: the cap used to be profile-wide — one
+ *     localStorage key shared by every account on the browser —
+ *     so on a shared device the first student to get the prompt
+ *     consumed the day for every other student, and a brand-new
+ *     account (Dec 8 re-test: signup26, signup27) never saw the
+ *     toast on its first guide. The stamp now lives under a
+ *     per-account key — feedbackLastPromptDayKey(userId) — so a
+ *     different account gets its own prompt. A signed-out guest
+ *     keeps the original un-suffixed key, exactly as before.)
  *   - Never twice for the same guide (the per-guide list below).
  *   - Never while the prompt is already open.
  *   - Never again in this session once the student has successfully
@@ -56,9 +65,33 @@ export const FEEDBACK_PROMPTED_GUIDES_KEY =
   "studysmart-feedback-prompted-guides";
 export const FEEDBACK_SUBMITTED_KEY = "studysmart-feedback-submitted";
 /** localStorage key for the once-per-day automatic-prompt cap: the
- *  local calendar day (YYYY-MM-DD) the last automatic prompt fired. */
+ *  local calendar day (YYYY-MM-DD) the last automatic prompt fired.
+ *  This is the GUEST key — a signed-out student has no account id,
+ *  so the stamp lives here exactly as before Wave 21 (a guest's own
+ *  day stamp is never wiped or moved). A signed-in account's stamp
+ *  lives under feedbackLastPromptDayKey(userId) instead, so one
+ *  account's prompt never consumes another account's day. */
 export const FEEDBACK_LAST_PROMPT_DAY_KEY =
   "studysmart-feedback-last-prompted-day";
+
+/**
+ * The storage key for an account's once-per-day cap stamp (Wave 21
+ * Job C). A signed-in account gets its own key — the base key plus
+ * ":<user id>" — so a different account on the same browser (a
+ * shared device, or a fresh account in the same profile) gets its
+ * own prompt instead of inheriting the first account's day. A
+ * signed-out guest (null / empty id) uses the base key, unchanged.
+ * The id is used verbatim — Supabase user ids are UUIDs, so they
+ * carry no characters that would break a storage key — and an
+ * empty/blank id falls back to the guest key rather than minting a
+ * key for nobody.
+ */
+export function feedbackLastPromptDayKey(
+  userId?: string | null
+): string {
+  const id = typeof userId === "string" ? userId.trim() : "";
+  return id ? `${FEEDBACK_LAST_PROMPT_DAY_KEY}:${id}` : FEEDBACK_LAST_PROMPT_DAY_KEY;
+}
 
 /** How long after the trigger event the prompt appears. */
 export const FEEDBACK_PROMPT_DELAY_MS = 1500;
@@ -97,13 +130,17 @@ export function dayStringFor(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-/** The day the last automatic prompt fired, or null. Never throws. */
+/** The day the last automatic prompt fired for this account (or
+ *  guest), or null. Never throws. `userId` is the signed-in
+ *  account's id, or null for a signed-out guest — see
+ *  feedbackLastPromptDayKey. */
 export function readLastPromptDay(
-  storage: PromptStorage | null | undefined
+  storage: PromptStorage | null | undefined,
+  userId?: string | null
 ): string | null {
   if (!storage) return null;
   try {
-    const raw = storage.getItem(FEEDBACK_LAST_PROMPT_DAY_KEY);
+    const raw = storage.getItem(feedbackLastPromptDayKey(userId));
     return typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw)
       ? raw
       : null;
@@ -112,23 +149,27 @@ export function readLastPromptDay(
   }
 }
 
-/** True when an automatic prompt already fired today. Never throws. */
+/** True when an automatic prompt already fired today for this
+ *  account (or guest). Never throws. */
 export function hasPromptedToday(
   storage: PromptStorage | null | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  userId?: string | null
 ): boolean {
-  const last = readLastPromptDay(storage);
+  const last = readLastPromptDay(storage, userId);
   return last !== null && last === dayStringFor(now);
 }
 
-/** Record that an automatic prompt fired today. Never throws. */
+/** Record that an automatic prompt fired today for this account
+ *  (or guest). Never throws. */
 export function markPromptedToday(
   storage: PromptStorage | null | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  userId?: string | null
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(FEEDBACK_LAST_PROMPT_DAY_KEY, dayStringFor(now));
+    storage.setItem(feedbackLastPromptDayKey(userId), dayStringFor(now));
   } catch {
     // Best-effort only.
   }

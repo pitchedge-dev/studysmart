@@ -101,6 +101,41 @@ export default function VideoStudio({
   const [recording, setRecording] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [downloadNote, setDownloadNote] = useState<string | null>(null);
+  /** Wave 21 Job C — the recording lifecycle, and why it is refs
+   *  and not just the `recording` state:
+   *
+   *  THE BREAK (Dec 8 re-test): the download never materialised.
+   *  downloadVideo() started a MediaRecorder and then ran its own
+   *  fixed-duration draw loop (~139s for the Photosynthesis video)
+   *  that had NOTHING to do with the player. The .webm was gated
+   *  on recorder.onstop, which only fires via recorder.stop(),
+   *  which only ran at the END of that loop. Watching the video to
+   *  the end — or tapping the player's "Finish video" — could never
+   *  reach it: the player and the recorder ran on separate clocks,
+   *  so a playthrough with skipped scenes finished long before the
+   *  loop did, the button sat on "Recording…" with nothing the
+   *  student could do, and any throw in the loop (or an unmount)
+   *  stranded it there forever — recorder.stop() never ran, no
+   *  download, no recovery.
+   *
+   *  The fix couples the recorder to the video instead of the wall
+   *  clock: the loop is abortable (stopRecordingRef, checked every
+   *  tick), the recorder is always stopped in a finally (so a throw
+   *  can never strand it on "Recording…"), and THREE finish paths
+   *  all land on the same stop — the player ending or "Finish
+   *  video" (handleWatchComplete below), the Download button while
+   *  recording (now "Finish recording & save .webm", enabled — it
+   *  finishes the recording instead of sitting disabled), and the
+   *  loop's own end. Skipping scenes cannot break it any more:
+   *  skipping only moves the player, and the player finishing is
+   *  itself a finish path. recordingRef mirrors the state so the
+   *  async loop and the player callback can read it without a
+   *  stale closure; recorderRef owns the live MediaRecorder so
+   *  any path can stop it exactly once. */
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const stopRecordingRef = useRef(false);
+  const recordingRef = useRef(false);
+  const aliveRef = useRef(true);
   /** Wave 15 Job 4 — apply a bookmarklet import once per new value. */
   const appliedInitialRef = useRef({ topic: "", notes: "" });
   useEffect(() => {
@@ -266,9 +301,16 @@ export default function VideoStudio({
 
   /** Download the animation as a silent .webm (MediaRecorder canvas
    *  capture). Narration cannot be captured from speech synthesis —
-   *  the UI says so, honestly. */
+   *  the UI says so, honestly.
+   *
+   *  Wave 21 Job C — the recording FINISHES instead of running out
+   *  a fixed clock (see the refs above): the draw loop aborts the
+   *  moment stopRecordingRef is set, and the recorder is stopped in
+   *  a finally, so the download is produced by any finish path —
+   *  the video ending, "Finish video", the Finish-recording button,
+   *  or the loop's own end — and never strands on "Recording…". */
   async function downloadVideo() {
-    if (!scenes || scenes.length === 0 || recording) return;
+    if (!scenes || scenes.length === 0 || recordingRef.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const stream = canvas.captureStream(30);
@@ -286,42 +328,122 @@ export default function VideoStudio({
       if (e.data.size > 0) chunks.push(e.data);
     };
     recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: "video/webm" });
-      const url = URL.createObjectURL(blob);
-      setDownloadUrl(url);
-      setDownloadNote("Downloaded video is silent — the browser can't record the spoken narration. Captions are baked into the animation. It saves as .webm only — the browser can't convert the recording to .mp4.");
+      recorderRef.current = null;
+      recordingRef.current = false;
+      // The component may have unmounted while the recorder
+      // stopped — never set state on a dead component.
+      if (!aliveRef.current) return;
+      if (chunks.length === 0) {
+        setDownloadNote("The recording stopped before any frames were captured — press Download Video (.webm) and let it record for a moment, then finish it.");
+      } else {
+        const blob = new Blob(chunks, { type: "video/webm" });
+        const url = URL.createObjectURL(blob);
+        setDownloadUrl(url);
+        setDownloadNote("Downloaded video is silent — the browser can't record the spoken narration. Captions are baked into the animation. It saves as .webm only — the browser can't convert the recording to .mp4.");
+      }
       setRecording(false);
     };
+    recorder.onerror = () => {
+      // A recorder error must never strand the button on
+      // "Recording…": abort the loop and clear the state; the
+      // finally in the draw loop below stops the recorder.
+      stopRecordingRef.current = true;
+      recordingRef.current = false;
+      if (aliveRef.current) {
+        setDownloadNote("The recording hit a browser error and stopped — press Download Video (.webm) to try again.");
+        setRecording(false);
+      }
+    };
+    recorderRef.current = recorder;
+    stopRecordingRef.current = false;
+    recordingRef.current = true;
     setRecording(true);
-    setDownloadNote("Recording the animation… play the video to capture it.");
-    recorder.start();
-    // Draw each scene onto the canvas for its spoken duration —
-    // one genuinely animated frame per tick (see drawSceneFrame),
-    // paced by the same timing the player uses.
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      recorder.stop();
+    setDownloadNote("Recording the animation… it finishes when the video ends — or tap “Finish recording” below to save it now.");
+    // A 250ms timeslice flushes data as it is captured, so a
+    // stop at any moment still has the frames recorded so far.
+    try {
+      recorder.start(250);
+    } catch {
+      // start() itself refused (e.g. the stream ended) — clear
+      // the state at once instead of stranding "Recording…".
+      recorderRef.current = null;
+      recordingRef.current = false;
+      setRecording(false);
+      setDownloadNote("This browser couldn't start recording video — try Chrome on a Chromebook or computer.");
       return;
     }
-    const conceptTitleBefore = (index: number): string => {
-      for (let i = index - 1; i >= 0; i -= 1) {
-        if (!isPracticeScene(scenes[i])) return scenes[i].title;
+    try {
+      // Draw each scene onto the canvas for its spoken duration —
+      // one genuinely animated frame per tick (see drawSceneFrame),
+      // paced by the same timing the player uses. The loop checks
+      // the abort flag every tick: finishing the video (or the
+      // Finish-recording button) stops the recording at once
+      // instead of waiting out the whole video's length.
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const conceptTitleBefore = (index: number): string => {
+        for (let i = index - 1; i >= 0; i -= 1) {
+          if (!isPracticeScene(scenes[i])) return scenes[i].title;
+        }
+        return title;
+      };
+      for (let s = 0; s < scenes.length && !stopRecordingRef.current; s += 1) {
+        const scene = scenes[s];
+        const dur = sceneDurationSeconds(scene.narration, scene) * 1000;
+        const started = Date.now();
+        const label = isPracticeScene(scene)
+          ? `Quick check · after "${conceptTitleBefore(s)}"`
+          : `Scene ${s + 1} of ${scenes.length} · ${scene.title}`;
+        while (!stopRecordingRef.current && Date.now() - started < dur) {
+          drawSceneFrame(ctx, scene, downloadFrameAt(scene, Date.now() - started), label);
+          await new Promise((r) => window.setTimeout(r, 100));
+        }
       }
-      return title;
-    };
-    for (let s = 0; s < scenes.length; s += 1) {
-      const scene = scenes[s];
-      const dur = sceneDurationSeconds(scene.narration, scene) * 1000;
-      const started = Date.now();
-      const label = isPracticeScene(scene)
-        ? `Quick check · after "${conceptTitleBefore(s)}"`
-        : `Scene ${s + 1} of ${scenes.length} · ${scene.title}`;
-      while (Date.now() - started < dur) {
-        drawSceneFrame(ctx, scene, downloadFrameAt(scene, Date.now() - started), label);
-        await new Promise((r) => window.setTimeout(r, 100));
-      }
+    } finally {
+      // The one place the recorder is stopped: the loop ending, an
+      // abort, or a throw in the draw code all land here, so the
+      // download is produced (onstop) and "Recording…" can never
+      // stick. stopRecorderSafely is a no-op when another finish
+      // path already stopped it.
+      stopRecorderSafely();
     }
-    recorder.stop();
+  }
+
+  /** Stop the live recorder, if one is recording — exactly once.
+   *  onstop (above) is what produces the download and clears the
+   *  state, so this only ever calls stop(); it never touches state
+   *  itself. Safe to call from any finish path. */
+  function stopRecorderSafely() {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    recorderRef.current = null;
+    try {
+      if (recorder.state === "recording") recorder.stop();
+    } catch {
+      // Already stopped, or the browser refused — the finally in
+      // downloadVideo and the onstop handler still clear the state.
+    }
+  }
+
+  /** Finish the recording NOW and produce the .webm from the frames
+   *  captured so far: the Download button's job while recording,
+   *  and what the player ending calls. The draw loop sees the abort
+   *  flag on its next tick and its finally no-ops on the recorder
+   *  this already stopped. */
+  function finishRecording() {
+    if (!recordingRef.current) return;
+    stopRecordingRef.current = true;
+    stopRecorderSafely();
+  }
+
+  /** The player ended — watched to the end, or "Finish video"
+   *  tapped (ExplainerPlayer calls this exactly once). A recording
+   *  in progress finishes with it: the .webm is produced instead
+   *  of the recorder running on alone. Then the parent's own
+   *  watch-complete (XP) runs as before. */
+  function handleWatchComplete() {
+    if (recordingRef.current) finishRecording();
+    onWatchComplete?.();
   }
 
   function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, lineHeight: number) {
@@ -343,9 +465,16 @@ export default function VideoStudio({
 
   // Hidden render canvas for the download capture.
   useEffect(() => {
+    aliveRef.current = true;
     return () => {
+      aliveRef.current = false;
+      // Unmounting mid-recording: stop the recorder so it does
+      // not keep capturing a detached canvas. onstop is guarded
+      // by aliveRef, so no state is set on the dead component.
+      stopRecorderSafely();
       if (downloadUrl) URL.revokeObjectURL(downloadUrl);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [downloadUrl]);
 
   return (
@@ -440,7 +569,12 @@ export default function VideoStudio({
               a video that matches your lesson.
             </p>
           )}
-          <ExplainerPlayer title={title} scenes={scenes} onWatchComplete={onWatchComplete} />
+          {/* Wave 21 Job C: the player's watch-complete finishes an
+              in-progress recording (handleWatchComplete) — watching
+              to the end, or tapping "Finish video", produces the
+              .webm instead of leaving the recorder running on its
+              own clock. */}
+          <ExplainerPlayer title={title} scenes={scenes} onWatchComplete={handleWatchComplete} />
           <p className="text-xs font-medium text-ink-400">
             About {Math.round(totalVideoSeconds(scenes))}s · {scenes.filter(isConceptScene).length} concepts, each
             followed by a quick practice question · Voice: your browser's most natural voice (change it in the
@@ -461,8 +595,18 @@ export default function VideoStudio({
                 <Swords className="h-4 w-4" /> Launch Battle Arena From This Video
               </button>
             )}
-            <button type="button" onClick={downloadVideo} disabled={recording} className="btn-secondary text-xs">
-              <Download className="h-4 w-4" /> {recording ? "Recording…" : "Download Video (.webm)"}
+            {/* Wave 21 Job C: while recording, this button FINISHES
+                the recording and produces the .webm — it used to sit
+                disabled as "Recording…" with nothing the student
+                could do while the recorder ran out its own clock,
+                and "Finish video" in the player could not reach it
+                at all. */}
+            <button
+              type="button"
+              onClick={recording ? finishRecording : downloadVideo}
+              className="btn-secondary text-xs"
+            >
+              <Download className="h-4 w-4" /> {recording ? "Finish recording & save .webm" : "Download Video (.webm)"}
             </button>
           </div>
           {downloadNote && <p className="text-xs font-medium text-ink-500">{downloadNote}</p>}

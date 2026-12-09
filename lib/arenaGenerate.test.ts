@@ -227,6 +227,37 @@ delete (noPoints.questions[5] as { points?: number }).points;
 assert.ok(
   validateFullGame(noPoints, 10).some((p) => p.includes("no points value"))
 );
+// Wave 21 Job C — a same-fact contradiction fails: two questions
+// asking "most moons" with different answers would grade one fact
+// two ways in a single game (Dec 8 re-test: Saturn right on one
+// tile, wrong on another). The scrub removes these before play;
+// the validator flags a game that was never scrubbed.
+const contradictory = validGame(10);
+contradictory.questions[6] = {
+  question: "Which planet has the most moons?",
+  options: ["Saturn", "Jupiter", "Mars", "Neptune"],
+  correctAnswer: "Saturn",
+  explanation: "Saturn has the most confirmed moons.",
+  points: 200,
+};
+contradictory.questions[7] = {
+  question: "Which planet has the largest number of confirmed moons?",
+  options: ["Saturn", "Jupiter", "Mars", "Neptune"],
+  correctAnswer: "Jupiter",
+  explanation: "Jupiter has the most confirmed moons.",
+  points: 200,
+};
+assert.ok(
+  validateFullGame(contradictory, 10).some((p) =>
+    p.includes("Question 8 contradicts Question 7")
+  ),
+  "a same-fact contradiction is flagged with both question numbers"
+);
+assert.ok(
+  validateFullGame(contradictory, 10).some((p) =>
+    p.includes("give different answers")
+  )
+);
 // No game at all fails.
 assert.deepStrictEqual(validateFullGame(null, 20), ["No game was returned."]);
 
