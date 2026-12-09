@@ -83,11 +83,31 @@ export function isSiteVersion(value: unknown): value is SiteVersion {
  *  the Educator Portal version; students use the main app. Null
  *  when the account has no school role at all (an individual
  *  learner) — the caller then falls through to the device mirror
- *  and the student default, exactly as before. */
+ *  and the student default, exactly as before.
+ *
+ *  Wave 27 Job C — the role words here must be the REAL ones.
+ *  Onboarding roles are "student" | "teacher" | "administration" |
+ *  "tech_department" (lib/roleCodes.ts) and membership roles are
+ *  "school_admin" | "teacher" | "student" | "tech_department"
+ *  (lib/school.ts). The old check only matched "teacher" | "admin"
+ *  | "tech" — "administration", "tech_department" and
+ *  "school_admin" all fell through to null, so an approved School
+ *  Admin (whose role is "administration" on the profile, or
+ *  "school_admin" on the membership) read the device mirror and
+ *  showed "Student" — the Dec 9 re-test's School Admin badge.
+ *  The legacy "admin" / "tech" words stay accepted so an older
+ *  stored value still resolves instead of stranding the account. */
 export function siteVersionForRole(
   role: OnboardingRole | string | null | undefined,
 ): SiteVersion | null {
-  if (role === "teacher" || role === "admin" || role === "tech") {
+  if (
+    role === "teacher" ||
+    role === "administration" ||
+    role === "school_admin" ||
+    role === "tech_department" ||
+    role === "admin" ||
+    role === "tech"
+  ) {
     return "teacher";
   }
   if (role === "student") return "student";
@@ -293,15 +313,53 @@ export type ProfileVersionFields = {
  *  "Student" the moment another account (or a fresh device) left
  *  it saying student. The role is per-account and written by the
  *  same server flow that writes the membership, so it cannot flip
- *  between sessions. */
+ *  between sessions.
+ *
+ *  Wave 27 Job C — the approved school-membership role is a third
+ *  per-account source, after the onboarding role: an account can
+ *  hold an approved membership (e.g. the School Admin who created
+ *  the school — registerSchool writes school_memberships, never
+ *  profiles.onboarding_school_role) while the onboarding columns
+ *  are null. The membership role is the same account's own role,
+ *  so it outranks the shared device mirror exactly like the
+ *  onboarding role does. */
 export function resolveEffectiveSiteVersion(
   profile: ProfileVersionFields,
   role?: OnboardingRole | string | null,
+  membershipRole?: OnboardingRole | string | null,
 ): SiteVersion {
+  return (
+    resolveKnownSiteVersion(profile, role, membershipRole, true) ??
+    readStoredSiteVersion() ??
+    "student"
+  );
+}
+
+/** The version this account uses, or null while it is NOT YET
+ *  KNOWN (Wave 27 Job C): the caller must show a neutral loading
+ *  state, never a guessed version, until the per-account sources
+ *  have reported. A stored profile choice or a role from either
+ *  source resolves immediately — no waiting on the slowest source.
+ *  Only when no per-account source says anything does
+ *  `roleSourcesSettled` matter: false means a source is still in
+ *  flight (the onboarding read, or school detection for the
+ *  membership role) and the answer is null; true means every
+ *  source reported "nothing" — a genuine individual learner — and
+ *  the device mirror / student default applies. */
+export function resolveKnownSiteVersion(
+  profile: ProfileVersionFields,
+  role?: OnboardingRole | string | null,
+  membershipRole?: OnboardingRole | string | null,
+  roleSourcesSettled?: boolean,
+): SiteVersion | null {
   if (profile?.site_version) {
     return resolveSiteVersion(profile.site_version);
   }
-  return siteVersionForRole(role) ?? readStoredSiteVersion() ?? "student";
+  const fromRole =
+    siteVersionForRole(role) ?? siteVersionForRole(membershipRole);
+  if (fromRole) return fromRole;
+  if (!roleSourcesSettled) return null;
+  return readStoredSiteVersion() ?? "student";
 }
 
 /** Whether the version switcher is unlocked for this account: the

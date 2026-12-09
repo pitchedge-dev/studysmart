@@ -277,6 +277,9 @@ export default function ExecutivePortalPage() {
         initialAccountSection="account"
         user={user}
         profile={profile}
+        profileLoaded={profile !== null && membership !== null}
+        membershipRole={membership.role}
+        schoolPlanName={school.name}
         onAuthChanged={() => {
           load();
         }}
