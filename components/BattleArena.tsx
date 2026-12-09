@@ -79,6 +79,7 @@ import {
   validateSpotTheLieRound,
 } from "@/lib/arenaGenerate";
 import {
+  conceptWaitMessage,
   modeForPlayerCount,
   PLAYER_COUNT_OPTIONS,
   playerCountLabel,
@@ -413,6 +414,7 @@ export default function BattleArena({
   // the full realm for the picked concept.
   const [concepts, setConcepts] = useState<ArenaConcept[] | null>(null);
   const [conceptsLoading, setConceptsLoading] = useState(false);
+  const [conceptsElapsedSec, setConceptsElapsedSec] = useState(0);
   const [conceptsError, setConceptsError] = useState<string | null>(null);
   const [conceptsSource, setConceptsSource] = useState("");
   const [chosenConcept, setChosenConcept] = useState<ArenaConcept | null>(
@@ -431,6 +433,20 @@ export default function BattleArena({
   useEffect(() => {
     setWebglAvailable(detectWebGLSupport());
   }, []);
+  // Wave 26 Job D — honest wait clock for concept generation: the
+  // concepts call is one non-streaming request, so the loader
+  // cannot know which model is being tried — but it can show the
+  // real elapsed time and say so after 15s (see
+  // conceptWaitMessage), instead of the old "just a few seconds"
+  // while the chain rotates for minutes under a provider cooldown.
+  useEffect(() => {
+    if (!conceptsLoading) return;
+    const iv = window.setInterval(
+      () => setConceptsElapsedSec((s) => s + 1),
+      1000
+    );
+    return () => window.clearInterval(iv);
+  }, [conceptsLoading]);
   const arenaWorldMode = resolveArenaWorldMode(webglAvailable);
   /** Wave 23 Job C — the 3D world is ready (its scene built and
    *  its first frame rendered). The per-question timer does not
@@ -1445,6 +1461,7 @@ export default function BattleArena({
     // never outlive a new attempt or a later success.
     setTemplatesError(null);
     setConceptsLoading(true);
+    setConceptsElapsedSec(0);
     setGame(null);
     setFinished(false);
     setConcepts(null);
@@ -3948,9 +3965,13 @@ export default function BattleArena({
           <div>
             <p className="text-lg font-semibold">Dreaming up game ideas…</p>
             <p className="text-sm text-ink-400">
-              A few really fun game concepts for your topic — just a few
-              seconds.
+              A few really fun game concepts for your topic.
             </p>
+            {conceptWaitMessage(conceptsElapsedSec) && (
+              <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-ink-500">
+                {conceptWaitMessage(conceptsElapsedSec)}
+              </p>
+            )}
           </div>
           <div className="flex gap-2">
             {[0, 1, 2].map((i) => (

@@ -274,15 +274,22 @@ export async function attemptWithService<T>(
   }
 }
 
-/** Hold one concurrency slot for a service tier; release in finally. */
+/** Hold one concurrency slot for a service tier; release in finally.
+ * `maxWaitMs` (Wave 26 Job D) bounds the wait in line — see
+ * ServiceQueue.acquire; callers that cannot usefully wait pass it,
+ * the long routes leave it out and keep the unbounded wait. */
 export function acquireServiceSlot(
   serviceId: string,
-  tier: ServiceTier = "complex"
+  tier: ServiceTier = "complex",
+  opts?: { maxWaitMs?: number }
 ): Promise<{ release: () => void }> {
   const service = getService(serviceId);
   const config = tierConfig(service, tier);
   return serviceQueue.acquire(tierServiceId(serviceId, tier), {
     concurrency: config.concurrency,
+    ...(typeof opts?.maxWaitMs === "number"
+      ? { maxWaitMs: opts.maxWaitMs }
+      : {}),
   });
 }
 

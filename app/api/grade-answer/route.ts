@@ -46,11 +46,28 @@ export const maxDuration = 30;
  * existed. The question is passed through when the client has it:
  * "One" is correct for "How many moons does Earth have?" and
  * meaningless without it.
+ *
+ * BUDGET (Wave 26 Job D): the client gives up after 12s, but the
+ * route used to wait UNBOUNDED in the Tutor AI queue and then
+ * spend up to 2 × 10s on providers — a ~90s server-side grade
+ * during the Dec 9 re-test, holding a Tutor slot the whole time
+ * while the student had already been told "incorrect". The whole
+ * server-side grade now fits inside a 10s budget: at most 4s
+ * waiting for a slot, then the attempts share what is left. A
+ * fast-failing provider still rotates (a 429 fails in ms, so the
+ * second model gets its try); only a provider that has already
+ * burned the budget is cut off — a wrong-but-fast verdict is
+ * never traded for correctness.
  */
 
 const MAX_TYPED_CHARS = 500;
 const MAX_KEY_CHARS = 1000;
 const MAX_QUESTION_CHARS = 500;
+
+/** Whole server-side grade budget in ms — inside the client's 12s cap. */
+const GRADE_SERVER_BUDGET_MS = 10000;
+/** Longest the grade waits in line for a Tutor AI slot. */
+const GRADE_SLOT_WAIT_MS = 4000;
 
 export async function POST(req: NextRequest) {
   // Per-section AI service: Tutor AI, reused for grading. The slot
@@ -116,7 +133,18 @@ export async function POST(req: NextRequest) {
         cached: true,
       });
     }
-    slot = await acquireServiceSlot("tutor-chat", serviceTier);
+    // Wave 26 Job D — the grade's 10s server budget starts here:
+    // the slot wait and both attempts share it, so the route can
+    // never burn 90s on a grade the client stopped waiting for
+    // after 12s. A busy Tutor AI refuses fast (503 → the client
+    // counts the answer incorrect, as before) instead of queueing
+    // indefinitely behind long tutor chats.
+    const gradeStartedAt = Date.now();
+    const gradeBudgetLeft = () =>
+      GRADE_SERVER_BUDGET_MS - (Date.now() - gradeStartedAt);
+    slot = await acquireServiceSlot("tutor-chat", serviceTier, {
+      maxWaitMs: GRADE_SLOT_WAIT_MS,
+    });
 
     const system =
       `You are StudySMART's short-answer grader. Grade ONE student answer against the expected answer for the question. ` +
@@ -131,6 +159,11 @@ export async function POST(req: NextRequest) {
 
     let lastErr: unknown = null;
     for (const model of models.slice(0, 2)) {
+      // The second model only gets its try when the budget has
+      // real time left in it — a first attempt that already burned
+      // the budget is not followed by another 10s of waiting the
+      // client will never see.
+      if (gradeBudgetLeft() <= 1000) break;
       try {
         const { object } = await attemptWithService(
           "tutor-chat",
@@ -144,7 +177,9 @@ export async function POST(req: NextRequest) {
               messages: [{ role: "user", content: prompt }],
               maxTokens: 256,
               maxRetries: 0,
-              abortSignal: AbortSignal.timeout(10000),
+              abortSignal: AbortSignal.timeout(
+                Math.min(10000, Math.max(1000, gradeBudgetLeft()))
+              ),
             }),
           { isRetryable: isRetryableProviderError }
         );
