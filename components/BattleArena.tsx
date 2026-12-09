@@ -151,15 +151,21 @@ import {
   type GhostRecording,
 } from "@/lib/multiplayer";
 import {
+  ensureSessionForSave,
   getMyProfile,
   getProfilesByIds,
   getSupabase,
-  listMyGuides,
+  listMyGuidesDetailed,
   saveGuideToAccount,
   setGuidePublic,
   type AppUser,
   type StudyGuideRow,
 } from "@/lib/supabase";
+import {
+  SAVED_GAMES_LOAD_TIMEOUT_MS,
+  selectSavedArenaGames,
+  withLoadTimeout,
+} from "@/lib/arenaSavedGames";
 import Avatar from "./Avatar";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
@@ -762,31 +768,80 @@ export default function BattleArena({
    *  on every Arena visit — the Arena remounts per section visit,
    *  and the effect below also re-runs whenever the setup screen
    *  comes back (restart / back-to-templates), so the list can
-   *  never go stale after a game is built and saved. A failed load
-   *  shows an honest note with a Retry, never a silent empty list.
-   *  Signed out, or where the parent passes no onOpenSavedGame
+   *  never go stale after a game is built and saved.
+   *  Wave 27 Job B — three Dec 9 re-test fixes, all in
+   *  loadSavedGames below: (a) the read used to go through
+   *  listMyGuides, which swallows EVERY error as [] — a refused
+   *  read (expired token at mount, RLS 401: the same stale-token
+   *  failure Wave 21 proved on writes) read exactly like "no
+   *  games", so the section said "No saved games yet" for an
+   *  account full of games, and its error + Retry could never
+   *  fire. The load now ensures a live session first
+   *  (ensureSessionForSave, the write path's fix) and reads
+   *  through listMyGuidesDetailed, which reports its error — a
+   *  failed load shows the honest error + Retry, never a false
+   *  empty list. (b) The load is raced against a 15s timeout, so
+   *  a stalled request shows that error instead of spinning on
+   *  "Loading your saved games…" for 60s+. (c) Overlapping loads
+   *  can no longer resolve out of order: only the newest load
+   *  may write state, and the effect no longer depends on the
+   *  onOpenSavedGame identity (app/page re-creates it on every
+   *  render, which re-fired the load on every render). Signed
+   *  out, or where the parent passes no onOpenSavedGame
    *  (AssignmentBuilder), the section stays hidden entirely. */
   const [savedGames, setSavedGames] = useState<StudyGuideRow[]>([]);
   const [savedGamesLoading, setSavedGamesLoading] = useState(false);
   const [savedGamesError, setSavedGamesError] = useState<string | null>(null);
+  /** Newest-load-wins: the effect can re-fire while a previous
+   *  load is still in flight, so each load takes a sequence
+   *  number and a stale resolution is dropped — a slow old load
+   *  can never overwrite a fresh list with [] or an old error. */
+  const savedGamesLoadSeqRef = useRef(0);
+  /** The open handler's current identity, without depending on
+   *  it: the parent passes a plain function re-created on every
+   *  render, so listing it in the effect deps re-fired the load
+   *  on every render. The ref is refreshed every render; the
+   *  effect below reads it, and the Open buttons use the prop
+   *  directly. */
+  const onOpenSavedGameRef = useRef(onOpenSavedGame);
+  onOpenSavedGameRef.current = onOpenSavedGame;
   async function loadSavedGames(): Promise<void> {
     if (!user) return;
+    const seq = ++savedGamesLoadSeqRef.current;
     setSavedGamesLoading(true);
     setSavedGamesError(null);
     try {
-      const mine = await listMyGuides(user.id);
-      setSavedGames(mine.filter((r) => r.kind === "game" && r.game));
+      const { rows, error } = await withLoadTimeout(
+        (async () => {
+          const sb = getSupabase();
+          if (sb && !(await ensureSessionForSave(sb.auth, user.id)))
+            return {
+              rows: [] as StudyGuideRow[],
+              error: "Couldn't load your saved games.",
+            };
+          return listMyGuidesDetailed(user.id);
+        })(),
+        SAVED_GAMES_LOAD_TIMEOUT_MS,
+        "Loading your saved games"
+      );
+      if (savedGamesLoadSeqRef.current !== seq) return;
+      if (error) {
+        setSavedGamesError(error);
+        return;
+      }
+      setSavedGames(selectSavedArenaGames(rows));
     } catch {
+      if (savedGamesLoadSeqRef.current !== seq) return;
       setSavedGamesError("Couldn't load your saved games.");
     } finally {
-      setSavedGamesLoading(false);
+      if (savedGamesLoadSeqRef.current === seq) setSavedGamesLoading(false);
     }
   }
   useEffect(() => {
-    if (!user || game || !onOpenSavedGame) return;
+    if (!user || game || !onOpenSavedGameRef.current) return;
     void loadSavedGames();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, game === null, onOpenSavedGame]);
+  }, [user?.id, game === null]);
   // One play-through = one leaderboard row at most, even if the finish
   // path is somehow reached twice.
   const playIdRef = useRef(0);
@@ -1089,6 +1144,11 @@ export default function BattleArena({
     // A loaded game mounts a fresh 3D world: the timer waits until
     // it is ready (see worldReady above).
     setWorldReady(false);
+    // Wave 27 Job B — and fresh question panels: the panel-ready
+    // flags reset here too, so a saved game opened after a realm
+    // game never inherits that game's ready flag (see runFullGame).
+    setTriviaPanelReady(false);
+    setRealmPanelReady(false);
     setPlayMode(clean.questions.length > 0 ? "trivia" : "flashcards");
     // A saved game loaded this way is not a relay game — the relay
     // roster is fixed only when a game is generated with Relay on.
@@ -1587,6 +1647,19 @@ export default function BattleArena({
     // A new game means a new 3D world: the timer waits until it is
     // ready (see worldReady above).
     setWorldReady(false);
+    // Wave 27 Job B — a new game means new question panels too:
+    // the panel-ready flags are per-play-through, never carried
+    // over. They were only ever cleared by the old panel's unmount
+    // ref(null) — and never reset here — so a flag left true by a
+    // previous game (in either mode: trivia and realm keep
+    // separate flags, and a game in one mode never touches the
+    // other's) could satisfy the timer gate the instant this
+    // build's loading flipped false, before the fresh game's
+    // panel had mounted — the Dec 9 "Calvin Cycle Showdown" Q1
+    // arriving at "0s left". The flags go false here and only
+    // the CURRENT game's panel mounting sets them true again.
+    setTriviaPanelReady(false);
+    setRealmPanelReady(false);
     setFinished(false);
     setGameShortfall(null);
     setGameImageWarning(null);
@@ -1864,6 +1937,10 @@ export default function BattleArena({
   function backToTemplates() {
     setGame(null);
     setWorldReady(false);
+    // Wave 27 Job B — same reset as restart(): a new play-through
+    // starts with no panel ready (see runFullGame).
+    setTriviaPanelReady(false);
+    setRealmPanelReady(false);
     setFinished(false);
     setError(null);
     setGameShortfall(null);
@@ -2492,6 +2569,19 @@ export default function BattleArena({
   // while the timer runs — block:"nearest" only scrolls when the
   // panel is actually off-screen, and the play-id guard scrolls
   // once per play-through, never on Q2+.
+  // Wave 27 Job B — the panel must be IN the document, not just
+  // flagged ready: the ready flags are booleans nothing reset at
+  // build start until this wave, so a stale true could start the
+  // timer while the fresh game's panel was still behind the
+  // "Building your 3D world…" fallback (lazy chunk still loading)
+  // — the Dec 9 "Calvin Cycle Showdown" Q1 arriving dead. The
+  // flags are now reset at every play-through start (runFullGame,
+  // restart, backToTemplates, saved-game load), AND the effect
+  // checks the live node: the ref is nulled the moment its panel
+  // unmounts and set only when the CURRENT panel mounts, so
+  // isConnected proves the question on screen is this game's.
+  // A timer that cannot start cannot time out a question the
+  // player never saw.
   useEffect(() => {
     if (
       !shouldStartArenaTimer({
@@ -2509,6 +2599,11 @@ export default function BattleArena({
     )
       return;
     if (!timedSeconds) return;
+    const panelNode =
+      playMode === "trivia"
+        ? triviaPanelNodeRef.current
+        : realmPanelNodeRef.current;
+    if (!panelNode?.isConnected) return;
     if (current === 0 && q1ScrolledPlayIdRef.current !== playIdRef.current) {
       q1ScrolledPlayIdRef.current = playIdRef.current;
       const node =
@@ -2980,6 +3075,12 @@ export default function BattleArena({
   function restart() {
     setGame(null);
     setWorldReady(false);
+    // Wave 27 Job B — back to setup is a new play-through: the
+    // panel-ready flags reset with the world (see runFullGame —
+    // a stale true here would start the next game's Q1 timer
+    // before its panel mounts).
+    setTriviaPanelReady(false);
+    setRealmPanelReady(false);
     setGhost(null);
     setGhostCandidates([]);
     setGhostNote(null);

@@ -894,9 +894,24 @@ export async function getGuideById(id: string): Promise<StudyGuideRow | null> {
   return (data as StudyGuideRow | null) ?? null;
 }
 
-export async function listMyGuides(userId: string): Promise<StudyGuideRow[]> {
+/**
+ * Wave 27 Job B — the same read as listMyGuides, but the error is
+ * REPORTED instead of swallowed. listMyGuides returns [] on any
+ * failure, so a refused read (an expired token at mount is refused
+ * by RLS) reads exactly like "no saved guides" — which is how the
+ * Dec 9 re-test's Arena showed "No saved games yet" for an account
+ * full of games, while Your Study Guides (a later read, after the
+ * client's background token refresh) listed them. Callers that
+ * must tell "failed" apart from "empty" — the Arena's saved-games
+ * section — use this and show the honest error + Retry; callers
+ * that treat failure as empty keep listMyGuides, unchanged.
+ */
+export async function listMyGuidesDetailed(
+  userId: string
+): Promise<{ rows: StudyGuideRow[]; error: string | null }> {
   const sb = getSupabase();
-  if (!sb) return [];
+  if (!sb)
+    return { rows: [], error: "Couldn't connect — check your connection." };
   const { data, error } = await sb
     .from("study_guides")
     .select("*")
@@ -904,9 +919,13 @@ export async function listMyGuides(userId: string): Promise<StudyGuideRow[]> {
     .order("created_at", { ascending: false });
   if (error) {
     console.error("[supabase] list guides failed:", error.message);
-    return [];
+    return { rows: [], error: "Couldn't load your saved games." };
   }
-  return (data as StudyGuideRow[]) ?? [];
+  return { rows: (data as StudyGuideRow[]) ?? [], error: null };
+}
+
+export async function listMyGuides(userId: string): Promise<StudyGuideRow[]> {
+  return (await listMyGuidesDetailed(userId)).rows;
 }
 
 export async function deleteGuide(id: string): Promise<boolean> {

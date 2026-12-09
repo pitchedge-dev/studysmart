@@ -245,12 +245,12 @@ function fnBody(source: string, startMarker: string, endMarker: string): string 
     "the Arena setup screen must list the player's saved games"
   );
   assert.ok(
-    arenaSource.includes("listMyGuides(user.id)"),
-    "the saved-games list must load from the account, fresh per visit"
+    arenaSource.includes("listMyGuidesDetailed(user.id)"),
+    "the saved-games list must load from the account, fresh per visit (Wave 27 Job B: the error-reporting listMyGuidesDetailed — the swallowing listMyGuides read a refused load as 'no games')"
   );
   assert.ok(
-    arenaSource.includes('r.kind === "game"'),
-    "the saved-games list must show arena games, not study guides"
+    arenaSource.includes("selectSavedArenaGames"),
+    "the saved-games list must show arena games, not study guides (Wave 27 Job B: the kind='game' filter lives in the tested selectSavedArenaGames selector)"
   );
   assert.ok(
     arenaSource.includes("onOpenSavedGame("),
