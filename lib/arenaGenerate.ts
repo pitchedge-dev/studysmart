@@ -471,31 +471,84 @@ export function shouldRetryShortGame(input: {
 /**
  * Wave 18 Job C — how one parallel fill round splits the missing
  * questions across concurrent top-up workers. Each worker asks for
- * at most 5 questions (the slice size that reliably finishes inside
- * its cap); the last worker takes the remainder. `maxWorkers` caps
- * the concurrency so a small shortfall does not fan out — a
- * 2-question shortfall is one worker, not three. E.g.
- * fillWorkerCounts(12, 3) === [5, 5, 2], fillWorkerCounts(3, 3)
- * === [3], fillWorkerCounts(37, 3) === [5, 5, 5]. The route
- * re-checks the real shortfall after each round and the final
- * slice(0, count) trims any over-delivery, so a round that
- * over-asks is harmless.
+ * at most `maxPerWorker` questions (default 5, the slice size that
+ * reliably finishes inside its cap); the last worker takes the
+ * remainder. `maxWorkers` caps the concurrency so a small shortfall
+ * does not fan out — a 2-question shortfall is one worker, not
+ * three. E.g. fillWorkerCounts(12, 3) === [5, 5, 2],
+ * fillWorkerCounts(3, 3) === [3], fillWorkerCounts(37, 3) ===
+ * [5, 5, 5]. The route re-checks the real shortfall after each
+ * round and the final slice(0, count) trims any over-delivery, so
+ * a round that over-asks is harmless.
+ *
+ * Wave 23 Job C — `maxPerWorker` is the ask taper: when a fill
+ * round nets NOTHING (every top-up came back a paraphrase the
+ * scrub dropped), the next round asks for fewer questions per
+ * worker (5 → 3 → 2 → 1). A 5-question ask on a nearly-exhausted
+ * topic mostly rephrases what is already in the bank; a 1–2
+ * question ask is far more likely to finish inside its cap with
+ * something genuinely new — and a top-up that lands 1 question
+ * still moves the count, where a 5-question paraphrase nets 0.
  */
-export function fillWorkerCounts(missing: number, maxWorkers = 3): number[] {
+export function fillWorkerCounts(
+  missing: number,
+  maxWorkers = 3,
+  maxPerWorker = 5
+): number[] {
   if (missing <= 0) return [];
+  const perWorker = Math.max(1, Math.floor(maxPerWorker));
   const workers = Math.max(
     1,
-    Math.min(maxWorkers, Math.ceil(missing / 5))
+    Math.min(maxWorkers, Math.ceil(missing / perWorker))
   );
   const asks: number[] = [];
   let left = missing;
   for (let i = 0; i < workers; i++) {
-    const ask = Math.min(5, left);
+    const ask = Math.min(perWorker, left);
     asks.push(ask);
     left -= ask;
   }
   return asks;
 }
+
+/**
+ * Wave 23 Job C — the per-question time floor. The model chooses
+ * `timedSecondsPerQuestion` freely (the schema has no bounds), and
+ * a 5–10s limit times Q1 out before a player can read the question
+ * and the four options — the Dec 9 re-test's Q1 timeout in classic
+ * games, where the panel renders the moment the timer starts.
+ * Fifteen seconds is the floor: a timed question must leave time
+ * to read it. Sixty is the cap: a "timed" game that allows more
+ * is not timed in any meaningful sense. Undefined stays undefined
+ * (an untimed game). The generation prompt asks for ≥15s too; the
+ * clamp is the enforcement when the model ignores the prompt.
+ */
+export function clampArenaSeconds(
+  seconds: number | null | undefined
+): number | undefined {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) {
+    return undefined;
+  }
+  return Math.min(60, Math.max(15, Math.floor(seconds)));
+}
+
+/**
+ * Wave 23 Job C — the factual self-check the generation prompt
+ * carries (Dec 9 Q9: the model keyed Triton for "atmosphere
+ * composed primarily of carbon dioxide" — factually wrong, since
+ * Triton's atmosphere is mostly nitrogen — with a confident,
+ * internally consistent explanation no local text check can
+ * catch). The scrub cannot fact-check the world, so the prompt
+ * is the defence: the model must check each question's claims —
+ * above all numbers, dates, and atmosphere/composition claims —
+ * before returning it, and ask a different question instead of
+ * guessing when it is unsure. A question the model is unsure of
+ * is worse than no question: the fill can replace a dropped
+ * question, but nothing repairs a confidently wrong one that
+ * ships.
+ */
+export const ARENA_FACT_SELF_CHECK =
+  "Before returning, fact-check every question's claims — especially numbers, dates, and atmosphere or composition claims (what a planet or moon's atmosphere is mostly made of, what a body is mostly composed of): if you are not sure a claim is right, ask a different question instead of guessing. A question whose explanation states a fact you are unsure of is worse than no question at all.";
 
 /**
  * Wave 18 Job C — honest label for the matching-mode progress chip.

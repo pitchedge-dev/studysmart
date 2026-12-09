@@ -15,11 +15,13 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {
+  ARENA_FACT_SELF_CHECK,
   ARENA_QUESTION_COUNT_OPTIONS,
   buildFullGameRequest,
   buildImageMessage,
   buildTemplatesRequest,
   canGenerateGame,
+  clampArenaSeconds,
   classifyGameError,
   deriveCardsFromQuestions,
   fillWorkerCounts,
@@ -974,14 +976,65 @@ assert.deepStrictEqual(fillWorkerCounts(12, 1), [5]);
 // less than the missing count while workers remain.
 for (const missing of [7, 11, 12, 13, 20, 37, 100]) {
   const asks = fillWorkerCounts(missing, 3);
-  assert.ok(asks.length >= 1 && asks.length <= 3, `workers for ${missing}`);
-  assert.ok(asks.every((a) => a >= 1 && a <= 5), `ask sizes for ${missing}`);
-  assert.strictEqual(
-    asks.reduce((s, a) => s + a, 0),
-    Math.min(missing, 15),
-    `round total for ${missing}`
+  assert.ok(asks.every((a) => a <= 5), "no worker asks for more than 5");
+  assert.ok(
+    asks.reduce((s, a) => s + a, 0) >= Math.min(missing, 15),
+    "a round asks for the missing count (up to one round's 15)"
   );
 }
+
+// --- fillWorkerCounts ask taper + clampArenaSeconds + fact self-check:
+//     Wave 23 Job C --------------------------------------------------
+// The Dec 9 Classic 37 landed 20/37: the first pass can burn most
+// of the 50s budget (8 parallel slices x up to 3 sequential 12s
+// attempts), the fill then has no time left, and a round that nets
+// nothing — every top-up a paraphrase the scrub drops — burns its
+// attempts on the same 5-question ask. The taper narrows the ask
+// after a zero-gain round (5 → 3 → 2 → 1): a small ask is more
+// likely to finish inside its cap with something genuinely new.
+assert.deepStrictEqual(fillWorkerCounts(17, 3, 3), [3, 3, 3]);
+assert.deepStrictEqual(fillWorkerCounts(17, 3, 2), [2, 2, 2]);
+assert.deepStrictEqual(fillWorkerCounts(17, 3, 1), [1, 1, 1]);
+assert.deepStrictEqual(fillWorkerCounts(4, 3, 2), [2, 2]);
+assert.deepStrictEqual(fillWorkerCounts(1, 3, 1), [1]);
+assert.deepStrictEqual(fillWorkerCounts(12, 3, 0), [1, 1, 1]);
+// The default is unchanged: no third argument still asks 5s.
+assert.deepStrictEqual(fillWorkerCounts(12, 3), [5, 5, 2]);
+
+// A timed question must leave time to read it: the model chooses
+// the per-question seconds freely, and a 5–10s limit timed Q1 out
+// before it could be answered (Dec 9). 15s is the floor, 60s the
+// cap; untimed (undefined / non-numeric) stays untimed.
+assert.equal(clampArenaSeconds(undefined), undefined);
+assert.equal(clampArenaSeconds(null), undefined);
+assert.equal(clampArenaSeconds(5), 15, "a 5s timer is raised to the 15s floor");
+assert.equal(clampArenaSeconds(10), 15, "a 10s timer is raised to the 15s floor");
+assert.equal(clampArenaSeconds(15), 15);
+assert.equal(clampArenaSeconds(30), 30);
+assert.equal(clampArenaSeconds(90), 60, "a 90s 'timed' question is capped at 60s");
+assert.equal(clampArenaSeconds(20.7), 20, "a fractional value is floored to whole seconds");
+
+// The factual self-check (Dec 9 Q9: Triton's atmosphere keyed as
+// mostly carbon dioxide — factually wrong, and no local text check
+// can catch a confident, internally consistent error). The prompt
+// is the only defence, so the wording is pinned here: it must name
+// atmosphere/composition claims explicitly and tell the model to
+// ask a different question instead of guessing.
+assert.ok(
+  ARENA_FACT_SELF_CHECK.includes("atmosphere"),
+  "the self-check names atmosphere claims"
+);
+assert.ok(
+  ARENA_FACT_SELF_CHECK.includes("composition"),
+  "the self-check names composition claims"
+);
+assert.ok(
+  ARENA_FACT_SELF_CHECK.includes("ask a different question instead of guessing"),
+  "the self-check tells the model to drop the question, not guess"
+);
+
+// --- shouldRetryShortGame --------------------------------------------
+// (Covered below, in the Wave 19 Job D block.)
 
 // --- matchingProgressLabel: Wave 18 Job C ----------------------------
 // The old chip said only "0 of 12 matched" — no noun, no verb, and

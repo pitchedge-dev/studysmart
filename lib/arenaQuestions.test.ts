@@ -10,16 +10,21 @@
  */
 import assert from "node:assert";
 import {
+  categoryWords,
   claimedKnownForTrait,
   cleanQuestions,
   dedupeQuestions,
+  explanationAttributesClaimToOtherOption,
   explanationClaimsAnotherOption,
+  explanationListsMultipleOptionsAsQualifying,
   findContradictoryQuestions,
   hasUnsupportedKnownForClaim,
   isBareMembershipQuestion,
+  questionPropertyWords,
   repairQuestion,
   sameFactQuestion,
   scrubGameQuestions,
+  wordsMatch,
   type ArenaQuestionLike,
 } from "./arenaQuestions";
 
@@ -390,3 +395,338 @@ assert.deepEqual(
 );
 
 console.log("arenaQuestions.test.ts: all assertions passed");
+
+// --- Wave 23 Job C: the Dec 9 re-test's Q8 / Q9 / Q12 / Q15 --------
+// The Wave 22 checks RAN on the live path (the route cleans every
+// batch and scrubs the bank; the client scrubs loaded games) —
+// they were too narrow, not absent. Proved live: Q8's explanation
+// has no also-marker, Q12's "highest" exempted it from the
+// bare-membership check, and nothing looked for an explanation
+// naming a different option than the key. These four cases are the
+// exact re-test wordings (Q9's explanation is the re-test's key
+// plus the claim the key implies).
+
+// Q8: "Which moon is believed to have a subsurface ocean?" keyed
+// Europa, explanation listing Europa, Ganymede and Callisto as all
+// having subsurface oceans — no "also", no "one of", just a list.
+const subsurfaceOcean = qe(
+  "Which moon is believed to have a subsurface ocean?",
+  "Europa",
+  ["Europa", "Ganymede", "Callisto", "Io"],
+  "Europa, Ganymede, and Callisto are believed to have subsurface oceans beneath their icy surfaces."
+);
+assert.equal(
+  explanationClaimsAnotherOption(subsurfaceOcean),
+  false,
+  "Q8: the old check misses it — the list has no also-marker"
+);
+assert.equal(
+  explanationListsMultipleOptionsAsQualifying(subsurfaceOcean),
+  true,
+  "Q8: the explanation lists three options as sharing the property"
+);
+assert.equal(
+  repairQuestion(subsurfaceOcean),
+  null,
+  "Q8 is dropped — the key is not unique"
+);
+
+// Q12: "Which moon has the highest potential for extraterrestrial
+// life?" keyed Europa, explanation listing Europa, Titan and
+// Enceladus as all having high potential. "highest" exempted it
+// from the bare-membership check — but the explanation itself
+// concedes the property is shared.
+const lifePotential = qe(
+  "Which moon has the highest potential for extraterrestrial life?",
+  "Europa",
+  ["Europa", "Titan", "Enceladus", "Io"],
+  "Europa, Titan, and Enceladus are all believed to have a high potential for extraterrestrial life."
+);
+assert.equal(
+  isBareMembershipQuestion(lifePotential.question),
+  false,
+  "Q12: 'highest' is a distinguisher, so the old check never ran"
+);
+assert.equal(
+  explanationListsMultipleOptionsAsQualifying(lifePotential),
+  true,
+  "Q12: the explanation lists three options as sharing the property"
+);
+assert.equal(
+  repairQuestion(lifePotential),
+  null,
+  "Q12 is dropped — a superlative is no exemption when the explanation shares the property"
+);
+
+// Q15: "Which is the smallest Galilean moon?" keyed Europa (the
+// correct key), explanation "Io is the smallest Galilean moon."
+// (false). The repair's explanation-switch never fired — the
+// explanation also names Europa, so the key's coverage matched
+// Io's — and the question shipped with a key its own explanation
+// calls wrong.
+const smallestGalilean = qe(
+  "Which is the smallest Galilean moon?",
+  "Europa",
+  ["Europa", "Io", "Ganymede", "Callisto"],
+  "The Galilean moons are Io, Europa, Ganymede and Callisto. Io is the smallest Galilean moon."
+);
+assert.equal(
+  explanationAttributesClaimToOtherOption(smallestGalilean),
+  true,
+  "Q15: the explanation attributes the claim to Io, not the key Europa"
+);
+assert.equal(
+  repairQuestion(smallestGalilean),
+  null,
+  "Q15 is dropped, not repaired into the explanation's wrong key (Io)"
+);
+
+// Q15's other shape: the explanation states the verdict outright.
+const verdictWrong = qe(
+  "Which is the smallest Galilean moon?",
+  "Europa",
+  ["Europa", "Io", "Ganymede", "Callisto"],
+  "The answer is Io, the smallest of the Galilean moons."
+);
+assert.equal(
+  explanationAttributesClaimToOtherOption(verdictWrong),
+  true,
+  "'The answer is Io' names a non-key option"
+);
+assert.equal(repairQuestion(verdictWrong), null, "a wrong verdict drops the question");
+
+// A single-option attribution also drops: the explanation says a
+// non-key option has the property, so the key is not unique even
+// though only one other option is named.
+const ganymedeOcean = qe(
+  "Which moon is believed to have a subsurface ocean?",
+  "Europa",
+  ["Europa", "Ganymede", "Callisto", "Io"],
+  "Ganymede is believed to have a subsurface ocean beneath its icy crust."
+);
+assert.equal(
+  explanationAttributesClaimToOtherOption(ganymedeOcean),
+  true,
+  "the explanation attributes the subsurface ocean to Ganymede, not the key Europa"
+);
+assert.equal(repairQuestion(ganymedeOcean), null, "a single attributed rival drops the question");
+
+// Q9 — THE HONEST LIMIT. "Which moon has an atmosphere composed
+// primarily of carbon dioxide?" keyed Triton (factually wrong —
+// Triton's atmosphere is mostly nitrogen), with a confident,
+// internally consistent explanation. No local text check can
+// fact-check the world: the key, the options and the explanation
+// all agree with each other. The scrub MUST keep it, and the
+// generation prompt's factual self-check is the only defence —
+// see ARENA_FACT_SELF_CHECK (lib/arenaGenerate.ts), pinned in
+// lib/arenaGenerate.test.ts.
+const tritonCO2 = qe(
+  "Which moon has an atmosphere composed primarily of carbon dioxide?",
+  "Triton",
+  ["Triton", "Titan", "Europa", "Io"],
+  "Triton's atmosphere is composed primarily of carbon dioxide."
+);
+assert.equal(
+  repairQuestion(tritonCO2) !== null,
+  true,
+  "Q9 is KEPT by the scrub — a consistent, confident, factually wrong question cannot be caught locally"
+);
+assert.equal(
+  repairQuestion(tritonCO2)?.correctAnswer,
+  "Triton",
+  "Q9 keeps its (wrong) key — the prompt, not the scrub, must prevent it"
+);
+
+// --- Negatives: good questions the new checks must NOT drop -------
+// A good smallest-moon question: the explanation lists the moons,
+// then attributes the claim to the KEY.
+const smallestGood = qe(
+  "Which is the smallest Galilean moon?",
+  "Europa",
+  ["Europa", "Io", "Ganymede", "Callisto"],
+  "Io, Europa, Ganymede and Callisto are the Galilean moons. Europa is the smallest Galilean moon."
+);
+assert.equal(
+  explanationAttributesClaimToOtherOption(smallestGood),
+  false,
+  "a benign list names Io first but attributes nothing to it before Europa appears"
+);
+assert.equal(
+  explanationListsMultipleOptionsAsQualifying(smallestGood),
+  false,
+  "the list shares no property words with the claim"
+);
+assert.equal(
+  scrubGameQuestions([smallestGood]).length,
+  1,
+  "the good smallest-moon question survives"
+);
+// The same claim as a comparison: the key first, the others after
+// "smaller than" — a ranking, not a shared property.
+const smallestComparison = qe(
+  "Which is the smallest Galilean moon?",
+  "Europa",
+  ["Europa", "Io", "Ganymede", "Callisto"],
+  "Europa is the smallest Galilean moon, smaller than Io, Ganymede and Callisto."
+);
+assert.equal(
+  explanationAttributesClaimToOtherOption(smallestComparison),
+  false,
+  "the key is named first; the others are ranked below it"
+);
+assert.equal(
+  explanationListsMultipleOptionsAsQualifying(smallestComparison),
+  false,
+  "a comparison is not a shared-property list"
+);
+assert.equal(
+  scrubGameQuestions([smallestComparison]).length,
+  1,
+  "the comparison explanation survives"
+);
+// Mere membership is not the claim: "Io is also a Galilean moon"
+// says Io belongs to the category, not that it is the smallest.
+const alsoAMoon = qe(
+  "Which is the smallest Galilean moon?",
+  "Europa",
+  ["Europa", "Io", "Ganymede", "Callisto"],
+  "Europa is the smallest Galilean moon. Io is also a Galilean moon."
+);
+assert.equal(
+  explanationAttributesClaimToOtherOption(alsoAMoon),
+  false,
+  "mere membership ('also a Galilean moon') does not attribute the claim"
+);
+assert.equal(
+  scrubGameQuestions([alsoAMoon]).length,
+  1,
+  "the membership mention survives"
+);
+// A ranked option is not the answer: "second largest" names the
+// runner-up, not the claim.
+const secondLargest = qe(
+  "Which is the largest moon of Jupiter?",
+  "Ganymede",
+  ["Ganymede", "Europa", "Callisto", "Titan"],
+  "Ganymede is the largest moon of Jupiter. Europa is the second largest."
+);
+assert.equal(
+  explanationAttributesClaimToOtherOption(secondLargest),
+  false,
+  "'second largest' ranks Europa below the key, it does not claim the title"
+);
+assert.equal(
+  scrubGameQuestions([secondLargest]).length,
+  1,
+  "the runner-up mention survives"
+);
+// The verdict naming the KEY is fine.
+const verdictRight = qe(
+  "Which is the smallest Galilean moon?",
+  "Europa",
+  ["Europa", "Io", "Ganymede", "Callisto"],
+  "The answer is Europa, the smallest of the Galilean moons."
+);
+assert.equal(
+  explanationAttributesClaimToOtherOption(verdictRight),
+  false,
+  "'The answer is Europa' agrees with the key"
+);
+assert.equal(
+  scrubGameQuestions([verdictRight]).length,
+  1,
+  "a correct verdict survives"
+);
+// A denial is not a concession: "neither is red" lists options
+// without attributing the property to them.
+const neitherRed = qe(
+  "Which planet is known as the Red Planet?",
+  "Mars",
+  ["Mars", "Venus", "Jupiter", "Saturn"],
+  "Venus and Jupiter are planets too, but neither is red. Mars is the Red Planet."
+);
+assert.equal(
+  explanationListsMultipleOptionsAsQualifying(neitherRed),
+  false,
+  "a denial after 'but' is not a shared-property list"
+);
+assert.equal(
+  scrubGameQuestions([neitherRed]).length,
+  1,
+  "the denial explanation survives"
+);
+// A mixed bank: the three flawed Dec 9 questions drop, the good
+// ones stay.
+assert.deepEqual(
+  scrubGameQuestions([
+    subsurfaceOcean,
+    smallestGood,
+    lifePotential,
+    smallestGalilean,
+    redPlanet,
+  ]).map((x) => x.question),
+  [
+    "Which is the smallest Galilean moon?",
+    "Which planet is known as the Red Planet?",
+  ],
+  "a mixed Dec 9 bank keeps only the playable questions"
+);
+
+// --- Helpers: wordsMatch / categoryWords / questionPropertyWords --
+assert.equal(wordsMatch("ocean", "oceans"), true, "plural matches");
+assert.equal(wordsMatch("high", "highest"), true, "superlative matches its base");
+assert.equal(wordsMatch("moon", "moons"), true, "moon matches moons");
+assert.equal(wordsMatch("io", "io"), true, "short words match exactly");
+assert.equal(wordsMatch("io", "ion"), false, "short words never prefix-match");
+// The prefix rule's boundary: "mars" is a 4-letter prefix of
+// "marsh", so it matches — the rule trades that theoretical
+// collision (no explanation in a planets/moons game mentions a
+// marsh) for catching "ocean"/"oceans" and "high"/"highest".
+assert.equal(wordsMatch("mars", "marsh"), true, "a 4-letter shared prefix matches by design");
+assert.deepEqual(
+  categoryWords("Which moon is believed to have a subsurface ocean?"),
+  ["moon"],
+  "category is the noun after 'which'"
+);
+assert.deepEqual(
+  categoryWords("Which dwarf planet is located in the Kuiper Belt?"),
+  ["dwarf", "planet"],
+  "a two-word category is kept whole"
+);
+assert.deepEqual(
+  categoryWords("Which is the smallest Galilean moon?"),
+  ["galilean", "moon"],
+  "'which is …' takes the last noun plus its modifier"
+);
+assert.deepEqual(
+  categoryWords("Which of these is a moon of Jupiter?"),
+  ["moon", "jupiter"],
+  "'which of these is …' takes the noun before the last word"
+);
+assert.deepEqual(
+  categoryWords("What is the powerhouse of the cell?"),
+  [],
+  "a non-'which' question has no category phrase"
+);
+assert.deepEqual(
+  questionPropertyWords("Which moon is believed to have a subsurface ocean?", [
+    "Europa",
+    "Ganymede",
+    "Callisto",
+    "Io",
+  ]),
+  ["believed", "subsurface", "ocean"],
+  "property words exclude the category and the option names"
+);
+assert.deepEqual(
+  questionPropertyWords("Which is the smallest Galilean moon?", [
+    "Europa",
+    "Io",
+    "Ganymede",
+    "Callisto",
+  ]),
+  ["smallest"],
+  "the category modifier is not a property word"
+);
+
+console.log("arenaQuestions.test.ts (Wave 23 Job C): all assertions passed");

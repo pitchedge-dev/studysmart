@@ -19,7 +19,9 @@ import {
 import { cleanQuestions, repairQuestion, scrubGameQuestions } from "@/lib/arenaQuestions";
 import {
   ageTierForEducationLevel,
+  ARENA_FACT_SELF_CHECK,
   buildImageMessage,
+  clampArenaSeconds,
   classifyGameError,
   deriveCardsFromQuestions,
   fillWorkerCounts,
@@ -829,7 +831,7 @@ export async function POST(req: NextRequest) {
     }
 
     const basePrompt = `Topic / notes to build the game from:\n\n${topicText}`;
-    const baseSystem = `You are StudySMART's Battle Arena game generator. ${topicHint}${templateInstruction}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}First decide the game type that fits this topic — for example a timed speed drill for quantitative material, matching or flashcards for vocabulary material, or a quiz race for other material — then build that game strictly from the topic or notes the user supplies. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Vary the difficulty and assign points between 100 and 500 per question based on difficulty. When the chosen game type is timed, set seconds per question. When the chosen game type uses cards, also provide front/back cards taken from the supplied material. Every question must have EXACTLY ONE correct option — before returning, check each question: if two options could both be right, fix it, either by asking for the distinguishing fact (largest, first, only, closest…) or by replacing the extra option with one that is clearly wrong. Never ask "which of these is a …" when more than one option belongs to that category, and never ask a question with several valid answers unless the question names what makes one of them the answer. A "known for" claim must be true and unique to the answer: only call something "known for" a trait when that trait really belongs to it and sets it apart (Saturn, not Titan, is known for its ring system; Titan is known for its thick atmosphere) — if you are not sure the trait belongs to the answer, ask a different question. Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic.`;
+    const baseSystem = `You are StudySMART's Battle Arena game generator. ${topicHint}${templateInstruction}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}First decide the game type that fits this topic — for example a timed speed drill for quantitative material, matching or flashcards for vocabulary material, or a quiz race for other material — then build that game strictly from the topic or notes the user supplies. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Vary the difficulty and assign points between 100 and 500 per question based on difficulty. When the chosen game type is timed, set seconds per question — at least 15 seconds, so the player has time to read the question and all four options. When the chosen game type uses cards, also provide front/back cards taken from the supplied material. Every question must have EXACTLY ONE correct option — before returning, check each question: if two options could both be right, fix it, either by asking for the distinguishing fact (largest, first, only, closest…) or by replacing the extra option with one that is clearly wrong. Never ask "which of these is a …" when more than one option belongs to that category, and never ask a question with several valid answers unless the question names what makes one of them the answer. A "known for" claim must be true and unique to the answer: only call something "known for" a trait when that trait really belongs to it and sets it apart (Saturn, not Titan, is known for its ring system; Titan is known for its thick atmosphere) — if you are not sure the trait belongs to the answer, ask a different question. Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic. ${ARENA_FACT_SELF_CHECK}`;
 
     let merged: z.infer<typeof GameSchema> | null = null;
     let lastErr: unknown = null;
@@ -861,8 +863,16 @@ export async function POST(req: NextRequest) {
     // the SAME chunked build again — the old rescue asked for a
     // single 5-question batch, so a game whose slices all failed
     // came back as a 5-question game: the "5-question cap".
+    // Wave 23 Job C — a slice tries at most 2 models (was 3) at a
+    // 10s cap (was 12s): the first pass is 8 parallel slices, so
+    // its worst case was 3 × 12s ≈ 36s of the 50s budget, and the
+    // Dec 9 Classic 37 landed 20/37 with the fill starved of time
+    // to run at all. A slice that fails after 2 models is covered
+    // by the top-ups below, which now have ~25s+ left to run —
+    // the fill, not a third model per slice, is what reaches the
+    // exact count.
     async function runPlannedBatches(
-      abortCapMs = 12000
+      abortCapMs = 10000
     ): Promise<{ game: z.infer<typeof GameSchema> | null; lastErr: unknown }> {
       const plans = planGameBatches(count);
       const settled = await Promise.allSettled(
@@ -874,10 +884,10 @@ export async function POST(req: NextRequest) {
                 ? `${baseSystem} This is PART 1 of ${plans.length} of one game — generate exactly ${plan.wanted} questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s).`
                 : `${baseSystem} This is PART ${plan.part} of ${plans.length} of the SAME game — keep the same title, game type, and style. Generate exactly ${plan.wanted} NEW questions (questions ${plan.from}–${plan.to} of ${count}) for ${players} player(s). The other parts cover the same topic, so vary the angles and the specific facts tested — do not repeat a question another part would ask. Do not include cards — part 1 already has them.`;
           // Wave 16 Job D: this slice starts at its own point in
-          // the chain (round-robin) and tries at most 3 models —
+          // the chain (round-robin) and tries at most 2 models —
           // parallel slices spread across providers instead of all
           // queuing on the first live one.
-          return runBatch(system, basePrompt, abortCapMs, rotatedModels(plan.part - 1).slice(0, 3));
+          return runBatch(system, basePrompt, abortCapMs, rotatedModels(plan.part - 1).slice(0, 2));
         })
       );
       let game: z.infer<typeof GameSchema> | null = null;
@@ -914,8 +924,10 @@ export async function POST(req: NextRequest) {
     // five questions — the same 5-question slice size as the main
     // batches: a 5-question top-up is far more likely to finish
     // inside its cap than one asking for the whole missing
-    // remainder. Up to twelve top-up attempts — a 100-question game
-    // can legitimately be 30+ short after the first pass. The 50s
+    // remainder. Up to eighteen top-up attempts — a 100-question game
+    // can legitimately be 30+ short after the first pass, and the
+    // Dec 9 Classic 37 (20/37) showed twelve attempts are not
+    // enough when whole rounds net nothing to the scrub. The 50s
     // deadline still bounds the loop.
     //
     // Wave 18 Job C — why parallel: the SEQUENTIAL loop was the Dec
@@ -936,9 +948,23 @@ export async function POST(req: NextRequest) {
     // providers instead of queuing on the first live one.
     // Appends into `merged` in place; the final slice(0, count)
     // below trims any over-delivery from concurrent workers.
+    //
+    // Wave 23 Job C — why the Dec 9 fill still starved: the first
+    // pass could eat ~36s of the 50s budget (8 slices x 3 models x
+    // 12s), so the fill's deadline guard (`deadlineLeft() > 5000`)
+    // often failed on entry and no round ever ran — 20/37 with
+    // the honest shortfall. The first pass above now costs at most
+    // ~20s (2 models x 10s), each top-up costs at most 6s per
+    // attempt (was 8s), and the loop below tapers its ask after a
+    // zero-gain round: a round whose top-ups all come back as
+    // paraphrases the scrub drops narrows the next round's ask
+    // (5 → 3 → 2 → 1), because a small ask is more likely to
+    // finish inside its cap with something genuinely new than
+    // another 5-question rephrase of the bank.
     let fillOffset = planGameBatches(count).length;
     async function fillMissing(maxAttempts: number): Promise<void> {
       let attempts = 0;
+      let askSize = 5;
       while (
         merged &&
         merged.questions.length < count &&
@@ -949,7 +975,8 @@ export async function POST(req: NextRequest) {
         const missing = count - game.questions.length;
         const asks = fillWorkerCounts(
           missing,
-          Math.min(3, maxAttempts - attempts)
+          Math.min(3, maxAttempts - attempts),
+          askSize
         );
         const have = game.questions.length;
         const prior = game.questions.map((q) => q.question);
@@ -961,7 +988,7 @@ export async function POST(req: NextRequest) {
                 .map((q, i) => `${i + 1}. ${q}`)
                 .join("\n")}\nDo not include cards — part 1 already has them.`,
               basePrompt,
-              8000,
+              6000,
               rotatedModels(fillOffset++).slice(0, 2)
             );
           })
@@ -983,6 +1010,15 @@ export async function POST(req: NextRequest) {
         // re-checks the length, so the next round refills the slot
         // instead of the game serving short or contradictory.
         game.questions = scrubGameQuestions(game.questions);
+        // Wave 23 Job C — the taper: a round that nets nothing
+        // narrows the next ask (a small ask lands fresh questions
+        // where a 5-question ask rephrases the bank); a round that
+        // gains resets the ask to 5, since fresh facts exist.
+        if (game.questions.length <= have) {
+          askSize = askSize > 3 ? 3 : askSize > 1 ? askSize - 1 : 1;
+        } else {
+          askSize = 5;
+        }
         if (round.length > 0 && round.every((s) => s.status === "rejected")) {
           console.warn(
             "[/api/generate-game top-up] whole fill round failed, continuing:",
@@ -991,7 +1027,7 @@ export async function POST(req: NextRequest) {
         }
       }
     }
-    await fillMissing(12);
+    await fillMissing(18);
 
     // ONE automatic server-side retry (Dec 5 fix): the first build
     // failed on a transient error — the live re-test showed a
@@ -1006,23 +1042,33 @@ export async function POST(req: NextRequest) {
     // re-run (which could land fewer questions than the first pass
     // and silently shrink the game). When nothing landed at all,
     // the full chunked plan is still re-run once, then filled.
-    if (
-      lastErr &&
-      deadlineLeft() > 10000 &&
-      (isRetryableProviderError(lastErr) ||
-        classifyGameError(lastErr) === "timeout")
-    ) {
+    //
+    // Wave 23 Job C: the old rescue ALSO required a retryable error
+    // AND 10s left, so it almost never ran — after a slow first
+    // pass + fill the deadline is nearly gone, and a game shorted
+    // by SCRUB drops (every top-up a paraphrase the scrub dropped)
+    // has no error at all: lastErr stays null while the game sits
+    // short. The fill below now runs whenever the game is short
+    // and any usable time remains; only the full re-run (nothing
+    // landed at all) still needs the failure to look transient.
+    if (deadlineLeft() > 6000) {
       if (!merged) {
-        try {
-          const rescue = await runPlannedBatches(10000);
-          if (rescue.game && rescue.game.questions.length > 0) {
-            merged = rescue.game;
-          } else if (rescue.lastErr) {
-            lastErr = rescue.lastErr;
+        if (
+          lastErr &&
+          (isRetryableProviderError(lastErr) ||
+            classifyGameError(lastErr) === "timeout")
+        ) {
+          try {
+            const rescue = await runPlannedBatches();
+            if (rescue.game && rescue.game.questions.length > 0) {
+              merged = rescue.game;
+            } else if (rescue.lastErr) {
+              lastErr = rescue.lastErr;
+            }
+          } catch (err) {
+            lastErr = err;
+            console.error("[/api/generate-game rescue] attempt failed:", err);
           }
-        } catch (err) {
-          lastErr = err;
-          console.error("[/api/generate-game rescue] attempt failed:", err);
         }
       }
       if (merged && merged.questions.length < count) {
@@ -1089,7 +1135,10 @@ export async function POST(req: NextRequest) {
       // as "Race through 10 questions". Correct the count to the
       // questions actually served.
       gameDescription: fixGameDescription(object.gameDescription, questions.length),
-      timedSecondsPerQuestion: object.timedSecondsPerQuestion,
+      // Wave 23 Job C — the model chooses the per-question seconds
+      // freely; clamp to the 15s floor (a shorter timer times Q1
+      // out before it can be read) and the 60s cap.
+      timedSecondsPerQuestion: clampArenaSeconds(object.timedSecondsPerQuestion),
       cards,
       // Cleaned at every batch, so no duplicates and no unanswerable
       // questions; sliced to the requested count in case a batch
