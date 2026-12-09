@@ -41,6 +41,7 @@ import {
   roleCodeLabel,
   type OnboardingRole,
 } from "@/lib/roleCodes";
+import type { VerifiedTrialCode } from "@/lib/onboarding";
 import {
   enterSchoolRoleCode,
   type RoleCodeCompleteResult,
@@ -139,6 +140,7 @@ export default function AuthModal({
   initialMode = "signin",
   initialAccountSection,
   initialRole,
+  verifiedTrialCode,
   showUnregisteredSchoolBanner,
 }: {
   open: boolean;
@@ -182,6 +184,15 @@ export default function AuthModal({
    * Display only — it changes nothing about the account created.
    */
   initialRole?: OnboardingRole;
+  /**
+   * Wave 25 Job C: the school code this visitor already verified
+   * in the pre-auth /?role= wizard (same role as initialRole).
+   * The signup notice says the code is already checked instead
+   * of "after creating your account, you'll enter the school
+   * code" — which is no longer true: the code is pre-filled in
+   * the wizard that mounts after sign-up. Display only.
+   */
+  verifiedTrialCode?: VerifiedTrialCode;
   /**
    * Wave 15 Job 1: the home page sets this when the signed-in
    * user's email is school-style (.edu / .org / district) but
@@ -1521,10 +1532,25 @@ export default function AuthModal({
                     jumps to this role's code step after sign-up. */}
                 {initialRole && (
                   <p className="rounded-xl border border-ink-100 bg-ink-100/50 px-3 py-2 text-sm leading-relaxed">
-                    You&apos;re signing up as a{" "}
-                    <strong>{roleCodeLabel(initialRole)}</strong> — after
-                    creating your account, you&apos;ll enter the school
-                    code your school was emailed for that role.
+                    {verifiedTrialCode?.role === initialRole ? (
+                      <>
+                        You&apos;re signing up as a{" "}
+                        <strong>{roleCodeLabel(initialRole)}</strong> — your
+                        school code
+                        {verifiedTrialCode.schoolName
+                          ? ` for ${verifiedTrialCode.schoolName}`
+                          : ""}{" "}
+                        is already checked, so setup finishes right after
+                        you create your account.
+                      </>
+                    ) : (
+                      <>
+                        You&apos;re signing up as a{" "}
+                        <strong>{roleCodeLabel(initialRole)}</strong> — after
+                        creating your account, you&apos;ll enter the school
+                        code your school was emailed for that role.
+                      </>
+                    )}
                   </p>
                 )}
                 <div>

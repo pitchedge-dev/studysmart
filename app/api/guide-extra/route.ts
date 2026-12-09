@@ -4,6 +4,7 @@ import {
   isOverloadedError,
   isRetryableProviderError,
   MISSING_KEY_MESSAGE,
+  OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, moderateText, scrubPrompt, tierGuidance, type AgeTierId } from "@/lib/ageTier";
@@ -194,13 +195,26 @@ export async function POST(req: NextRequest) {
     // could run ~100s behind a 60s Vercel kill while the client
     // sat on a hung "Writing hints…" spinner (Dec 8 re-test).
     // The whole route now answers inside 40s: attempts are cut to
-    // the wall remaining, and hints — three short strings — try at
-    // most the first 2 models of the chain instead of all 5.
+    // the wall remaining.
+    //
+    // Wave 25 Job C — hints used to try at most the first 2 models
+    // of the chain (models.slice(0, 2)): with Pollinations' 45s
+    // free-tier cooldown misclassified as non-retryable, a hint
+    // that hit it stopped there and returned the raw provider
+    // message (Dec 9 re-test: "Free limit reached: 1 reply every
+    // 45 seconds per IP"). The classifier now recognises that
+    // error, so the loop continues — but only if there ARE more
+    // models to try. Hints now walk the whole chain, with a
+    // shorter per-attempt cap (three short strings answer in
+    // seconds from a healthy provider): two slow 20s attempts
+    // used to eat the whole 40s wall before a third provider was
+    // ever tried. The wall is unchanged — the route still answers
+    // inside 40s — it just spends that budget on more providers
+    // instead of two slow ones.
     const startedAt = Date.now();
     const GUIDE_EXTRA_WALL_MS = 40000;
-    const GUIDE_EXTRA_ATTEMPT_MS = 20000;
-    const attemptModels =
-      kind === "hints" ? models.slice(0, 2) : models;
+    const GUIDE_EXTRA_ATTEMPT_MS = kind === "hints" ? 8000 : 20000;
+    const attemptModels = models;
     let lastErr: unknown = null;
     for (const model of attemptModels) {
       if (Date.now() - startedAt >= GUIDE_EXTRA_WALL_MS) break;
@@ -243,6 +257,14 @@ export async function POST(req: NextRequest) {
         if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
         break;
       }
+    }
+    // Wave 25 Job C — a chain exhausted by rate limits / overload
+    // must say so in StudySMART's own words, never in a provider's
+    // raw text: the Dec 9 re-test's hint failure reached the
+    // student as Pollinations' "Free limit reached…" verbatim.
+    // Any other failure keeps the route's existing message.
+    if (isOverloadedError(lastErr)) {
+      return NextResponse.json({ error: OVERLOADED_MESSAGE }, { status: 503 });
     }
     const message = lastErr instanceof Error ? lastErr.message : "The generator could not respond.";
     return NextResponse.json({ error: message }, { status: 502 });

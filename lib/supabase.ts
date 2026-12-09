@@ -495,6 +495,26 @@ export async function saveGuideToAccount(args: {
   game?: Record<string, unknown> | null;
   /** Optional course label (migration 0006). Null = Uncategorized. */
   course?: string | null;
+  /**
+   * Wave 25 Job C — dedupe window for IMPORT saves (the /import →
+   * /?imported=guide|flashcards handoff): when set, a guide on
+   * this topic (or with this generated title — see
+   * findRecentGuideByTopic) the user already saved inside the
+   * window is returned INSTEAD of inserting a second row. A
+   * re-import of the same text regenerates different content, so
+   * the content-match verify below cannot catch it — and the
+   * sessionStorage text-hash dedupe (Wave 19 Job D) cannot catch
+   * a re-import whose text differs slightly (a longer excerpt,
+   * a re-paste), which is how the Dec 9 re-test ended with two
+   * "Photosynthesis Study Guide" rows. Same topic/title + same
+   * hour = the same import run twice, not a deliberate fresh
+   * guide. Deliberately opt-in: the normal generate form passes
+   * nothing, so a student who regenerates the same topic on
+   * purpose still gets a fresh guide. Only the import handoff
+   * sets it (app/page.tsx). Never throws the save: a failed
+   * dedupe read just proceeds to the insert.
+   */
+  dedupeTopicWindowMs?: number;
 }): Promise<StudyGuideRow | null> {
   const sb = getSupabase();
   if (!sb) return null;
@@ -514,6 +534,22 @@ export async function saveGuideToAccount(args: {
   // signed-out caller never reaches here — the client only calls
   // this when `user` exists — so signed-out behaviour is unchanged.
   if (!(await ensureSessionForSave(sb.auth, args.user.id))) return null;
+  // Wave 25 Job C — import dedupe (see the arg comment above):
+  // the same topic saved inside the window IS this import's
+  // guide already — return it instead of inserting a second row.
+  if (args.dedupeTopicWindowMs && args.dedupeTopicWindowMs > 0) {
+    const existing = await findRecentGuideByTopic(
+      sb,
+      args.user.id,
+      args.topic.slice(0, 500),
+      args.dedupeTopicWindowMs,
+      typeof (args.guide as { guideTitle?: unknown } | null)?.guideTitle ===
+        "string"
+        ? ((args.guide as { guideTitle?: unknown }).guideTitle as string)
+        : null
+    );
+    if (existing) return existing;
+  }
   const insertRow: Record<string, unknown> = {
     user_id: args.user.id,
     topic: args.topic.slice(0, 500),
@@ -748,6 +784,60 @@ export function deepEqualJson(a: unknown, b: unknown): boolean {
     );
   }
   return false;
+}
+
+/**
+ * Wave 25 Job C — the import dedupe read: the user's most recent
+ * row for this topic (or with this generated title), created
+ * inside `windowMs`. Unlike findRecentGuideRow below (the
+ * post-failure verify, which also demands an exact content
+ * match), this deliberately does NOT match content: a re-import
+ * regenerates the guide, so the content differs while the topic
+ * is the same — content matching would never dedupe a true
+ * re-import. The title match matters too: the guides list shows
+ * guideTitle first ("Photosynthesis Study Guide"), and a
+ * re-import pasted from a slightly different excerpt keeps that
+ * title while the topic column (the pasted text, first 500
+ * chars) differs — topic alone would miss exactly the duplicate
+ * the Dec 9 re-test found. Topic + title + window is the
+ * identity: the same import run twice within the window. Never
+ * throws: any read failure is "not found", and the caller
+ * proceeds to the insert.
+ */
+export async function findRecentGuideByTopic(
+  sb: SupabaseClient,
+  userId: string,
+  topic: string,
+  windowMs: number,
+  guideTitle?: string | null
+): Promise<StudyGuideRow | null> {
+  try {
+    const since = new Date(Date.now() - windowMs).toISOString();
+    const { data, error } = await sb
+      .from("study_guides")
+      .select("id, topic, guide, created_at")
+      .eq("user_id", userId)
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(10);
+    if (error || !data) return null;
+    for (const row of data as StudyGuideRow[]) {
+      if (!row?.created_at) continue;
+      if (row.topic === topic) return row;
+      const title = (row.guide as { guideTitle?: unknown } | null)
+        ?.guideTitle;
+      if (
+        guideTitle &&
+        typeof title === "string" &&
+        title === guideTitle
+      ) {
+        return row;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /**

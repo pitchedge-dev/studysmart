@@ -1603,8 +1603,36 @@ function errorText(err: unknown): string {
  *  out of free quota — the cases where the user-facing message should say
  *  all providers are exhausted. Billing exhaustion (402, suspended
  *  account, card required) counts too: the chain is out of free calls
- *  either way. Used only for the final 503 response. */
+ *  either way. Used only for the final 503 response.
+ *
+ *  Wave 25 Job C — the Pollinations free-tier rate limit used to
+ *  escape this classifier entirely, and the chain stopped at it:
+ *  Pollinations answers a 429 with the plain-text body "Free limit
+ *  reached: 1 reply every 45 seconds per IP. Retry after 33s" — no
+ *  "429", no "rate limit", no "too many requests" in the text the
+ *  AI SDK surfaces, so isOverloadedError AND isRetryableProviderError
+ *  both returned false, the hint loop broke, and the raw provider
+ *  message reached the student (Dec 9 re-test). Two gaps are closed
+ *  here: (1) the numeric status is read — the SDK's APICallError
+ *  carries statusCode 429 even when the message is body-only, and
+ *  the old text-only scan never looked at it; (2) the phrasing
+ *  Pollinations (and other free tiers) actually use — "free limit",
+ *  "limit reached", "retry after", "rate limited" — now matches.
+ *  A rate-limit error that classifies retryable also cools the
+ *  model in the breaker (attemptWithService only records failures
+ *  the classifier calls retryable), so the NEXT request's chain
+ *  skips the still-cooling provider instead of hammering the same
+ *  45s cooldown again — the Dec 9 second hint attempt failed the
+ *  same way for exactly that reason. */
 export function isOverloadedError(err: unknown): boolean {
+  // Numeric HTTP status, when the error carries one (the AI SDK's
+  // APICallError has statusCode; fetch-style errors may use
+  // status). A 429 / 503 is overloaded whatever the message says —
+  // the message alone used to miss Pollinations' body-only 429.
+  const status = (err as { statusCode?: unknown; status?: unknown } | null)
+    ?.statusCode ??
+    (err as { status?: unknown } | null)?.status;
+  if (status === 429 || status === 503) return true;
   const text = errorText(err);
   return (
     text.includes("503") ||
@@ -1613,6 +1641,15 @@ export function isOverloadedError(err: unknown): boolean {
     text.includes("quota") ||
     text.includes("rate limit") ||
     text.includes("rate_limit") ||
+    text.includes("rate limited") ||
+    text.includes("rate-limited") ||
+    text.includes("ratelimit") ||
+    // Pollinations free tier: "Free limit reached: 1 reply every
+    // 45 seconds per IP. Retry after 33s" — and the same shape
+    // from other free tiers ("limit reached", "retry after").
+    text.includes("free limit") ||
+    text.includes("limit reached") ||
+    text.includes("retry after") ||
     text.includes("resource exhausted") ||
     text.includes("high demand") ||
     text.includes("too many requests") ||
