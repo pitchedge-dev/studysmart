@@ -432,6 +432,17 @@ export function matchingPairsFromCards(
  *   when the build spinner is gone and the question is displayed,
  *   so the timer can no longer tick while Q1 is still behind the
  *   spinner or before its first paint.
+ *
+ * Wave 26 Job B — the Realm gets the same panel rule it was
+ * missing: trivia waited for its panel, but the Realm only waited
+ * for worldReady in 3D mode. In the 2D fallback — and while WebGL
+ * support was still being probed ("loading" mode, when the Realm
+ * shows "Checking for 3D support…" and no question is on screen
+ * at all) — the timer started with no panel check, so a freshly
+ * built concept game ("Quiz showdown" opens in the Realm) could
+ * arrive at Q1 already timed out. The Realm now waits for
+ * realmPanelReady — the Realm's question panel mount — in EVERY
+ * world mode, and still waits for worldReady in 3D on top of it.
  */
 export function shouldStartArenaTimer(input: {
   hasGame: boolean;
@@ -443,6 +454,7 @@ export function shouldStartArenaTimer(input: {
   arenaWorldMode: string;
   worldReady: boolean;
   triviaPanelReady: boolean;
+  realmPanelReady: boolean;
 }): boolean {
   if (!input.hasGame) return false;
   if (input.playMode !== "trivia" && input.playMode !== "realm") return false;
@@ -457,6 +469,7 @@ export function shouldStartArenaTimer(input: {
   )
     return false;
   if (input.playMode === "trivia" && !input.triviaPanelReady) return false;
+  if (input.playMode === "realm" && !input.realmPanelReady) return false;
   return true;
 }
 

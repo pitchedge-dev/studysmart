@@ -6643,6 +6643,7 @@ export default function Home() {
             user={user}
             initialGame={savedGame?.game}
             initialGameKey={savedGame?.key}
+            onOpenSavedGame={openGame}
             initialSetup={arenaSetupRequest?.setup}
             initialSetupKey={arenaSetupRequest?.nonce}
             onAnswer={activity.recordQuestion}
