@@ -13,6 +13,19 @@ import { createClient, type SupabaseClient, type User } from "@supabase/supabase
 
 let client: SupabaseClient | null | undefined;
 
+/**
+ * Test seam (lib/saveGuideRetry.test.ts only): force getSupabase()
+ * to return this client (or null = unconfigured) instead of the
+ * real singleton. Pass undefined to clear the override. Production
+ * never sets it.
+ */
+let testClientOverride: SupabaseClient | null | undefined = undefined;
+export function setSupabaseClientForTests(
+  override: SupabaseClient | null | undefined
+): void {
+  testClientOverride = override;
+}
+
 export function isSupabaseConfigured(): boolean {
   return Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&
@@ -21,6 +34,7 @@ export function isSupabaseConfigured(): boolean {
 }
 
 export function getSupabase(): SupabaseClient | null {
+  if (testClientOverride !== undefined) return testClientOverride;
   if (client !== undefined) return client;
   if (!isSupabaseConfigured()) {
     client = null;
@@ -484,6 +498,22 @@ export async function saveGuideToAccount(args: {
 }): Promise<StudyGuideRow | null> {
   const sb = getSupabase();
   if (!sb) return null;
+  // Wave 21 Job B — the save race. The insert below is refused by
+  // RLS unless the request carries a live JWT for this user
+  // (study_guides insert policy: auth.uid() = user_id), and the
+  // browser client can hold a stale session when the save runs: an
+  // access token that expired since the page loaded, or a session
+  // that had not finished restoring when React's `user` state was
+  // set. The Dec 8 re-test's FIRST generation failed exactly this
+  // way ("Generated, but could not save it to your account") while
+  // the second, after the client's background token refresh,
+  // saved fine. So: ensure a live session for this user BEFORE
+  // inserting, and retry once after a refresh when the insert is
+  // refused for auth reasons (the row was definitely not written
+  // then, so the retry cannot create a duplicate). A genuinely
+  // signed-out caller never reaches here — the client only calls
+  // this when `user` exists — so signed-out behaviour is unchanged.
+  if (!(await ensureSessionForSave(sb.auth, args.user.id))) return null;
   const insertRow: Record<string, unknown> = {
     user_id: args.user.id,
     topic: args.topic.slice(0, 500),
@@ -496,22 +526,29 @@ export async function saveGuideToAccount(args: {
     author_name: displayNameOf(args.user, args.profile),
   };
   if (args.course) insertRow.course = args.course;
-  const { data, error } = await sb
-    .from("study_guides")
-    .insert(insertRow)
-    .select()
-    .single();
+  const insertOnce = () =>
+    sb.from("study_guides").insert(insertRow).select().single();
+  let { data, error } = await insertOnce();
   if (!error) return data as StudyGuideRow;
+  // The token may have expired between the check and the insert, or
+  // the server rejected it: force ONE refresh and retry once. The
+  // refresh is unconditional here — re-reading the session first
+  // would just return the same stale session the insert already
+  // refused — and the missing-course-column fallback below still
+  // applies to the retry's error.
+  if (
+    isAuthDeniedError(error) &&
+    (await refreshSessionForSave(sb.auth, args.user.id))
+  ) {
+    ({ data, error } = await insertOnce());
+    if (!error) return data as StudyGuideRow;
+  }
   // The course column comes from migration 0006, which may not be
   // applied live yet. If the insert failed because the column does not
   // exist, retry without it — the guide still gets saved.
   if (isMissingCourseColumn(error)) {
     delete insertRow.course;
-    const retry = await sb
-      .from("study_guides")
-      .insert(insertRow)
-      .select()
-      .single();
+    const retry = await insertOnce();
     if (retry.error) {
       console.error("[supabase] save guide failed:", retry.error.message);
       return null;
@@ -520,6 +557,79 @@ export async function saveGuideToAccount(args: {
   }
   console.error("[supabase] save guide failed:", error.message);
   return null;
+}
+
+/**
+ * Minimal shape of the auth client the save path needs — the real
+ * SupabaseAuthClient satisfies it, and the retry tests inject a
+ * fake with the same two methods (lib/saveGuideRetry.test.ts).
+ */
+export type SaveAuthClient = {
+  getSession(): Promise<{
+    data: { session: { user: { id: string } } | null };
+  }>;
+  refreshSession(): Promise<{
+    data: { session: { user: { id: string } } | null };
+  }>;
+};
+
+/**
+ * True when the client currently holds a live session for this
+ * user. A missing session — or one for a different user, when
+ * React's `user` state is stale after a sign-out in another tab —
+ * gets exactly one refresh attempt. False means "do not attempt
+ * the write": an insert without a live JWT for this user is
+ * refused by RLS anyway, so failing here only skips a doomed
+ * request. Never throws.
+ */
+export async function ensureSessionForSave(
+  auth: SaveAuthClient,
+  userId: string
+): Promise<boolean> {
+  try {
+    const { data } = await auth.getSession();
+    if (data.session?.user?.id === userId) return true;
+  } catch {
+    // A failed read is not a live session — fall through to refresh.
+  }
+  return refreshSessionForSave(auth, userId);
+}
+
+/**
+ * Force one session refresh and report whether a live session for
+ * this user now exists. Used after an auth-denied insert, where
+ * re-reading the session would just return the same stale session
+ * the insert already refused. Never throws.
+ */
+export async function refreshSessionForSave(
+  auth: SaveAuthClient,
+  userId: string
+): Promise<boolean> {
+  try {
+    const { data } = await auth.refreshSession();
+    return data.session?.user?.id === userId;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when a Supabase error means "this write was refused for auth
+ * reasons" — an expired/invalid JWT or an RLS denial — i.e. the row
+ * was definitely NOT written, so retrying after a session refresh
+ * cannot create a duplicate. Any other error (missing column,
+ * unique violation, a network drop after commit) must NOT retry on
+ * this path: the row may already exist.
+ */
+export function isAuthDeniedError(
+  error: { code?: string; message?: string; status?: number } | null | undefined
+): boolean {
+  if (!error) return false;
+  if (error.status === 401 || error.status === 403) return true;
+  if (error.code === "42501") return true; // RLS: insufficient_privilege
+  return /jwt|expired|row-level security|permission denied|not authenticated|invalid token/i.test(
+    error.message ?? ""
+  );
 }
 
 /** Fetch one saved guide by id — used by the dedicated guide page

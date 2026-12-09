@@ -132,47 +132,163 @@ export function resetMemoryCache(): void {
 
 // ---------------------------------------------------------------------------
 // Supabase tier (shared across instances, best-effort)
+//
+// Wave 21 Job A — why this section changed: the Dec 8 re-test
+// repeated "Water Cycle" minutes after generating it and rebuilt
+// from scratch. The memory tier is per serverless instance, so a
+// repeat on a different instance can only hit here — and this tier
+// used to fail SILENTLY in two ways: (1) checkSupabaseCacheTable
+// cached a failed probe FOREVER for the instance's lifetime, so one
+// transient failure at cold start disabled the shared tier until
+// the instance was recycled; (2) supabaseSet swallowed its errors,
+// so a guide that never reached the shared tier left no trace in
+// the logs and setCached returned void, so the route could not know
+// either. The probe now retries after a cooldown, every failed
+// read/write is logged with its error, a failed read/write marks
+// the tier down (re-probed after the cooldown, not hammered), and
+// aiCacheSet reports what the shared tier actually stored.
 // ---------------------------------------------------------------------------
 
-let supabaseChecked = false;
-let supabaseAvailable = false;
+/** How long a failed probe keeps the shared tier off before the
+ *  next cache operation re-probes (Wave 21 Job A): long enough to
+ *  avoid hammering a dead endpoint on every request, short enough
+ *  that a transient cold-start failure heals within a minute. */
+export const SUPABASE_PROBE_RETRY_MS = 60 * 1000;
+
+type SupabaseProbeState = {
+  checked: boolean;
+  available: boolean;
+  lastProbeMs: number;
+};
+
+let supabaseProbe: SupabaseProbeState = {
+  checked: false,
+  available: false,
+  lastProbeMs: 0,
+};
+/** Why the last probe failed: "not-configured" (no Supabase env)
+ *  or "probe-failed" (a client exists but the ai_cache table could
+ *  not be reached). Lets aiCacheSet report the failure honestly
+ *  instead of guessing from the environment. */
+let supabaseProbeError: "not-configured" | "probe-failed" | null = null;
 let supabaseFallbackLogged = false;
 
-async function checkSupabaseCacheTable(): Promise<boolean> {
-  if (supabaseChecked) return supabaseAvailable;
-  supabaseChecked = true;
+/**
+ * Minimal structural shape of the Supabase client this module
+ * uses — only the ai_cache calls, so the round-trip tests can
+ * inject a fake table (lib/ai/cache.test.ts) without a network
+ * client. The real SupabaseClient satisfies this shape at runtime;
+ * the cast in cacheSupabaseClient() is that structural promise.
+ */
+export type AiCacheSupabaseClient = {
+  from(table: string): {
+    select(columns: string): {
+      limit(n: number): PromiseLike<{ error: { code?: string; message?: string } | null }>;
+      eq(column: string, value: string): {
+        gt(column: string, value: string): {
+          maybeSingle(): PromiseLike<{
+            data: { value: unknown; hits?: number } | null;
+            error: { code?: string; message?: string } | null;
+          }>;
+        };
+      };
+    };
+    update(values: { hits: number }): {
+      eq(column: string, value: string): PromiseLike<unknown>;
+    };
+    upsert(
+      values: Record<string, unknown>,
+      options: { onConflict: string }
+    ): PromiseLike<{ error: { code?: string; message?: string } | null }>;
+  };
+};
+
+/**
+ * Test seam (lib/ai/cache.test.ts only): a fake ai_cache table
+ * for the cross-instance round-trip tests. Production always uses
+ * the real getSupabase() client. Pass null to clear.
+ */
+let testSupabaseClient: AiCacheSupabaseClient | null = null;
+export function setCacheSupabaseClientForTests(
+  client: AiCacheSupabaseClient | null
+): void {
+  testSupabaseClient = client;
+}
+
+async function cacheSupabaseClient(): Promise<AiCacheSupabaseClient | null> {
+  if (testSupabaseClient) return testSupabaseClient;
+  const { getSupabase } = await import("../supabase");
+  return getSupabase() as unknown as AiCacheSupabaseClient | null;
+}
+
+/** Test/ops reset for the probe state (lib/ai/cache.test.ts). */
+export function resetSupabaseCacheProbeForTests(): void {
+  supabaseProbe = { checked: false, available: false, lastProbeMs: 0 };
+  supabaseProbeError = null;
+  supabaseFallbackLogged = false;
+}
+
+/**
+ * A failed read/write marks the shared tier down: the next cache
+ * operation re-probes after the cooldown instead of hammering a
+ * dead endpoint — and a later successful probe brings it back.
+ */
+function markSupabaseTierDown(nowMs: number): void {
+  supabaseProbe = { checked: true, available: false, lastProbeMs: nowMs };
+}
+
+export async function checkSupabaseCacheTable(
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  if (supabaseProbe.checked) {
+    if (supabaseProbe.available) return true;
+    // Wave 21 Job A: a failed probe used to stick FOREVER for the
+    // instance's lifetime — one transient cold-start failure
+    // disabled the shared tier until the instance was recycled,
+    // and every repeat on that instance missed. Re-probe once the
+    // cooldown has elapsed; inside it, stay off (no hammering).
+    if (nowMs - supabaseProbe.lastProbeMs < SUPABASE_PROBE_RETRY_MS) {
+      return false;
+    }
+  }
+  supabaseProbe = { checked: true, available: false, lastProbeMs: nowMs };
   try {
-    const { getSupabase } = await import("../supabase");
-    const sb = getSupabase();
+    const sb = await cacheSupabaseClient();
     if (!sb) {
-      supabaseAvailable = false;
+      supabaseProbe.available = false;
+      supabaseProbeError = "not-configured";
     } else {
       const { error } = await sb.from("ai_cache").select("key").limit(1);
       // 42P01 = table does not exist (migration 0026 not applied yet).
-      supabaseAvailable = !error;
-      if (error && error.code !== "42P01") {
-        console.log(
+      supabaseProbe.available = !error;
+      if (error) {
+        supabaseProbeError = "probe-failed";
+        console.error(
           "[ai-cache] Supabase cache probe failed, using memory cache only:",
+          error.code ?? "",
           error.message
         );
+      } else {
+        supabaseProbeError = null;
       }
     }
-  } catch {
-    supabaseAvailable = false;
+  } catch (err) {
+    supabaseProbe.available = false;
+    supabaseProbeError = "probe-failed";
+    console.error("[ai-cache] Supabase cache probe threw:", err);
   }
-  if (!supabaseAvailable && !supabaseFallbackLogged) {
+  if (!supabaseProbe.available && !supabaseFallbackLogged) {
     supabaseFallbackLogged = true;
     console.log(
       "[ai-cache] ai_cache table not available — using in-memory cache only (apply supabase/migrations/0026_ai_cache.sql to share the cache across instances)."
     );
   }
-  return supabaseAvailable;
+  return supabaseProbe.available;
 }
 
 async function supabaseGet(key: string): Promise<unknown | null> {
   try {
-    const { getSupabase } = await import("../supabase");
-    const sb = getSupabase();
+    const sb = await cacheSupabaseClient();
     if (!sb) return null;
     const { data, error } = await sb
       .from("ai_cache")
@@ -180,14 +296,24 @@ async function supabaseGet(key: string): Promise<unknown | null> {
       .eq("key", key)
       .gt("expires_at", new Date().toISOString())
       .maybeSingle();
-    if (error || !data) return null;
+    if (error) {
+      // A failed READ is not a miss — the row may be there. Log
+      // it, mark the tier down so the next call re-probes after
+      // the cooldown, and miss honestly for this request.
+      console.error("[ai-cache] Supabase cache read failed:", error.message);
+      markSupabaseTierDown(Date.now());
+      return null;
+    }
+    if (!data) return null;
     // Best-effort hit counter — a failure here never fails the request.
     void sb
       .from("ai_cache")
       .update({ hits: (data.hits ?? 0) + 1 })
       .eq("key", key);
     return data.value ?? null;
-  } catch {
+  } catch (err) {
+    console.error("[ai-cache] Supabase cache read threw:", err);
+    markSupabaseTierDown(Date.now());
     return null;
   }
 }
@@ -197,13 +323,12 @@ async function supabaseSet(
   serviceId: string,
   value: unknown,
   ttlMs: number = MEMORY_TTL_MS,
-): Promise<void> {
+): Promise<boolean> {
   try {
-    const { getSupabase } = await import("../supabase");
-    const sb = getSupabase();
-    if (!sb) return;
+    const sb = await cacheSupabaseClient();
+    if (!sb) return false;
     const expiresAt = new Date(Date.now() + ttlMs).toISOString();
-    await sb.from("ai_cache").upsert(
+    const { error } = await sb.from("ai_cache").upsert(
       {
         key,
         service: serviceId,
@@ -213,8 +338,19 @@ async function supabaseSet(
       },
       { onConflict: "key" }
     );
-  } catch {
-    // Best-effort only — the memory tier already holds the value.
+    if (error) {
+      // Wave 21 Job A: this used to be swallowed — a guide that
+      // never reached the shared tier left no trace anywhere, and
+      // the repeat on another instance missed with no signal.
+      console.error("[ai-cache] Supabase cache write failed:", error.message);
+      markSupabaseTierDown(Date.now());
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("[ai-cache] Supabase cache write threw:", err);
+    markSupabaseTierDown(Date.now());
+    return false;
   }
 }
 
@@ -228,33 +364,79 @@ export type CacheLookup = {
   tier: "memory" | "supabase" | "none";
 };
 
+/**
+ * What one cache store achieved (Wave 21 Job A). The route logs
+ * the shared-tier outcome, so a guide that never reaches the
+ * Supabase tier — the only tier shared across serverless instances
+ * — is visible in the server logs instead of silent (the Dec 8
+ * re-test's repeat missed with no signal at all).
+ */
+export type CacheStoreResult = {
+  /** Stored in the per-instance memory tier. */
+  memoryStored: boolean;
+  /** Stored in the shared Supabase tier. */
+  supabaseStored: boolean;
+  /**
+   * Why the shared tier did or did not store the entry:
+   * "stored" (shared tier has it), "not-configured" (no Supabase
+   * env — local dev), "unavailable" (the ai_cache table could not
+   * be reached), "write-failed" (the upsert itself failed), or
+   * "not-cacheable" (private content, or the service forbids it).
+   */
+  supabaseStatus: "stored" | "not-configured" | "unavailable" | "write-failed" | "not-cacheable";
+};
+
 /** Look up a cached answer. Never throws. */
-export async function aiCacheGet(key: string): Promise<CacheLookup> {
-  const mem = memoryGet(key);
+export async function aiCacheGet(
+  key: string,
+  /** TTL for re-populating the memory tier from a Supabase hit —
+   *  the caller passes the service TTL (guide-generation: 7 days).
+   *  Wave 21 Job A: this used to be the 1-hour default, so a guide
+   *  fetched from the shared tier re-entered memory already
+   *  short-lived, against Wave 19's "7 days in both tiers". */
+  repopulateTtlMs: number = MEMORY_TTL_MS,
+  nowMs: number = Date.now(),
+): Promise<CacheLookup> {
+  const mem = memoryGet(key, nowMs);
   if (mem !== null && mem !== undefined) {
     return { hit: true, value: mem, tier: "memory" };
   }
-  if (await checkSupabaseCacheTable()) {
+  if (await checkSupabaseCacheTable(nowMs)) {
     const value = await supabaseGet(key);
     if (value !== null && value !== undefined) {
-      memorySet(key, value);
+      memorySet(key, value, repopulateTtlMs, nowMs);
       return { hit: true, value, tier: "supabase" };
     }
   }
   return { hit: false, value: null, tier: "none" };
 }
 
-/** Store an answer under its key, in both tiers. Never throws. */
+/**
+ * Store an answer under its key, in both tiers. Never throws.
+ * Returns what the store achieved — the caller (see setCached)
+ * logs a shared-tier failure, so a guide that never reaches the
+ * Supabase tier is visible instead of silent.
+ */
 export async function aiCacheSet(
   key: string,
   serviceId: string,
   value: unknown,
   ttlMs: number = MEMORY_TTL_MS,
-): Promise<void> {
+): Promise<CacheStoreResult> {
   memorySet(key, value, ttlMs);
-  if (await checkSupabaseCacheTable()) {
-    await supabaseSet(key, serviceId, value, ttlMs);
+  const result: CacheStoreResult = {
+    memoryStored: true,
+    supabaseStored: false,
+    supabaseStatus: "unavailable",
+  };
+  if (!(await checkSupabaseCacheTable())) {
+    result.supabaseStatus =
+      supabaseProbeError === "not-configured" ? "not-configured" : "unavailable";
+    return result;
   }
+  result.supabaseStored = await supabaseSet(key, serviceId, value, ttlMs);
+  result.supabaseStatus = result.supabaseStored ? "stored" : "write-failed";
+  return result;
 }
 
 /**
@@ -277,17 +459,19 @@ export function cacheTtlMsForService(serviceId: string): number {
 /**
  * Route-friendly cache lookup: the key is (service, tier, prompt)
  * via cacheKeyFor, using the tier's weight. Returns the cached value
- * or null on a miss. Never throws.
+ * or null on a miss. Never throws. A Supabase hit re-populates the
+ * memory tier with the service TTL (7 days for guide-generation).
  */
 export async function getCached(
   serviceId: string,
   tier: "easy" | "complex",
-  prompt: string
+  prompt: string,
+  nowMs: number = Date.now(),
 ): Promise<unknown | null> {
   try {
     const service = getService(serviceId);
     const key = cacheKeyFor(serviceId, prompt, tierConfig(service, tier).weight, tier);
-    const found = await aiCacheGet(key);
+    const found = await aiCacheGet(key, cacheTtlMsForService(serviceId), nowMs);
     return found.hit ? found.value : null;
   } catch {
     return null;
@@ -299,20 +483,28 @@ export async function getCached(
  * content and for services that do not allow caching — so a lookup
  * can never return another student's data. Never throws. The
  * entry lives for the service's TTL (guide-generation: 7 days).
+ * Returns what the store achieved: the caller logs a shared-tier
+ * failure (Wave 21 Job A) instead of assuming the entry landed.
  */
 export async function setCached(
   serviceId: string,
   tier: "easy" | "complex",
   prompt: string,
   value: unknown
-): Promise<void> {
+): Promise<CacheStoreResult> {
+  const notStored: CacheStoreResult = {
+    memoryStored: false,
+    supabaseStored: false,
+    supabaseStatus: "not-cacheable",
+  };
   try {
     const service = getService(serviceId);
-    if (!isCacheableRequest(service.cacheable, prompt)) return;
+    if (!isCacheableRequest(service.cacheable, prompt)) return notStored;
     const key = cacheKeyFor(serviceId, prompt, tierConfig(service, tier).weight, tier);
-    await aiCacheSet(key, serviceId, value, cacheTtlMsForService(serviceId));
+    return await aiCacheSet(key, serviceId, value, cacheTtlMsForService(serviceId));
   } catch {
     // Cache is best-effort; a failure never fails the request.
+    return notStored;
   }
 }
 
@@ -323,6 +515,6 @@ export function memoryCacheSize(): number {
 
 /** Whether the shared Supabase tier is available (null = not probed yet). */
 export function supabaseCacheStatus(): boolean | null {
-  if (!supabaseChecked) return null;
-  return supabaseAvailable;
+  if (!supabaseProbe.checked) return null;
+  return supabaseProbe.available;
 }

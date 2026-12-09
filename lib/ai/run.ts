@@ -48,6 +48,7 @@ import {
   aiCacheGet,
   aiCacheSet,
   cacheKeyFor,
+  cacheTtlMsForService,
   containsPrivateContent,
 } from "./cache";
 import { recordCacheOutcome, recordModelCall, recordServiceCall } from "./health";
@@ -436,7 +437,10 @@ export async function runService<T>(
     !containsPrivateContent(opts.cacheKeyInput)
   ) {
     cacheKey = cacheKeyFor(serviceId, opts.cacheKeyInput, config.weight, tier);
-    const lookup = await aiCacheGet(cacheKey);
+    // Wave 21 Job A: a Supabase hit re-populates memory with the
+    // SERVICE TTL (7 days for guide-generation), not the 1-hour
+    // default — the same fix as the route-facing getCached.
+    const lookup = await aiCacheGet(cacheKey, cacheTtlMsForService(serviceId));
     if (record) recordCacheOutcome(key, lookup.hit);
     if (lookup.hit) {
       return {
@@ -495,7 +499,10 @@ export async function runService<T>(
         const ms = Date.now() - startedAt;
         if (record) recordServiceAttempt(serviceId, tier, model, ms, true);
         if (cacheKey) {
-          await aiCacheSet(cacheKey, key, result);
+          // Wave 21 Job A: store with the SERVICE TTL (7 days for
+          // guide-generation) — the default 1-hour TTL used to
+          // apply on this path.
+          await aiCacheSet(cacheKey, key, result, cacheTtlMsForService(serviceId));
         }
         return {
           result,
