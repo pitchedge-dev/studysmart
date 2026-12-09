@@ -746,10 +746,30 @@ export default function Home() {
     // callback that carries a verified code into account creation.
     preAuth?: boolean;
     onCodeVerified?: (verified: VerifiedTrialCode) => void;
+    // Wave 26 Job C: the verified code, carried in page state so
+    // the post-sign-up wizard pre-fills from the copy the
+    // sign-out cleanup never touches.
+    verifiedTrialCode?: VerifiedTrialCode;
+    // Wave 26 Job C: resume on the individual screen after a
+    // detection re-run remounts the wizard.
+    resumeStep?: "individual";
     // Wave 25 Job C: the user picked a role by hand in the wizard
     // — the page's trialRole state tracks the pick, so a remount
     // re-applies the picked role, not the stale link role.
     onManualRolePick?: (role: OnboardingRole) => void;
+    // Wave 26 Job C: the wizard's step just changed to one that
+    // resolves the /?role= handoff — the page clears its
+    // in-memory trial state now, not when the wizard finishes.
+    onStepChange?: (
+      step:
+        | "ask"
+        | "individual"
+        | "roles"
+        | "code"
+        | "success"
+        | "scholar-code"
+        | "scholar-success",
+    ) => void;
     onDone: () => void;
     onSkip: () => void;
   }> | null>(null);
@@ -928,6 +948,14 @@ export default function Home() {
   // handoff, lib/onboarding.ts); this is only the notice text.
   const [verifiedTrialCode, setVerifiedTrialCode] =
     useState<VerifiedTrialCode | null>(null);
+  // Wave 26 Job C — the wizard step to resume after a detection
+  // re-run remounts it: the individual screen, whose choice is
+  // already saved, must come back instead of "ask" with the stale
+  // link role re-applied. Set by the wizard's onStepChange;
+  // cleared on done / skip / sign-out.
+  const [wizardResumeStep, setWizardResumeStep] = useState<
+    "individual" | null
+  >(null);
   const [authInitialMode, setAuthInitialMode] =
     useState<"signin" | "signup">("signin");
   // Open the account modal on a specific tab — "Sign in" for existing
@@ -941,6 +969,20 @@ export default function Home() {
     setAuthInitialMode("signup");
     setAuthOpen(true);
   }
+  // Wave 26 Job C — the Account modal must never cover the
+  // onboarding wizard: after sign-up the modal stays open (no
+  // auto-close since Wave 19 Job C), and the Dec 9 re-test found
+  // it sitting on top of the wizard, hiding it until dismissed —
+  // on both roles. The wizard is the setup flow the user is in
+  // the middle of, so the moment it shows, the modal closes.
+  // The modal is only ever opened by a tap (header / menu /
+  // pre-auth signup) or by the pre-auth code verification, never
+  // while the post-auth wizard is already showing, so closing it
+  // here cannot fight a user action.
+  useEffect(() => {
+    if (showOnboardingWizard) setAuthOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showOnboardingWizard]);
   // Sign out from the You menu (Wave 19 Job C): the SIGNED_OUT
   // listener above clears the previous account's client state and
   // the guest buckets, then refreshAuth sets the user to null.
@@ -2175,6 +2217,7 @@ export default function Home() {
     // wizard from a different account).
     setOnboardingDismissed(false);
     setForceShowOnboarding(false);
+    setWizardResumeStep(null);
     setSchoolDetectionSettled(false);
     setAdminRouteTaken(false);
     // Back to the landing view: the generate tab with no guide.
@@ -6982,12 +7025,44 @@ export default function Home() {
           // code step. Cleared here so a later manual sign-up in
           // the same session does not inherit a stale trial role.
           initialRole={trialRole ?? undefined}
+          // Wave 26 Job C: the verified code, carried in page
+          // state — the copy the sign-out cleanup racing the
+          // sign-in burst never touches. Without it the wizard
+          // could only read localStorage, and the Dec 9 re-test's
+          // teacher run lost both stored copies there (wizard at
+          // "ask", code box empty, while the signup modal had
+          // shown "already checked").
+          verifiedTrialCode={verifiedTrialCode ?? undefined}
+          // Wave 26 Job C: resume on the individual screen after
+          // a detection re-run remounts the wizard mid-choice.
+          resumeStep={wizardResumeStep ?? undefined}
           onManualRolePick={(role) => {
             // Wave 25 Job C: the wizard's hand-picked role is the
             // role now — a remount re-applies this, not the stale
             // link role, and the signup modal names it too.
             setTrialRole(role);
             saveTrialRoleLocally(onboardingLocalStorage(), role);
+          }}
+          onStepChange={(step) => {
+            // Wave 26 Job C — a step that resolves the /?role=
+            // handoff clears the page's in-memory trial state
+            // NOW, not when the wizard finishes: a detection
+            // re-run remount before "Start learning" / "Enter
+            // your portal" would otherwise re-apply the stale
+            // initialRole prop and yank the user back to the code
+            // step (the wizard already cleared the stored copies
+            // at these transitions; the prop is the copy it could
+            // not clear itself). The individual step also records
+            // the resume step, so the remount comes back to the
+            // individual screen instead of "ask".
+            if (step === "individual") {
+              setWizardResumeStep("individual");
+              setTrialRole(null);
+              setVerifiedTrialCode(null);
+            } else if (step === "success" || step === "scholar-success") {
+              setTrialRole(null);
+              setVerifiedTrialCode(null);
+            }
           }}
           onDone={() => {
             // Completion clears any persisted skip for this
@@ -7006,6 +7081,7 @@ export default function Home() {
             clearVerifiedTrialCodeLocally(onboardingLocalStorage());
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
+            setWizardResumeStep(null);
             setTrialRole(null);
             setVerifiedTrialCode(null);
             void refreshAuth();
@@ -7027,6 +7103,7 @@ export default function Home() {
             clearVerifiedTrialCodeLocally(onboardingLocalStorage());
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
+            setWizardResumeStep(null);
             setTrialRole(null);
             setVerifiedTrialCode(null);
           }}

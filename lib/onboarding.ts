@@ -589,6 +589,31 @@ export function resolveLinkedRole(
   return initialRole ?? storedRole ?? urlRole;
 }
 
+/**
+ * Wave 26 Job C — the post-sign-up wizard's role resolution,
+ * with the verified-code handoff as a fourth role source. The
+ * page keeps the verified code in React state (set by the
+ * pre-auth wizard's onCodeVerified) — the one copy the sign-out
+ * cleanup never touches: clearSignedInClientState deletes the
+ * localStorage keys and the SIGNED_OUT handler resets the
+ * trialRole state, but neither touches that state. The Dec 9
+ * re-test's teacher failure is exactly a handoff lost between
+ * verify and mount — the wizard showed "ask" with an empty code
+ * box while the signup modal had shown "already checked", so
+ * the handoff existed and was lost client-side, not never
+ * written. The old sources keep their precedence; the verified
+ * role is a fallback above the URL, never an override. Pure, so
+ * the precedence is unit-tested (lib/w26-job-c.test.ts).
+ */
+export function resolvePostAuthLinkedRole(
+  initialRole: OnboardingRole | null | undefined,
+  storedRole: OnboardingRole | null,
+  verifiedRole: OnboardingRole | null | undefined,
+  urlRole: OnboardingRole | null
+): OnboardingRole | null {
+  return initialRole ?? storedRole ?? verifiedRole ?? urlRole;
+}
+
 // ---------------------------------------------------------------------------
 // Verified trial-code handoff (Wave 25 Job C) —
 // /?role=teacher …
@@ -702,6 +727,44 @@ export function clearVerifiedTrialCodeLocally(
 ): void {
   if (!storage) return;
   try {
+    storage.removeItem(VERIFIED_TRIAL_CODE_STORAGE_KEY);
+  } catch {
+    // Already gone or unwritable — nothing to do.
+  }
+}
+
+/**
+ * Wave 26 Job C — the verified code for one role, or null. The
+ * wizard pre-fills only when the handoff's role matches the role
+ * on screen — a code verified for another role is never
+ * pre-filled. The caller reads the page-state copy first and the
+ * stored copy second; this answers the role question for either
+ * copy. Pure.
+ */
+export function verifiedCodeForRole(
+  verified: VerifiedTrialCode | null | undefined,
+  role: OnboardingRole | null
+): string | null {
+  if (!verified || !role) return null;
+  return verified.role === role ? verified.code : null;
+}
+
+/**
+ * Wave 26 Job C — clear the stored verified code UNLESS it
+ * belongs to `keepRole`. Re-picking the role already selected
+ * (Back from the code step, same card) must not destroy the code
+ * verified for that role; picking a different role drops the old
+ * role's code. A missing or malformed copy clears — it could
+ * never pre-fill anyway. Never throws.
+ */
+export function clearVerifiedTrialCodeUnlessRole(
+  storage: OnboardingChoiceStorage | null,
+  keepRole: OnboardingRole
+): void {
+  if (!storage) return;
+  try {
+    const stored = readVerifiedTrialCodeLocally(storage);
+    if (stored && stored.role === keepRole) return;
     storage.removeItem(VERIFIED_TRIAL_CODE_STORAGE_KEY);
   } catch {
     // Already gone or unwritable — nothing to do.
