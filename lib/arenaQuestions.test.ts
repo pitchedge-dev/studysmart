@@ -10,9 +10,14 @@
  */
 import assert from "node:assert";
 import {
+  claimedKnownForTrait,
   cleanQuestions,
   dedupeQuestions,
+  explanationClaimsAnotherOption,
   findContradictoryQuestions,
+  hasUnsupportedKnownForClaim,
+  isBareMembershipQuestion,
+  repairQuestion,
   sameFactQuestion,
   scrubGameQuestions,
   type ArenaQuestionLike,
@@ -195,6 +200,193 @@ assert.equal(
   cleanQuestions(moonsGame).length,
   3,
   "exact-text dedupe alone cannot see the paraphrase pair"
+);
+
+// --- Wave 22 Job C: multiple-correct, ambiguous, wrong "known
+// for" ---------------------------------------------------------------
+// The Dec 9 re-test found all three in ONE classic game. The scrub
+// cannot fact-check the world, so it listens to what the question
+// itself says: a "known for" claim its own explanation never
+// justifies, and a bare membership question whose explanation
+// admits another option is also right. Where the scrub cannot
+// verify a fact from the question alone, it drops the question —
+// the server refills dropped slots in its top-up loop.
+
+// A question with a custom explanation (the shared q() helper
+// writes "The answer is X." — these cases turn on what the
+// explanation says).
+function qe(
+  question: string,
+  correctAnswer: string,
+  options: string[],
+  explanation: string
+): ArenaQuestionLike {
+  return { question, options, correctAnswer, explanation };
+}
+
+// Q10 (Dec 9): "Which of these is a moon of Jupiter?" keyed
+// Ganymede while Europa and Callisto — also options — are moons of
+// Jupiter too. The explanation concedes it.
+const threeMoons = qe(
+  "Which of these is a moon of Jupiter?",
+  "Ganymede",
+  ["Ganymede", "Europa", "Callisto", "Titan"],
+  "Ganymede is a moon of Jupiter. Europa and Callisto are also moons of Jupiter."
+);
+assert.equal(
+  isBareMembershipQuestion(threeMoons.question),
+  true,
+  "'which of these is a moon of Jupiter?' asks for one member with no distinguisher"
+);
+assert.equal(
+  explanationClaimsAnotherOption(threeMoons),
+  true,
+  "the explanation admits Europa is also a moon of Jupiter"
+);
+assert.equal(
+  repairQuestion(threeMoons),
+  null,
+  "a question with more than one correct option is dropped, not repaired"
+);
+assert.equal(
+  scrubGameQuestions([threeMoons]).length,
+  0,
+  "the multiple-correct question never reaches a game"
+);
+
+// Q26 (Dec 9): "dwarf planet in the Kuiper Belt" — Pluto, Eris and
+// Makemake all qualify, and the explanation says so.
+const kuiperDwarf = qe(
+  "Which dwarf planet is located in the Kuiper Belt?",
+  "Pluto",
+  ["Pluto", "Eris", "Makemake", "Ceres"],
+  "Pluto is one of several dwarf planets in the Kuiper Belt, including Eris and Makemake."
+);
+assert.equal(
+  explanationClaimsAnotherOption(kuiperDwarf),
+  true,
+  "the explanation admits Eris and Makemake also qualify"
+);
+assert.equal(
+  repairQuestion(kuiperDwarf),
+  null,
+  "an ambiguous question with several valid answers is dropped"
+);
+
+// Q12 (Dec 9): "Which moon of Saturn is known for its unique ring
+// system?" keyed Titan — factually wrong (Titan has no ring
+// system) — while its explanation talks about Titan's thick
+// atmosphere and never mentions rings.
+const titanRings = qe(
+  "Which moon of Saturn is known for its unique ring system?",
+  "Titan",
+  ["Titan", "Rhea", "Iapetus", "Enceladus"],
+  "Titan is Saturn's largest moon and is known for its thick orange atmosphere."
+);
+assert.deepEqual(
+  claimedKnownForTrait(titanRings.question),
+  ["unique", "ring", "system"],
+  "the claimed trait is extracted from the 'known for' wording"
+);
+assert.equal(
+  hasUnsupportedKnownForClaim(titanRings),
+  true,
+  "the explanation attributes a different 'known for' trait (thick atmosphere) than the question claims (ring system)"
+);
+assert.equal(
+  repairQuestion(titanRings),
+  null,
+  "a factually wrong 'known for' key is dropped"
+);
+
+// Negatives — good questions survive all three checks.
+// A "known for" claim its explanation DOES support.
+const redPlanet = qe(
+  "Which planet is known as the Red Planet?",
+  "Mars",
+  ["Mars", "Venus", "Jupiter", "Saturn"],
+  "Mars is called the Red Planet because iron oxide dust covers its surface."
+);
+assert.equal(
+  hasUnsupportedKnownForClaim(redPlanet),
+  false,
+  "a supported 'known for' claim survives"
+);
+assert.equal(
+  isBareMembershipQuestion(redPlanet.question),
+  false,
+  "a 'known as' question is not bare membership — its criterion is the trait"
+);
+assert.equal(
+  scrubGameQuestions([redPlanet]).length,
+  1,
+  "the Red Planet question survives the scrub"
+);
+// A superlative question stays fair even when its explanation
+// mentions that another option is also a member of the category:
+// "largest" singles Ganymede out, so Europa being a moon too is
+// not also correct.
+const largestMoon = qe(
+  "Which is the largest moon of Jupiter?",
+  "Ganymede",
+  ["Ganymede", "Europa", "Callisto", "Titan"],
+  "Ganymede is the largest moon of Jupiter. Europa is also a moon of Jupiter, but it is smaller."
+);
+assert.equal(
+  isBareMembershipQuestion(largestMoon.question),
+  false,
+  "'largest' is a distinguisher — the question is not bare membership"
+);
+assert.equal(
+  explanationClaimsAnotherOption(largestMoon),
+  false,
+  "the also-moon mention does not disqualify a superlative question"
+);
+assert.equal(
+  scrubGameQuestions([largestMoon]).length,
+  1,
+  "the largest-moon question survives"
+);
+// A well-formed "which of these" whose explanation says the other
+// options are NOT members survives: no concession, no drop. (This
+// is also the honest limit: a multiple-correct question whose
+// explanation never concedes it cannot be caught by a local text
+// check — the generation prompt is the defence there.)
+const oneMoon = qe(
+  "Which of these is a moon of Jupiter?",
+  "Ganymede",
+  ["Ganymede", "Titan", "Mars", "Venus"],
+  "Ganymede is a moon of Jupiter. Titan orbits Saturn, and Mars and Venus are planets, not moons."
+);
+assert.equal(
+  explanationClaimsAnotherOption(oneMoon),
+  false,
+  "an explanation that rules the other options out is not a concession"
+);
+assert.equal(
+  scrubGameQuestions([oneMoon]).length,
+  1,
+  "a well-formed 'which of these' survives"
+);
+// A mixed bank: the three flawed questions drop, the good ones stay.
+// (oneMoon is not in this bank: "largest moon of Jupiter" and "a moon
+// of Jupiter" share {moon, jupiter} at Jaccard 0.67, so the
+// same-fact scrub would drop the second as a near-duplicate — the
+// documented conservative direction. Its standalone test above
+// proves it survives on its own merits.)
+assert.deepEqual(
+  scrubGameQuestions([
+    threeMoons,
+    redPlanet,
+    kuiperDwarf,
+    largestMoon,
+    titanRings,
+  ]).map((x) => x.question),
+  [
+    "Which planet is known as the Red Planet?",
+    "Which is the largest moon of Jupiter?",
+  ],
+  "a mixed bank keeps only the playable questions, in order"
 );
 
 console.log("arenaQuestions.test.ts: all assertions passed");

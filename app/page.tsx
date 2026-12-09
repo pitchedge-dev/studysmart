@@ -539,7 +539,22 @@ export default function Home() {
   // cannot cover buttons, and any click outside it dismisses it.
   // Dismissing is "not now", not "never": the next day may prompt
   // again, and the menu's "Give feedback" is always there.
+  // Wave 22 Job C — the id is read LIVE from userIdRef at prompt
+  // time, never from the `user` this function closes over: the
+  // generate handler that calls promptFeedbackForGuide was created
+  // at click time, so a guide started in the first seconds after
+  // sign-in still saw `user` as null — its prompt was stamped
+  // under the GUEST key, and the next guide (with the account id
+  // known) found the account key empty and prompted again: the Dec
+  // 9 re-test's twice-in-one-day toast for account B. And while
+  // auth has not settled (authSettledRef false — the session read
+  // has not returned yet), the prompt is skipped for this event
+  // rather than fired under a guessed identity; a later guide or
+  // session prompts instead. The manual "Give feedback" path never
+  // touches this cap.
   function promptFeedbackForGuide(guideKey: string) {
+    if (!authSettledRef.current) return;
+    const accountId = userIdRef.current;
     const storage = sessionPromptStorage();
     const dayStorage = localPromptStorage();
     if (
@@ -548,13 +563,13 @@ export default function Home() {
         promptedGuideKeys: readPromptedGuideKeys(storage),
         submittedThisSession: hasSubmittedFeedback(storage),
         promptOpen: feedbackOpenRef.current,
-        promptedToday: hasPromptedToday(dayStorage, new Date(), user?.id ?? null),
+        promptedToday: hasPromptedToday(dayStorage, new Date(), accountId),
       })
     ) {
       return;
     }
     markGuidePrompted(guideKey, storage);
-    markPromptedToday(dayStorage, new Date(), user?.id ?? null);
+    markPromptedToday(dayStorage, new Date(), accountId);
     window.setTimeout(() => {
       if (!feedbackOpenRef.current) {
         setFeedbackToast(true);
@@ -563,18 +578,20 @@ export default function Home() {
     }, FEEDBACK_PROMPT_DELAY_MS);
   }
   function promptFeedbackAfterFocusSession() {
+    if (!authSettledRef.current) return;
+    const accountId = userIdRef.current;
     const storage = sessionPromptStorage();
     const dayStorage = localPromptStorage();
     if (
       !shouldPromptAfterFocusSession({
         submittedThisSession: hasSubmittedFeedback(storage),
         promptOpen: feedbackOpenRef.current,
-        promptedToday: hasPromptedToday(dayStorage, new Date(), user?.id ?? null),
+        promptedToday: hasPromptedToday(dayStorage, new Date(), accountId),
       })
     ) {
       return;
     }
-    markPromptedToday(dayStorage, new Date(), user?.id ?? null);
+    markPromptedToday(dayStorage, new Date(), accountId);
     window.setTimeout(() => {
       if (!feedbackOpenRef.current) {
         setFeedbackToast(true);
@@ -700,6 +717,21 @@ export default function Home() {
   // Account / library state
   const [user, setUser] = useState<AppUser | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  // Wave 22 Job C — live identity for the automatic feedback cap
+  // (see promptFeedbackForGuide below): the generate handler that
+  // calls it was created at click time, so the `user` it closes
+  // over can predate the sign-in — a guide generated in the first
+  // seconds after sign-in prompted under the GUEST key, and the
+  // next guide prompted again under the account key (Dec 9
+  // re-test: account B got the toast twice in one day). The ref
+  // is read at prompt time, never from a closure, and
+  // authSettledRef says whether the session read has actually
+  // returned — while it has not, the prompt is skipped for this
+  // guide (a later guide prompts), never fired under a guessed
+  // identity. Both refs are written in refreshAuth, the one place
+  // that reads the session.
+  const userIdRef = useRef<string | null>(null);
+  const authSettledRef = useRef(false);
 
   // The Tasks gate, evaluated from the signals above (see
   // lib/studentPortal.ts): true only for school users. A matched
@@ -1680,6 +1712,10 @@ export default function Home() {
       setUser(null);
       setProfile(null);
       setOnboardingState(null);
+      // Wave 22 Job C — no client, no session: the identity is
+      // known (nobody) and settled; see userIdRef above.
+      userIdRef.current = null;
+      authSettledRef.current = true;
       // Wave 13 Fix 4 — no client, no session: nothing signed-in
       // may linger on screen.
       clearSignedInClientState();
@@ -1688,6 +1724,12 @@ export default function Home() {
     const { data } = await sb.auth.getSession();
     const sessionUser = data.session?.user ?? null;
     setUser(sessionUser);
+    // Wave 22 Job C — the session read is the moment the identity
+    // is known: record it (and that auth has settled) HERE, before
+    // the profile/onboarding awaits below, so a prompt firing later
+    // reads the live id, never a click-time closure's stale user.
+    userIdRef.current = sessionUser?.id ?? null;
+    authSettledRef.current = true;
     // Wave 19 Job B — remember that a session user was seen in
     // this tab: the no-session branch below may delete the pending
     // /?role= handoff only when a signed-in user is actually being
@@ -4123,8 +4165,16 @@ export default function Home() {
                   effective version as the Account modal (stored
                   choice, else the account's school role, else the
                   device mirror) — a teacher-role account shows
-                  Teacher even with no stored choice. */}
-              {user && (
+                  Teacher even with no stored choice. Wave 22 Job C:
+                  the badge renders only once refreshAuth has
+                  returned (onboardingState !== undefined — the
+                  profile and the role arrive together in that call):
+                  before that the version falls through to the device
+                  mirror / student default, so a teacher-role account
+                  flashed "Student" right after sign-in until the
+                  profile loaded (Dec 9 re-test). No badge while the
+                  role is unknown beats a wrong badge. */}
+              {user && onboardingState !== undefined && (
                 <span className="rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
                   {SITE_VERSION_LABELS[effectiveSiteVersion]}
                 </span>
@@ -6604,6 +6654,12 @@ export default function Home() {
         showUnregisteredSchoolBanner={showUnregisteredSchoolBanner}
         user={user}
         profile={profile}
+        // Wave 22 Job C — whether refreshAuth has returned (the
+        // profile and the school role arrive together in that call):
+        // the modal must not render a version until the role is
+        // known, or a teacher-role account flashes "Student" right
+        // after sign-in. See AuthModal's currentVersion.
+        profileLoaded={onboardingState !== undefined}
         onAuthChanged={refreshAuth}
         style={style}
         onStyleChange={setStyle}

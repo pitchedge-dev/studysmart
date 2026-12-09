@@ -442,4 +442,40 @@ assert.equal(
   "a guest's stamp does not cap a signed-in account"
 );
 
+// --- Wave 22 Job C: the caller contract (Dec 9 re-test) -------------
+// Account B got the toast TWICE in one day: the first guide's
+// prompt fired while the generate handler still saw `user` as
+// null (the handler was created at click time, seconds after
+// sign-in, before the session read returned), so it stamped the
+// GUEST key — and the second guide, with the account id known,
+// found the account key empty and prompted again. These
+// assertions pin the lib-level fact that makes that possible, so
+// the caller contract is explicit: a null id means "confirmed
+// signed-out guest", NEVER "auth still loading". The caller
+// (app/page.tsx: userIdRef, written by refreshAuth the moment the
+// session is read, plus the authSettledRef gate) must pass the
+// LIVE settled id, and skip the prompt while auth is unsettled,
+// instead of stamping the guest key for a signed-in account.
+const unsettledProfile = new FakeStorage();
+// First prompt fires with a null id (auth unknown): only the guest
+// key is stamped.
+markPromptedToday(unsettledProfile, morning, null);
+assert.equal(
+  hasPromptedToday(unsettledProfile, evening, studentB),
+  false,
+  "a prompt stamped under a null id does NOT cap the account — the account would prompt again the same day"
+);
+assert.equal(
+  hasPromptedToday(unsettledProfile, evening),
+  true,
+  "the null-id stamp only caps the guest key"
+);
+// Once the account itself is prompted (settled id), it is capped.
+markPromptedToday(unsettledProfile, evening, studentB);
+assert.equal(
+  hasPromptedToday(unsettledProfile, evening, studentB),
+  true,
+  "the account is capped once its own id is stamped"
+);
+
 console.log("feedbackPrompt.test.ts: all assertions passed");
