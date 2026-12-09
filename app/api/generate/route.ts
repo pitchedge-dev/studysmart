@@ -35,7 +35,8 @@ export const maxDuration = 60;
 // ---------------------------------------------------------------------------
 
 import { GenerateResultSchema } from "@/lib/guideSchema";
-import { ageTierById, moderateText, tierGuidance, type AgeTierId } from "@/lib/ageTier";
+import { moderateText, tierGuidance, type AgeTierId } from "@/lib/ageTier";
+import { resolveRequestAgeTier, validTierId } from "@/lib/requestAgeTier";
 import {
   depthFloor,
   isValidStudyHours,
@@ -171,24 +172,20 @@ function logError(tag: string, err: unknown) {
   }
 }
 
-/** A body/profile value is a real tier only when it names one of the
- *  five ids in lib/ageTier.ts. ageTierById silently maps anything
- *  else to Middle, so this check is what stops an unknown value
- *  from winning over the profile tier below — and what stops a
- *  stored null from counting as a tier. */
-function validTierId(value: unknown): AgeTierId | null {
-  if (typeof value !== "string") return null;
-  const tier = ageTierById(value);
-  return tier.id === value ? tier.id : null;
-}
-
 /**
  * Wave 10 — read the signed-in user's age tier from their profile
  * row (profiles.age_tier, migration 0020). Uses the plan gate's
  * already-resolved user + token-scoped client, so no second auth
  * lookup. Null when there is no signed-in user, no tier stored, or
- * the read fails: the caller then falls back to Middle, exactly as
- * before. A failed profile read must never fail a generation.
+ * the read fails: the caller then falls back to the body tier, then
+ * Middle. A failed profile read must never fail a generation.
+ *
+ * The tier resolution itself lives in lib/requestAgeTier.ts
+ * (resolveRequestAgeTier, pure + unit-tested): the profile tier
+ * WINS over the body tier — see there for why (Wave 21 Job A: the
+ * body tier comes from client profile state that loads
+ * asynchronously, so body-first gave the same user two different
+ * cache keys for the same form).
  */
 async function profileAgeTier(ctx: PlanContext): Promise<AgeTierId | null> {
   if (!ctx.user || !ctx.sb) return null;
@@ -205,17 +202,19 @@ async function profileAgeTier(ctx: PlanContext): Promise<AgeTierId | null> {
 }
 
 /**
- * Wave 10 — the tier for this request. A valid tier in the body
- * wins (the client sends the profile tier as effectiveAgeTier);
- * otherwise the signed-in user's profile tier; otherwise Middle.
- * A body tier of "" or "nonsense" no longer silently becomes
- * Middle while a real profile tier exists.
+ * Wave 10 — the tier for this request. The profile tier wins (see
+ * lib/requestAgeTier.ts — Wave 21 Job A: the body tier comes from
+ * client profile state that loads asynchronously, so body-first
+ * gave the same user two different cache keys for the same form);
+ * otherwise a valid tier in the body; otherwise Middle. A body
+ * tier of "" or "nonsense" no longer silently becomes Middle while
+ * a real profile tier exists.
  */
-async function resolveRequestAgeTier(
+async function resolveRequestAgeTierForRequest(
   bodyTier: unknown,
   ctx: PlanContext
 ): Promise<AgeTierId> {
-  return validTierId(bodyTier) ?? (await profileAgeTier(ctx)) ?? "middle";
+  return resolveRequestAgeTier(bodyTier, await profileAgeTier(ctx));
 }
 
 /**
@@ -330,7 +329,7 @@ export async function POST(req: NextRequest) {
     // examples, difficulty and tutor tone. Resolved BEFORE the cache
     // key below, so the key carries the tier actually used — two
     // students on different tiers never share a cached guide.
-    const tier = await resolveRequestAgeTier(ageTier, planGate.ctx);
+    const tier = await resolveRequestAgeTierForRequest(ageTier, planGate.ctx);
     // Full tier guidance (promptModifier + tutor tone) — the
     // vocabulary instruction lives in it: very simple words and
     // short sentences for K–2 / 3–5, precise academic language for
@@ -1101,7 +1100,19 @@ export async function POST(req: NextRequest) {
     // resolves when this event arrives. Store it in the Guide AI's
     // cache first, so an identical request next time never calls a
     // provider.
-    await setCached("guide-generation", serviceTier, cacheKeyInput, doneGuide);
+    // Wave 21 Job A: the store result is checked — the Dec 8
+    // re-test's repeat missed with no signal at all, because the
+    // shared-tier write used to fail silently. A failed shared-tier
+    // store is logged here (the memory tier still holds the guide
+    // for this instance), so a repeat that misses on another
+    // instance leaves a trace in the server logs.
+    const exactStore = await setCached("guide-generation", serviceTier, cacheKeyInput, doneGuide);
+    if (exactStore.supabaseStatus === "unavailable" || exactStore.supabaseStatus === "write-failed") {
+      console.error("[/api/generate] guide cache store failed (shared tier):", {
+        key: "exact",
+        status: exactStore.supabaseStatus,
+      });
+    }
     // Topic-level key (Wave 16 Job C): also store the guide under
     // its title's topic, so a later short retype of the same topic
     // ("Water Cycle") finds it without rebuilding. Built through
@@ -1122,12 +1133,18 @@ export async function POST(req: NextRequest) {
         guideTopic
       );
       if (storedTopicKey) {
-        await setCached(
+        const topicStore = await setCached(
           "guide-generation",
           serviceTier,
           storedTopicKey,
           doneGuide
         );
+        if (topicStore.supabaseStatus === "unavailable" || topicStore.supabaseStatus === "write-failed") {
+          console.error("[/api/generate] guide cache store failed (shared tier):", {
+            key: "topic",
+            status: topicStore.supabaseStatus,
+          });
+        }
       }
     }
     // The guide landed — only now is the use counted, so a failed
