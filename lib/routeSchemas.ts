@@ -332,3 +332,19 @@ export const BrainDumpGradeSchema = z.object({
     .string()
     .describe("Two or three sentences of encouraging, specific feedback: what was strong, and the single most important thing to study next."),
 });
+
+/** AI grade for one typed short answer (Wave 23 Job B). The client
+ *  (lib/gradeAnswerClient.ts) only calls this for answers the local
+ *  check cannot decide — a paraphrase in different words, or a short
+ *  correct answer that is a subset of a verbose key. The grade is a
+ *  single boolean plus one plain sentence saying why: the UI shows
+ *  the guide's own explanation either way, so the reason is for
+ *  logging and for the re-test, not for display. */
+export const ShortAnswerGradeSchema = z.object({
+  correct: z
+    .boolean()
+    .describe("True when the student's answer states the same fact as the expected answer, even in different words or with fewer words. False when it states a different fact, a wrong number, or contradicts the expected answer."),
+  reason: z
+    .string()
+    .describe("One short sentence saying why the answer is correct or not, naming the fact it got right or wrong."),
+});

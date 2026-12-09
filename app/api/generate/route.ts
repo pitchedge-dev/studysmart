@@ -58,7 +58,7 @@ import {
 } from "@/lib/questionCount";
 import { sourceGroundingPrompt } from "@/lib/sourceGrounding";
 import { parseGivenResources } from "@/lib/givenResources";
-import { qualityIssues, sanitizeGuide } from "@/lib/guideQuality";
+import { countTautologicalItems, qualityIssues, sanitizeGuide } from "@/lib/guideQuality";
 // Dec 5 fix — the 20-question floor is ENFORCED by a top-up pass
 // (see lib/questionTopUp.ts): the repair pass never runs on the
 // common Pollinations-served path, so a short guide used to ship
@@ -67,6 +67,7 @@ import { qualityIssues, sanitizeGuide } from "@/lib/guideQuality";
 import {
   appendTopUpQuestions,
   selectTopUpModels,
+  topUpBatchSizes,
   topUpPrompt,
   TopUpQuestionsSchema,
 } from "@/lib/questionTopUp";
@@ -850,6 +851,16 @@ export async function POST(req: NextRequest) {
     // model produced, so the checks below judge the guide the student
     // would actually see — not the raw model output.
     let core = coreResult ? sanitizeGuide(coreResult) : null;
+    // Wave 23 Job B — how many tautological items the scrub just
+    // removed from the raw core (a question whose answer is just the
+    // topic, a glossary entry that defines the topic by saying it is
+    // the topic): named in the repair prompt below so the repair does
+    // not re-add them. The count on the sanitized guide is always 0,
+    // which is the point — the top-up pass refills the slots the
+    // scrub opened with real questions.
+    const tautologyRemoved = coreResult
+      ? countTautologicalItems(coreResult)
+      : 0;
 
     if (!core) {
       // Every model in the chain failed. The student gets one plain
@@ -916,7 +927,15 @@ export async function POST(req: NextRequest) {
       // guide is not "repaired" into a long one.
       const minModules = repairMinModules(hours);
       const problems = [...missing, ...quality].join("; ");
-      const repairPrompt = `${systemPromptFor(repairModel)} IMPORTANT — REPAIR: a previous attempt at this guide came back with these problems: ${problems}. Regenerate the COMPLETE guide from the supplied material, making sure it includes at least ${minModules} module${minModules === 1 ? "" : "s"} with at least 2 concepts each, targeted practice for every concept, at least 20 questions in total across practice problems, quiz questions, and curveball questions (two practice problems per concept is the minimum — never a guide with fewer than 20 questions),${extractConcepts ? " a non-empty keyConcepts list," : ""}${includeQuiz ? " the quiz," : ""} and the full studyGuide Markdown. Every concept needs a workedExample with a REAL NUMERIC CALCULATION: the problem states real numbers from the topic, at least one step shows the arithmetic written out (for example 2,000 × 60 = 120,000), and the answer is the computed result with its unit. Use quantities from the topic itself, with their units — never bare small-number arithmetic like 3+5=8. A time range, a vague count, or the word 'Calculate' with no numbers does NOT count. Every multiple-choice question needs one whyWrong entry for EACH wrong option. Keep the same depth and quality standard as a normal generation.`;
+      // Wave 23 Job B — when the scrub removed tautological padding
+      // from the core, say so in the repair prompt: otherwise the
+      // repair regenerates the same padding, the scrub drops it
+      // again, and the top-up is the only thing left standing.
+      const tautologyNote =
+        tautologyRemoved > 0
+          ? ` ${tautologyRemoved} padding item${tautologyRemoved === 1 ? "" : "s"} (a question whose answer is just the topic itself, or a glossary entry that defines the topic by saying it is the topic) were removed — never write a question whose answer is just the topic itself, or that can only be answered by naming the topic, and never define a term by saying it is the topic.`
+          : "";
+      const repairPrompt = `${systemPromptFor(repairModel)} IMPORTANT — REPAIR: a previous attempt at this guide came back with these problems: ${problems}.${tautologyNote} Regenerate the COMPLETE guide from the supplied material, making sure it includes at least ${minModules} module${minModules === 1 ? "" : "s"} with at least 2 concepts each, targeted practice for every concept, at least 20 questions in total across practice problems, quiz questions, and curveball questions (two practice problems per concept is the minimum — never a guide with fewer than 20 questions),${extractConcepts ? " a non-empty keyConcepts list," : ""}${includeQuiz ? " the quiz," : ""} and the full studyGuide Markdown. Every concept needs a workedExample with a REAL NUMERIC CALCULATION: the problem states real numbers from the topic, at least one step shows the arithmetic written out (for example 2,000 × 60 = 120,000), and the answer is the computed result with its unit. Use quantities from the topic itself, with their units — never bare small-number arithmetic like 3+5=8. A time range, a vague count, or the word 'Calculate' with no numbers does NOT count. Every multiple-choice question needs one whyWrong entry for EACH wrong option. Keep the same depth and quality standard as a normal generation.`;
       try {
         progress.emit({
           type: "repair-start",
@@ -994,65 +1013,86 @@ export async function POST(req: NextRequest) {
       // copy and hands it back once.
       let topUpGuide = core;
       const topUpCandidates = selectTopUpModels(models, modelUsed);
-      for (const topUpModel of topUpCandidates.slice(0, 2)) {
+      // Wave 23 Job B — batched (see /api/more-practice): the old
+      // code asked for ALL missing questions (up to 17) in ONE call
+      // with maxTokens 3072, which truncates (~180-250 tokens per
+      // MCQ, so 17 need ~3,500-4,000) and fails the same way on
+      // both models — the guide ships thin even though the pass
+      // ran. Batches of at most 6 fit comfortably; a batch that
+      // places nothing stops the loop instead of retrying
+      // identically, and the client-side top-up after generation
+      // fills whatever the wall clock did not allow here.
+      for (const batchSize of topUpBatchSizes(missingQuestionCount(topUpGuide))) {
         if (missingQuestionCount(topUpGuide) === 0) break;
         if (
           remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
         )
           break;
-        const needed = missingQuestionCount(topUpGuide);
-        try {
-          progress.emit({
-            type: "topup-start",
-            model: modelLabel(topUpModel),
-          });
-          const { system, user } = topUpPrompt(topUpGuide, needed);
-          // Wave 10: the top-up questions are generated after the core
-          // guide, so they need the same tier wording — otherwise a
-          // K–2 guide gains high-school-worded questions at the end.
-          const tieredSystem = `${system} ${tierNote}`;
-          const { object } = await attemptWithService(
-            "guide-generation",
-            serviceTier,
-            topUpModel,
-            () =>
-              generateObjectSafe({
-                model: topUpModel,
-                zodSchema: TopUpQuestionsSchema,
-                system: tieredSystem,
-                messages: [{ role: "user", content: user }],
-                maxTokens: 3072,
-                maxRetries: 0,
-                abortSignal: AbortSignal.timeout(
-                  attemptTimeoutMs(
-                    startedAt,
-                    GENERATE_WALL_CLOCK_MS,
-                    TOP_UP_ATTEMPT_MS
-                  )
-                ),
-              }),
-            { isRetryable: isRetryableProviderError }
-          );
-          const placed = appendTopUpQuestions(topUpGuide, object.questions ?? [], {
-            includeQuiz: !!includeQuiz,
-          });
-          if (placed.added > 0) {
-            topUpGuide = placed.guide;
-            console.log("[/api/generate] question top-up added:", {
-              added: placed.added,
-              placed: placed.placed,
-              total: countGuideQuestions(topUpGuide).total,
+        const needed = Math.min(batchSize, missingQuestionCount(topUpGuide));
+        let placedInBatch = 0;
+        for (const topUpModel of topUpCandidates.slice(0, 2)) {
+          if (
+            remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
+          )
+            break;
+          try {
+            progress.emit({
+              type: "topup-start",
+              model: modelLabel(topUpModel),
             });
+            const { system, user } = topUpPrompt(topUpGuide, needed);
+            // Wave 10: the top-up questions are generated after the core
+            // guide, so they need the same tier wording — otherwise a
+            // K–2 guide gains high-school-worded questions at the end.
+            const tieredSystem = `${system} ${tierNote}`;
+            const { object } = await attemptWithService(
+              "guide-generation",
+              serviceTier,
+              topUpModel,
+              () =>
+                generateObjectSafe({
+                  model: topUpModel,
+                  zodSchema: TopUpQuestionsSchema,
+                  system: tieredSystem,
+                  messages: [{ role: "user", content: user }],
+                  maxTokens: 3072,
+                  maxRetries: 0,
+                  abortSignal: AbortSignal.timeout(
+                    attemptTimeoutMs(
+                      startedAt,
+                      GENERATE_WALL_CLOCK_MS,
+                      TOP_UP_ATTEMPT_MS
+                    )
+                  ),
+                }),
+              { isRetryable: isRetryableProviderError }
+            );
+            const placed = appendTopUpQuestions(topUpGuide, object.questions ?? [], {
+              includeQuiz: !!includeQuiz,
+            });
+            if (placed.added > 0) {
+              topUpGuide = placed.guide;
+              placedInBatch = placed.added;
+              console.log("[/api/generate] question top-up added:", {
+                added: placed.added,
+                placed: placed.placed,
+                total: countGuideQuestions(topUpGuide).total,
+              });
+              break;
+            }
+            // The model answered but nothing was placeable (all
+            // duplicates or tautological): try the next model once
+            // for this batch, then stop — retrying the identical
+            // batch is what stalled.
+          } catch (topUpErr) {
+            logError(
+              `[/api/generate] question top-up failed (${modelLabel(topUpModel)}), keeping short guide:`,
+              topUpErr
+            );
           }
-          progress.emit({ type: "topup-done", added: placed.added });
-          if (placed.added > 0 && missingQuestionCount(topUpGuide) === 0) break;
-        } catch (topUpErr) {
-          progress.emit({ type: "topup-done", added: 0 });
-          logError(
-            `[/api/generate] question top-up failed (${modelLabel(topUpModel)}), keeping short guide:`,
-            topUpErr
-          );
         }
+        progress.emit({ type: "topup-done", added: placedInBatch });
+        if (placedInBatch === 0) break;
       }
       core = topUpGuide;
     }

@@ -1,4 +1,10 @@
 import type { GuideJson } from "./guideSchema";
+import {
+  isTautologicalGlossaryEntry,
+  isTautologicalQuestion,
+  questionAsksForTopicItself,
+  topicFromGuideTitle,
+} from "./questionTopUp";
 
 /**
  * Guide-quality guardrails (no AI, no network — pure string checks).
@@ -16,7 +22,14 @@ import type { GuideJson } from "./guideSchema";
  *     no real content is omitted, never rendered blank), drops broken
  *     questions (empty, too few options, correct answer not among the
  *     options), and removes exact-duplicate sentences across the
- *     summary and the study-guide Markdown.
+ *     summary and the study-guide Markdown. Wave 23 Job B: it also
+ *     drops TAUTOLOGICAL content — a question whose answer is just
+ *     the guide's topic, or that can only be answered by naming the
+ *     topic, and a glossary entry that defines the topic by saying
+ *     it is the topic. This runs on the core pass (and on the repair
+ *     and the final response), so the top-up pass that follows sees
+ *     the true shortfall and refills the slot with a real question
+ *     instead of the floor counting padding as practice.
  *  2. `qualityIssues` — the repair trigger. It names what is still
  *     wrong after sanitizing (no worked example, distractor
  *     explanations missing), so /api/generate can repair-regenerate
@@ -205,18 +218,29 @@ type McqLike = {
 
 /** A question is usable only if it has a real question, 3–4 options,
  *  and a correct answer that matches one of them. Anything else is
- *  dropped — an unscorable question is worse than no question. */
-function isUsableMcq(q: McqLike): boolean {
+ *  dropped — an unscorable question is worse than no question.
+ *  Wave 23 Job B: a tautological question (its answer is just the
+ *  guide's topic, or it can only be answered by naming the topic)
+ *  is padding, not practice — dropped here too, so the core pass
+ *  can never ship one and the top-up pass refills the slot. */
+function isUsableMcq(q: McqLike, topic?: string): boolean {
   if (typeof q.question !== "string" || !q.question.trim()) return false;
   if (!Array.isArray(q.options) || q.options.length < 3) return false;
   if (q.options.some((o) => typeof o !== "string" || !o.trim())) return false;
   if (typeof q.correctAnswer !== "string" || !q.correctAnswer.trim())
     return false;
-  return q.options.some((o) => o === q.correctAnswer);
+  if (!q.options.some((o) => o === q.correctAnswer)) return false;
+  if (
+    typeof topic === "string" &&
+    isTautologicalQuestion(q.question, q.correctAnswer, topic)
+  ) {
+    return false;
+  }
+  return true;
 }
 
-function cleanMcq<T extends McqLike>(q: T): T | null {
-  if (!isUsableMcq(q)) return null;
+function cleanMcq<T extends McqLike>(q: T, topic?: string): T | null {
+  if (!isUsableMcq(q, topic)) return null;
   const out: Record<string, unknown> = { ...q };
   if (typeof q.explanation === "string") {
     const cleaned = stripRefusalSentences(q.explanation);
@@ -238,11 +262,11 @@ function cleanMcq<T extends McqLike>(q: T): T | null {
   return out as T;
 }
 
-function cleanMcqList(list: unknown): McqLike[] {
+function cleanMcqList(list: unknown, topic?: string): McqLike[] {
   if (!Array.isArray(list)) return [];
   const out: McqLike[] = [];
   for (const q of list as McqLike[]) {
-    const cleaned = cleanMcq(q);
+    const cleaned = cleanMcq(q, topic);
     if (cleaned) out.push(cleaned);
   }
   return out;
@@ -305,6 +329,11 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
     string,
     unknown
   >;
+  // Wave 23 Job B — the guide's topic, for the tautology scrub
+  // below: the title is the topic followed by "Study Guide".
+  const topic = topicFromGuideTitle(
+    (g as { guideTitle?: unknown }).guideTitle
+  );
 
   if (typeof g.studyGuide === "string") {
     g.studyGuide = stripRefusalSentences(g.studyGuide);
@@ -329,7 +358,12 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
         typeof t?.definition === "string" &&
         t.definition.trim() &&
         !containsRefusal(t.term) &&
-        !containsRefusal(t.definition)
+        !containsRefusal(t.definition) &&
+        // Wave 23 Job B — a glossary entry that defines the topic
+        // by saying it is the topic ("Cell division: The topic
+        // supplied for this guide; no further definition was
+        // included.") defines nothing — dropped.
+        !isTautologicalGlossaryEntry(t.term, t.definition, topic)
     );
   }
 
@@ -341,7 +375,10 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
         typeof f?.answer === "string" &&
         f.answer.trim() &&
         !containsRefusal(f.question) &&
-        !containsRefusal(f.answer)
+        !containsRefusal(f.answer) &&
+        // Wave 23 Job B — a FAQ entry that only asks for the topic
+        // itself is the same padding as a tautological question.
+        !questionAsksForTopicItself(f.question)
     );
   }
 
@@ -370,7 +407,7 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
       }
       if (m.checkpoint && typeof m.checkpoint === "object") {
         const c = m.checkpoint as Record<string, unknown>;
-        c.questions = cleanMcqList(c.questions);
+        c.questions = cleanMcqList(c.questions, topic);
       }
       if (Array.isArray(m.concepts)) {
         for (const c of m.concepts as Record<string, unknown>[]) {
@@ -429,10 +466,27 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
             const cleaned: Record<string, unknown>[] = [];
             for (const p of grp.problems as McqLike[]) {
               if (typeof p !== "object" || p === null) continue;
+              // Wave 23 Job B — the tautology filter applies to the
+              // CORE generation output, not just the top-up: a
+              // practice problem whose answer is just the topic, or
+              // that can only be answered by naming the topic, is
+              // padding — dropped here, before the question count is
+              // taken, so the top-up pass refills the slot with a
+              // real question. (The old guard only filtered the
+              // top-up, which is why a bare-topic "Cell Division"
+              // guide shipped "What topic does the supplied material
+              // name?" as Practice Q1.)
+              if (
+                typeof p.question === "string" &&
+                typeof p.correctAnswer === "string" &&
+                isTautologicalQuestion(p.question, p.correctAnswer, topic)
+              ) {
+                continue;
+              }
               const hasOptions =
                 Array.isArray(p.options) && p.options.length >= 3;
               if (hasOptions) {
-                const c = cleanMcq(p);
+                const c = cleanMcq(p, topic);
                 if (c) cleaned.push(c as Record<string, unknown>);
               } else if (Array.isArray(p.options) && p.options.length > 0) {
                 // Options present but too few (or a correct answer
@@ -469,17 +523,21 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
   }
 
   if (Array.isArray(g.quiz)) {
-    g.quiz = cleanMcqList(g.quiz) as never;
+    g.quiz = cleanMcqList(g.quiz, topic) as never;
   }
   if (g.finalReview && typeof g.finalReview === "object") {
     const fr = g.finalReview as Record<string, unknown>;
-    fr.questions = cleanMcqList(fr.questions);
+    fr.questions = cleanMcqList(fr.questions, topic);
   }
 
   // Curveball questions: drop blank or refusal-text entries, strip
   // refusal sentences from the rest. A guide with no valid curveball
   // left renders no Curveball section — the /api/generate self-check
   // flags the miss and tries a repair (see missingParts).
+  // Wave 23 Job B: a curveball that only asks what topic the note
+  // names is tautological padding — dropped, same as a practice
+  // problem (the Dec 9 re-test's "Cell Division" guide had BOTH
+  // curveballs asking for the topic).
   if (Array.isArray(g.curveballQuestions)) {
     g.curveballQuestions = (
       g.curveballQuestions as Record<string, unknown>[]
@@ -493,7 +551,12 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
         typeof q.explanation === "string" &&
         q.explanation.trim().length > 0 &&
         !containsRefusal(q.question) &&
-        !containsRefusal(q.answer as string)
+        !containsRefusal(q.answer as string) &&
+        !isTautologicalQuestion(
+          q.question as string,
+          q.answer as string,
+          topic
+        )
       );
     }) as never;
     for (const q of g.curveballQuestions as Record<string, unknown>[]) {
@@ -507,6 +570,86 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
   }
 
   return g as T;
+}
+
+// ---------------------------------------------------------------------------
+// Tautology count — what the repair prompt names (Wave 23 Job B).
+// ---------------------------------------------------------------------------
+
+type TautologyCountable = {
+  guideTitle?: unknown;
+  keyTerms?: Array<{ term?: unknown; definition?: unknown }>;
+  faq?: Array<{ question?: unknown }>;
+  modules?: Array<{
+    practice?: Array<{ problems?: Array<{ question?: unknown; correctAnswer?: unknown }> }>;
+    checkpoint?: { questions?: Array<{ question?: unknown; correctAnswer?: unknown }> };
+    quiz?: { questions?: Array<{ question?: unknown; correctAnswer?: unknown }> };
+  }>;
+  quiz?: Array<{ question?: unknown; correctAnswer?: unknown }>;
+  finalReview?: { questions?: Array<{ question?: unknown; correctAnswer?: unknown }> };
+  curveballQuestions?: Array<{ question?: unknown; answer?: unknown }>;
+};
+
+/**
+ * How many tautological items a (raw, unsanitized) guide carries:
+ * practice / quiz / checkpoint / final-review questions whose
+ * answer is just the topic or that can only be answered by naming
+ * it, curveballs the same way, glossary entries that define the
+ * topic by saying it is the topic, and FAQ entries that only ask
+ * for the topic. /api/generate counts the RAW core before
+ * sanitizing and names the number in the repair prompt, so the
+ * repair knows what was removed and does not re-add it — the
+ * count on a sanitized guide is always 0, which is the point.
+ */
+export function countTautologicalItems(guide: TautologyCountable | null | undefined): number {
+  if (!guide || typeof guide !== "object") return 0;
+  const topic = topicFromGuideTitle(guide.guideTitle);
+  let n = 0;
+  const countMcq = (list: Array<{ question?: unknown; correctAnswer?: unknown }> | undefined) => {
+    for (const q of list ?? []) {
+      if (
+        typeof q?.question === "string" &&
+        typeof q?.correctAnswer === "string" &&
+        isTautologicalQuestion(q.question, q.correctAnswer, topic)
+      ) {
+        n += 1;
+      }
+    }
+  };
+  for (const mod of guide.modules ?? []) {
+    for (const grp of mod.practice ?? []) countMcq(grp.problems);
+    countMcq(mod.checkpoint?.questions);
+    countMcq(mod.quiz?.questions);
+  }
+  countMcq(guide.quiz);
+  countMcq(guide.finalReview?.questions);
+  for (const q of guide.curveballQuestions ?? []) {
+    if (
+      typeof q?.question === "string" &&
+      typeof q?.answer === "string" &&
+      isTautologicalQuestion(q.question, q.answer, topic)
+    ) {
+      n += 1;
+    }
+  }
+  for (const t of guide.keyTerms ?? []) {
+    if (
+      typeof t?.term === "string" &&
+      typeof t?.definition === "string" &&
+      isTautologicalGlossaryEntry(t.term, t.definition, topic)
+    ) {
+      n += 1;
+    }
+  }
+  for (const f of guide.faq ?? []) {
+    if (
+      typeof f?.question === "string" &&
+      questionAsksForTopicItself(f.question)
+    ) {
+      n += 1;
+    }
+  }
+  return n;
 }
 
 // ---------------------------------------------------------------------------

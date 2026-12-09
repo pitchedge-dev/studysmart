@@ -1,5 +1,5 @@
 /**
- * Tolerant typed-answer grading (Wave 22 Job B).
+ * Tolerant typed-answer grading (Wave 22 Job B, Wave 23 Job B).
  *
  * The Dec 9 re-test caught the TargetedPractice short-answer grader
  * marking semantically correct answers "Not quite": a student who
@@ -10,30 +10,47 @@
  * and trimming — a student who answers correctly in their own words
  * must not be marked wrong.
  *
- * This grader accepts a paraphrase that contains the answer's key
- * facts and rejects a genuinely wrong answer:
+ * Wave 22 added token coverage (60% of the key's content tokens).
+ * The Dec 9 re-test at bc93e13 showed that is still too brittle:
+ * three CORRECT answers scored 33% / 50% / 25% coverage, because
+ * a student who gives the key fact in fewer words than a verbose
+ * key, or a paraphrase that uses different words for the same fact,
+ * shares few tokens with the key. Word overlap cannot judge those
+ * — only meaning can.
+ *
+ * So grading is now a tri-state local verdict plus a semantic
+ * fallback (lib/gradeAnswerClient.ts, route /api/grade-answer):
  *
  *   1. Exact normalized match still passes (old behaviour kept).
- *   2. Otherwise, token coverage: at least 60% of the answer key's
- *      content tokens (stopwords out, light stemming, hyphens
- *      split) must appear in the student's answer.
- *   3. Numbers are hard facts: any number the student writes must
- *      equal a number in the key (99.86% vs 98.86% fails). A
- *      student who writes no number is not penalised for it — a
- *      paraphrase may cover one fact of a multi-fact key.
- *   4. Negation must match: an answer that flips the key's claim
- *      ("is not a planet" answered as "is a planet") fails, and a
- *      negation the key does not have fails too.
+ *   2. Token coverage >= 60% passes (a paraphrase that keeps most
+ *      of the key's facts).
+ *   3. Subset pass: every content word the student wrote is in the
+ *      key, and the student covers >= 2 of the key's content
+ *      tokens — a short correct answer that is a subset of a verbose
+ *      key ("G-type main-sequence star" vs a key that goes on about
+ *      light and heat). A one-word subset ("star") does NOT pass
+ *      locally: it is too thin to call correct without meaning.
+ *   4. Number-only pass: the student's answer is just a number (or
+ *      number words) and every number in it appears in the key
+ *      ("One" vs "One, the Moon."). A number the key does not have
+ *      still fails hard (see below).
+ *   5. Hard fails — never sent to the AI, never passed: any number
+ *      the student writes must equal a number in the key (99.86%
+ *      vs 98.86% fails), and negation must agree.
+ *   6. Anything else is UNDECIDED: the local check cannot tell a
+ *      paraphrase in different words ("It holds nearly all the
+ *      mass of the whole solar system…") from a wrong answer. The
+ *      client then asks the AI grader; when the AI cannot be
+ *      reached the answer counts as incorrect — the same honest
+ *      behaviour as before, never a faked pass.
  *
- * Honest limits (documented, not hidden): token coverage cannot
+ * Honest limits (documented, not hidden): the local pass cannot
  * catch a swapped subject when the rest of the sentence is copied
  * ("Jupiter contains most of the Solar System's mass" shares most
- * tokens with the Sun key), and it cannot judge synonyms the key
- * never uses ("Red Planet" for "Mars"). Catching those needs
- * semantic similarity — an AI grade — which is out of scope for
- * this instant, offline, free grader. What it does catch is every
- * genuinely-wrong answer that shares few of the key's facts, and
- * every wrong number.
+ * tokens with the Sun key) — such an answer is undecided locally
+ * and the AI grade decides it. The AI grade itself is a small,
+ * fast model call; a wrong AI verdict is possible, which is why
+ * the hard fails (wrong number, flipped negation) never reach it.
  *
  * Pure logic, no imports — unit tested in lib/typedAnswer.test.ts.
  * Run: npx tsx lib/typedAnswer.test.ts
@@ -191,9 +208,20 @@ export function normalizeShortAnswer(value: string): string {
     .replace(/[.,;:!?]+$/, "");
 }
 
+export type TypedAnswerVerdict = "correct" | "incorrect" | "undecided";
+
 export type TypedAnswerAnalysis = {
-  /** Whether the answer counts as correct. */
+  /** Whether the answer counts as correct. False for "undecided":
+   *  the synchronous grader cannot call the AI, so an answer the
+   *  local check cannot decide counts as incorrect here — the
+   *  client (lib/gradeAnswerClient.ts) asks the AI grader for
+   *  those instead of trusting this value. */
   correct: boolean;
+  /** Tri-state local verdict: "correct" (a local pass rule fired),
+   *  "incorrect" (a hard fail fired), or "undecided" (only the
+   *  semantic AI grade can tell — a paraphrase in different words
+   *  or a wrong answer that shares few tokens). */
+  verdict: TypedAnswerVerdict;
   /** Share of the key's content tokens present in the answer
    *  (1 when the key has no content tokens of its own). */
   coverage: number;
@@ -208,6 +236,13 @@ export type TypedAnswerAnalysis = {
   contradictoryNumber: boolean;
   /** True when the negation of the two sides disagrees. */
   negated: boolean;
+  /** True when every content word the student wrote is in the key
+   *  and the student covers >= 2 of the key's content tokens —
+   *  a short correct answer that is a subset of a verbose key. */
+  subsetPass: boolean;
+  /** True when the student's answer is just a number (or number
+   *  words) and every number in it appears in the key. */
+  numberOnlyPass: boolean;
 };
 
 /** Full analysis, for tests and for the "why" behind a grade. */
@@ -242,15 +277,56 @@ export function analyseTypedAnswer(typed: string, correctAnswer: string): TypedA
   // and so does dropping the key's negation.
   const negated = hasNegation(keyTokensRaw) !== hasNegation(typedTokens);
 
-  const correct =
-    typed.trim().length > 0 &&
-    correctAnswer.trim().length > 0 &&
-    !contradictoryNumber &&
-    !negated &&
-    coverage >= TYPED_ANSWER_COVERAGE_THRESHOLD;
+  // Wave 23 Job B — subset pass: a short correct answer that is a
+  // subset of a verbose key ("G-type main-sequence star" vs a key
+  // that goes on about light and heat). Every content word the
+  // student wrote must be in the key, and the student must cover
+  // at least 2 of the key's content tokens — a single shared word
+  // ("star") is too thin to call correct without meaning, so it
+  // stays undecided for the AI grade. A wrong extra word breaks
+  // the subset ("red giant star" adds "red"/"giant"), so a wrong
+  // answer can never pass this way.
+  const subsetPass =
+    studentSet.size > 0 &&
+    matched >= 2 &&
+    [...studentSet].every((t) => keySet.has(t));
+
+  // Wave 23 Job B — number-only pass: the student's answer is just
+  // a number (or number words) and every number in it appears in
+  // the key ("One" vs "One, the Moon."). The key must carry a
+  // number of its own, and a number the key does not have is
+  // already a hard fail above, so this can only pass a matching
+  // number.
+  const numberOnlyPass =
+    keyNumbers.length > 0 &&
+    studentNumbers.length > 0 &&
+    studentSet.size === 0 &&
+    studentNumbers.every((n) => keyNumbers.includes(n));
+
+  // Empty on either side is incorrect outright — there is nothing
+  // to grade, and an empty answer must never reach the AI.
+  const empty = typed.trim().length === 0 || correctAnswer.trim().length === 0;
+  const exact =
+    !empty &&
+    normalizeShortAnswer(typed) === normalizeShortAnswer(correctAnswer);
+
+  // Hard fails beat every pass rule: a wrong number or a flipped
+  // negation fails even when the words otherwise match.
+  let verdict: TypedAnswerVerdict;
+  if (empty) verdict = "incorrect";
+  else if (exact) verdict = "correct";
+  else if (contradictoryNumber || negated) verdict = "incorrect";
+  else if (coverage >= TYPED_ANSWER_COVERAGE_THRESHOLD || subsetPass || numberOnlyPass) {
+    verdict = "correct";
+  } else {
+    verdict = "undecided";
+  }
+
+  const correct = verdict === "correct";
 
   return {
     correct,
+    verdict,
     coverage,
     keyTokens: [...keySet].sort(),
     missingTokens: missingTokens.sort(),
@@ -258,13 +334,34 @@ export function analyseTypedAnswer(typed: string, correctAnswer: string): TypedA
     studentNumbers,
     contradictoryNumber,
     negated,
+    subsetPass,
+    numberOnlyPass,
   };
+}
+
+/**
+ * Tri-state local verdict for a typed short answer: "correct" when
+ * a local pass rule fires, "incorrect" when a hard fail fires
+ * (wrong number, flipped negation, empty), "undecided" when only
+ * the semantic AI grade can tell. The client
+ * (lib/gradeAnswerClient.ts) sends "undecided" answers to
+ * /api/grade-answer and treats an unreachable AI as incorrect.
+ */
+export function gradeTypedAnswerLocal(
+  typed: string,
+  correctAnswer: string
+): { verdict: TypedAnswerVerdict; analysis: TypedAnswerAnalysis } {
+  const analysis = analyseTypedAnswer(typed, correctAnswer);
+  return { verdict: analysis.verdict, analysis };
 }
 
 /**
  * Grade a typed short answer against its key. Exact normalized
  * match passes outright (the old behaviour); otherwise the
- * key-fact analysis above decides.
+ * key-fact analysis above decides. An answer the local check
+ * cannot decide ("undecided") returns false here — the synchronous
+ * grader cannot call the AI, so the client
+ * (lib/gradeAnswerClient.ts) asks /api/grade-answer for those.
  */
 export function gradeTypedAnswer(typed: string, correctAnswer: string): boolean {
   if (!typed.trim() || !correctAnswer.trim()) return false;

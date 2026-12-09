@@ -6,7 +6,7 @@ import type { ErrorAnswerInput } from "@/lib/errorTracking";
 import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import { resolveClientAgeTier } from "@/lib/clientAgeTier";
-import { gradeTypedAnswer } from "@/lib/typedAnswer";
+import { gradeShortAnswer } from "@/lib/gradeAnswerClient";
 import {
   updateGuideProgress,
 } from "@/lib/guideProgress";
@@ -160,6 +160,12 @@ export default function TargetedPractice({
     updateGuideProgress(userId ?? null, guideKey, { practiceAnswers: answers });
   }, [answers, progressRestoredKey, guideKey, userId]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // Wave 23 Job B — one short-answer grade in flight per problem
+  // key. The state drives the "Checking…" button label; the ref
+  // is the double-submit guard (a second Enter in the same tick
+  // reads state that has not applied yet, the ref has).
+  const [grading, setGrading] = useState<Record<string, boolean>>({});
+  const gradingRef = useRef<Set<string>>(new Set());
   // Infinite practice (Dec 1–3 mega-spec, item 6): extra problems
   // generated on demand per concept, keyed by group. They render
   // with the same UI as the guide's own problems and count in the
@@ -267,7 +273,7 @@ export default function TargetedPractice({
 
   if (groups.length === 0) return null;
 
-  function submitShortAnswer(
+  async function submitShortAnswer(
     key: string,
     problem: PracticeProblem,
     group?: PracticeGroup,
@@ -275,17 +281,45 @@ export default function TargetedPractice({
   ) {
     const typed = drafts[key] ?? "";
     if (!typed.trim()) return;
-    recordAnswer(
-      key,
-      typed.trim(),
-      // Wave 22 Job B — tolerant grading (lib/typedAnswer.ts):
-      // a paraphrase that contains the key's facts passes; the old
-      // strict exact match marked correct Sun answers "Not quite".
-      gradeTypedAnswer(typed, problem.correctAnswer),
-      problem,
-      group,
-      moduleTitle
-    );
+    // Double-submit guard: Enter + a fast second tap must not
+    // grade (and record) the same answer twice.
+    if (gradingRef.current.has(key)) return;
+    gradingRef.current.add(key);
+    setGrading((prev) => ({ ...prev, [key]: true }));
+    try {
+      // Wave 23 Job B — the ONLY short-answer grading path, and
+      // the reason this component is shared: the dedicated
+      // /guide/[id] page (GuideView) and the home inline view
+      // (app/page.tsx) both render TargetedPractice, so both grade
+      // through here. Fast local verdict first (exact, coverage,
+      // subset of a verbose key, bare matching number; wrong
+      // numbers and flipped negations fail at once and never reach
+      // the AI); a paraphrase the local check cannot decide gets
+      // one semantic AI grade (12s cap, unreachable AI counts as
+      // incorrect — never a faked pass). See
+      // lib/gradeAnswerClient.ts.
+      const result = await gradeShortAnswer(
+        typed,
+        problem.correctAnswer,
+        problem.question
+      );
+      recordAnswer(
+        key,
+        typed.trim(),
+        result.correct,
+        problem,
+        group,
+        moduleTitle
+      );
+    } finally {
+      gradingRef.current.delete(key);
+      setGrading((prev) => {
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
   }
 
   return (
@@ -399,7 +433,7 @@ export default function TargetedPractice({
                             if (e.key === "Enter")
                               submitShortAnswer(key, problem, group, modules[moduleIdx]?.title);
                           }}
-                          disabled={!!answer}
+                          disabled={!!answer || !!grading[key]}
                           placeholder="Type your answer…"
                           className="input min-w-0 flex-1 disabled:bg-ink-50"
                         />
@@ -408,10 +442,10 @@ export default function TargetedPractice({
                           onClick={() =>
                             submitShortAnswer(key, problem, group, modules[moduleIdx]?.title)
                           }
-                          disabled={!!answer || !(drafts[key] ?? "").trim()}
+                          disabled={!!answer || !!grading[key] || !(drafts[key] ?? "").trim()}
                           className="btn-primary"
                         >
-                          Check
+                          {grading[key] ? "Checking…" : "Check"}
                         </button>
                       </div>
                     )}
