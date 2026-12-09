@@ -528,8 +528,15 @@ assert.equal(
 );
 assert.equal(
   isTautologicalQuestion("What is mitosis?", "Cell division", "Cell Division"),
-  false,
-  "'what is mitosis?' answered 'cell division' is a REAL question — it tests that mitosis is cell division"
+  true,
+  // Wave 26 Job A — the old carve-out is GONE on purpose: the Dec
+  // 9 re-test proved the question side cannot tell "What is
+  // mitosis?" (real) from a scenario question whose answer is
+  // just the topic (padding), so ANY question whose answer equals
+  // the topic is tautological now, regardless of phrasing. The
+  // top-up refills the slot with a question whose answer is a
+  // real sub-concept.
+  "'what is mitosis?' answered 'cell division' is tautological now — its answer is just the topic"
 );
 assert.equal(
   isTautologicalQuestion(
@@ -588,10 +595,12 @@ const mixedTopUp = filterTopUpQuestions(cellDivisionGuide, [
 assert.deepEqual(
   mixedTopUp.map((q) => q.question),
   [
-    "What is mitosis?",
+    // Wave 26 Job A — "What is mitosis?" is dropped too now: its
+    // answer is just the topic (see above). Only the real
+    // sub-concept question survives.
     "Which phase of mitosis separates sister chromatids?",
   ],
-  "the filter drops both tautologies and keeps the real questions"
+  "the filter drops all three tautologies and keeps the real question"
 );
 const cellTopped = appendTopUpQuestions(cellDivisionGuide, [
   {

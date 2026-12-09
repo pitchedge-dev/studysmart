@@ -115,14 +115,15 @@ export function normalizeQuestionText(text: string): string {
 //   (a) the question asks for the topic itself — it can only be
 //       answered by naming the topic ("What topic does the supplied
 //       material name?", "What is the topic of this guide?");
-//   (b) the answer says nothing beyond the topic AND the question
+//   (b) the answer IS the topic (Wave 26 Job A — the Dec 9
+//       re-test's long scenario questions, whose wording adds
+//       words beyond the topic but whose correct answer is just
+//       the topic: "During mitosis, one parent cell produces two
+//       daughter cells… What large process…" -> "Cell division");
+//   (c) the answer says nothing beyond the topic AND the question
 //       asks about nothing beyond the topic ("What is cell
 //       division?" answered "Cell Division" — question and answer
-//       are the same words). The question side matters: "What is
-//       mitosis?" answered "Cell division" is a REAL question (it
-//       tests that mitosis is cell division), so an answer that
-//       merely equals the topic is not enough on its own — the
-//       question must also add nothing beyond the topic.
+//       are the same words).
 // The topic comes from the guide title ("Cell Division Study
 // Guide" -> "Cell Division"); when there is no title, rule (a)
 // still runs — it needs no topic to recognise a question that asks
@@ -184,12 +185,33 @@ export function questionAsksForTopicItself(question: string): boolean {
 }
 
 /**
- * True when a question is tautological for this topic: either it
- * asks for the topic itself (rule a), or its answer says nothing
- * beyond the topic and its question asks about nothing beyond the
- * topic either (rule b). A question whose answer merely equals the
- * topic but which tests a real concept ("What is mitosis?" ->
- * "Cell division") is NOT tautological and survives.
+ * True when a question is tautological for this topic: it asks for
+ * the topic itself (rule a), its answer IS the topic (rule b), or
+ * its answer says nothing beyond the topic and its question asks
+ * about nothing beyond the topic either (rule c).
+ *
+ * Rule (b) is Wave 26 Job A. The Dec 9 re-test's live failures
+ * were NOT topic-asks: long scenario questions ("During mitosis,
+ * one parent cell produces two daughter cells that are genetically
+ * identical. What large process…", "During a study session, a
+ * group of friends agrees to focus on the idea that living things
+ * grow because…", "…what process just happened?") whose correct
+ * answer is just "Cell division". Rule (c) missed every one: the
+ * question wording adds words beyond the topic ("mitosis",
+ * "parent cell", "daughter cells"), so the question side looked
+ * substantive — but a question whose correct answer IS the topic
+ * tests nothing beyond naming it, whatever the scenario says. The
+ * answer is the reliable signal, so ANY question whose answer
+ * equals the topic is tautological, regardless of phrasing.
+ * This deliberately drops the Wave 22 carve-out ("What is
+ * mitosis?" answered "Cell division" was a real question — it
+ * tests that mitosis is cell division): the re-test proved the
+ * question side cannot tell that apart from padding, and the
+ * top-up refills the slot with a question whose answer is a real
+ * sub-concept. A question whose answer merely MENTIONS the topic
+ * ("Cell division is the process by which…") is not an equal and
+ * survives this rule — only an answer that IS the topic is
+ * dropped.
  */
 export function isTautologicalQuestion(
   question: string,
@@ -197,6 +219,7 @@ export function isTautologicalQuestion(
   topic: string
 ): boolean {
   if (questionAsksForTopicItself(question)) return true;
+  if (answerEqualsTopic(correctAnswer, topic)) return true;
   const topicSet = topicWords(topic);
   if (topicSet.size === 0) return false;
   const answerSet = topicWords(correctAnswer);
@@ -207,6 +230,25 @@ export function isTautologicalQuestion(
   const questionSet = topicWords(question);
   for (const w of questionSet) if (!topicSet.has(w)) return false;
   return questionSet.size > 0;
+}
+
+/**
+ * True when the correct answer says nothing beyond the topic
+ * itself: it equals the topic once case, surrounding space and
+ * punctuation are ignored (normalizeAnswer handles all three),
+ * and a leading article — "the cell division" — adds nothing
+ * either. The article is stripped from BOTH sides, so a topic
+ * that itself starts with one ("The Great Gatsby") still matches
+ * its own name. An answer that adds any other word is not an
+ * equal and survives.
+ */
+export function answerEqualsTopic(correctAnswer: string, topic: string): boolean {
+  const stripArticle = (s: string) => s.replace(/^(the|a|an)\s+/, "");
+  const t = stripArticle(normalizeAnswer(topic ?? ""));
+  if (!t) return false;
+  const a = stripArticle(normalizeAnswer(correctAnswer ?? ""));
+  if (!a) return false;
+  return a === t;
 }
 
 // ---------------------------------------------------------------------------
@@ -264,6 +306,19 @@ const GLOSSARY_META_WORDS = new Set([
   "covered", "discussed", "described",
 ]);
 
+/** True when the text talks about the guide/material supplying
+ *  the topic instead of defining a term — the meta-phrasing a
+ *  model writes when it has nothing to define ("The supplied
+ *  material identifies cell division as the topic but does not
+ *  define it."). Used for glossary definitions AND for glossary
+ *  lines embedded in free-text fields (see lib/guideQuality.ts):
+ *  a real definition never says any of these. */
+export function containsMetaDefinition(text: string): boolean {
+  const t = (text ?? "").trim();
+  if (!t) return false;
+  return GLOSSARY_META_PATTERNS.some((re) => re.test(t));
+}
+
 /** True when a glossary entry defines nothing: its definition
  *  talks about the guide/material supplying the topic, or its term
  *  is the topic and its definition adds no word beyond the topic
@@ -278,7 +333,7 @@ export function isTautologicalGlossaryEntry(
 ): boolean {
   const def = (definition ?? "").trim();
   if (!def) return false;
-  if (GLOSSARY_META_PATTERNS.some((re) => re.test(def))) return true;
+  if (containsMetaDefinition(def)) return true;
   const topicSet = topicWords(topic);
   if (topicSet.size === 0) return false;
   const termSet = topicWords(term);

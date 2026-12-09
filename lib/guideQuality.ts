@@ -1,6 +1,7 @@
 import type { GuideJson } from "./guideSchema";
 import { missingQuestionCount } from "./questionCount";
 import {
+  containsMetaDefinition,
   isTautologicalGlossaryEntry,
   isTautologicalQuestion,
   questionAsksForTopicItself,
@@ -171,23 +172,68 @@ export function workedExampleIsTrivial(
   return hasCalculation(joined) && !hasTopicQuantity(joined);
 }
 
-/** Split text into sentences/lines and drop any that are refusal or
- *  placeholder filler. Returns the cleaned text (empty string when
- *  nothing real is left). */
-function stripRefusalSentences(text: string): string {
+/** Split text into lines, then sentences, keeping only the
+ *  sentences `keep` accepts. Shared by the refusal and the
+ *  meta-definition scrubs so both split text the same way. */
+function filterSentences(
+  text: string,
+  keep: (sentence: string) => boolean
+): string {
   const lines = text.split(/\n/);
   const kept: string[] = [];
   for (const line of lines) {
-    // A line can hold several sentences; drop only the refusal ones.
+    // A line can hold several sentences; drop only the bad ones.
     const sentences = line.split(/(?<=[.!?])\s+/);
     const good = sentences.filter((s) => {
       const t = s.trim();
       if (!t) return false;
-      return !containsRefusal(t);
+      return keep(t);
     });
     if (good.length > 0) kept.push(good.join(" "));
   }
   return kept.join("\n").trim();
+}
+
+/** Split text into sentences/lines and drop any that are refusal or
+ *  placeholder filler. Returns the cleaned text (empty string when
+ *  nothing real is left). */
+function stripRefusalSentences(text: string): string {
+  return filterSentences(text, (s) => !containsRefusal(s));
+}
+
+/** Drop sentences that define a term by talking about the
+ *  guide/material instead of defining it (see
+ *  containsMetaDefinition in lib/questionTopUp.ts). Wave 26 Job A:
+ *  the Wave 25 fix only scrubbed the structured keyTerms array,
+ *  but the Dec 9 re-test's entry ("The supplied material
+ *  identifies cell division as the topic but does not define
+ *  it.") survived in the guide anyway — the detector catches the
+ *  exact wording (proven in lib/w26-job-a.test.ts), so the live
+ *  copy must sit in the guide's free text, where no structured
+ *  check ever looked: the model writes the same glossary line
+ *  into the study-guide Markdown (and the cheat sheet). A real
+ *  definition never says any of this, so whole-sentence removal
+ *  is safe; surrounding real sentences are untouched. Applied
+ *  only to the glossary-bearing free-text fields (study guide,
+ *  summary, cheat sheet) — NOT to explanations, where a sentence
+ *  like "the material covers the stages of mitosis" is weak but
+ *  real prose. */
+function stripMetaDefinitionSentences(text: string): string {
+  return filterSentences(text, (s) => !containsMetaDefinition(s));
+}
+
+/** How many meta-definition sentences a free-text field carries
+ *  (the count side of the scrub above — see
+ *  countTautologicalItems). */
+function countMetaDefinitionSentences(text: string | undefined): number {
+  if (typeof text !== "string" || !text.trim()) return 0;
+  let n = 0;
+  for (const line of text.split(/\n/)) {
+    for (const s of line.split(/(?<=[.!?])\s+/)) {
+      if (s.trim() && containsMetaDefinition(s.trim())) n += 1;
+    }
+  }
+  return n;
 }
 
 function norm(s: string): string {
@@ -338,18 +384,28 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
 
   if (typeof g.studyGuide === "string") {
     g.studyGuide = stripRefusalSentences(g.studyGuide);
+    // Wave 26 Job A — the model writes its glossary line into the
+    // Markdown too, not only into keyTerms.
+    g.studyGuide = stripMetaDefinitionSentences(g.studyGuide);
     if (typeof g.summary === "string" && g.summary.trim()) {
       g.summary = stripRefusalSentences(g.summary);
+      g.summary = stripMetaDefinitionSentences(g.summary);
       g.studyGuide = dedupeGuideText(g.studyGuide, g.summary);
     }
   }
   if (typeof g.summary === "string") {
     g.summary = stripRefusalSentences(g.summary);
+    g.summary = stripMetaDefinitionSentences(g.summary);
   }
 
   g.objectives = cleanStringList(g.objectives);
   g.realWorldApplications = cleanStringList(g.realWorldApplications);
-  g.keyConcepts = cleanStringList(g.keyConcepts);
+  // Wave 26 Job A — a key concept that IS a meta-definition
+  // sentence ("The supplied material identifies cell division as
+  // the topic but does not define it.") defines nothing.
+  g.keyConcepts = cleanStringList(g.keyConcepts).filter(
+    (s) => !containsMetaDefinition(s)
+  );
 
   if (Array.isArray(g.keyTerms)) {
     g.keyTerms = g.keyTerms.filter(
@@ -379,7 +435,11 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
         !containsRefusal(f.answer) &&
         // Wave 23 Job B — a FAQ entry that only asks for the topic
         // itself is the same padding as a tautological question.
-        !questionAsksForTopicItself(f.question)
+        !questionAsksForTopicItself(f.question) &&
+        // Wave 26 Job A — an answer that defines the topic by
+        // saying it is the topic defines nothing, whatever the
+        // question asked.
+        !containsMetaDefinition(f.answer)
     );
   }
 
@@ -390,7 +450,9 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
       g.cheatSheet = undefined;
     } else {
       const cleaned = stripRefusalSentences(g.cheatSheet);
-      g.cheatSheet = cleaned || undefined;
+      // Wave 26 Job A — the glossary line hides in the cheat
+      // sheet's free text too.
+      g.cheatSheet = stripMetaDefinitionSentences(cleaned) || undefined;
     }
   }
 
@@ -557,7 +619,10 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
           q.question as string,
           q.answer as string,
           topic
-        )
+        ) &&
+        // Wave 26 Job A — an answer that defines the topic by
+        // saying it is the topic defines nothing.
+        !containsMetaDefinition(q.answer as string)
       );
     }) as never;
     for (const q of g.curveballQuestions as Record<string, unknown>[]) {
@@ -579,8 +644,12 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
 
 type TautologyCountable = {
   guideTitle?: unknown;
+  studyGuide?: unknown;
+  summary?: unknown;
+  cheatSheet?: unknown;
+  keyConcepts?: unknown;
   keyTerms?: Array<{ term?: unknown; definition?: unknown }>;
-  faq?: Array<{ question?: unknown }>;
+  faq?: Array<{ question?: unknown; answer?: unknown }>;
   modules?: Array<{
     practice?: Array<{ problems?: Array<{ question?: unknown; correctAnswer?: unknown }> }>;
     checkpoint?: { questions?: Array<{ question?: unknown; correctAnswer?: unknown }> };
@@ -601,6 +670,16 @@ type TautologyCountable = {
  * sanitizing and names the number in the repair prompt, so the
  * repair knows what was removed and does not re-add it — the
  * count on a sanitized guide is always 0, which is the point.
+ *
+ * Wave 26 Job A — the count also covers the free-text hiding
+ * places sanitizeGuide now scrubs: meta-definition sentences in
+ * the study-guide Markdown, the summary and the cheat sheet, and
+ * meta-definition strings in keyConcepts, plus FAQ / curveball
+ * answers that define the topic by saying it is the topic. The
+ * Dec 9 re-test's log showed cleanedTautologies 0 while the
+ * tautologies were visibly present, because the count only looked
+ * at the structured fields — the count and the scrub must cover
+ * the same ground, or the log lies about what was removed.
  */
 export function countTautologicalItems(guide: TautologyCountable | null | undefined): number {
   if (!guide || typeof guide !== "object") return 0;
@@ -625,13 +704,17 @@ export function countTautologicalItems(guide: TautologyCountable | null | undefi
   countMcq(guide.quiz);
   countMcq(guide.finalReview?.questions);
   for (const q of guide.curveballQuestions ?? []) {
-    if (
+    const tautQuestion =
       typeof q?.question === "string" &&
       typeof q?.answer === "string" &&
-      isTautologicalQuestion(q.question, q.answer, topic)
-    ) {
-      n += 1;
-    }
+      isTautologicalQuestion(q.question, q.answer, topic);
+    // Wave 26 Job A — a curveball answered with a
+    // meta-definition ("The supplied material identifies…")
+    // defines nothing. Counted once per entry, however many of
+    // its faults apply.
+    const metaAnswer =
+      typeof q?.answer === "string" && containsMetaDefinition(q.answer);
+    if (tautQuestion || metaAnswer) n += 1;
   }
   for (const t of guide.keyTerms ?? []) {
     if (
@@ -643,12 +726,30 @@ export function countTautologicalItems(guide: TautologyCountable | null | undefi
     }
   }
   for (const f of guide.faq ?? []) {
-    if (
+    const asksTopic =
       typeof f?.question === "string" &&
-      questionAsksForTopicItself(f.question)
-    ) {
-      n += 1;
-    }
+      questionAsksForTopicItself(f.question);
+    // Wave 26 Job A — an answer that defines the topic by saying
+    // it is the topic. Counted once per entry.
+    const metaAnswer =
+      typeof f?.answer === "string" && containsMetaDefinition(f.answer);
+    if (asksTopic || metaAnswer) n += 1;
+  }
+  // Wave 26 Job A — the free-text hiding places: a meta-definition
+  // sentence in the study-guide Markdown, the summary or the
+  // cheat sheet, and a meta-definition string among the key
+  // concepts. Each sentence / string counts once.
+  n += countMetaDefinitionSentences(
+    typeof guide.studyGuide === "string" ? guide.studyGuide : undefined
+  );
+  n += countMetaDefinitionSentences(
+    typeof guide.summary === "string" ? guide.summary : undefined
+  );
+  n += countMetaDefinitionSentences(
+    typeof guide.cheatSheet === "string" ? guide.cheatSheet : undefined
+  );
+  for (const c of (guide.keyConcepts as unknown[] | undefined) ?? []) {
+    if (typeof c === "string" && containsMetaDefinition(c)) n += 1;
   }
   return n;
 }
@@ -691,6 +792,20 @@ export type CachedGuideDecision =
  * it to the floor first. sanitizeGuide is idempotent, so a clean
  * cached guide comes back unchanged (`changed: false`) and serves
  * exactly as before — no rebuild, no cache loss.
+ *
+ * Wave 26 Job A — the Dec 9 re-test STILL failed after this fix:
+ * the served guide kept the glossary entry and scenario questions
+ * whose answer is just the topic, while the log showed
+ * cleanedTautologies 0. Two causes, both in the detectors, not
+ * the wiring: (1) isTautologicalQuestion only caught questions
+ * that ask for the topic or add nothing beyond it — a long
+ * scenario question whose answer is the topic slipped through;
+ * (2) the glossary meta-patterns only ran on the structured
+ * keyTerms array, while the model writes the same line into the
+ * study-guide Markdown. Both are fixed in lib/questionTopUp.ts
+ * (answer-equals-topic rule) and lib/guideQuality.ts (free-text
+ * meta scrub + count), so the count here now reflects what was
+ * actually removed.
  */
 export function decideCachedGuide<T extends GuideJson>(
   cached: T
