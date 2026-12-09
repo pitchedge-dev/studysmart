@@ -1,16 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Clapperboard, GitBranch, MessageSquareWarning, Swords } from "lucide-react";
 import type { GenerateResult } from "@/app/page";
 import { weakConcepts, type GuideErrorRecord } from "@/lib/errorTracking";
-import {
-  dismissMiniVideoAutoOpen,
-  emptyMiniVideoAutoOpenState,
-  markMiniVideoAutoOpened,
-  shouldAutoOpenMiniVideo,
-  type MiniVideoAutoOpenState,
-} from "@/lib/videoExplainer";
 import type { AutopsyAttempt } from "@/lib/autopsy";
 import type { AgeTierId } from "@/lib/ageTier";
 import AutopsyCard from "@/components/AutopsyCard";
@@ -24,9 +17,15 @@ import DebateMode from "@/components/DebateMode";
  *
  *  - "Watch Mini Explainer" pill per module → MiniExplainer
  *    popup (scroll position preserved). A concept missed twice
- *    gets an automatic "Still confused?" offer, and a module missed
- *    twice auto-opens its mini-video once (dismissed on close, never
- *    twice per module).
+ *    gets an inline "Still confused?" offer — a button, never a
+ *    popup on its own. Wave 23 Job D removed the automatic
+ *    open on the 2nd miss: the modal is full-screen, and the
+ *    auto-open fired mid-practice (and again on every guide
+ *    reload, because the error records persist while the
+ *    opened/dismissed tracking lived only in component state),
+ *    once covering the Check button. The explainer now opens
+ *    only when the student taps a pill or a "Still confused?"
+ *    button.
  *  - Drag-and-drop Mind Map view toggle for the guide.
  *  - Wrong Answer Autopsy card from the practice-quiz attempts the
  *    parent measured (with real per-question seconds).
@@ -53,10 +52,8 @@ export default function GuideBatch3Tools({
   onBattleMistakes: () => void;
 }) {
   const [showMindMap, setShowMindMap] = useState(false);
-  const [explainerFor, setExplainerFor] = useState<{ topic: string; notes: string; moduleKey?: string; autoOpened?: boolean } | null>(null);
+  const [explainerFor, setExplainerFor] = useState<{ topic: string; notes: string } | null>(null);
   const [showDebate, setShowDebate] = useState(false);
-  const [miniVideoAutoOpen, setMiniVideoAutoOpen] =
-    useState<MiniVideoAutoOpenState>(emptyMiniVideoAutoOpenState);
 
   const weak = useMemo(() => weakConcepts(records), [records]);
   const twiceMissed = useMemo(() => weak.filter((r) => r.misses >= 2), [weak]);
@@ -74,40 +71,6 @@ export default function GuideBatch3Tools({
   const isDebateSubject =
     /history|english|literature|social studies|civics|government/i.test(result.topicType ?? "") ||
     /history|english/i.test(topic);
-
-  /* Misses per module, from the error records. */
-  const missesByModule = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const r of records)
-      map.set(r.moduleTitle, Math.max(map.get(r.moduleTitle) ?? 0, r.misses));
-    return map;
-  }, [records]);
-
-  /* Mini-video auto-open (Dec 5, job 6): a module missed twice opens
-     its explainer once, on its own. Closing it dismisses that module
-     for good — it never auto-opens twice. */
-  useEffect(() => {
-    if (explainerFor) return;
-    for (const [moduleTitle, misses] of missesByModule) {
-      if (!shouldAutoOpenMiniVideo(misses, moduleTitle, miniVideoAutoOpen)) continue;
-      const module = modules.find((m) => m.title === moduleTitle);
-      if (!module) continue;
-      setMiniVideoAutoOpen((s) => markMiniVideoAutoOpened(s, moduleTitle));
-      setExplainerFor({
-        topic: `${topic} — ${module.title}`,
-        notes: [
-          module.title,
-          module.intro ?? "",
-          ...module.concepts.map((c) => `${c.title}: ${c.formulaOrDefinition}. Example: ${c.example}`),
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        moduleKey: moduleTitle,
-        autoOpened: true,
-      });
-      break;
-    }
-  }, [missesByModule, miniVideoAutoOpen, explainerFor, modules, topic]);
 
   return (
     <div className="space-y-4">
@@ -217,11 +180,7 @@ export default function GuideBatch3Tools({
       {explainerFor && (
         <MiniExplainer
           open
-          onClose={() => {
-            const autoKey = explainerFor?.autoOpened ? explainerFor.moduleKey : undefined;
-            if (autoKey) setMiniVideoAutoOpen((s) => dismissMiniVideoAutoOpen(s, autoKey));
-            setExplainerFor(null);
-          }}
+          onClose={() => setExplainerFor(null)}
           topic={explainerFor.topic}
           notes={explainerFor.notes}
           educationLevel={educationLevel}

@@ -191,6 +191,7 @@ import GuideNavBar, { type GuideNavSection } from "@/components/GuideNavBar";
 import FeedbackModal from "@/components/FeedbackModal";
 import {
   FEEDBACK_PROMPT_DELAY_MS,
+  decideAutomaticPrompt,
   hasPromptedToday,
   hasSubmittedFeedback,
   localPromptStorage,
@@ -198,8 +199,6 @@ import {
   markPromptedToday,
   readPromptedGuideKeys,
   sessionPromptStorage,
-  shouldPromptAfterFocusSession,
-  shouldPromptForGuide,
 } from "@/lib/feedbackPrompt";
 import GeneratingPopup, {
   type GeneratingStage,
@@ -232,6 +231,7 @@ import {
   markOnboardingSkippedLocally,
   onboardingLocalStorage,
   readOnboardingChoiceLocally,
+  readTrialRoleLocally,
   resolveSchoolDetectionSource,
   saveOnboardingChoice,
   saveTrialRoleLocally,
@@ -525,79 +525,114 @@ export default function Home() {
   // prompt per trigger event, never twice for the same guide, never
   // again in this session once the student has submitted feedback,
   // never while the prompt is already open — and at most ONE
-  // automatic prompt per day PER ACCOUNT across both triggers. The
-  // per-guide rule alone nagged: every generation mints a fresh
-  // guide key, so every generation prompted 1.5s later (Dec 8
-  // re-test). The daily cap is marked the moment a prompt is
-  // scheduled, so a guide and a focus session finishing together
-  // still prompt once. The cap is keyed by the signed-in account's
-  // id (Wave 21 Job C): a profile-wide key let one student on a
-  // shared device consume the day for every other student, so a
-  // fresh account never saw the toast on its first guide. A
-  // signed-out guest uses the un-suffixed key. The automatic prompt
-  // opens as the corner toast, never the full-screen modal — it
-  // cannot cover buttons, and any click outside it dismisses it.
-  // Dismissing is "not now", not "never": the next day may prompt
-  // again, and the menu's "Give feedback" is always there.
-  // Wave 22 Job C — the id is read LIVE from userIdRef at prompt
-  // time, never from the `user` this function closes over: the
-  // generate handler that calls promptFeedbackForGuide was created
-  // at click time, so a guide started in the first seconds after
-  // sign-in still saw `user` as null — its prompt was stamped
-  // under the GUEST key, and the next guide (with the account id
-  // known) found the account key empty and prompted again: the Dec
-  // 9 re-test's twice-in-one-day toast for account B. And while
-  // auth has not settled (authSettledRef false — the session read
-  // has not returned yet), the prompt is skipped for this event
-  // rather than fired under a guessed identity; a later guide or
-  // session prompts instead. The manual "Give feedback" path never
-  // touches this cap.
-  function promptFeedbackForGuide(guideKey: string) {
-    if (!authSettledRef.current) return;
-    const accountId = userIdRef.current;
-    const storage = sessionPromptStorage();
-    const dayStorage = localPromptStorage();
-    if (
-      !shouldPromptForGuide({
+  // automatic prompt per day PER ACCOUNT across both triggers.
+  // The automatic prompt opens as the corner toast, never the
+  // full-screen modal — it cannot cover buttons, and any click
+  // outside it dismisses it. Dismissing is "not now", not "never":
+  // the next day may prompt again, and the menu's "Give feedback"
+  // is always there. The manual "Give feedback" path never touches
+  // this cap.
+  //
+  // Wave 23 Job D — how the prompt is scheduled (the Dec 9
+  // re-test's toast never fired at all, after the Wave 22 fix
+  // over-corrected):
+  //   1. DEFER, never drop, while auth is unsettled: the event
+  //      retries every 500ms for up to ~5s, then gives up only if
+  //      auth genuinely never settles. The old code returned
+  //      immediately, so a guide generated in the first seconds
+  //      after sign-in — or a focus session ending while
+  //      refreshAuth was still awaiting — lost its only prompt
+  //      event. (The decision itself is the pure
+  //      decideAutomaticPrompt in lib/feedbackPrompt.ts.)
+  //   2. STAMP ON SHOW, not on schedule: the day cap and the
+  //      per-guide mark are written inside the 1.5s timer, at the
+  //      moment the toast actually opens, after re-reading the
+  //      LIVE account id and re-checking every gate. The old code
+  //      stamped at schedule time, so a prompt whose timer fired
+  //      while the prompt was already open (or after a sign-out)
+  //      consumed the day with no toast ever shown — and every
+  //      later guide that day then correctly suppressed, leaving
+  //      a session with no toast at all. A toast that never opens
+  //      never consumes the day now, and two events racing each
+  //      other still prompt once: the second timer re-checks the
+  //      day cap and stands down.
+  //   3. A sign-out invalidates pending timers: feedbackPromptRun
+  //      is bumped in clearSignedInClientState, so a timer
+  //      scheduled before the sign-out can never open the toast
+  //      (or stamp the next account's day) afterwards.
+  // The run id is captured at schedule time; the account id is
+  // always read LIVE from userIdRef at fire time, never from a
+  // click-time closure's stale user (Wave 22 Job C).
+  const feedbackPromptRunRef = useRef(0);
+  function scheduleAutomaticFeedback(guideKey: string | null) {
+    const run = feedbackPromptRunRef.current;
+    // Bound the unsettled retry: 10 x 500ms ≈ 5s. refreshAuth's
+    // session read normally resolves in well under a second; a
+    // longer stall means auth is genuinely broken, and the event
+    // is dropped rather than retried forever.
+    const attempt = (triesLeft: number) => {
+      if (feedbackPromptRunRef.current !== run) return;
+      const storage = sessionPromptStorage();
+      const dayStorage = localPromptStorage();
+      const decision = decideAutomaticPrompt({
+        authSettled: authSettledRef.current,
         guideKey,
         promptedGuideKeys: readPromptedGuideKeys(storage),
         submittedThisSession: hasSubmittedFeedback(storage),
         promptOpen: feedbackOpenRef.current,
-        promptedToday: hasPromptedToday(dayStorage, new Date(), accountId),
-      })
-    ) {
-      return;
-    }
-    markGuidePrompted(guideKey, storage);
-    markPromptedToday(dayStorage, new Date(), accountId);
-    window.setTimeout(() => {
-      if (!feedbackOpenRef.current) {
+        promptedToday: hasPromptedToday(
+          dayStorage,
+          new Date(),
+          userIdRef.current,
+        ),
+      });
+      if (decision === "defer") {
+        if (triesLeft > 0) {
+          window.setTimeout(() => attempt(triesLeft - 1), 500);
+        }
+        return;
+      }
+      if (decision !== "fire") return;
+      window.setTimeout(() => {
+        if (feedbackPromptRunRef.current !== run) return;
+        // Re-check every gate at fire time, with the LIVE account
+        // id: a prompt that fired for this account in the
+        // meantime (the other trigger, or a racing guide) caps
+        // the day, and a prompt the student opened by hand in
+        // the meantime blocks the automatic one. Nothing is
+        // stamped unless the toast actually opens below.
+        const fireStorage = sessionPromptStorage();
+        const fireDayStorage = localPromptStorage();
+        const accountId = userIdRef.current;
+        if (
+          decideAutomaticPrompt({
+            authSettled: authSettledRef.current,
+            guideKey,
+            promptedGuideKeys: readPromptedGuideKeys(fireStorage),
+            submittedThisSession: hasSubmittedFeedback(fireStorage),
+            promptOpen: feedbackOpenRef.current,
+            promptedToday: hasPromptedToday(
+              fireDayStorage,
+              new Date(),
+              accountId,
+            ),
+          }) !== "fire"
+        ) {
+          return;
+        }
+        if (guideKey) markGuidePrompted(guideKey, fireStorage);
+        markPromptedToday(fireDayStorage, new Date(), accountId);
         setFeedbackToast(true);
         setFeedbackOpen(true);
-      }
-    }, FEEDBACK_PROMPT_DELAY_MS);
+      }, FEEDBACK_PROMPT_DELAY_MS);
+    };
+    attempt(10);
+  }
+  function promptFeedbackForGuide(guideKey: string) {
+    scheduleAutomaticFeedback(guideKey);
   }
   function promptFeedbackAfterFocusSession() {
-    if (!authSettledRef.current) return;
-    const accountId = userIdRef.current;
-    const storage = sessionPromptStorage();
-    const dayStorage = localPromptStorage();
-    if (
-      !shouldPromptAfterFocusSession({
-        submittedThisSession: hasSubmittedFeedback(storage),
-        promptOpen: feedbackOpenRef.current,
-        promptedToday: hasPromptedToday(dayStorage, new Date(), accountId),
-      })
-    ) {
-      return;
-    }
-    markPromptedToday(dayStorage, new Date(), accountId);
-    window.setTimeout(() => {
-      if (!feedbackOpenRef.current) {
-        setFeedbackToast(true);
-        setFeedbackOpen(true);
-      }
-    }, FEEDBACK_PROMPT_DELAY_MS);
+    scheduleAutomaticFeedback(null);
   }
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   // Row id of the just-generated guide once it is saved to the account —
@@ -732,6 +767,21 @@ export default function Home() {
   // that reads the session.
   const userIdRef = useRef<string | null>(null);
   const authSettledRef = useRef(false);
+  // Wave 23 Job D — the user id whose profile + onboarding role
+  // have actually finished loading in refreshAuth (see the version
+  // comment on refreshAuth below). The header badge and the
+  // Account modal gate on `profileUserId === user.id`: the old
+  // gate (`onboardingState !== undefined`) also passed for the
+  // STALE null the signed-out refreshAuth left behind, so the
+  // moment setUser landed for a teacher-role account — before its
+  // profile arrived — the badge rendered "Student" from the
+  // device mirror (the Dec 9 re-test's "Account Student" flash).
+  // Null until this user's own load settles, so nothing renders
+  // a version for a user whose role is not known yet. The ref
+  // mirrors it for refreshAuth, whose auth-listener closure is
+  // stale (mount render) and must never read state.
+  const [profileUserId, setProfileUserId] = useState<string | null>(null);
+  const profileUserIdRef = useRef<string | null>(null);
 
   // The Tasks gate, evaluated from the signals above (see
   // lib/studentPortal.ts): true only for school users. A matched
@@ -1716,6 +1766,9 @@ export default function Home() {
       // known (nobody) and settled; see userIdRef above.
       userIdRef.current = null;
       authSettledRef.current = true;
+      // Wave 23 Job D — no profile is loaded for anybody.
+      profileUserIdRef.current = null;
+      setProfileUserId(null);
       // Wave 13 Fix 4 — no client, no session: nothing signed-in
       // may linger on screen.
       clearSignedInClientState();
@@ -1739,14 +1792,37 @@ export default function Home() {
     // checkout) re-reads the subscription below — the navbar
     // Upgrade button follows the plan without a reload.
     setPlanVersion((v) => v + 1);
+    // Wave 23 Job D — a different account (or a first load) must
+    // never render the previous account's profile / role, even
+    // briefly: the header badge and the Account modal read the
+    // version from them, and the old badge gate passed for the
+    // stale signed-out null, so a teacher-role account flashed
+    // "Student" the moment setUser landed. Clear both here and
+    // re-arm "not loaded" (undefined) until this user's own load
+    // settles below. A same-user refresh (token refresh, plan
+    // change) keeps the loaded values — no flicker.
+    if (sessionUser?.id !== profileUserIdRef.current) {
+      profileUserIdRef.current = null;
+      setProfileUserId(null);
+      setProfile(null);
+      setOnboardingState(undefined);
+    }
     // A signed-in user with no profile row is invisible to friend
     // search (see lib/profileRepair.ts) — the sign-up insert is the
     // only place a row is created, and if it failed once nothing ever
     // retried it. Repair it here, from the name stored at sign-up, so
     // stranded accounts heal themselves on their next sign-in.
-    setProfile(
-      sessionUser ? await ensureProfile(sb, sessionUser) : null
-    );
+    // Wave 23 Job D — a failed profile read must not strand the
+    // version signal below: the account still loads (from the
+    // role the onboarding read finds, or the device fallback),
+    // instead of leaving the badge hidden forever.
+    try {
+      setProfile(
+        sessionUser ? await ensureProfile(sb, sessionUser) : null
+      );
+    } catch {
+      setProfile(null);
+    }
     // Onboarding state (Wave 8): read the three migration-0037
     // columns directly — getMyProfile's PROFILE_COLUMNS does not
     // select them, so the wizard gate and the Tasks gate would
@@ -1756,6 +1832,10 @@ export default function Home() {
     // back to the school-domain match.
     if (!sessionUser) {
       setOnboardingState(null);
+      // Wave 23 Job D — the session ended: no profile is loaded
+      // for anybody, so the badge/modal gates close with it.
+      profileUserIdRef.current = null;
+      setProfileUserId(null);
       // Wave 13 Fix 4 — signed out (or the session expired): the
       // guide and per-user state go now, not on the next reload.
       // Runs synchronously inside refreshAuth, before any await
@@ -1795,8 +1875,31 @@ export default function Home() {
           : null,
       };
     };
-    const obState = await readOnboardingRow();
+    // Wave 23 Job D — a throwing onboarding read used to leave
+    // onboardingState undefined forever (setOnboardingState never
+    // ran) while the profile had loaded fine, so the header badge
+    // never appeared in a fresh tab even though the name did. A
+    // failed read is "loaded, nothing found" (null), and the
+    // version then resolves from the profile's own role — the
+    // badge renders instead of hanging.
+    let obState: {
+      completed: boolean | null;
+      schoolId: string | null;
+      role: OnboardingRole | null;
+    } | null = null;
+    try {
+      obState = await readOnboardingRow();
+    } catch {
+      obState = null;
+    }
     setOnboardingState(obState);
+    // Wave 23 Job D — this user's profile + role have now
+    // settled (whether the reads succeeded or degraded to null):
+    // the badge and the Account modal may render this user's
+    // version. Set before the best-effort mirror retry below, so
+    // a slow server save never holds the badge hostage.
+    profileUserIdRef.current = sessionUser.id;
+    setProfileUserId(sessionUser.id);
     // Wave 11: a choice the wizard could only save on this device
     // (the server was unreachable when the user tapped No or
     // verified a code) retries here, on the next refreshAuth — the
@@ -1905,6 +2008,13 @@ export default function Home() {
     // does the same for a generate() awaiting its stream.
     enrichmentTokenRef.current += 1;
     signOutCountRef.current += 1;
+    // Wave 23 Job D — a feedback toast scheduled before the
+    // sign-out must never open (or stamp a day) afterwards: the
+    // pending timer checks this run id at fire time and stands
+    // down when it has moved on. Without it, a toast scheduled
+    // 1.5s before a sign-out would pop up on the signed-out view
+    // and stamp the next account's day.
+    feedbackPromptRunRef.current += 1;
     resultRef.current = null;
     lastEnrichInputRef.current = null;
     hubPanicGuideIdRef.current = null;
@@ -2050,14 +2160,27 @@ export default function Home() {
         // per-user state SYNCHRONOUSLY, in the event itself, before
         // refreshAuth's async session read: the guide must vanish
         // the moment the session ends, not after an await.
-        // Wave 19 Job B — a SIGNED_OUT event means a session user
-        // existed, so the pending /?role= handoff goes too (it
-        // must not leak into the next account on this device).
-        // Reset the ref: the sign-out is handled here, so the
-        // refreshAuth() below must not re-run the clear on a
-        // stale "a user was signed in" flag.
+        // Wave 23 Job D — a SIGNED_OUT event is not always a
+        // sign-out: client init can emit it for a stale stored
+        // session this tab never used (a failed token refresh on
+        // a fresh load). The pending /?role= handoff belongs to
+        // an account that does not exist yet, so it goes only
+        // when this tab actually saw a session user
+        // (hadSignedInUserRef) — the genuine sign-out case, where
+        // it must not leak into the next account on this device.
+        // The old code passed hadSignedInUser: true
+        // unconditionally, so an init-time SIGNED_OUT deleted the
+        // handoff before the confirmation reload's wizard could
+        // read it. The in-memory trialRole goes with a genuine
+        // sign-out too, so a later account in this tab never
+        // inherits the stale role through the wizard's
+        // initialRole prop. Reset the ref first: the sign-out is
+        // handled here, so the refreshAuth() below must not
+        // re-run the clear on a stale "a user was signed in" flag.
+        const hadSignedInUser = hadSignedInUserRef.current;
         hadSignedInUserRef.current = false;
-        clearSignedInClientState({ hadSignedInUser: true });
+        clearSignedInClientState({ hadSignedInUser });
+        if (hadSignedInUser) setTrialRole(null);
         // Wave 19 Job C — the unattributed guest buckets go too,
         // and ONLY here (a real sign-out transition, never a plain
         // page load while signed out — that would wipe a guest's
@@ -2108,7 +2231,21 @@ export default function Home() {
       const { data } = await sb.auth.getSession();
       if (cancelled) return;
       // Signed in already — leave the param for the wizard.
-      if (data.session?.user) return;
+      // Wave 23 Job D: also restore the stored handoff into
+      // trialRole state. After the email-confirmation reload the
+      // in-memory copy is dead and the URL param is already
+      // stripped, so the wizard only had its own storage read to
+      // fall back on — one missed read and it opened on "ask"
+      // with all four cards plain (Dec 9 re-test). Restoring it
+      // here hands the wizard the initialRole prop too, so the
+      // role reaches the code step through both paths. The copy
+      // is still cleared only when the handoff resolves (wizard
+      // pick / verify / done / skip), never here.
+      if (data.session?.user) {
+        const stored = readTrialRoleLocally(onboardingLocalStorage());
+        if (stored) setTrialRole(stored);
+        return;
+      }
       const linked = roleFromQueryParam(
         new URLSearchParams(window.location.search).get("role"),
       );
@@ -3456,6 +3593,20 @@ export default function Home() {
   }
 
   function openGuide(saved: GenerateResult, guideId?: string | null) {
+    // Wave 23 Job D — latch this copy's key BEFORE the result
+    // lands: progressGuideKey is currentGuideId ?? a content
+    // hash, so a render between setResult and setCurrentGuideId
+    // (reachable when openGuide runs outside a React batch)
+    // would compute the hash for the new guide, load the WRONG
+    // snapshot for it, then swap keys on the next render and
+    // remount every practice component — wiping typed drafts.
+    // The opened copy gets its own error-tracking key — the saved
+    // row id when known, so your errors on it persist; a content
+    // hash otherwise.
+    const guideKey = guideId
+      ? `guide:${guideId}`
+      : localGuideKey(saved.guideTitle ?? "Study guide", saved.studyGuide);
+    setCurrentGuideId(guideKey);
     setResult(saved);
     setGrowthNote(null);
     // Keep the top-up staleness ref in step synchronously: the
@@ -3474,12 +3625,6 @@ export default function Home() {
     setSection("generate");
     setResultView("guide");
     setWorkspaceOpen(false);
-    // The opened copy gets its own error-tracking key — the saved row id
-    // when known, so your errors on it persist; a content hash otherwise.
-    const guideKey = guideId
-      ? `guide:${guideId}`
-      : localGuideKey(saved.guideTitle ?? "Study guide", saved.studyGuide);
-    setCurrentGuideId(guideKey);
     // A saved guide that never got its finishing sections (the
     // background enrichment failed when it was generated) gets them
     // now, from the guide's own text — in the background, so opening
@@ -4165,16 +4310,19 @@ export default function Home() {
                   effective version as the Account modal (stored
                   choice, else the account's school role, else the
                   device mirror) — a teacher-role account shows
-                  Teacher even with no stored choice. Wave 22 Job C:
-                  the badge renders only once refreshAuth has
-                  returned (onboardingState !== undefined — the
-                  profile and the role arrive together in that call):
-                  before that the version falls through to the device
-                  mirror / student default, so a teacher-role account
-                  flashed "Student" right after sign-in until the
-                  profile loaded (Dec 9 re-test). No badge while the
-                  role is unknown beats a wrong badge. */}
-              {user && onboardingState !== undefined && (
+                  Teacher even with no stored choice. Wave 23 Job D:
+                  the badge renders only once THIS user's profile +
+                  role have loaded (profileUserId === user.id):
+                  the old gate (onboardingState !== undefined)
+                  also passed for the stale null the signed-out
+                  load left behind, so a teacher-role account
+                  flashed "Student" the moment setUser landed,
+                  before its profile arrived (Dec 9 re-test). No
+                  badge while the role is unknown beats a wrong
+                  badge — and a failed onboarding read degrades to
+                  null instead of leaving the badge hidden forever
+                  (see refreshAuth). */}
+              {user && profileUserId === user.id && (
                 <span className="rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
                   {SITE_VERSION_LABELS[effectiveSiteVersion]}
                 </span>
@@ -5839,7 +5987,11 @@ export default function Home() {
 
                       {mod.checkpoint && (
                         <SectionCheckpoint
-                          key={progressGuideKey ?? "local"}
+                          // Wave 23 Job D — namespaced key: every
+                          // keyed practice surface under the guide
+                          // must have a distinct key among its
+                          // siblings (see TargetedPractice below).
+                          key={`checkpoint-${checkpointKeyForModule(mod.moduleNumber)}:${progressGuideKey ?? "local"}`}
                           moduleTitle={mod.title}
                           questions={mod.checkpoint.questions}
                           onAnswer={recordAnswer}
@@ -5876,7 +6028,22 @@ export default function Home() {
 
               {modules.length > 0 && (
                 <TargetedPractice
-                  key={progressGuideKey ?? "local"}
+                  // Wave 23 Job D — namespaced key. This and
+                  // CurveballSection below are DIRECT siblings
+                  // under #guide-root and both used the bare
+                  // `key={progressGuideKey ?? "local"}`: React
+                  // keys must be unique among siblings, so on
+                  // every parent re-render (progress save,
+                  // enrichment/top-up merge, banner appearing)
+                  // the reconciler mis-matched the two fibers —
+                  // remounting TargetedPractice and wiping its
+                  // local `drafts` (typed short answers vanished)
+                  // and mis-placing nodes (the Dec 9 re-test's
+                  // duplicated practice sections and dead
+                  // textboxes). Each practice surface now carries
+                  // its own namespace, so a re-render reconciles
+                  // each component against itself.
+                  key={`targeted-practice:${progressGuideKey ?? "local"}`}
                   modules={modules}
                   onAskTutor={openPracticeTutor}
                   onAnswer={recordAnswer}
@@ -5971,7 +6138,11 @@ export default function Home() {
                   </p>
                   <div className="mt-4">
                     <SectionCheckpoint
-                      key={progressGuideKey ?? "local"}
+                      // Wave 23 Job D — namespaced key (see
+                      // TargetedPractice above): the bare progress
+                      // key was shared with the other practice
+                      // surfaces.
+                      key={`final-review:${progressGuideKey ?? "local"}`}
                       moduleTitle="Final review"
                       questions={result.finalReview.questions}
                       onAnswer={recordAnswer}
@@ -5996,7 +6167,11 @@ export default function Home() {
                   view, and revealing an answer counts as attempting
                   one for "Your progress" above. */}
               <CurveballSection
-                key={progressGuideKey ?? "local"}
+                // Wave 23 Job D — namespaced key (see
+                // TargetedPractice above): this shared the bare
+                // progress key with TargetedPractice as a direct
+                // sibling, which mis-reconciled both components.
+                key={`curveball:${progressGuideKey ?? "local"}`}
                 questions={result.curveballQuestions ?? []}
                 onAttempt={(i) =>
                   setCurveballAttempted((prev) => ({ ...prev, [i]: true }))
@@ -6654,12 +6829,14 @@ export default function Home() {
         showUnregisteredSchoolBanner={showUnregisteredSchoolBanner}
         user={user}
         profile={profile}
-        // Wave 22 Job C — whether refreshAuth has returned (the
-        // profile and the school role arrive together in that call):
-        // the modal must not render a version until the role is
-        // known, or a teacher-role account flashes "Student" right
-        // after sign-in. See AuthModal's currentVersion.
-        profileLoaded={onboardingState !== undefined}
+        // Wave 23 Job D — whether THIS user's profile/role has
+        // finished loading (profileUserId === user.id): the modal
+        // must not render a version until the role is known, or
+        // a teacher-role account flashes "Student" right after
+        // sign-in. The old signal (onboardingState !== undefined)
+        // also passed for the stale signed-out null. See
+        // AuthModal's currentVersion.
+        profileLoaded={user !== null && profileUserId === user.id}
         onAuthChanged={refreshAuth}
         style={style}
         onStyleChange={setStyle}

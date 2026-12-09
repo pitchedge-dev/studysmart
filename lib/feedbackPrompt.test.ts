@@ -13,6 +13,7 @@ import {
   FEEDBACK_PROMPTED_GUIDES_KEY,
   FEEDBACK_SUBMITTED_KEY,
   dayStringFor,
+  decideAutomaticPrompt,
   feedbackLastPromptDayKey,
   hasPromptedToday,
   hasSubmittedFeedback,
@@ -476,6 +477,85 @@ assert.equal(
   hasPromptedToday(unsettledProfile, evening, studentB),
   true,
   "the account is capped once its own id is stamped"
+);
+
+// --- Wave 23 Job D: decideAutomaticPrompt — defer, never drop,
+// and never stamp a day for a toast that never opens -----------
+const baseGate = {
+  promptedGuideKeys: [] as string[],
+  submittedThisSession: false,
+  promptOpen: false,
+  promptedToday: false,
+};
+assert.equal(
+  decideAutomaticPrompt({ ...baseGate, authSettled: true, guideKey: "guide:abc" }),
+  "fire",
+  "settled auth + open gates fires the guide prompt"
+);
+assert.equal(
+  decideAutomaticPrompt({ ...baseGate, authSettled: true, guideKey: null }),
+  "fire",
+  "settled auth + open gates fires the focus-session prompt"
+);
+assert.equal(
+  decideAutomaticPrompt({ ...baseGate, authSettled: false, guideKey: "guide:abc" }),
+  "defer",
+  "unsettled auth defers the guide prompt — never fires under a guessed identity, never drops the event"
+);
+assert.equal(
+  decideAutomaticPrompt({ ...baseGate, authSettled: false, guideKey: null }),
+  "defer",
+  "unsettled auth defers the focus-session prompt too"
+);
+assert.equal(
+  decideAutomaticPrompt({
+    ...baseGate,
+    authSettled: false,
+    guideKey: "guide:abc",
+    promptedToday: true,
+  }),
+  "defer",
+  "defer wins over the gates while unsettled — the retry re-checks them once auth settles"
+);
+assert.equal(
+  decideAutomaticPrompt({
+    ...baseGate,
+    authSettled: true,
+    guideKey: "guide:abc",
+    promptedToday: true,
+  }),
+  "skip",
+  "settled auth + already prompted today skips"
+);
+assert.equal(
+  decideAutomaticPrompt({
+    ...baseGate,
+    authSettled: true,
+    guideKey: "guide:abc",
+    promptOpen: true,
+  }),
+  "skip",
+  "settled auth + prompt already open skips — so a toast that never opens never stamps the day"
+);
+assert.equal(
+  decideAutomaticPrompt({
+    ...baseGate,
+    authSettled: true,
+    guideKey: "guide:abc",
+    promptedGuideKeys: ["guide:abc"],
+  }),
+  "skip",
+  "settled auth + same guide already prompted skips"
+);
+assert.equal(
+  decideAutomaticPrompt({
+    ...baseGate,
+    authSettled: true,
+    guideKey: null,
+    submittedThisSession: true,
+  }),
+  "skip",
+  "settled auth + submitted this session skips the focus-session prompt"
 );
 
 console.log("feedbackPrompt.test.ts: all assertions passed");

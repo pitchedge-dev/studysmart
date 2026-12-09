@@ -288,8 +288,11 @@ export default function OnboardingWizard({
       setMessage(null);
       setStep("code");
     };
+    // Never override a role the student picked themselves: a
+    // manual pick clears the stored copy, so a late handoff
+    // must not re-apply over it.
+    if (role !== null) return;
     if (!deepLinkApplied.current) {
-      deepLinkApplied.current = true;
       const stored = readTrialRoleLocally(onboardingLocalStorage());
       const linked = resolveLinkedRole(
         initialRole,
@@ -302,6 +305,17 @@ export default function OnboardingWizard({
       );
       if (initialRole) appliedInitialRole.current = initialRole;
       if (linked) {
+        // Wave 23 Job D — latch ONLY when a role actually
+        // resolved. On the confirmation reload the page
+        // restores trialRole into the initialRole prop AFTER
+        // the wizard's first mount (the restore effect runs on
+        // mount; the wizard mounts once school detection
+        // settles), so a first mount with nothing resolved must
+        // stay open to the late prop. The old code latched
+        // unconditionally, and the late role never applied —
+        // the wizard stayed on "ask" with all four cards plain
+        // (Dec 9 re-test).
+        deepLinkApplied.current = true;
         applyLinked(linked);
       }
       return;
@@ -311,7 +325,7 @@ export default function OnboardingWizard({
       applyLinked(initialRole);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialRole]);
+  }, [initialRole, role]);
 
   // Wave 18 Job B: the stored /?role= copy is cleared only when
   // the handoff resolves — never on mount-apply (see the effect

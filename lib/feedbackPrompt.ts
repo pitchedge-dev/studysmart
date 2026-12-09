@@ -33,6 +33,14 @@
  *     per-account key — feedbackLastPromptDayKey(userId) — so a
  *     different account gets its own prompt. A signed-out guest
  *     keeps the original un-suffixed key, exactly as before.)
+ *     (Wave 23 Job D: the stamp is made the moment the toast
+ *     actually OPENS, not when the prompt is scheduled — a
+ *     scheduled prompt that never opens (the prompt was already
+ *     open when its timer fired, or the student signed out in
+ *     between) used to consume the day anyway, so the rest of
+ *     the session showed no toast at all. And while auth is
+ *     unsettled the event is retried briefly instead of dropped:
+ *     see decideAutomaticPrompt below.)
  *     (Wave 22 Job C — caller contract: the userId passed here
  *     must be the LIVE account id at prompt time, never a stale
  *     closure's user. app/page.tsx reads userIdRef — written by
@@ -281,4 +289,61 @@ export function shouldPromptAfterFocusSession(args: {
   if (args.submittedThisSession) return false;
   if (args.promptedToday) return false;
   return true;
+}
+
+/**
+ * Wave 23 Job D — the automatic-prompt scheduler's pure decision
+ * (app/page.tsx: scheduleAutomaticFeedback). One place pins the
+ * three outcomes, so the caller can never drift from them:
+ *
+ *   - "defer": auth has not settled yet — the session read has
+ *     not returned, so the account id is unknown. The event is
+ *     RETRIED shortly, never fired under a guessed identity and
+ *     never dropped outright. (Wave 22 Job C dropped it: a guide
+ *     generated in the first seconds after sign-in, or a focus
+ *     session ending while refreshAuth was still awaiting, lost
+ *     its only prompt event — the Dec 9 re-test's toast never
+ *     fired at all.)
+ *   - "skip": the gates say no (same guide already prompted,
+ *     prompt already open, feedback submitted this session, or an
+ *     automatic prompt already fired today for this account).
+ *   - "fire": open the toast AND stamp the day at the same
+ *     moment. The stamp used to happen at schedule time, 1.5s
+ *     before the toast opened — if the prompt was already open
+ *     when the timer fired (or the student signed out in
+ *     between), the day was consumed with no toast ever shown,
+ *     and every later guide that day correctly suppressed: a
+ *     session with no toast at all. Stamping on show means a
+ *     toast that never opens never consumes the day.
+ */
+export type AutoPromptDecision = "fire" | "defer" | "skip";
+
+export function decideAutomaticPrompt(args: {
+  authSettled: boolean;
+  /** Null for the focus-session trigger, which has no per-guide rule. */
+  guideKey: string | null;
+  promptedGuideKeys: string[];
+  submittedThisSession: boolean;
+  promptOpen: boolean;
+  promptedToday: boolean;
+}): AutoPromptDecision {
+  if (!args.authSettled) return "defer";
+  if (args.guideKey === null) {
+    return shouldPromptAfterFocusSession({
+      submittedThisSession: args.submittedThisSession,
+      promptOpen: args.promptOpen,
+      promptedToday: args.promptedToday,
+    })
+      ? "fire"
+      : "skip";
+  }
+  return shouldPromptForGuide({
+    guideKey: args.guideKey,
+    promptedGuideKeys: args.promptedGuideKeys,
+    submittedThisSession: args.submittedThisSession,
+    promptOpen: args.promptOpen,
+    promptedToday: args.promptedToday,
+  })
+    ? "fire"
+    : "skip";
 }

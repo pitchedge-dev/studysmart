@@ -308,7 +308,17 @@ export default function AuthModal({
       // let the render show a loading line, never a guessed
       // version. (profileLoaded is the caller's signal when it
       // knows; otherwise a non-null profile is the signal.)
-      if (user && (profileLoaded ?? profile !== null) === false) {
+      // Wave 23 Job D: a signed-out modal has no version at all
+      // (null, not the resolved "student") — the old else branch
+      // resolved the device mirror for a signed-out open, and
+      // the effect never re-ran when the user signed in inside
+      // the already-open modal (user was not a dependency), so
+      // the signed-out "student" stayed on screen until a
+      // profile field happened to change: the Dec 9 re-test's
+      // flash, with "Loading your version…" never shown.
+      if (!user) {
+        setCurrentVersion(null);
+      } else if ((profileLoaded ?? profile !== null) === false) {
         setCurrentVersion(null);
       } else {
         setCurrentVersion(
@@ -341,7 +351,7 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialMode, initialAccountSection, profileLoaded, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.onboarding_school_role]);
+  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.onboarding_school_role]);
 
   // A Scholar code typed at sign-up — before the account existed,
   // or while email confirmation was still pending — waits in
