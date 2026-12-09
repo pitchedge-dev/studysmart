@@ -538,6 +538,11 @@ async function runRepairPass(
   const passed =
     failedGates.length === 0 &&
     fresh.gates.some((g) => g.status === "pass");
+  const detail = passed
+    ? "Repair pass passed."
+    : failedGates.length > 0
+      ? `Repair pass still failing: ${failedGates.map((g) => g.gate).join(", ")}.`
+      : "Repair pass did not complete (run deadline) — no gate passed on the re-probe.";
   return {
     passed,
     fresh: {
@@ -547,12 +552,12 @@ async function runRepairPass(
         passed,
         detail: passed
           ? "Automated repair pass re-probed this service and every applicable gate passed — degradation cleared."
-          : `Automated repair pass re-probed this service and it still failed (${failedGates.map((g) => g.gate).join(", ")}). Human repair queued.`,
+          : failedGates.length > 0
+            ? `Automated repair pass re-probed this service and it still failed (${failedGates.map((g) => g.gate).join(", ")}). Human repair queued.`
+            : "Automated repair pass re-probed this service but the run deadline cut the re-probe short. Human repair queued.",
       },
     },
-    detail: passed
-      ? "Repair pass passed."
-      : `Repair pass still failing: ${failedGates.map((g) => g.gate).join(", ")}.`,
+    detail,
   };
 }
 
@@ -675,6 +680,24 @@ export async function runDailyHealthCheck(
       }
     );
     await Promise.all(repairWorkers);
+    // Services beyond the repair cap never got a pass: stamp that
+    // honestly instead of leaving the field absent.
+    for (const original of failedBeforeRepair) {
+      const resultIndex = results.findIndex(
+        (r) => r.serviceId === original.serviceId
+      );
+      if (resultIndex !== -1 && !results[resultIndex].repairPass) {
+        results[resultIndex] = {
+          ...results[resultIndex],
+          repairPass: {
+            attempted: false,
+            passed: false,
+            detail:
+              "Repair pass skipped — too many services failed for one pass (cap reached). Human repair queued.",
+          },
+        };
+      }
+    }
   } else if (failedBeforeRepair.length > 0) {
     // No time left for a repair pass: stamp that honestly.
     for (const original of failedBeforeRepair) {
