@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseWithToken, getSupabaseServiceRole, isSupabaseConfigured } from "@/lib/supabase";
 import { isMissingRelation } from "@/lib/groupChats";
-import { mailConfigured, sendOutreachEmail } from "@/lib/outreachMail";
+import { mailConfigured } from "@/lib/outreachMail";
+import {
+  buildMessageForwardEmail,
+  sendMessageForwardEmail,
+} from "@/lib/messageForwardEmail";
 import { siteUrl } from "@/lib/outreach";
 import {
-  buildForwardEmailContent,
   dedupeForwardJobs,
   filterRecipientsByForwardPref,
   forwardJobsForMessage,
@@ -360,7 +363,9 @@ export async function POST(req: NextRequest) {
         );
         continue;
       }
-      const content = buildForwardEmailContent({
+      // Branded email (Job B): same subject + plain-text body Job A
+      // built, plus the HTML part — the text part is unchanged.
+      const forwardEmail = buildMessageForwardEmail({
         senderName: job.senderName,
         chatName: job.chatName,
         chatKind: "group",
@@ -370,13 +375,14 @@ export async function POST(req: NextRequest) {
         siteUrl: siteUrl(),
       });
       if (!mailConfigured()) {
-        // sendOutreachEmail short-circuits to { queued:true } with
-        // no network call when unconfigured — reuse its reason
+        // sendMessageForwardEmail short-circuits to { queued:true }
+        // with no network call when unconfigured — reuse its reason
         // verbatim so there is one source of truth for it.
-        const queued = await sendOutreachEmail({
+        const queued = await sendMessageForwardEmail({
           to: email,
-          subject: content.subject,
-          body: content.text,
+          subject: forwardEmail.subject,
+          html: forwardEmail.html,
+          text: forwardEmail.text,
         });
         const reason =
           !queued.sent && queued.queued
@@ -385,10 +391,11 @@ export async function POST(req: NextRequest) {
         await leavePending(reason);
         continue;
       }
-      const sendResult = await sendOutreachEmail({
+      const sendResult = await sendMessageForwardEmail({
         to: email,
-        subject: content.subject,
-        body: content.text,
+        subject: forwardEmail.subject,
+        html: forwardEmail.html,
+        text: forwardEmail.text,
       });
       const mapped = sendResultToForwardStatus(sendResult);
       if (mapped.status === "sent") {
