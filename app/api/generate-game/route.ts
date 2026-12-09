@@ -16,7 +16,7 @@ import {
   serviceModels,
   serviceVisionModels,
 } from "@/lib/ai/run";
-import { cleanQuestions, repairQuestion } from "@/lib/arenaQuestions";
+import { cleanQuestions, repairQuestion, scrubGameQuestions } from "@/lib/arenaQuestions";
 import {
   ageTierForEducationLevel,
   buildImageMessage,
@@ -895,6 +895,13 @@ export async function POST(req: NextRequest) {
           console.error("[/api/generate-game batch] part failed:", s.reason);
         }
       }
+      // Wave 21 Job C — scrub the merged bank BEFORE the game
+      // starts: parallel slices cannot see each other, so two
+      // slices can paraphrase the same fact with different answers
+      // (Dec 8 re-test: "most moons" = Saturn on one tile,
+      // Jupiter on another). Exact-text dedupe cannot see that;
+      // the scrub drops the later paraphrase, keeping the first.
+      if (game) game.questions = scrubGameQuestions(game.questions);
       return { game, lastErr: err };
     }
 
@@ -970,6 +977,12 @@ export async function POST(req: NextRequest) {
             console.error("[/api/generate-game top-up] attempt failed:", s.reason);
           }
         }
+        // Wave 21 Job C — scrub after every fill round, inside the
+        // loop: a top-up that paraphrases a question already in the
+        // bank is dropped here, and the while condition above
+        // re-checks the length, so the next round refills the slot
+        // instead of the game serving short or contradictory.
+        game.questions = scrubGameQuestions(game.questions);
         if (round.length > 0 && round.every((s) => s.status === "rejected")) {
           console.warn(
             "[/api/generate-game top-up] whole fill round failed, continuing:",
@@ -1045,6 +1058,12 @@ export async function POST(req: NextRequest) {
       );
     }
     const object = merged;
+    // Wave 21 Job C — final scrub on the bank as served: the
+    // merge and fill paths already scrub, but the rescue path
+    // appends through them too, so this is the last gate before a
+    // question can reach a player. A drop here is honestly
+    // reported as shortfall below, never silently papered over.
+    object.questions = scrubGameQuestions(object.questions);
     const questions = object.questions.slice(0, count);
     // Cards come from part 1 only, and a matching-type game can come
     // back with none — then matching and flashcards could never

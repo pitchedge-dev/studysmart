@@ -517,16 +517,20 @@ export default function Home() {
   // prompt per trigger event, never twice for the same guide, never
   // again in this session once the student has submitted feedback,
   // never while the prompt is already open — and at most ONE
-  // automatic prompt per day across both triggers. The per-guide
-  // rule alone nagged: every generation mints a fresh guide key,
-  // so every generation prompted 1.5s later (Dec 8 re-test). The
-  // daily cap is marked the moment a prompt is scheduled, so a
-  // guide and a focus session finishing together still prompt
-  // once. The automatic prompt opens as the corner toast, never
-  // the full-screen modal — it cannot cover buttons, and any click
-  // outside it dismisses it. Dismissing is "not now", not "never":
-  // the next day may prompt again, and the menu's "Give feedback"
-  // is always there.
+  // automatic prompt per day PER ACCOUNT across both triggers. The
+  // per-guide rule alone nagged: every generation mints a fresh
+  // guide key, so every generation prompted 1.5s later (Dec 8
+  // re-test). The daily cap is marked the moment a prompt is
+  // scheduled, so a guide and a focus session finishing together
+  // still prompt once. The cap is keyed by the signed-in account's
+  // id (Wave 21 Job C): a profile-wide key let one student on a
+  // shared device consume the day for every other student, so a
+  // fresh account never saw the toast on its first guide. A
+  // signed-out guest uses the un-suffixed key. The automatic prompt
+  // opens as the corner toast, never the full-screen modal — it
+  // cannot cover buttons, and any click outside it dismisses it.
+  // Dismissing is "not now", not "never": the next day may prompt
+  // again, and the menu's "Give feedback" is always there.
   function promptFeedbackForGuide(guideKey: string) {
     const storage = sessionPromptStorage();
     const dayStorage = localPromptStorage();
@@ -536,13 +540,13 @@ export default function Home() {
         promptedGuideKeys: readPromptedGuideKeys(storage),
         submittedThisSession: hasSubmittedFeedback(storage),
         promptOpen: feedbackOpenRef.current,
-        promptedToday: hasPromptedToday(dayStorage),
+        promptedToday: hasPromptedToday(dayStorage, new Date(), user?.id ?? null),
       })
     ) {
       return;
     }
     markGuidePrompted(guideKey, storage);
-    markPromptedToday(dayStorage);
+    markPromptedToday(dayStorage, new Date(), user?.id ?? null);
     window.setTimeout(() => {
       if (!feedbackOpenRef.current) {
         setFeedbackToast(true);
@@ -557,12 +561,12 @@ export default function Home() {
       !shouldPromptAfterFocusSession({
         submittedThisSession: hasSubmittedFeedback(storage),
         promptOpen: feedbackOpenRef.current,
-        promptedToday: hasPromptedToday(dayStorage),
+        promptedToday: hasPromptedToday(dayStorage, new Date(), user?.id ?? null),
       })
     ) {
       return;
     }
-    markPromptedToday(dayStorage);
+    markPromptedToday(dayStorage, new Date(), user?.id ?? null);
     window.setTimeout(() => {
       if (!feedbackOpenRef.current) {
         setFeedbackToast(true);
@@ -839,7 +843,8 @@ export default function Home() {
   // account's school role (a teacher-role account reads Teacher
   // even though nothing ever wrote site_version for it), otherwise
   // the device mirror, otherwise student. The header badge below
-  // shows this version whenever it is not student.
+  // shows this version for every signed-in account (Wave 21 Job C
+  // — Student accounts used to show no badge at all).
   const effectiveSiteVersion = resolveEffectiveSiteVersion(
     profile,
     onboardingState?.role ?? profile?.onboarding_school_role ?? null,
@@ -4042,15 +4047,18 @@ export default function Home() {
                 {user ? (profile?.display_name ?? "Account") : "Sign in"}
               </span>
               {/* Site version (Wave 6): once the switcher is unlocked,
-                  show which version this account is on — Teacher and
-                  Free get a badge, Student is the default and shows
-                  none. Tapping the button opens Your Account, where
-                  the switcher lives. Wave 19 Job C: the badge reads
-                  the same effective version as the Account modal
-                  (stored choice, else the account's school role,
-                  else the device mirror) — a teacher-role account
-                  shows Teacher even with no stored choice. */}
-              {user && effectiveSiteVersion !== "student" && (
+                  show which version this account is on — every
+                  signed-in account gets its badge, Student included:
+                  fresh accounts used to show none (Dec 8 re-test —
+                  only the Teacher account had a badge), so a student
+                  could not tell the header knew their role. Tapping
+                  the button opens Your Account, where the switcher
+                  lives. Wave 19 Job C: the badge reads the same
+                  effective version as the Account modal (stored
+                  choice, else the account's school role, else the
+                  device mirror) — a teacher-role account shows
+                  Teacher even with no stored choice. */}
+              {user && (
                 <span className="rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
                   {SITE_VERSION_LABELS[effectiveSiteVersion]}
                 </span>

@@ -13,6 +13,7 @@ import {
   FEEDBACK_PROMPTED_GUIDES_KEY,
   FEEDBACK_SUBMITTED_KEY,
   dayStringFor,
+  feedbackLastPromptDayKey,
   hasPromptedToday,
   hasSubmittedFeedback,
   markFeedbackSubmitted,
@@ -335,5 +336,110 @@ assert.equal(
 );
 markPromptedToday(null, morning);
 markPromptedToday(new ThrowingStorage(), morning);
+
+// --- Wave 21 Job C: the day cap is PER ACCOUNT -----------------------
+// One student getting the prompt must not consume the day for every
+// other student on the same browser (the Dec 8 re-test: a fresh
+// account in the same profile never saw the toast because account
+// B had already generated guides that day).
+assert.equal(
+  feedbackLastPromptDayKey(null),
+  FEEDBACK_LAST_PROMPT_DAY_KEY,
+  "a signed-out guest uses the un-suffixed key, exactly as before"
+);
+assert.equal(
+  feedbackLastPromptDayKey(""),
+  FEEDBACK_LAST_PROMPT_DAY_KEY,
+  "a blank id falls back to the guest key"
+);
+assert.equal(
+  feedbackLastPromptDayKey("user-a"),
+  `${FEEDBACK_LAST_PROMPT_DAY_KEY}:user-a`,
+  "a signed-in account gets its own suffixed key"
+);
+assert.notEqual(
+  feedbackLastPromptDayKey("user-a"),
+  feedbackLastPromptDayKey("user-b"),
+  "two accounts get different keys"
+);
+
+const sharedProfile = new FakeStorage();
+const studentA = "user-aaaa-1111";
+const studentB = "user-bbbb-2222";
+// Account A is prompted in the morning: A is capped, B and the
+// guest are not — B's first guide of the day still prompts.
+markPromptedToday(sharedProfile, morning, studentA);
+assert.equal(
+  sharedProfile.getItem(FEEDBACK_LAST_PROMPT_DAY_KEY),
+  null,
+  "marking for an account does not write the shared guest key"
+);
+assert.equal(
+  sharedProfile.getItem(feedbackLastPromptDayKey(studentA)),
+  "2026-12-08",
+  "account A's stamp lives under A's own key"
+);
+assert.equal(
+  hasPromptedToday(sharedProfile, evening, studentA),
+  true,
+  "account A is capped for the rest of the day"
+);
+assert.equal(
+  hasPromptedToday(sharedProfile, evening, studentB),
+  false,
+  "account B is NOT capped by A's prompt — a fresh account in the same profile still gets its toast"
+);
+assert.equal(
+  hasPromptedToday(sharedProfile, evening),
+  false,
+  "a signed-out guest is NOT capped by A's prompt either"
+);
+assert.equal(
+  readLastPromptDay(sharedProfile, studentB),
+  null,
+  "account B has no stamp of its own yet"
+);
+// Account B is prompted too: both are capped, independently, and
+// tomorrow both reset.
+markPromptedToday(sharedProfile, evening, studentB);
+assert.equal(
+  hasPromptedToday(sharedProfile, evening, studentB),
+  true,
+  "account B is capped once B itself is prompted"
+);
+assert.equal(
+  hasPromptedToday(sharedProfile, evening, studentA),
+  true,
+  "account A stays capped"
+);
+assert.equal(
+  hasPromptedToday(sharedProfile, nextDay, studentA),
+  false,
+  "account A's cap resets tomorrow"
+);
+assert.equal(
+  hasPromptedToday(sharedProfile, nextDay, studentB),
+  false,
+  "account B's cap resets tomorrow"
+);
+// A guest's own stamp still works exactly as before, under the
+// base key, and does not touch any account's stamp.
+const guestProfile = new FakeStorage();
+markPromptedToday(guestProfile, morning);
+assert.equal(
+  guestProfile.getItem(FEEDBACK_LAST_PROMPT_DAY_KEY),
+  "2026-12-08",
+  "a guest's stamp still lands on the base key"
+);
+assert.equal(
+  hasPromptedToday(guestProfile, evening),
+  true,
+  "the guest is capped for the day"
+);
+assert.equal(
+  hasPromptedToday(guestProfile, evening, studentA),
+  false,
+  "a guest's stamp does not cap a signed-in account"
+);
 
 console.log("feedbackPrompt.test.ts: all assertions passed");
