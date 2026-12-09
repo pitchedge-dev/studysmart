@@ -89,7 +89,15 @@ export type GenerateRequestBody = {
 /**
  * Stream one generation. Resolves with the finished guide (the
  * `done` event's payload) or throws the route's plain error message.
- * Calls `onProgress` for every progress event, in arrival order.
+ * Calls `onProgress` for every progress event, in arrival order —
+ * INCLUDING the `done` event, before resolving: the popup's reducer
+ * (lib/generationProgress.ts) reads the `done` event's `cache` field
+ * to say "loaded from your saved guide" on a hit instead of "built
+ * fresh" (Wave 23 Job A). Before this, the loop returned on `done`
+ * without calling onProgress, so the reducer's `done` case was dead
+ * code on the live path and the Wave 22 `cache` field never reached
+ * the UI — the whole reason the Dec 9 re-test saw "built fresh"
+ * on a repeat that completed in seconds.
  */
 export async function streamGenerate(args: {
   body: GenerateRequestBody;
@@ -139,7 +147,16 @@ export async function streamGenerate(args: {
       const parsed = parseProgressChunk(buffer);
       buffer = parsed.rest;
       for (const event of parsed.events) {
-        if (event.type === "done") return event.guide;
+        if (event.type === "done") {
+          // Hand the done event to onProgress BEFORE returning:
+          // it carries the cache outcome (see
+          // lib/generationProgress.ts) and the popup + guide view
+          // read it to report a hit. Returning first would swallow
+          // it — that is exactly what hid every cache hit before
+          // Wave 23 Job A.
+          args.onProgress(event);
+          return event.guide;
+        }
         if (event.type === "error") throw new Error(event.message);
         args.onProgress(event);
       }

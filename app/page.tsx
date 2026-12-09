@@ -905,6 +905,20 @@ export default function Home() {
     key: number;
   } | null>(null);
   const [saveNote, setSaveNote] = useState<string | null>(null);
+  /** Wave 23 Job A — how THIS guide arrived: the /api/generate
+   *  `done` event's cache outcome ("exact" / "topic" when it was
+   *  served from the cache, null when built fresh). Drives the
+   *  "Loaded from your saved guide" chip under the guide title,
+   *  so the cached state is determinable from the UI alone — no
+   *  DevTools, no logs. Reset on every new run and when a saved
+   *  guide is opened from the library (that guide wasn't served
+   *  from the generation cache in this session). The save note
+   *  above is untouched: a fresh account's first generation —
+   *  cached or not — still says "Saved to Your Study Guides."
+   *  when the save lands. */
+  const [guideFromCache, setGuideFromCache] = useState<
+    "exact" | "topic" | null
+  >(null);
 
   // Streaks + XP + daily goal, from real activity only (0 for a new user).
   const activity = useActivity(user?.id ?? null);
@@ -3214,6 +3228,7 @@ export default function Home() {
     setResult(null);
     setGrowthNote(null);
     setSaveNote(null);
+    setGuideFromCache(null);
     setSavedGuideId(null);
     try {
       // Streamed generation: the route sends one event per real step
@@ -3237,6 +3252,13 @@ export default function Home() {
         },
         onProgress: (event) => {
           setGeneratingProgress((prev) => applyProgressEvent(prev, event));
+          // Wave 23 Job A — the `done` event carries the cache
+          // outcome (lib/generationStream.ts forwards it now);
+          // remember it so the guide view can show the "Loaded
+          // from your saved guide" chip. Null = built fresh.
+          if (event.type === "done") {
+            setGuideFromCache(event.cache?.hit ?? null);
+          }
           if (
             event.type === "attempt-succeeded" ||
             event.type === "checking" ||
@@ -3458,6 +3480,11 @@ export default function Home() {
   function openGuide(saved: GenerateResult, guideId?: string | null) {
     setResult(saved);
     setGrowthNote(null);
+    // Wave 23 Job A — a saved guide opened from the library
+    // wasn't served from the generation cache in this session,
+    // so it carries no cache chip (the chip belongs to the run
+    // that was served from the cache).
+    setGuideFromCache(null);
     // Keep the top-up staleness ref in step synchronously: the
     // effect that syncs it only runs after a render, and a
     // background top-up finishing in that window must see the
@@ -5210,6 +5237,20 @@ export default function Home() {
                     {result.guideTitle}
                   </h1>
                   <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-500">
+                    {/* Wave 23 Job A — visible cache indicator:
+                        when this guide was served from the cache
+                        (same topic + settings as a guide already
+                        built), the chip says so right under the
+                        title — determinable from the UI alone, no
+                        DevTools, no logs. */}
+                    {guideFromCache && (
+                      <span
+                        className="chip"
+                        title="This guide was already built, so it loaded from your saved guides instead of being rebuilt."
+                      >
+                        Loaded from your saved guide
+                      </span>
+                    )}
                     {result.topicType && (
                       <span className="chip capitalize">
                         {result.topicType}

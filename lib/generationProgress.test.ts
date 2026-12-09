@@ -71,4 +71,87 @@ const afterEmpty = applyProgressEvent(held, {
 assert.strictEqual(afterEmpty.percent, TOPUP_DONE_PERCENT);
 assert.match(afterEmpty.label, /No extra questions landed/);
 
+// --- Wave 23 Job A: the dialog copy follows the ACTUAL cache outcome ---
+// The opening detail must be true whether the guide is built fresh
+// or served from the cache — a hit emits ONLY the done event, so
+// this copy is all the student sees for the whole run on a hit.
+{
+  const initial = initialProgressState();
+  assert.strictEqual(initial.cacheHit, null);
+  assert.ok(
+    !/built fresh/i.test(initial.detail),
+    "opening detail must not claim a fresh build"
+  );
+  assert.ok(!/built fresh/i.test(initial.label));
+}
+
+// A done event with cache.hit "exact" says the guide was loaded
+// from the saved copy — never "built fresh".
+{
+  const cached = applyProgressEvent(initialProgressState(), {
+    type: "done",
+    guide: {},
+    cache: { hit: "exact", sharedTier: "served" },
+  });
+  assert.strictEqual(cached.percent, 100);
+  assert.strictEqual(cached.done, true);
+  assert.strictEqual(cached.cacheHit, "exact");
+  assert.match(cached.label, /loaded from your saved guide/i);
+  assert.match(cached.detail, /loaded in seconds/i);
+  assert.ok(
+    !/built fresh|building your guide/i.test(`${cached.label} ${cached.detail}`),
+    "cached copy must not mention a fresh build"
+  );
+}
+
+// A topic-key hit reports the same cached copy.
+{
+  const cached = applyProgressEvent(initialProgressState(), {
+    type: "done",
+    guide: {},
+    cache: { hit: "topic", sharedTier: "served" },
+  });
+  assert.strictEqual(cached.cacheHit, "topic");
+  assert.match(cached.label, /loaded from your saved guide/i);
+}
+
+// A fresh build (hit null) keeps the old "your guide is ready" copy.
+{
+  const fresh = applyProgressEvent(initialProgressState(), {
+    type: "done",
+    guide: {},
+    cache: { hit: null, sharedTier: "stored" },
+  });
+  assert.strictEqual(fresh.cacheHit, null);
+  assert.strictEqual(fresh.label, "Done — your guide is ready.");
+  assert.strictEqual(fresh.detail, "");
+}
+
+// A done event with no cache field at all is a fresh build too.
+{
+  const fresh = applyProgressEvent(initialProgressState(), {
+    type: "done",
+    guide: {},
+  });
+  assert.strictEqual(fresh.cacheHit, null);
+  assert.strictEqual(fresh.label, "Done — your guide is ready.");
+}
+
+// A thin cache hit keeps its cacheHit through the held top-up, so
+// the guide view's chip still shows after the top-up finishes.
+{
+  const cachedDone = applyProgressEvent(initialProgressState(), {
+    type: "done",
+    guide: {},
+    cache: { hit: "exact", sharedTier: "served" },
+  });
+  const heldCached = heldTopUpProgressState(cachedDone, 13, 20);
+  assert.strictEqual(heldCached.cacheHit, "exact");
+  const afterTopUp = applyProgressEvent(heldCached, {
+    type: "topup-done",
+    added: 7,
+  });
+  assert.strictEqual(afterTopUp.cacheHit, "exact");
+}
+
 console.log("generationProgress.test.ts (held top-up): all assertions passed");

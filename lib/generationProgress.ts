@@ -64,6 +64,22 @@
  *     never rendered text, and the reducer below never reads it for
  *     a label. Provider names live only in server logs and lib/ai
  *     internals, never in anything a student reads.
+ *
+ * WAVE 23 JOB A — THE CACHE OUTCOME IS PART OF THE PROGRESS
+ * STATE: a cache hit emits ONLY the `done` event (no attempt
+ * events), so the popup's opening copy must be true whether the
+ * guide is built fresh or served from the cache — the old opening
+ * detail ("Your guide is built fresh, just for you.") lied on
+ * every hit. The `done` event's `cache` field (Wave 22) is now
+ * consumed here: `cacheHit` records which key served the guide
+ * (null = built fresh), and the done label/detail say "loaded
+ * from your saved guide" on a hit. lib/generationStream.ts
+ * forwards the `done` event to onProgress so this case actually
+ * runs — before, the transport returned on `done` without ever
+ * calling onProgress, so this reducer's `done` case was dead
+ * code on the live path and the Wave 22 `cache` field never
+ * reached the UI. app/page.tsx also reads the same event to
+ * show the "Loaded from your saved guide" chip under the title.
  */
 
 import type { ReadableStreamDefaultController } from "stream/web";
@@ -165,6 +181,15 @@ export interface GenerationProgressState {
   totalAttempts: number;
   /** True once a done or error event arrived. */
   done: boolean;
+  /**
+   * Wave 23 Job A — how this guide arrived, from the `done`
+   * event's `cache` field (Wave 22): "exact" / "topic" when the
+   * guide was served from the cache, null when it was built fresh
+   * (or before the done event arrived). The popup and the guide
+   * view read this — never a guess — to say "loaded from your
+   * saved guide" instead of "built fresh".
+   */
+  cacheHit: "exact" | "topic" | null;
 }
 
 /** Share of the bar owned by the chain walk (attempts). */
@@ -193,15 +218,24 @@ export const DONE_PERCENT = 100;
 export const PROGRESS_SERVICE_NAME = "Guide AI";
 
 /** State before the first server event: the request is in flight,
- *  nothing has completed, the bar is honestly at 0. */
+ *  nothing has completed, the bar is honestly at 0. The detail is
+ *  deliberately neutral about fresh-vs-cached: a cache hit emits
+ *  ONLY the `done` event (no attempt events), so this opening copy
+ *  is all the student sees for the whole run on a hit — the old
+ *  "Your guide is built fresh, just for you." lied on every hit
+ *  (Wave 23 Job A). The cache lookup genuinely runs first
+ *  server-side, so "checking for a saved copy" is the truth for
+ *  both paths; the done event then says which one it was. */
 export function initialProgressState(): GenerationProgressState {
   return {
     percent: 0,
     label: "Sending your topic…",
-    detail: "Your guide is built fresh, just for you.",
+    detail:
+      "Checking for a saved copy of this guide — building it fresh if there isn't one.",
     attempt: 0,
     totalAttempts: 0,
     done: false,
+    cacheHit: null,
   };
 }
 
@@ -248,6 +282,7 @@ export function applyProgressEvent(
         attempt: event.attempt,
         totalAttempts: event.totalAttempts,
         done: false,
+        cacheHit: prev.cacheHit,
       };
     }
     case "attempt-failed": {
@@ -272,6 +307,7 @@ export function applyProgressEvent(
         attempt: event.attempt,
         totalAttempts: event.totalAttempts,
         done: false,
+        cacheHit: prev.cacheHit,
       };
     }
     case "attempt-succeeded": {
@@ -286,6 +322,7 @@ export function applyProgressEvent(
         attempt: event.attempt,
         totalAttempts: event.totalAttempts,
         done: false,
+        cacheHit: prev.cacheHit,
       };
     }
     case "checking": {
@@ -344,14 +381,28 @@ export function applyProgressEvent(
             ? "The new questions cover the same concepts as the rest of the guide."
             : "The guide stands as generated — use “Generate more practice” on any concept to add questions.",
         done: false,
+        cacheHit: prev.cacheHit,
       };
     }
     case "done": {
+      // Wave 23 Job A — the copy is driven by the ACTUAL cache
+      // outcome in the event, never hardcoded to the fresh-build
+      // text. A hit says so plainly ("loaded from your saved
+      // guide"); a fresh build keeps the old "your guide is
+      // ready." A thin cache hit keeps its cacheHit through the
+      // held top-up (heldTopUpProgressState spreads prev), so the
+      // guide view's chip still shows after the top-up finishes.
+      const cacheHit = event.cache?.hit ?? null;
       return {
         ...prev,
         percent: DONE_PERCENT,
-        label: "Done — your guide is ready.",
-        detail: "",
+        label: cacheHit
+          ? "Done — loaded from your saved guide."
+          : "Done — your guide is ready.",
+        detail: cacheHit
+          ? "This guide was already built, so it loaded in seconds instead of being rebuilt."
+          : "",
+        cacheHit,
         done: true,
       };
     }
