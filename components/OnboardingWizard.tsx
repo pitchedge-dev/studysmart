@@ -13,13 +13,15 @@ import { joinSchool } from "@/lib/schoolSupabase";
 import {
   clearTrialRoleLocally,
   clearVerifiedTrialCodeLocally,
+  clearVerifiedTrialCodeUnlessRole,
   onboardingLocalStorage,
   readTrialRoleLocally,
   readVerifiedTrialCodeLocally,
-  resolveLinkedRole,
+  resolvePostAuthLinkedRole,
   saveOnboardingChoice,
   saveVerifiedTrialCodeLocally,
   schoolJoinForVerifiedRole,
+  verifiedCodeForRole,
   type OnboardingCompleteBody,
   type VerifiedTrialCode,
 } from "@/lib/onboarding";
@@ -185,8 +187,11 @@ export default function OnboardingWizard({
   initialRole,
   verifiedSchoolName,
   preAuth,
+  verifiedTrialCode,
+  resumeStep,
   onCodeVerified,
   onManualRolePick,
+  onStepChange,
   onDone,
   onSkip,
 }: {
@@ -231,6 +236,32 @@ export default function OnboardingWizard({
    *  into account creation. Never called post-auth. */
   onCodeVerified?: (verified: VerifiedTrialCode) => void;
   /**
+   * Wave 26 Job C — the code the pre-auth wizard already
+   * verified, carried in the parent's React state (not
+   * localStorage). The Dec 9 re-test's teacher failure lost
+   * the handoff between verify and mount: the wizard showed
+   * "ask" with an empty code box while the signup modal had
+   * shown "already checked" — the code existed, but the only
+   * copies the wizard read (localStorage + trialRole state)
+   * were wiped by a sign-out cleanup racing the sign-in
+   * burst. This prop is the copy that cleanup never touches,
+   * so the post-sign-up wizard pre-fills from it first and
+   * falls back to storage (the confirmation-reload path, where
+   * in-memory state dies). Only pre-fills when its role
+   * matches the role on screen.
+   */
+  verifiedTrialCode?: VerifiedTrialCode;
+  /**
+   * Wave 26 Job C — resume on the individual screen after a
+   * detection re-run remounts the wizard: the "No" choice is
+   * already saved, so the fresh mount must come back here
+   * instead of "ask" with the stale link role re-applied. Set
+   * by the parent from onStepChange; only "individual" is
+   * resumable (it needs no role or school state — the success
+   * screens do, so they are not resumed).
+   */
+  resumeStep?: "individual";
+  /**
    * Wave 25 Job C — the user picked a role by hand on the roles
    * step. The parent keeps its trialRole state in sync, so a
    * wizard remount re-applies the PICKED role (not the stale link
@@ -240,11 +271,27 @@ export default function OnboardingWizard({
    * back from the page state on the next mount.
    */
   onManualRolePick?: (role: OnboardingRole) => void;
+  /**
+   * Wave 26 Job C — the step just changed to one that resolves
+   * the /?role= handoff (individual choice, verified-code
+   * success, Scholar success). The parent clears its in-memory
+   * trial state NOW — not when the wizard finishes — so a
+   * detection re-run remount before "Start learning" / "Enter
+   * your portal" cannot re-apply the stale initialRole prop and
+   * yank the user back to the code step. The wizard already
+   * cleared the stored copies at these transitions; the prop is
+   * the copy it could not clear itself.
+   */
+  onStepChange?: (step: Step) => void;
   onDone: () => void;
   onSkip: () => void;
 }) {
   const router = useRouter();
-  const [step, setStep] = useState<Step>("ask");
+  // Wave 26 Job C — a remount resumes the individual screen
+  // when the parent says the choice was already made (see
+  // resumeStep above); every other mount starts on "ask" and
+  // the deep-link effect below decides from there.
+  const [step, setStep] = useState<Step>(resumeStep ?? "ask");
   const [role, setRole] = useState<OnboardingRole | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -324,35 +371,62 @@ export default function OnboardingWizard({
   // "Pick a different role" never re-applies the link, and a
   // manual pick clears the stored copy so a later remount can
   // never override it.
+  // Wave 26 Job C — the verified code for one role: the
+  // parent's in-memory copy first (the copy the sign-out
+  // cleanup never touches), the stored copy second (the
+  // confirmation-reload path, where in-memory state dies).
+  // Either copy only counts when its role matches — a code
+  // verified for another role is never pre-filled.
+  function codeForRole(role: OnboardingRole): string | null {
+    const fromProp = verifiedCodeForRole(verifiedTrialCode, role);
+    if (fromProp) return fromProp;
+    const stored = readVerifiedTrialCodeLocally(onboardingLocalStorage());
+    return stored && stored.role === role ? stored.code : null;
+  }
+
   const deepLinkApplied = useRef(false);
   const appliedInitialRole = useRef<OnboardingRole | null>(null);
   useEffect(() => {
     const applyLinked = (linked: OnboardingRole) => {
       setRole(linked);
-      setCode("");
-      setMessage(null);
       // Wave 25 Job C: a code verified BEFORE sign-up (the /?role=
       // code-first flow) is pre-filled when the wizard mounts
       // after account creation — the student taps "Check my code"
-      // instead of retyping it. Only when the handoff's role
-      // matches the linked role; a code verified for another role
-      // is never pre-filled. In pre-auth mode nothing is verified
-      // yet, so this reads null and the field stays empty.
-      const verified = readVerifiedTrialCodeLocally(
-        onboardingLocalStorage()
-      );
-      if (verified && verified.role === linked) setCode(verified.code);
+      // instead of retyping it. Wave 26 Job C: the parent's
+      // in-memory copy is read first — it is the copy the
+      // sign-out cleanup racing the sign-in burst cannot delete
+      // (Dec 9 re-test: teacher lost both stored copies and the
+      // trialRole state, and the code box came up empty while the
+      // signup modal had shown "already checked"). Only when the
+      // handoff's role matches the linked role; a code verified
+      // for another role is never pre-filled. In pre-auth mode
+      // nothing is verified yet, so this reads null and the field
+      // stays empty.
+      setCode(codeForRole(linked) ?? "");
+      setMessage(null);
       setStep("code");
     };
+    // Wave 26 Job C — resuming the individual screen after a
+    // detection re-run remount: the "No" choice is already
+    // saved, so the deep link must never re-apply here — the
+    // user chose individual, not a school role, and the stale
+    // link role would yank them back to the code step.
+    if (resumeStep === "individual") return;
     // Never override a role the student picked themselves: a
     // manual pick clears the stored copy, so a late handoff
     // must not re-apply over it.
     if (role !== null) return;
     if (!deepLinkApplied.current) {
       const stored = readTrialRoleLocally(onboardingLocalStorage());
-      const linked = resolveLinkedRole(
+      // Wave 26 Job C — the verified role is a fourth source,
+      // below the prop and the stored copy, above the URL: when
+      // the sign-in burst wiped the stored copy and the trialRole
+      // state, the verified role is still recoverable from the
+      // parent's in-memory handoff.
+      const linked = resolvePostAuthLinkedRole(
         initialRole,
         stored,
+        verifiedTrialCode?.role ?? null,
         typeof window === "undefined"
           ? null
           : roleFromQueryParam(
@@ -381,7 +455,7 @@ export default function OnboardingWizard({
       applyLinked(initialRole);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialRole, role]);
+  }, [initialRole, role, verifiedTrialCode, resumeStep]);
 
   // Wave 18 Job B: the stored /?role= copy is cleared only when
   // the handoff resolves — never on mount-apply (see the effect
@@ -470,6 +544,13 @@ export default function OnboardingWizard({
       clearStoredTrialRole();
       clearStoredVerifiedCode();
       setStep("individual");
+      // Wave 26 Job C — the parent clears its in-memory trial
+      // state NOW (and records the resume step): a detection
+      // re-run remount before "Start learning" would otherwise
+      // re-apply the stale initialRole prop and yank the user
+      // back to the code step — the stored copies are gone, but
+      // the prop wins over storage.
+      onStepChange?.("individual");
     } finally {
       setBusy(false);
     }
@@ -603,6 +684,12 @@ export default function OnboardingWizard({
       clearStoredTrialRole();
       clearStoredVerifiedCode();
       setStep("success");
+      // Wave 26 Job C — the parent clears its in-memory trial
+      // state NOW, for the same reason as the individual path:
+      // a detection re-run remount before "Enter your portal"
+      // must not re-apply the stale initialRole prop and yank
+      // the user back to the code step.
+      onStepChange?.("success");
     } catch {
       setMessage("Couldn't reach the server — check your connection and try again.");
     } finally {
@@ -652,6 +739,11 @@ export default function OnboardingWizard({
         // The handoff resolves: the user chose Scholar, not a
         // school role.
         clearStoredTrialRole();
+        // Wave 26 Job C — a verified school code resolves here
+        // too: it was for a school role the user just declined
+        // for Scholar. (The trial-role copy was already cleared
+        // above; the verified-code copy was not.)
+        clearStoredVerifiedCode();
         // A redeemed code also completes onboarding as an
         // individual learner on Scholar: the account is set up,
         // the home page must not ask again. Save it the same way
@@ -665,6 +757,14 @@ export default function OnboardingWizard({
         );
         setSavedLocallyOnly(saved.saved === "device");
         if (!fromIndividual) setStep("scholar-success");
+        // Wave 26 Job C — the parent clears its in-memory trial
+        // state NOW, for the same reason as the individual /
+        // success paths: a detection re-run remount before "Start
+        // learning" must not re-apply the stale initialRole prop
+        // and yank the user back to the code step. (The
+        // fromIndividual path stays on the individual screen,
+        // whose own onStepChange already fired.)
+        if (!fromIndividual) onStepChange?.("scholar-success");
       }
     } catch {
       setScholarCodeMessage(
@@ -889,16 +989,34 @@ export default function OnboardingWizard({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => {
+                      // Wave 26 Job C — re-picking the role already
+                      // selected (Back from the code step, same
+                      // card) keeps the verified code for that
+                      // role: the field restores it (the code
+                      // step's Back button cleared the field, not
+                      // the code) and the stored handoff survives
+                      // a later remount. Picking a DIFFERENT role
+                      // clears the field and the old role's code —
+                      // a code verified for another role is never
+                      // pre-filled.
+                      const kept = codeForRole(r.id);
+                      if (r.id === role && kept) {
+                        setCode(kept);
+                      } else {
+                        setCode("");
+                      }
                       setRole(r.id);
-                      setCode("");
                       setMessage(null);
                       // The handoff resolves: the user picked a
                       // role themselves — a later remount must
                       // never re-apply the stored link over it.
-                      // A verified code resolves too: it was for
-                      // the previous role, not this one.
+                      // A verified code resolves too, unless it
+                      // is for the role just picked (see above).
                       clearStoredTrialRole();
-                      clearStoredVerifiedCode();
+                      clearVerifiedTrialCodeUnlessRole(
+                        onboardingLocalStorage(),
+                        r.id
+                      );
                       // Wave 25 Job C: the parent's trialRole
                       // state tracks the pick too, so a remount
                       // re-applies THIS role, not the stale link.
