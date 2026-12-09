@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback, useRef } from "react";
 import {
   Flag,
   Flame,
@@ -95,6 +96,12 @@ export default function ArenaRealm({
   onNext,
   onUsePowerUp,
   onAskTutor,
+  /** Wave 26 Job B — fired with the question panel's node on
+   *  mount (and null on unmount): BattleArena holds the
+   *  per-question timer until the panel is actually displayed —
+   *  the 2D fallback used to start the timer with no panel check
+   *  at all. */
+  onQuestionPanelReady,
 }: {
   /** The concept this realm was built for (null = a plain game opened
    *  in the realm from the play-mode toggle). */
@@ -134,7 +141,15 @@ export default function ArenaRealm({
   onNext: () => void;
   onUsePowerUp: (kind: ArenaPowerUpKind) => void;
   onAskTutor: () => void;
+  onQuestionPanelReady?: (node: HTMLDivElement | null) => void;
 }) {
+  /** Wave 26 Job B — the question panel's mount ref (stable
+   *  identity, so React calls it only on mount/unmount). */
+  const onQuestionPanelReadyRef = useRef(onQuestionPanelReady);
+  onQuestionPanelReadyRef.current = onQuestionPanelReady;
+  const questionPanelRef = useCallback((node: HTMLDivElement | null) => {
+    onQuestionPanelReadyRef.current?.(node);
+  }, []);
   const total = questions.length;
   const question = questions[current];
   const playerCount = Math.max(1, playerLabels.length);
@@ -345,22 +360,26 @@ export default function ArenaRealm({
 
       {/* The question driving this tile — shared with the 3D
           world (ArenaQuestionPanel), so both realms ask the same
-          questions the same way. */}
-      <ArenaQuestionPanel
-        question={question}
-        current={current}
-        total={total}
-        removedOptions={removedOptions}
-        selected={selected}
-        timedOut={timedOut}
-        lastAward={lastAward}
-        relayActive={relayActive}
-        relayNextName={relayNextName}
-        isLastQuestion={isLastQuestion}
-        onPick={onPick}
-        onNext={onNext}
-        onAskTutor={onAskTutor}
-      />
+          questions the same way. The wrapper carries the mount ref
+          (Wave 26 Job B): the per-question timer waits until this
+          panel is displayed. */}
+      <div ref={questionPanelRef}>
+        <ArenaQuestionPanel
+          question={question}
+          current={current}
+          total={total}
+          removedOptions={removedOptions}
+          selected={selected}
+          timedOut={timedOut}
+          lastAward={lastAward}
+          relayActive={relayActive}
+          relayNextName={relayNextName}
+          isLastQuestion={isLastQuestion}
+          onPick={onPick}
+          onNext={onNext}
+          onAskTutor={onAskTutor}
+        />
+      </div>
     </div>
   );
 }

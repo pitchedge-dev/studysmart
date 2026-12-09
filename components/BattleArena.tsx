@@ -153,9 +153,11 @@ import {
   getMyProfile,
   getProfilesByIds,
   getSupabase,
+  listMyGuides,
   saveGuideToAccount,
   setGuidePublic,
   type AppUser,
+  type StudyGuideRow,
 } from "@/lib/supabase";
 import Avatar from "./Avatar";
 import type { RealtimeChannel } from "@supabase/supabase-js";
@@ -348,6 +350,11 @@ export default function BattleArena({
   onReviewMisses,
   /** Called once when a trivia game finishes, with total correct/answered. */
   onGameFinished,
+  /** Open a saved arena game from the "Your saved games" list on the
+   *  setup screen (Wave 26 Job B) — the parent loads it as the
+   *  Arena's initialGame. Absent in contexts with no saved-game
+   *  handoff (e.g. AssignmentBuilder), where the list stays hidden. */
+  onOpenSavedGame,
 }: {
   guideTopic?: string;
   guideContent?: string;
@@ -378,6 +385,8 @@ export default function BattleArena({
     }>
   ) => void;
   onGameFinished?: (correct: number, answered: number) => void;
+  /** Open a saved arena game from the setup screen's list. */
+  onOpenSavedGame?: (game: GameData, topic: string) => void;
 } = {}) {
   const [topic, setTopic] = useState("");
   const [mode, setMode] = useState<Mode>("1 Player");
@@ -449,9 +458,43 @@ export default function BattleArena({
    *  calls it only on mount/unmount — an inline ref would detach
    *  and re-attach on every render. */
   const [triviaPanelReady, setTriviaPanelReady] = useState(false);
+  /** The trivia panel's node, for the Q1 scroll-into-view in the
+   *  timer effect (Wave 26 Job B) — the node the ref callback saw
+   *  last. */
+  const triviaPanelNodeRef = useRef<HTMLDivElement | null>(null);
   const triviaPanelRef = useCallback((node: HTMLDivElement | null) => {
+    triviaPanelNodeRef.current = node;
     setTriviaPanelReady(node !== null);
   }, []);
+  /** Wave 26 Job B — the realm twin of triviaPanelReady: the
+   *  Realm's question panel (ArenaQuestionPanel, inside
+   *  ArenaWorld3D or ArenaRealm) is actually mounted. The
+   *  per-question timer does not start in realm mode until this
+   *  is true — the Wave 25 gate only waited for the panel in
+   *  trivia mode and only for worldReady in 3D: in the 2D
+   *  fallback — and while WebGL support was still being probed
+   *  ("loading" mode, when the Realm shows "Checking for 3D
+   *  support…" and no question is on screen at all) — the timer
+   *  started with no panel check, so a freshly built concept game
+   *  ("Quiz showdown" opens in the Realm) could arrive at Q1
+   *  already timed out. The panel wrapper fires this ref on
+   *  mount/unmount, so it is false while the world is still
+   *  resolving and true once the question is displayed. A stable
+   *  useCallback identity, like triviaPanelRef. */
+  const [realmPanelReady, setRealmPanelReady] = useState(false);
+  /** The Realm panel's node, for the Q1 scroll-into-view. */
+  const realmPanelNodeRef = useRef<HTMLDivElement | null>(null);
+  const handleRealmPanelReady = useCallback(
+    (node: HTMLDivElement | null) => {
+      realmPanelNodeRef.current = node;
+      setRealmPanelReady(node !== null);
+    },
+    []
+  );
+  /** Wave 26 Job B — Q1 scroll guard: the play-through id the Q1
+   *  panel was last scrolled into view for, so the timer effect
+   *  brings Q1 on screen once per play-through and never again. */
+  const q1ScrolledPlayIdRef = useRef(-1);
   /** Player-count prompt (Wave 9, item 4d): a guide → Arena
    *  conversion asks how many people are playing BEFORE building.
    *  The pending build waits in this ref until the count is picked. */
@@ -697,6 +740,37 @@ export default function BattleArena({
     null
   );
   const [localBests, setLocalBests] = useState<LocalArenaResult[]>([]);
+  /** Wave 26 Job B — "Your saved games" on the setup screen: the
+   *  signed-in player's saved arena games (kind="game" rows in
+   *  study_guides), each openable back into the Arena. Loaded fresh
+   *  on every Arena visit — the Arena remounts per section visit,
+   *  and the effect below also re-runs whenever the setup screen
+   *  comes back (restart / back-to-templates), so the list can
+   *  never go stale after a game is built and saved. A failed load
+   *  shows an honest note with a Retry, never a silent empty list.
+   *  Signed out, or where the parent passes no onOpenSavedGame
+   *  (AssignmentBuilder), the section stays hidden entirely. */
+  const [savedGames, setSavedGames] = useState<StudyGuideRow[]>([]);
+  const [savedGamesLoading, setSavedGamesLoading] = useState(false);
+  const [savedGamesError, setSavedGamesError] = useState<string | null>(null);
+  async function loadSavedGames(): Promise<void> {
+    if (!user) return;
+    setSavedGamesLoading(true);
+    setSavedGamesError(null);
+    try {
+      const mine = await listMyGuides(user.id);
+      setSavedGames(mine.filter((r) => r.kind === "game" && r.game));
+    } catch {
+      setSavedGamesError("Couldn't load your saved games.");
+    } finally {
+      setSavedGamesLoading(false);
+    }
+  }
+  useEffect(() => {
+    if (!user || game || !onOpenSavedGame) return;
+    void loadSavedGames();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, game === null, onOpenSavedGame]);
   // One play-through = one leaderboard row at most, even if the finish
   // path is somehow reached twice.
   const playIdRef = useRef(0);
@@ -1005,7 +1079,14 @@ export default function BattleArena({
     setRelayRoster(null);
     setRelayHandoff(null);
     resetPlayState(playerCount);
-    setTimeLeft(g.timedSecondsPerQuestion ?? null);
+    // Wave 26 Job B — do NOT set the countdown here: the game is
+    // loaded but its question panel has not mounted yet, so the
+    // chip would read "Ns left" while the timer is not running —
+    // and a stale value could outlive the panel. timeLeft is
+    // cleared instead, exactly like runFullGame does for a fresh
+    // build, and the timer effect sets the real value the moment
+    // its gate passes (panel mounted, not loading).
+    setTimeLeft(null);
     setTemplates(null);
     setChosenTemplate(null);
     setTemplatesError(null);
@@ -2382,6 +2463,18 @@ export default function BattleArena({
   // Dec 9 re-test's "Quiz showdown" Q1 timed out on launch with
   // only `loading` as the gate. The gate is the pure helper so the
   // node tests can pin every branch.
+  // Wave 26 Job B — the Realm gets the same panel gate
+  // (realmPanelReady): a concept pick opens in the Realm, and the
+  // Wave 25 gate left the Realm waiting for its panel in NO mode
+  // except 3D's worldReady — the 2D fallback and the "loading"
+  // probe state started the timer with no panel check, so the
+  // freshly built "Quiz showdown" still arrived at "0s left".
+  // Q1 is also scrolled into view the moment its countdown
+  // starts: the Realm's question panel sits below a tall board /
+  // 3D canvas, so on a short viewport it can sit below the fold
+  // while the timer runs — block:"nearest" only scrolls when the
+  // panel is actually off-screen, and the play-id guard scrolls
+  // once per play-through, never on Q2+.
   useEffect(() => {
     if (
       !shouldStartArenaTimer({
@@ -2394,10 +2487,19 @@ export default function BattleArena({
         arenaWorldMode,
         worldReady,
         triviaPanelReady,
+        realmPanelReady,
       })
     )
       return;
     if (!timedSeconds) return;
+    if (current === 0 && q1ScrolledPlayIdRef.current !== playIdRef.current) {
+      q1ScrolledPlayIdRef.current = playIdRef.current;
+      const node =
+        playMode === "trivia"
+          ? triviaPanelNodeRef.current
+          : realmPanelNodeRef.current;
+      node?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
     // A frozen opponent's timer starts 3s late (Freeze power-up).
     const bonus = freezeBonusRef.current;
     freezeBonusRef.current = 0;
@@ -2407,7 +2509,7 @@ export default function BattleArena({
     }, 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, playMode, current, finished, loading, selected, worldReady, triviaPanelReady]);
+  }, [game, playMode, current, finished, loading, selected, worldReady, triviaPanelReady, realmPanelReady]);
 
   // Time ran out on this question: counts as a miss — streak lost, a life lost.
   useEffect(() => {
@@ -2963,6 +3065,92 @@ export default function BattleArena({
 
       {!game && !loading && !templates && !templatesLoading && !concepts && !conceptsLoading && (
         <div className="mt-4 space-y-3">
+          {/* Wave 26 Job B — Your saved games: every arena game
+              the account built is saved automatically, and this
+              list opens one back into the Arena (a saved game's Q1
+              plays from here). It loads fresh on every Arena visit
+              (see loadSavedGames), so it is there on the second
+              visit exactly as on the first. */}
+          {onOpenSavedGame && user && (
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
+                Your saved games
+              </p>
+              {savedGamesLoading ? (
+                <p className="mt-2 flex items-center gap-2 text-sm text-ink-400">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Loading your
+                  saved games…
+                </p>
+              ) : savedGamesError ? (
+                <p className="mt-2 text-sm text-ink-500">
+                  {savedGamesError}{" "}
+                  <button
+                    type="button"
+                    onClick={() => void loadSavedGames()}
+                    className="font-bold text-brand-600 underline"
+                  >
+                    Retry
+                  </button>
+                </p>
+              ) : savedGames.length === 0 ? (
+                <p className="mt-2 text-sm text-ink-400">
+                  No saved games yet — build one and it saves here
+                  automatically, then open it anytime.
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {savedGames.map((row) => {
+                    const gameTitle =
+                      typeof (row.game as { title?: unknown } | null)
+                        ?.title === "string" &&
+                      (
+                        (row.game as { title?: string }).title ?? ""
+                      ).trim()
+                        ? (row.game as { title: string }).title
+                        : row.topic;
+                    const savedDate = (() => {
+                      const d = new Date(row.created_at);
+                      return Number.isNaN(d.getTime())
+                        ? null
+                        : d.toLocaleDateString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                          });
+                    })();
+                    return (
+                      <li
+                        key={row.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-ink-100 bg-white px-3 py-2"
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-bold text-ink-900">
+                            {gameTitle}
+                          </span>
+                          <span className="block truncate text-xs text-ink-400">
+                            Battle Arena game · {row.topic}
+                            {savedDate ? ` · ${savedDate}` : ""}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenSavedGame(
+                              row.game as unknown as GameData,
+                              row.topic
+                            )
+                          }
+                          className="btn-secondary shrink-0 px-3 py-1.5 text-sm"
+                        >
+                          <Play className="h-4 w-4" /> Open
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
           <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
             Step 1 of 3 — Your material &amp; question count
           </p>
@@ -4781,6 +4969,7 @@ export default function BattleArena({
               onUsePowerUp={usePowerUp}
               onAskTutor={openTutorForCurrentMiss}
               onReady={() => setWorldReady(true)}
+              onQuestionPanelReady={handleRealmPanelReady}
                 />
               ) : arenaWorldMode === "2d-fallback" ? (
                 <>
@@ -4822,6 +5011,7 @@ export default function BattleArena({
               onNext={nextQuestion}
               onUsePowerUp={usePowerUp}
               onAskTutor={openTutorForCurrentMiss}
+              onQuestionPanelReady={handleRealmPanelReady}
                   />
                 </>
               ) : (

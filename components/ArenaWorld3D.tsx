@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
   Coins,
@@ -345,6 +345,12 @@ export default function ArenaWorld3D({
    *  your 3D world…" fallback and the first question timed out
    *  before it could be answered. */
   onReady,
+  /** Wave 26 Job B — fired with the question panel's node on
+   *  mount (and null on unmount): BattleArena holds the
+   *  per-question timer until the panel is actually displayed, in
+   *  EVERY realm mode — onReady alone only proves the 3D canvas
+   *  rendered its first frame. */
+  onQuestionPanelReady,
 }: {
   concept: ArenaConcept | null;
   questions: ArenaRealmQuestion[];
@@ -377,6 +383,7 @@ export default function ArenaWorld3D({
   onUsePowerUp: (kind: ArenaPowerUpKind) => void;
   onAskTutor: () => void;
   onReady?: () => void;
+  onQuestionPanelReady?: (node: HTMLDivElement | null) => void;
 }) {
   const total = questions.length;
   const question = questions[current];
@@ -404,6 +411,14 @@ export default function ArenaWorld3D({
   const readyFiredRef = useRef(false);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
+  /** Wave 26 Job B — mirror of onReadyRef: the question panel's
+   *  mount ref reports its node up to BattleArena (stable identity,
+   *  so React calls it only on mount/unmount). */
+  const onQuestionPanelReadyRef = useRef(onQuestionPanelReady);
+  onQuestionPanelReadyRef.current = onQuestionPanelReady;
+  const questionPanelRef = useCallback((node: HTMLDivElement | null) => {
+    onQuestionPanelReadyRef.current?.(node);
+  }, []);
   const keysRef = useRef<Set<string>>(new Set());
   const yawRef = useRef(0.6);
   const roamRef = useRef<{ x: number; z: number }>({ x: 0, z: 0 });
@@ -1266,22 +1281,26 @@ export default function ArenaWorld3D({
         )}
       </div>
 
-      {/* The question driving this tile — shared with the 2D realm. */}
-      <ArenaQuestionPanel
-        question={question}
-        current={current}
-        total={total}
-        removedOptions={removedOptions}
-        selected={selected}
-        timedOut={timedOut}
-        lastAward={lastAward}
-        relayActive={relayActive}
-        relayNextName={relayNextName}
-        isLastQuestion={isLastQuestion}
-        onPick={onPick}
-        onNext={onNext}
-        onAskTutor={onAskTutor}
-      />
+      {/* The question driving this tile — shared with the 2D realm.
+          The wrapper carries the mount ref (Wave 26 Job B): the
+          per-question timer waits until this panel is displayed. */}
+      <div ref={questionPanelRef}>
+        <ArenaQuestionPanel
+          question={question}
+          current={current}
+          total={total}
+          removedOptions={removedOptions}
+          selected={selected}
+          timedOut={timedOut}
+          lastAward={lastAward}
+          relayActive={relayActive}
+          relayNextName={relayNextName}
+          isLastQuestion={isLastQuestion}
+          onPick={onPick}
+          onNext={onNext}
+          onAskTutor={onAskTutor}
+        />
+      </div>
     </div>
   );
 }

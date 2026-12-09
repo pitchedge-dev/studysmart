@@ -184,6 +184,8 @@ const TRIVIA_READY = {
   arenaWorldMode: "3d",
   worldReady: false,
   triviaPanelReady: true,
+  // Wave 26 Job B — trivia never waits on the Realm panel.
+  realmPanelReady: false,
 };
 assert.equal(
   shouldStartArenaTimer(TRIVIA_READY),
@@ -228,11 +230,13 @@ assert.equal(
   false
 );
 // Realm: the 3D world still waits for worldReady (Wave 23 Job C),
-// and the 2D fallback still needs no wait.
+// and the 2D fallback still needs no wait. Wave 26 Job B — every
+// Realm mode now also waits for its question panel (realmPanelReady).
 const REALM_3D = {
   ...TRIVIA_READY,
   playMode: "realm",
   triviaPanelReady: false,
+  realmPanelReady: true,
 };
 assert.equal(
   shouldStartArenaTimer(REALM_3D),
