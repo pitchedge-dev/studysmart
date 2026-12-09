@@ -5956,9 +5956,17 @@ export default function Home() {
                                 {concept.category}
                               </p>
                             )}
-                            <p className="mt-3 rounded-xl bg-brand-50/70 px-3.5 py-2.5 font-mono text-sm font-semibold leading-relaxed text-brand-800 ring-1 ring-inset ring-brand-100">
-                              {concept.formulaOrDefinition}
-                            </p>
+                            {/* Wave 27 Job A — a definition that WAS
+                                only a meta-definition sentence ("The
+                                supplied material identifies…") is
+                                stripped to empty by sanitizeGuide; the
+                                card skips the box instead of showing a
+                                blank one. */}
+                            {concept.formulaOrDefinition?.trim() ? (
+                              <p className="mt-3 rounded-xl bg-brand-50/70 px-3.5 py-2.5 font-mono text-sm font-semibold leading-relaxed text-brand-800 ring-1 ring-inset ring-brand-100">
+                                {concept.formulaOrDefinition}
+                              </p>
+                            ) : null}
                             <p className="mt-3 text-sm leading-relaxed text-ink-500">
                               <strong className="font-bold text-ink-800">
                                 Example:
