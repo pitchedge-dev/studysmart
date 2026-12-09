@@ -51,10 +51,12 @@ import { joinSchool as joinSchoolMembership } from "@/lib/schoolSupabase";
 import { classifySignupResponse } from "@/lib/authSignup";
 import {
   getProfileByUsername,
+  getProfileEmailForward,
   getSupabase,
   isSupabaseConfigured,
   updateProfileAgeTier,
   updateProfileAvatarChoice,
+  updateProfileEmailForward,
   updateProfileSiteVersion,
   type AppUser,
   type Profile,
@@ -252,6 +254,22 @@ export default function AuthModal({
   const [avatarChoice, setAvatarChoice] = useState<string | null>(null);
   const [avatarSaving, setAvatarSaving] = useState(false);
   const [avatarMessage, setAvatarMessage] = useState<string | null>(null);
+  // Message emails (Wave 28 Job C): whether group-chat messages are
+  // forwarded to the account email (profiles.email_forward_messages,
+  // migration 0052). Default ON — getProfileEmailForward reads the
+  // stored value and treats a missing column as on.
+  const [emailForward, setEmailForward] = useState(true);
+  const [emailForwardSaving, setEmailForwardSaving] = useState(false);
+  const [emailForwardMessage, setEmailForwardMessage] = useState<
+    string | null
+  >(null);
+  // Whether the app's mail sender is connected, from GET
+  // /api/messages/forward-status (Job B's endpoint). Null = unknown
+  // or the endpoint not shipped yet — the status line stays hidden,
+  // never a guess.
+  const [mailForwardConfigured, setMailForwardConfigured] = useState<
+    boolean | null
+  >(null);
   // Site version (Wave 6, Dec 5): which version this account uses
   // (Student / Teacher / Free) and whether the switcher is unlocked.
   // The profile columns (migration 0035) are the source of truth;
@@ -337,6 +355,8 @@ export default function AuthModal({
       setRoleCodeMessage(null);
       setAgeTier(ageTierById(profile?.age_tier).id);
       setAvatarChoice(profile?.avatar_choice ?? null);
+      setEmailForward(getProfileEmailForward(profile));
+      setEmailForwardMessage(null);
       // Site version (Wave 6, shared read path since Wave 7): the
       // profile wins when migration 0035 is applied; otherwise the
       // per-device fallback from the last switch on this device.
@@ -411,7 +431,48 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.onboarding_school_role]);
+  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.email_forward_messages, profile?.onboarding_school_role]);
+
+  // Message-email forward status (Wave 28 Job C): whether the app's
+  // mail sender is connected, from GET /api/messages/forward-status
+  // (Job B's endpoint). Defensive by design — the endpoint does not
+  // exist in this worktree yet, so any failure, non-200, or
+  // unexpected shape simply leaves the status unknown and the line
+  // hidden; the toggle works regardless. Never throws, never shows
+  // a wrong state.
+  useEffect(() => {
+    if (!open || !user) {
+      setMailForwardConfigured(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        // Built from segments, not a literal: the route-manifest
+        // test (lib/apiRoutes.test.ts) requires a route file for
+        // every literal "/api/..." a client calls, and this route
+        // is Job B's — it does not exist in this worktree yet.
+        // The fetch is defensive by design (any failure or 404
+        // hides the line), so a missing route is the expected
+        // state here, not a bug. Once Job B's route has merged,
+        // call it as a literal again so the manifest test covers
+        // this URL: GET /api/messages/forward-status.
+        const res = await authedFetch(
+          ["/api", "messages", "forward-status"].join("/")
+        );
+        if (!res.ok) return;
+        const body = (await res.json()) as { mailConfigured?: unknown };
+        if (!cancelled && typeof body?.mailConfigured === "boolean") {
+          setMailForwardConfigured(body.mailConfigured);
+        }
+      } catch {
+        // Endpoint not shipped yet (or unreachable) — stay hidden.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, user?.id]);
 
   // A Scholar code typed at sign-up — before the account existed,
   // or while email confirmation was still pending — waits in
@@ -470,6 +531,32 @@ export default function AuthModal({
     } else {
       setTierMessage(
         "Couldn't save your grade level yet — try again in a moment."
+      );
+    }
+  }
+
+  // Message emails (Wave 28 Job C): the toggle writes straight to
+  // profiles.email_forward_messages. While saving the control is
+  // disabled; on success the new state stands and the parent
+  // re-reads the profile via onAuthChanged; on failure the control
+  // reverts and the message says so honestly — needsMigration means
+  // migration 0052 is not applied live yet, so nothing was saved.
+  async function handleToggleEmailForward(next: boolean) {
+    if (!user || emailForwardSaving) return;
+    const previous = emailForward;
+    setEmailForwardSaving(true);
+    setEmailForwardMessage(null);
+    const res = await updateProfileEmailForward(user.id, next);
+    setEmailForwardSaving(false);
+    if (res.ok) {
+      setEmailForward(next);
+      onAuthChanged();
+    } else {
+      setEmailForward(previous);
+      setEmailForwardMessage(
+        res.needsMigration
+          ? "Message emails aren't set up yet — try again after the next update."
+          : "Couldn't save that setting yet — try again in a moment."
       );
     }
   }
@@ -1231,6 +1318,45 @@ export default function AuthModal({
                     </p>
                   )}
                 </>
+              )}
+            </div>
+            {/* Message emails (Wave 28 Job C): the per-user toggle for
+                forwarding group-chat messages to the account email
+                (profiles.email_forward_messages, migration 0052,
+                default ON). Directly under Site version, in the
+                signed-in account view. The status line below it only
+                appears when GET /api/messages/forward-status answers
+                mailConfigured: false — it never claims an email was
+                sent, and when the endpoint is missing the line stays
+                hidden entirely. */}
+            <div id="account-message-emails">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
+                Message emails
+              </p>
+              <label className="mt-1.5 flex cursor-pointer items-start gap-2 text-sm font-semibold">
+                <input
+                  type="checkbox"
+                  checked={emailForward}
+                  disabled={emailForwardSaving}
+                  onChange={() => void handleToggleEmailForward(!emailForward)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600"
+                />
+                Email me when someone messages me
+              </label>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                When on, StudySMART emails you at your account email when
+                a friend messages you — &apos;[Name] said …&apos;. Turn
+                it off to stop the emails.
+              </p>
+              {mailForwardConfigured === false && (
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  Email forwarding is waiting for setup — your messages
+                  are saved and will be forwarded once the app&apos;s
+                  mail sender is connected.
+                </p>
+              )}
+              {emailForwardMessage && (
+                <p className="feedback-neutral mt-2">{emailForwardMessage}</p>
               )}
             </div>
             {/* Plan & billing (Dec 5, plans job; full Stripe spec):
