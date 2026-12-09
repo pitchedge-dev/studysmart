@@ -1625,6 +1625,19 @@ export function isOverloadedError(err: unknown): boolean {
     text.includes("payment") ||
     text.includes("out of credits") ||
     text.includes("free credits") ||
+    // Wave 25 Job B — Pollinations' free-tier 429 arrives as a plain
+    // error carrying ONLY its body text ("Free limit reached: 1 reply
+    // every 45 seconds per IP. Retry after 33s" — Vercel logs
+    // 2026-11-27, request 92qtd; see lib/repairModel.ts): no "429",
+    // no "rate limit", no "quota" anywhere in it, so neither
+    // classifier recognised it and every Arena chain (concepts,
+    // slices, top-ups) BROKE after the first model instead of
+    // rotating to the next provider — the Dec 9 re-test's concept
+    // failures and 15/20 + 18/20 short games. The body text itself
+    // is the rate-limit signal: match it, so the chain rotates
+    // immediately instead of waiting out the 45s cooldown.
+    text.includes("free limit reached") ||
+    text.includes("1 reply every") ||
     text.includes("abort") ||
     text.includes("timed out") ||
     text.includes("timeout")

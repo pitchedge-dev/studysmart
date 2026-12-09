@@ -23,6 +23,7 @@ import {
   buildImageMessage,
   clampArenaSeconds,
   classifyGameError,
+  dedupeArenaCards,
   deriveCardsFromQuestions,
   fillWorkerCounts,
   fixGameDescription,
@@ -422,7 +423,23 @@ export async function POST(req: NextRequest) {
       if (!cachedShort) {
         // A cached game still serves a game — count it (full step only).
         await recordArenaUse();
-        return NextResponse.json({ ...cachedRecord, cached: true });
+        // Wave 25 Job B — a cached game is served as stored, so a
+        // record written before the Wave 23 timer clamp (or by any
+        // path that skipped it) can carry a 5–10s
+        // timedSecondsPerQuestion — the Dec 9 re-test's Q1 timeout
+        // on launch. Re-clamp on serve: the floor is enforced for
+        // every game that reaches a player, not just fresh builds.
+        // (cleanGame clamps again on the client, for saved/browsed
+        // games that never pass through this route.)
+        const servedRecord = {
+          ...cachedRecord,
+          timedSecondsPerQuestion: clampArenaSeconds(
+            typeof cachedRecord.timedSecondsPerQuestion === "number"
+              ? cachedRecord.timedSecondsPerQuestion
+              : undefined
+          ),
+        };
+        return NextResponse.json({ ...servedRecord, cached: true });
       }
     }
     slot = await acquireServiceSlot("arena-generation", serviceTier);
@@ -643,9 +660,10 @@ export async function POST(req: NextRequest) {
     if (step === "concepts") {
       let lastErr: unknown = null;
       for (const model of models) {
+        let object: z.infer<typeof ArenaConceptsSchema> | null = null;
         try {
           const conceptPrompt = `Topic / notes to dream up game concepts from:\n\n${topicText}`;
-          const { object } = await attemptWithService(
+          const result = await attemptWithService(
             "arena-generation",
             serviceTier,
             model,
@@ -665,23 +683,45 @@ export async function POST(req: NextRequest) {
               }),
             { isRetryable: isRetryableProviderError }
           );
-
-          // Distinct mechanics are the point of the step — a set of
-          // four "race" concepts is refused here, not shown.
-          const { concepts, problems } = validateConcepts(object);
-          if (!concepts) {
-            throw new Error(
-              problems[0] ??
-                "The generator did not return distinct game concepts."
-            );
-          }
-          await setCached("arena-generation", serviceTier, cacheKeyInput, { concepts });
-          return NextResponse.json({ concepts });
+          object = result.object;
         } catch (err) {
           lastErr = err;
           console.error("[/api/generate-game concepts] attempt failed:", err);
+          // Wave 25 Job B — a rate-limited provider must ROTATE,
+          // not stop the step: Pollinations' free-tier 429 used to
+          // arrive as a plain "Free limit reached…" error no
+          // classifier recognised, so this break fired after the
+          // FIRST model and the step failed with four providers
+          // untried (Dec 9 re-test: "Choose your game mode" failed
+          // twice on the same material). The classifier now
+          // recognises that text (lib/providers.ts), so a 429
+          // continues to the next provider here.
           if (!isRetryableProviderError(err)) break;
+          continue;
         }
+
+        // Distinct mechanics are the point of the step — a set of
+        // four "race" concepts is refused here, not shown. This
+        // validation runs OUTSIDE the provider try above (Wave 25
+        // Job B): a malformed set is a failure of ONE model's
+        // output, not of the request — the old code threw it into
+        // the same catch, where the non-retryable message broke
+        // the chain after the first model. Now it tries the next
+        // provider instead.
+        const { concepts, problems } = validateConcepts(object);
+        if (!concepts) {
+          lastErr = new Error(
+            problems[0] ??
+              "The generator did not return distinct game concepts."
+          );
+          console.error(
+            "[/api/generate-game concepts] model returned an invalid set, trying the next provider:",
+            lastErr
+          );
+          continue;
+        }
+        await setCached("arena-generation", serviceTier, cacheKeyInput, { concepts });
+        return NextResponse.json({ concepts });
       }
 
       if (isOverloadedError(lastErr)) {
@@ -1117,9 +1157,13 @@ export async function POST(req: NextRequest) {
     // from the generated questions (front = question, back = correct
     // answer) so every mode plays from the generated set. A
     // trivia-only game (concepts off) keeps no cards, as asked.
+    // Wave 25 Job B — model-provided cards are deduped too (by front
+    // AND back): the old code used them as-is, so two questions with
+    // the same correct answer shipped two identical answer cards
+    // into Matching (Callisto ×2, Ganymede ×2, Dec 9 re-test).
     const cards =
       object.cards && object.cards.length > 0
-        ? object.cards
+        ? dedupeArenaCards(object.cards)
         : useConcepts
           ? deriveCardsFromQuestions(questions)
           : [];
