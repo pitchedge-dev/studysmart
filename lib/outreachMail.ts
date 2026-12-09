@@ -26,6 +26,11 @@ export type OutreachEmail = {
   to: string;
   subject: string;
   body: string;
+  /** Optional HTML part (Wave 28 Job B) — when present the send is
+   *  multipart: `text` stays the plain-text fallback for clients
+   *  that ignore HTML. Callers that omit it send text-only, as
+   *  before. */
+  html?: string;
   /** Threading headers (steps 2–3 reply in the step-1 thread). */
   inReplyTo?: string;
   references?: string;
@@ -82,6 +87,7 @@ async function sendViaResend(email: OutreachEmail): Promise<SendResult> {
         to: [email.to],
         subject: email.subject,
         text: email.body,
+        ...(email.html ? { html: email.html } : {}),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
       }),
     });
