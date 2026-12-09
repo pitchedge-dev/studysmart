@@ -162,19 +162,48 @@ export function depthFloor(value: string | undefined): {
  * deeper guide; when both have had their chance and the guide is
  * still thin, this label is what the student sees, next to the
  * "Built for a 2-hour session" chip that would otherwise overstate it.
+ *
+ * Wave 21 Job B — the depth floor is about MODULES and CONCEPTS,
+ * not questions, and the two must not be conflated in the wording.
+ * A compact guide (1 module / 2 concepts, the Pollinations-served
+ * shape — see app/api/generate/route.ts) still reaches the
+ * 20-question floor through the top-up path, which places fresh
+ * questions on a 1-module guide exactly as on a full one (quiz,
+ * then practice groups, then a checkpoint, then extra groups — see
+ * lib/questionTopUp.ts). When `questionTotal` is passed and the
+ * guide meets the floor, the note says so plainly — fewer sections
+ * than the session's depth, but a complete question set — instead
+ * of "below the depth", which the Dec 8 re-test read as the guide
+ * being incomplete. When the guide is also below the question
+ * floor (or the total is unknown), the old "below the depth"
+ * wording stands: the guide really is thin on both axes then, and
+ * the question-floor note next to it covers the question shortfall.
  */
 export function thinGuideNote(
   moduleCount: number,
   conceptCount: number,
-  studyHours: string | undefined
+  studyHours: string | undefined,
+  questionTotal?: number
 ): string | null {
   const { minModules, minConcepts } = depthFloor(studyHours);
   if (moduleCount >= minModules && conceptCount >= minConcepts) return null;
   const label = studyHoursLabel(studyHours);
   const session = label ? `a ${label}` : "this session";
-  return (
+  const shape =
     `Compact guide — ${moduleCount} module${moduleCount === 1 ? "" : "s"} · ` +
-    `${conceptCount} concept${conceptCount === 1 ? "" : "s"}, below the ` +
+    `${conceptCount} concept${conceptCount === 1 ? "" : "s"}`;
+  if (
+    typeof questionTotal === "number" &&
+    questionTotal >= MIN_GUIDE_QUESTIONS
+  ) {
+    return (
+      `${shape}. Fewer sections than the ${minModules}-module / ` +
+      `${minConcepts}-concept depth for ${session}, but the question ` +
+      `set is complete (${questionTotal} questions).`
+    );
+  }
+  return (
+    `${shape}, below the ` +
     `${minModules}-module / ${minConcepts}-concept depth for ${session}.`
   );
 }

@@ -144,6 +144,7 @@ export default function GuideExtras({
   answeredTotal,
   correctTotal,
   totalQuestions,
+  scoredAnsweredTotal,
   checkpointsPassed,
   checkpointsTotal,
   strugglingConcepts = [],
@@ -156,6 +157,17 @@ export default function GuideExtras({
   answeredTotal: number;
   correctTotal: number;
   totalQuestions: number;
+  /**
+   * Scored questions answered — `answeredTotal` minus the curveball
+   * attempts. Wave 21 Job B: the readiness meter's accuracy must
+   * divide by this, not by `answeredTotal` — curveballs are never
+   * scored, so counting them in the accuracy denominator caps a
+   * perfect student below full practice points (see
+   * lib/readiness.ts). Optional: GuideExtras defaults it to
+   * `answeredTotal` (the old behaviour) when a caller does not pass
+   * it.
+   */
+  scoredAnsweredTotal?: number;
   checkpointsPassed: number;
   checkpointsTotal: number;
   strugglingConcepts?: string[];
@@ -209,6 +221,11 @@ export default function GuideExtras({
     modulesDone: Object.values(modulesDone).filter(Boolean).length,
     questionsAnswered: answeredTotal,
     questionsCorrect: correctTotal,
+    // Wave 21 Job B: accuracy divides by the SCORED questions
+    // answered — `answeredTotal` includes the curveball attempts,
+    // which are never scored right or wrong (see the
+    // `scoredAnsweredTotal` prop).
+    questionsScoredAnswered: scoredAnsweredTotal ?? answeredTotal,
     questionsTotal: totalQuestions,
     brainDumps: brainDumps.length,
     checkpointsPassed,

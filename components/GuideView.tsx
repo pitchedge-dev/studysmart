@@ -196,11 +196,17 @@ export default function GuideView({
   const modules: StudyModule[] = result.modules ?? [];
   const quiz: QuizQuestion[] = result.quiz ?? [];
   /** Honest thin-guide label (see lib/studyTime.ts thinGuideNote):
-   *  null when the guide meets its session's depth floor. */
+   *  null when the guide meets its session's depth floor. The live
+   *  canonical question total rides along (Wave 21 Job B): a
+   *  compact guide that still meets the 20-question floor is
+   *  labelled as shorter on sections with a complete question set,
+   *  not as "below depth". Computed inline here because this runs
+   *  before the `totalQuestions` const below. */
   const thinNote = thinGuideNote(
     modules.length,
     modules.reduce((n, m) => n + (m.concepts?.length ?? 0), 0),
-    result.studyHours
+    result.studyHours,
+    guideQuestionTotal(result)
   );
 
   /** Honest question-floor + source-grounding notes (Dec 1–3
@@ -1369,6 +1375,11 @@ export default function GuideView({
           answeredTotal={answeredTotal}
           correctTotal={correctTotal}
           totalQuestions={totalQuestions}
+          // Wave 21 Job B: the readiness meter's accuracy divides
+          // by the SCORED questions answered — `answeredTotal`
+          // includes the curveball attempts, which are never scored
+          // right or wrong.
+          scoredAnsweredTotal={answeredTotal - curveballAttemptedCount}
           checkpointsPassed={checkpointProgress.correct}
           checkpointsTotal={totalCheckpointQuestions}
           strugglingConcepts={weakConcepts(guideErrors.records).map((r) => r.conceptTitle)}
