@@ -104,7 +104,23 @@ export function masterySummary(
         summary.familiar +
         summary.proficient +
         summary.mastered;
+  // Wave 22 Job B — mastered can never exceed total. Records are
+  // keyed by free-text conceptTitle, and answers arrive under many
+  // different titles for the same guide: real concept titles from
+  // TargetedPractice, module titles from SectionCheckpoint
+  // (conceptTitle: moduleTitle), "Final review", and the "Practice
+  // Quiz" pseudo-concept from the standalone quiz. Each bucket can
+  // independently reach Mastered (2 correct in a row), so on a
+  // 9-concept guide the records can hold 10 mastered buckets — the
+  // Dec 9 re-test's impossible "111% · 10 of 9 concepts mastered".
+  // The denominator is the guide's real concept count, so the
+  // numerator is clamped to it here, and the share is clamped to
+  // 100%. (The deeper fix — keying error records to canonical
+  // concept ids instead of free text — is a bigger change to
+  // lib/errorTracking.ts; until then the clamp keeps the display
+  // honest.)
+  if (summary.mastered > summary.total) summary.mastered = summary.total;
   summary.masteredShare =
-    summary.total > 0 ? summary.mastered / summary.total : 0;
+    summary.total > 0 ? Math.min(1, summary.mastered / summary.total) : 0;
   return summary;
 }

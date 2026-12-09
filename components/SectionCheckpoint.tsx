@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Trophy, XCircle } from "lucide-react";
 import type { CheckpointQuestion } from "./TargetedPractice";
 import type { ErrorAnswerInput } from "@/lib/errorTracking";
+import { updateGuideProgress } from "@/lib/guideProgress";
 import WhyWrongList from "./WhyWrongList";
 
 export default function SectionCheckpoint({
@@ -12,6 +13,11 @@ export default function SectionCheckpoint({
   onProgress,
   onFinish,
   onAnswer,
+  guideKey,
+  userId,
+  progressId,
+  initialAnswers,
+  progressRestoredKey,
 }: {
   moduleTitle: string;
   questions: CheckpointQuestion[];
@@ -20,11 +26,60 @@ export default function SectionCheckpoint({
   /** Fired for every answered question, so the guide can track errors per
    *  user per guide and build personalized practice from them. */
   onAnswer?: (answer: ErrorAnswerInput) => void;
+  /** Progress persistence (Wave 22 Job B): the guide copy this
+   *  checkpoint belongs to, the signed-in account (null = guest),
+   *  and this checkpoint's id within the guide (`module-<n>` or
+   *  `final`). Answers are stored per (account, guide) in
+   *  localStorage (lib/guideProgress.ts) and restored on load.
+   *  `initialAnswers` is the parent's restored snapshot slice;
+   *  `progressRestoredKey` is null until the parent has actually
+   *  loaded that snapshot, so the mount-time empty state can never
+   *  clobber stored progress. All optional: without them the
+   *  component behaves exactly as before (session-only answers). */
+  guideKey?: string | null;
+  userId?: string | null;
+  progressId?: string;
+  initialAnswers?: Record<number, string>;
+  progressRestoredKey?: string | null;
 }) {
   const [current, setCurrent] = useState(0);
-  const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [answers, setAnswers] = useState<Record<number, string>>(() => initialAnswers ?? {});
   const [finished, setFinished] = useState(false);
   const finishedReported = useRef(false);
+
+  // Wave 22 Job B — restore + persist this checkpoint's answers
+  // (same pattern as TargetedPractice: sync on the parent's
+  // restored snapshot, save gated on having synced for it — and
+  // on the answers actually being the synced ones or changed by
+  // the student since, so the render where a new snapshot arrives
+  // never saves the previous account's answers into the new
+  // account's key).
+  const syncedProgressKeyRef = useRef<string | null>(null);
+  const syncedAnswersRef = useRef<Record<number, string> | null>(null);
+  const answersDirtyRef = useRef(false);
+  useEffect(() => {
+    if (!progressRestoredKey) return;
+    const restored = initialAnswers ?? {};
+    setAnswers(restored);
+    setCurrent(0);
+    // A checkpoint finished before the reload re-opens on its
+    // results screen instead of making the student click through
+    // five already-answered questions.
+    setFinished(questions.length > 0 && Object.keys(restored).length >= questions.length);
+    finishedReported.current = false;
+    syncedProgressKeyRef.current = progressRestoredKey;
+    syncedAnswersRef.current = restored;
+    answersDirtyRef.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progressRestoredKey, initialAnswers]);
+  useEffect(() => {
+    if (!progressRestoredKey || !guideKey || !progressId) return;
+    if (syncedProgressKeyRef.current !== progressRestoredKey) return;
+    if (!answersDirtyRef.current && answers !== syncedAnswersRef.current) return;
+    updateGuideProgress(userId ?? null, guideKey, {
+      checkpointAnswers: { [progressId]: answers },
+    });
+  }, [answers, progressRestoredKey, guideKey, userId, progressId]);
 
   if (questions.length === 0) return null;
 
@@ -38,6 +93,9 @@ export default function SectionCheckpoint({
 
   function pick(option: string) {
     if (picked) return;
+    // Wave 22 Job B — a student edit since the last sync (see the
+    // dirty gate on the save effect below).
+    answersDirtyRef.current = true;
     const next = { ...answers, [current]: option };
     setAnswers(next);
     const answered = Object.keys(next).length;
@@ -79,10 +137,18 @@ export default function SectionCheckpoint({
         <button
           type="button"
           onClick={() => {
+            // Wave 22 Job B — a student edit since the last sync
+            // (see the dirty gate on the save effect below).
+            answersDirtyRef.current = true;
             setAnswers({});
             setCurrent(0);
             setFinished(false);
             finishedReported.current = false;
+            // Wave 22 Job B — a retry restarts the counts: without
+            // this the parent's aggregates kept the old score while
+            // the questions showed unanswered (and the persisted
+            // snapshot disagreed with the screen after a reload).
+            onProgress?.(0, 0);
           }}
           className="btn-primary mt-4"
         >

@@ -1,11 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Loader2, Plus, Sparkles, XCircle } from "lucide-react";
 import type { ErrorAnswerInput } from "@/lib/errorTracking";
 import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import { resolveClientAgeTier } from "@/lib/clientAgeTier";
+import { gradeTypedAnswer } from "@/lib/typedAnswer";
+import {
+  updateGuideProgress,
+} from "@/lib/guideProgress";
 import WhyWrongList, { type WhyWrongEntryLike } from "./WhyWrongList";
 
 export type PracticeProblem = {
@@ -72,14 +76,6 @@ export type StudyModule = {
   practice: PracticeGroup[];
 };
 
-function normalize(value: string) {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .replace(/[.,;:!?]+$/, "");
-}
-
 export default function TargetedPractice({
   modules,
   ageTier,
@@ -87,6 +83,10 @@ export default function TargetedPractice({
   onProgress,
   onAnswer,
   studyModeLocks,
+  guideKey,
+  userId,
+  initialAnswers,
+  progressRestoredKey,
 }: {
   modules: StudyModule[];
   /** Student's age/grade tier — the new similar problems are
@@ -111,11 +111,54 @@ export default function TargetedPractice({
    *  Problem / retries — the button is disabled with a note. Answering
    *  the problems themselves stays available: that is the test. */
   studyModeLocks?: { blockSimilar?: boolean };
+  /** Progress persistence (Wave 22 Job B): the guide copy these
+   *  problems belong to, and the signed-in account (null = guest).
+   *  Answers are stored per (account, guide) in localStorage
+   *  (lib/guideProgress.ts) and restored on load — a reload must
+   *  not wipe them. `initialAnswers` is the parent's restored
+   *  snapshot slice; `progressRestoredKey` is null until the parent
+   *  has actually loaded that snapshot for this account + guide,
+   *  so the mount-time empty state can never clobber stored
+   *  progress. All three are optional: without them the component
+   *  behaves exactly as before (session-only answers). */
+  guideKey?: string | null;
+  userId?: string | null;
+  initialAnswers?: Record<string, { picked: string; correct: boolean }>;
+  progressRestoredKey?: string | null;
 }) {
   // key: `${moduleIdx}-${groupIdx}-${problemIdx}` -> { picked, correct }
   const [answers, setAnswers] = useState<
     Record<string, { picked: string; correct: boolean }>
-  >({});
+  >(() => initialAnswers ?? {});
+
+  // Wave 22 Job B — restore + persist this component's answers.
+  // The sync runs whenever the parent hands us a (new) restored
+  // snapshot: a fresh mount, a different guide, or the signed-in
+  // account arriving after the session loads. The save is gated
+  // on having synced for the current restored key, so the empty
+  // mount-time state is never written over stored answers — and on
+  // the answers actually being the synced ones (or changed by the
+  // student since): without the dirty check, the render where a
+  // new snapshot arrives would save the PREVIOUS account's answers
+  // into the new account's key, since the ref updates synchronously
+  // while the state lags one render behind.
+  const syncedProgressKeyRef = useRef<string | null>(null);
+  const syncedAnswersRef = useRef<Record<string, { picked: string; correct: boolean }> | null>(null);
+  const answersDirtyRef = useRef(false);
+  useEffect(() => {
+    if (!progressRestoredKey) return;
+    const restored = initialAnswers ?? {};
+    setAnswers(restored);
+    syncedProgressKeyRef.current = progressRestoredKey;
+    syncedAnswersRef.current = restored;
+    answersDirtyRef.current = false;
+  }, [progressRestoredKey, initialAnswers]);
+  useEffect(() => {
+    if (!progressRestoredKey || !guideKey) return;
+    if (syncedProgressKeyRef.current !== progressRestoredKey) return;
+    if (!answersDirtyRef.current && answers !== syncedAnswersRef.current) return;
+    updateGuideProgress(userId ?? null, guideKey, { practiceAnswers: answers });
+  }, [answers, progressRestoredKey, guideKey, userId]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   // Infinite practice (Dec 1–3 mega-spec, item 6): extra problems
   // generated on demand per concept, keyed by group. They render
@@ -200,6 +243,9 @@ export default function TargetedPractice({
     group?: PracticeGroup,
     moduleTitle?: string
   ) {
+    // Wave 22 Job B — a student edit since the last sync: the save
+    // effect may persist it (see the dirty gate there).
+    answersDirtyRef.current = true;
     setAnswers((prev) => {
       const next = { ...prev, [key]: { picked, correct } };
       reportTotals(next);
@@ -232,7 +278,10 @@ export default function TargetedPractice({
     recordAnswer(
       key,
       typed.trim(),
-      normalize(typed) === normalize(problem.correctAnswer),
+      // Wave 22 Job B — tolerant grading (lib/typedAnswer.ts):
+      // a paraphrase that contains the key's facts passes; the old
+      // strict exact match marked correct Sun answers "Not quite".
+      gradeTypedAnswer(typed, problem.correctAnswer),
       problem,
       group,
       moduleTitle
