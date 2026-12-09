@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { type LanguageModel } from "ai";
 import { z } from "zod";
 import {
@@ -72,7 +73,7 @@ import {
 import { isPollinationsModel } from "@/lib/strictSchema";
 import { selectRepairModel } from "@/lib/repairModel";
 import { generateObjectSafe } from "@/lib/safeGenerate";
-import { getCached, setCached } from "@/lib/ai/cache";
+import { getCached, setCached, supabaseCacheStatus } from "@/lib/ai/cache";
 import {
   canonicalCacheText,
   exactCacheKeyInput,
@@ -170,6 +171,20 @@ function logError(tag: string, err: unknown) {
   } else {
     console.error(tag, err);
   }
+}
+
+/**
+ * Wave 22 Job A — first 12 hex chars of the sha256 of a cache key
+ * input. The key input itself is never logged (it carries the
+ * student's text), but the fingerprint tells a re-test whether two
+ * requests computed the SAME key: identical fingerprints across
+ * generations prove the key is stable, and a different fingerprint
+ * names a key difference (with the tier on the same log line) instead
+ * of leaving three misses unexplained. A one-way hash — it cannot
+ * be reversed into the request.
+ */
+function keyFingerprint(input: string): string {
+  return createHash("sha256").update(input).digest("hex").slice(0, 12);
 }
 
 /**
@@ -581,6 +596,24 @@ export async function POST(req: NextRequest) {
           );
           if (cachedGuide) cacheHitKind = "topic";
         }
+        // Wave 22 Job A — log the lookup outcome on EVERY
+        // generation, hit or miss: the Dec 9 re-test's three misses
+        // left no trace of WHY (the route only logged hits and
+        // store failures). With the tier + both key fingerprints +
+        // probe status on one line, the next re-test's logs show
+        // whether the key differed between repeats (fingerprints
+        // differ — the tier names why) or the shared tier was down
+        // (sharedTierUp false, or a miss with no store failure
+        // after generation 1).
+        console.log("[/api/generate] cache lookup:", {
+          tier,
+          exactKeyFp: keyFingerprint(cacheKeyInput),
+          topicKeyFp: topicCacheKeyInput
+            ? keyFingerprint(topicCacheKeyInput)
+            : null,
+          hit: cacheHitKind,
+          sharedTierUp: supabaseCacheStatus(),
+        });
         // A cached guide at the 20-question floor serves as-is.
         // A THIN cached guide is NOT served thin: it becomes the
         // core below, so the repair/top-up passes grow it to the
@@ -594,7 +627,11 @@ export async function POST(req: NextRequest) {
           if (missingQuestionCount(cachedGuide) === 0) {
             await recordGuideUse();
             console.log("[/api/generate] cache hit:", { kind: cacheHitKind });
-            progress.emit({ type: "done", guide: cachedGuide });
+            progress.emit({
+              type: "done",
+              guide: cachedGuide,
+              cache: { hit: cacheHitKind, sharedTier: "served" },
+            });
             progress.close();
             return;
           }
@@ -1110,6 +1147,7 @@ export async function POST(req: NextRequest) {
     if (exactStore.supabaseStatus === "unavailable" || exactStore.supabaseStatus === "write-failed") {
       console.error("[/api/generate] guide cache store failed (shared tier):", {
         key: "exact",
+        exactKeyFp: keyFingerprint(cacheKeyInput),
         status: exactStore.supabaseStatus,
       });
     }
@@ -1142,6 +1180,7 @@ export async function POST(req: NextRequest) {
         if (topicStore.supabaseStatus === "unavailable" || topicStore.supabaseStatus === "write-failed") {
           console.error("[/api/generate] guide cache store failed (shared tier):", {
             key: "topic",
+            topicKeyFp: keyFingerprint(storedTopicKey),
             status: topicStore.supabaseStatus,
           });
         }
@@ -1150,7 +1189,18 @@ export async function POST(req: NextRequest) {
     // The guide landed — only now is the use counted, so a failed
     // generation never eats quota.
     await recordGuideUse();
-    progress.emit({ type: "done", guide: doneGuide });
+    progress.emit({
+      type: "done",
+      guide: doneGuide,
+      // Wave 22 Job A — the cache outcome travels with the guide,
+      // so a re-test can read hit/miss + shared-tier store status
+      // from the browser's network tab (the `done` event) instead
+      // of needing Vercel log access. `hit` is non-null only on
+      // the thin-cache-hit path above (a full hit returns earlier);
+      // the shared-tier status is the exact-key store's, the key a
+      // repeat looks up first.
+      cache: { hit: cacheHitKind, sharedTier: exactStore.supabaseStatus },
+    });
     progress.close();
     } catch (err) {
       // A bug inside run() after the stream started: surface it as

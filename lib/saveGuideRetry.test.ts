@@ -21,8 +21,10 @@
 import assert from "node:assert";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  deepEqualJson,
   ensureSessionForSave,
   isAuthDeniedError,
+  isTransientSaveError,
   refreshSessionForSave,
   saveGuideToAccount,
   setSupabaseClientForTests,
@@ -59,26 +61,59 @@ assert.equal(
 );
 assert.equal(isAuthDeniedError({ message: "network error" }), false);
 
+/* ---- isTransientSaveError: only never-answered failures retry ---- */
+
+assert.equal(isTransientSaveError(null), false);
+assert.equal(isTransientSaveError({ message: "Failed to fetch" }), true);
+assert.equal(isTransientSaveError({ message: "network error" }), true);
+assert.equal(isTransientSaveError({ status: 502 }), true);
+assert.equal(isTransientSaveError({ status: 503 }), true);
+assert.equal(isTransientSaveError({ status: 504 }), true);
+assert.equal(isTransientSaveError({ status: 500 }), false, "a bare 500 is not provably transient");
+assert.equal(
+  isTransientSaveError({ code: "42501", message: "new row violates row-level security policy" }),
+  false
+);
+assert.equal(
+  isTransientSaveError({ code: "23505", message: "duplicate key value" }),
+  false
+);
+
+/* ---- deepEqualJson: key order irrelevant, array order is not ---- */
+
+assert.equal(deepEqualJson({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1 }), true);
+assert.equal(deepEqualJson({ a: 1 }, { a: 1, b: 2 }), false);
+assert.equal(deepEqualJson([1, 2], [2, 1]), false);
+assert.equal(deepEqualJson(null, null), true);
+assert.equal(deepEqualJson(null, 0), false);
+assert.equal(deepEqualJson("x", "x"), true);
+assert.equal(deepEqualJson({ a: undefined }, {}), false, "a present-but-undefined key still counts");
+
 /* ---- Fake auth client ---- */
 
 class FakeAuth implements SaveAuthClient {
   sessionUserId: string | null;
   /** User id a refresh restores (null = restores nothing); "throw" = the refresh itself fails. */
   refreshRestoresTo: string | null | "throw";
+  /** Access-token expiry, seconds since epoch (null = the session
+   *  carries no expiry, trusted exactly as before). */
+  expiresAt: number | null;
   getSessionCalls = 0;
   refreshCalls = 0;
 
   constructor(
     sessionUserId: string | null,
-    refreshRestoresTo: string | null | "throw" = null
+    refreshRestoresTo: string | null | "throw" = null,
+    expiresAt: number | null = null
   ) {
     this.sessionUserId = sessionUserId;
     this.refreshRestoresTo = refreshRestoresTo;
+    this.expiresAt = expiresAt;
   }
 
   private session() {
     return this.sessionUserId
-      ? { user: { id: this.sessionUserId } }
+      ? { user: { id: this.sessionUserId }, expires_at: this.expiresAt }
       : null;
   }
 
@@ -134,6 +169,37 @@ async function main() {
   const forcedOther = new FakeAuth("user-2", "user-2");
   assert.equal(await refreshSessionForSave(forcedOther, "user-1"), false);
 
+  // Wave 22 Job A — an EXPIRED access token is not a live session:
+  // getSession() returns the stored session as-is even after its
+  // token expired, so the old check trusted a dead token and the
+  // insert burned its retry on a 401. An expired token refreshes
+  // FIRST, before any insert is attempted.
+  const expired = new FakeAuth(
+    "user-1",
+    "user-1",
+    Math.floor(Date.now() / 1000) - 3600
+  );
+  assert.equal(await ensureSessionForSave(expired, "user-1"), true);
+  assert.equal(
+    expired.refreshCalls,
+    1,
+    "an expired token must refresh before the insert"
+  );
+  assert.equal(expired.getSessionCalls, 1);
+
+  // A token still valid needs no refresh — the common path is unchanged.
+  const fresh = new FakeAuth(
+    "user-1",
+    "user-1",
+    Math.floor(Date.now() / 1000) + 3600
+  );
+  assert.equal(await ensureSessionForSave(fresh, "user-1"), true);
+  assert.equal(fresh.refreshCalls, 0);
+  // No expiry carried (old sessions, other fakes): trusted as before.
+  const noExpiry = new FakeAuth("user-1");
+  assert.equal(await ensureSessionForSave(noExpiry, "user-1"), true);
+  assert.equal(noExpiry.refreshCalls, 0);
+
   /* ---- saveGuideToAccount through the real function ---- */
 
   const user = {
@@ -145,19 +211,61 @@ async function main() {
   class FakeGuidesTable {
     insertErrors: InsertError[];
     inserts: Array<Record<string, unknown>> = [];
+    /** Rows that actually landed (successful inserts only, plus
+     *  rows a test seeds directly) — what the verify step reads. */
+    rows: Array<Record<string, unknown>> = [];
+    nextId = 1;
     constructor(insertErrors: InsertError[]) {
       this.insertErrors = [...insertErrors];
     }
     insert(row: Record<string, unknown>) {
       this.inserts.push({ ...row });
       const error = this.insertErrors.shift() ?? null;
+      const self = this;
       return {
         select: () => ({
-          single: async () =>
-            error
-              ? { data: null, error }
-              : { data: { ...row, id: "guide-1" }, error: null },
+          single: async () => {
+            if (error) return { data: null, error };
+            const savedRow = {
+              ...row,
+              id: `guide-${self.nextId++}`,
+              created_at: new Date().toISOString(),
+            };
+            self.rows.push(savedRow);
+            return { data: savedRow, error: null };
+          },
         }),
+      };
+    }
+    /** The verify step's chain: latest row for this user + topic. */
+    select(_cols: string) {
+      const self = this;
+      return {
+        eq(_col: string, userId: string) {
+          return {
+            eq(_col2: string, topic: string) {
+              return {
+                order(_col3: string, _opts: { ascending: boolean }) {
+                  return {
+                    limit(_n: number) {
+                      const found = self.rows
+                        .filter(
+                          (r) => r.user_id === userId && r.topic === topic
+                        )
+                        .sort((a, b) =>
+                          String(b.created_at ?? "").localeCompare(
+                            String(a.created_at ?? "")
+                          )
+                        )
+                        .slice(0, 1);
+                      return Promise.resolve({ data: found, error: null });
+                    },
+                  };
+                },
+              };
+            },
+          };
+        },
       };
     }
   }
@@ -258,6 +366,82 @@ async function main() {
     const saved = await saveGuideToAccount(baseArgs);
     assert.equal(saved, null);
     assert.equal(table.inserts.length, 2);
+  }
+
+  // Wave 22 Job A — transient network failure: the insert never
+  // got an answer, the verify proves no row landed, exactly one
+  // retry runs and saves. (The Dec 9 re-test's one-off "could not
+  // save" while signed in is this class: Wave 21's retry only
+  // covered auth refusals.)
+  {
+    const auth = new FakeAuth("user-1");
+    const table = new FakeGuidesTable([{ message: "Failed to fetch" }, null]);
+    setSupabaseClientForTests(fakeClient(auth, table));
+    const saved = await saveGuideToAccount(baseArgs);
+    assert.equal(saved?.id, "guide-1", "the transient retry must save the guide");
+    assert.equal(table.inserts.length, 2);
+  }
+
+  // Transient failure on BOTH attempts: null after exactly two
+  // inserts — no retry loop, and the verify never invents a row.
+  {
+    const auth = new FakeAuth("user-1");
+    const table = new FakeGuidesTable([
+      { message: "Failed to fetch" },
+      { message: "Failed to fetch" },
+    ]);
+    setSupabaseClientForTests(fakeClient(auth, table));
+    const saved = await saveGuideToAccount(baseArgs);
+    assert.equal(saved, null);
+    assert.equal(table.inserts.length, 2);
+  }
+
+  // Wave 22 Job A — the insert errored but the row LANDED (response
+  // lost after commit): the verify returns the landed row instead
+  // of a false "could not save", and no second insert runs — so no
+  // duplicate is created.
+  {
+    const auth = new FakeAuth("user-1");
+    const table = new FakeGuidesTable([
+      { code: "500", message: "boom" },
+    ]);
+    table.rows.push({
+      user_id: "user-1",
+      topic: "Water Cycle",
+      guide: { guideTitle: "The Water Cycle Study Guide", modules: [] },
+      created_at: new Date().toISOString(),
+      id: "guide-landed",
+    });
+    setSupabaseClientForTests(fakeClient(auth, table));
+    const saved = await saveGuideToAccount(baseArgs);
+    assert.equal(saved?.id, "guide-landed", "the landed row is the save");
+    assert.equal(
+      table.inserts.length,
+      1,
+      "no retry once the verify proves the row landed"
+    );
+  }
+
+  // The verify matches CONTENT, not just the topic: a recent row
+  // for the same topic with different guide content is NOT this
+  // save — the failure is reported honestly instead of handing
+  // back the older guide.
+  {
+    const auth = new FakeAuth("user-1");
+    const table = new FakeGuidesTable([
+      { code: "500", message: "boom" },
+    ]);
+    table.rows.push({
+      user_id: "user-1",
+      topic: "Water Cycle",
+      guide: { guideTitle: "A Different Guide", modules: [] },
+      created_at: new Date().toISOString(),
+      id: "guide-other",
+    });
+    setSupabaseClientForTests(fakeClient(auth, table));
+    const saved = await saveGuideToAccount(baseArgs);
+    assert.equal(saved, null);
+    assert.equal(table.inserts.length, 1);
   }
 
   // The existing missing-course-column fallback still works
