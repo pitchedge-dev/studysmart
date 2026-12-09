@@ -262,11 +262,25 @@ export function buildConceptsRequest(input: {
   includeConcepts?: boolean;
   images?: string[];
   imageThumbs?: string[];
+  /**
+   * Wave 27 Job D — "New ideas": a regenerate asks for a FRESH
+   * set, not the cached one. `regenerate` tells the route to skip
+   * the cache read (the identical request would otherwise hit the
+   * cache and return the same four concepts — the Dec 9 re-test's
+   * "New ideas did not visibly refresh"); `avoidConcepts` is the
+   * current set's names, so the model is told not to repeat them
+   * and the route refuses a set that does.
+   */
+  regenerate?: boolean;
+  avoidConcepts?: string[];
 }): Record<string, unknown> {
   const resolvedAgeTier = resolveArenaAgeTier(
     input.ageTier,
     input.educationLevel
   );
+  const avoid = (input.avoidConcepts ?? [])
+    .map((n) => n.trim())
+    .filter(Boolean);
   return {
     topicOrNotes: input.source,
     step: "concepts",
@@ -283,6 +297,8 @@ export function buildConceptsRequest(input: {
     ...(input.imageThumbs && input.imageThumbs.length > 0
       ? { imageThumbs: input.imageThumbs }
       : {}),
+    ...(input.regenerate ? { regenerate: true } : {}),
+    ...(avoid.length > 0 ? { avoidConcepts: avoid } : {}),
   };
 }
 

@@ -1505,7 +1505,10 @@ export default function BattleArena({
   // and the student picks one; only then is the full game built, as
   // that concept, and played in the Realm. `opts` lets a guide pass
   // its own options even before the form state has caught up.
-  async function generateConcepts(source: string, opts?: ArenaOptions) {
+  // `regenerate` (Wave 27 Job D) is the "New ideas" button: a fresh
+  // set, not the cached one — the current set's names ride along so
+  // the route can refuse a repeat.
+  async function generateConcepts(source: string, opts?: ArenaOptions, regenerate = false) {
     if (
       (!source.trim() && arenaImages.length === 0) ||
       conceptsLoading ||
@@ -1553,6 +1556,15 @@ export default function BattleArena({
               arenaImages.some((i) => i.thumbUrl)
                 ? arenaImages.map((i) => i.thumbUrl)
                 : undefined,
+            // Wave 27 Job D — "New ideas" is a regenerate: skip
+            // the cache read and name the current set, so the
+            // route generates (and only accepts) a fresh one.
+            // A plain load sends neither, so first visits still
+            // serve the cache.
+            regenerate: regenerate || undefined,
+            avoidConcepts: regenerate
+              ? (concepts ?? []).map((c) => c.name)
+              : undefined,
           })
         ),
       });
@@ -4048,7 +4060,7 @@ export default function BattleArena({
           gameLength={gameLength}
           building={loading}
           onPick={(c) => void chooseConcept(c)}
-          onRegenerate={() => void generateConcepts(conceptsSource)}
+          onRegenerate={() => void generateConcepts(conceptsSource, undefined, true)}
           onBack={() => {
             setConcepts(null);
             setChosenConcept(null);
