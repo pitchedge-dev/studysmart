@@ -29,6 +29,7 @@ import {
   IMPORT_TEXT_KEY,
   importTextKey,
   readImportedText,
+  saveImportedText,
   updateImportedTextGuide,
   writeImportedText,
   type BookmarkletDocumentLike,
@@ -349,6 +350,44 @@ assert.equal(parseImportDestination(undefined), null);
   // Updating with no record stored is a no-op, not a throw.
   updateImportedTextGuide(storage, "guide-row-1");
   assert.equal(readImportedText(storage), null);
+}
+
+// --- saveImportedText: Wave 20 Job C ----------------------------------
+// The /import page's write path — the piece Wave 19 never wired in:
+// pasted/typed text must be written to the persistent record the
+// moment it lands, so a return to /import restores it instead of
+// showing an empty box.
+{
+  const storage = fakeStorage();
+  const payload: CapturedImport = {
+    title: "T",
+    url: "https://example.test",
+    text: "  Some article text.  ",
+    source: "selection",
+  };
+  // Write + read lifecycle: the record survives reads, so all four
+  // destinations share the one import.
+  const saved = saveImportedText(storage, payload);
+  assert.ok(saved && saved.text === "Some article text.");
+  assert.equal(saved.key, importTextKey("Some article text."));
+  assert.equal(saved.savedGuideId, null);
+  assert.equal(readImportedText(storage)?.text, "Some article text.");
+  assert.ok(readImportedText(storage) !== null);
+  // Same-text edit keeps the dedupe memory: record the created
+  // guide, then re-save the same text (case/whitespace changed) —
+  // the guide id carries forward.
+  updateImportedTextGuide(storage, "guide-row-1");
+  saveImportedText(storage, { ...payload, text: "some ARTICLE text." });
+  assert.equal(readImportedText(storage)?.savedGuideId, "guide-row-1");
+  // Different text drops the guide id — an edited import is a fresh
+  // import, never a stale guide reuse.
+  saveImportedText(storage, { ...payload, text: "A whole other article." });
+  assert.equal(readImportedText(storage)?.savedGuideId, null);
+  assert.equal(readImportedText(storage)?.text, "A whole other article.");
+  // Empty text clears the record — the student deleted the import.
+  assert.equal(saveImportedText(storage, { ...payload, text: "   " }), null);
+  assert.equal(readImportedText(storage), null);
+  assert.ok(!(IMPORT_TEXT_KEY in storage.store));
 }
 
 console.log("bookmarklet: all tests passed");

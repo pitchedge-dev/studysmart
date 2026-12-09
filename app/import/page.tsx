@@ -21,6 +21,8 @@ import {
   IMPORT_RECEIVE_TIMEOUT_MS,
   importReceiveStatus,
   parseCompactFallbackParams,
+  readImportedText,
+  saveImportedText,
   writeImportHandoff,
   type CapturedImport,
   type ImportDestination,
@@ -94,6 +96,42 @@ function ImportReceiver() {
     setText(capped.text);
     setTruncated(capped.truncated);
     setStatus("received");
+    // Wave 20 Job C — persist the text the moment it lands, so it
+    // survives navigation away and back: Wave 19 added the
+    // persistent record but this page never wrote it, so pasted text
+    // lived only in React state and the textbox came back empty.
+    try {
+      saveImportedText(window.sessionStorage, {
+        ...next,
+        text: capped.text,
+      });
+    } catch {
+      // Storage unavailable — this import still works for its own
+      // destination; only the cross-route persistence is lost.
+    }
+  }
+
+  // Wave 20 Job C — restore the session's imported text into the
+  // paste box (title, URL, and text). The record is the one
+  // acceptPayload / the textarea onChange writes, and the one the
+  // home page writes when a handoff is consumed — so after route 1
+  // (guide) the text is still here for routes 2–4, with no
+  // re-paste. Returns true when a record was restored.
+  function restoreImportedText(): boolean {
+    let record: ReturnType<typeof readImportedText> = null;
+    try {
+      record = readImportedText(window.sessionStorage);
+    } catch {
+      return false;
+    }
+    if (!record || !record.text.trim()) return false;
+    acceptPayload({
+      title: record.title,
+      url: record.url,
+      text: record.text,
+      source: "selection",
+    });
+    return true;
   }
 
   useEffect(() => {
@@ -101,8 +139,11 @@ function ImportReceiver() {
     const fromBookmarklet = searchParams.get("source") === "bookmarklet";
     setIsBookmarklet(fromBookmarklet);
     if (!fromBookmarklet) {
-      // Opened directly (no bookmarklet): skip the wait and go
-      // straight to the paste box.
+      // Opened directly (no bookmarklet): restore the session's
+      // imported text when there is one (Wave 20 Job C — the
+      // student came back from a route and the text must still be
+      // here); otherwise go straight to the paste box.
+      if (restoreImportedText()) return;
       setStatus("timed-out");
       return;
     }
@@ -141,6 +182,10 @@ function ImportReceiver() {
     }
     const timer = window.setTimeout(() => {
       if (!receivedRef.current) {
+        // Nothing arrived from the bookmarklet — fall back to the
+        // session's stored text (Wave 20 Job C) before offering an
+        // empty paste box.
+        if (restoreImportedText()) return;
         setStatus(
           importReceiveStatus(Date.now() - mountedAtRef.current, false),
         );
@@ -242,8 +287,23 @@ function ImportReceiver() {
               id="import-text"
               value={text}
               onChange={(e) => {
-                setText(e.target.value);
+                const next = e.target.value;
+                setText(next);
                 setTruncated(false);
+                // Wave 20 Job C — persist every edit as it is typed,
+                // so the text survives navigation to a route and back
+                // to /import. Emptying the box clears the record.
+                try {
+                  saveImportedText(window.sessionStorage, {
+                    title: payload?.title ?? "",
+                    url: payload?.url ?? "",
+                    text: next,
+                    source: payload?.source ?? "selection",
+                  });
+                } catch {
+                  // Storage unavailable — the box still works; only
+                  // the cross-route persistence is lost.
+                }
               }}
               rows={10}
               placeholder="Paste the article text here…"
