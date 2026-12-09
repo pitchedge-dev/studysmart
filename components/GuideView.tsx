@@ -47,6 +47,7 @@ import {
   countGuideQuestions,
   describeQuestionGrowth,
   guideQuestionTotal,
+  scoredQuestionTotal,
   MIN_GUIDE_QUESTIONS,
   questionFloorNote,
 } from "@/lib/questionCount";
@@ -236,6 +237,19 @@ export default function GuideView({
         state: topped.reachedFloor ? "done" : "failed",
         total: topped.total,
       });
+      // Wave 20 Job B: this runs AFTER first render (manual tap,
+      // or the auto top-up once enrichment settles) — name the
+      // growth in the emerald note, same as the enrichment merge
+      // above, so the total never rises silently.
+      const growth = describeQuestionGrowth(
+        countGuideQuestions(result),
+        countGuideQuestions(next),
+      );
+      if (growth) {
+        setGrowthNote(
+          `This guide grew after it first opened: ${growth} arrived.`
+        );
+      }
       onGuideUpdated?.(next);
       if (isOwner && guideId && userId) {
         await updateGuideContent({
@@ -302,6 +316,15 @@ export default function GuideView({
   const [checkpointByModule, setCheckpointByModule] = useState<
     Record<string, { answered: number; correct: number }>
   >({});
+  // Final review is its own quiz (SectionCheckpoint), not a module
+  // checkpoint — Wave 20 Job B keeps it in its own state instead of
+  // the old `final` key inside checkpointByModule, so the module
+  // checkpoint totals the readiness meter reads stay module-only.
+  const [finalReviewProgress, setFinalReviewProgress] = useState({ answered: 0, correct: 0 });
+  // Curveballs attempted: revealing a curveball's answer counts as
+  // attempting it (they are never scored — see
+  // lib/questionCount.ts scoredQuestionTotal).
+  const [curveballAttempted, setCurveballAttempted] = useState<Record<number, boolean>>({});
 
   // AI Tutor (local to this view)
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -730,15 +753,28 @@ export default function GuideView({
   // curveballs out and counted raw lengths (including empty
   // questions the canonical count filters).
   const totalQuestions = guideQuestionTotal(result);
+  // Wave 20 Job B: the scored total — the canonical total minus
+  // the curveballs, which are try-it-yourself and never scored.
+  // "Correct" reads this denominator, so a student who gets every
+  // scored question right sees a full score; "answered" reads the
+  // canonical total, so the bar can still reach 100%.
+  const scoredTotal = scoredQuestionTotal(result);
+  const curveballCount = totalQuestions - scoredTotal;
+  const curveballAttemptedCount = Object.values(curveballAttempted).filter(Boolean).length;
   const checkpointProgress = Object.values(checkpointByModule).reduce(
     (acc, v) => ({ answered: acc.answered + v.answered, correct: acc.correct + v.correct }),
     { answered: 0, correct: 0 }
   );
   const answeredTotal =
-    practiceProgress.answered + checkpointProgress.answered + Object.keys(answers).length;
+    practiceProgress.answered +
+    checkpointProgress.answered +
+    finalReviewProgress.answered +
+    Object.keys(answers).length +
+    curveballAttemptedCount;
   const correctTotal =
     practiceProgress.correct +
     checkpointProgress.correct +
+    finalReviewProgress.correct +
     quiz.filter((q, i) => answers[i] === q.correctAnswer).length;
 
   /** Autopsy attempts (Batch 3, item 4) from this view's practice
@@ -1017,10 +1053,21 @@ export default function GuideView({
       {totalQuestions > 0 && (
         <div className="card p-4">
           <p className="text-sm font-bold tracking-tight text-ink-900">Your progress</p>
+          {/* Wave 20 Job B: "correct" reads the SCORED total (the
+              canonical total minus the unscored curveballs) and
+              "answered" reads the canonical total — both labelled,
+              so neither number looks like the other one is wrong.
+              The curveball line below says why the two denominators
+              differ, when the guide has any. */}
           <p className="mt-1 text-xs leading-relaxed text-ink-500">
-            {correctTotal} of {totalQuestions} questions correct · {answeredTotal}{" "}
-            answered
+            {correctTotal} of {scoredTotal} scored questions correct · {answeredTotal}{" "}
+            of {totalQuestions} questions answered
           </p>
+          {curveballCount > 0 && (
+            <p className="mt-1 text-xs leading-relaxed text-ink-400">
+              {curveballCount} curveball {curveballCount === 1 ? "question is" : "questions are"} try-it-yourself — revealing the answer counts as attempting {curveballCount === 1 ? "it" : "one"}, not as a correct answer.
+            </p>
+          )}
           <div className="progress-track mt-2">
             <div
               className="progress-fill"
@@ -1382,8 +1429,7 @@ export default function GuideView({
                   MIN_GUIDE_QUESTIONS && (
                   <p className="font-medium text-emerald-700">
                     Added questions — this guide now has{" "}
-                    {countGuideQuestions(result).total} practice
-                    questions.
+                    {countGuideQuestions(result).total} questions.
                   </p>
                 )}
               {questionNote &&
@@ -1807,10 +1853,7 @@ export default function GuideView({
                   questions={result.finalReview.questions}
                   onAnswer={recordAnswer}
                   onProgress={(answered, correct) =>
-                    setCheckpointByModule((prev) => ({
-                      ...prev,
-                      final: { answered, correct },
-                    }))
+                    setFinalReviewProgress({ answered, correct })
                   }
                 />
               </div>
@@ -1890,7 +1933,12 @@ export default function GuideView({
           {/* Curveball application questions (Dec 1–3 mega-spec,
               item 5) — the guide's 2 unfamiliar problems, in their own
               dedicated section, right after the final review. */}
-          <CurveballSection questions={result.curveballQuestions ?? []} />
+          <CurveballSection
+            questions={result.curveballQuestions ?? []}
+            onAttempt={(i) =>
+              setCurveballAttempted((prev) => ({ ...prev, [i]: true }))
+            }
+          />
 
           {/* Practice quiz */}
           {quiz.length > 0 && (

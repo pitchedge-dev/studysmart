@@ -35,8 +35,13 @@ export type ReadinessResult = {
   predictedGrade: string;
   /** What moves the score most right now. */
   nextStep: string;
-  /** Per-part breakdown, for the meter's detail view. */
-  parts: Array<{ label: string; earned: number; max: number }>;
+  /** Per-part breakdown, for the meter's detail view. Each part is
+   *  scored in readiness points (unit "pts") out of 100 — NOT a
+   *  count of questions, modules or dumps, even when the part is
+   *  named after one. Wave 20 Job B: the Dec 8 re-test read
+   *  "Practice questions 0/35" as 0 of 35 questions; the unit is
+   *  carried here so the UI can never render the numbers bare. */
+  parts: Array<{ label: string; earned: number; max: number; unit: "pts" }>;
 };
 
 /** Letter grade from a readiness score (standard 90/80/70/60 bands). */
@@ -57,13 +62,13 @@ export function predictedGradeFor(score: number): string {
 }
 
 export function computeReadiness(input: ReadinessInputs): ReadinessResult {
-  const parts: Array<{ label: string; earned: number; max: number }> = [];
+  const parts: Array<{ label: string; earned: number; max: number; unit: "pts" }> = [];
 
   // Modules: 35 points, proportional to completion.
   const modulePart = input.totalModules > 0
     ? (Math.min(input.modulesDone, input.totalModules) / input.totalModules) * 35
     : 0;
-  parts.push({ label: "Study modules", earned: modulePart, max: 35 });
+  parts.push({ label: "Study modules", earned: modulePart, max: 35, unit: "pts" });
 
   // Practice accuracy: 35 points. Answering earns up to half; getting
   // them right earns the rest — so guessing through everything caps
@@ -77,18 +82,18 @@ export function computeReadiness(input: ReadinessInputs): ReadinessResult {
     const accuracy = input.questionsCorrect / input.questionsAnswered;
     practicePart = 17.5 + accuracy * 17.5;
   }
-  parts.push({ label: "Practice questions", earned: practicePart, max: 35 });
+  parts.push({ label: "Practice questions", earned: practicePart, max: 35, unit: "pts" });
 
   // Brain Dump recall: 15 points, one dump ≈ 5, capped at 3 dumps.
   const dumpPart = Math.min(input.brainDumps, 3) * 5;
-  parts.push({ label: "Brain Dump recall", earned: dumpPart, max: 15 });
+  parts.push({ label: "Brain Dump recall", earned: dumpPart, max: 15, unit: "pts" });
 
   // Section checkpoints: 15 points, proportional (0/15 when the
   // guide has no checkpoints — the meter says so in the detail).
   const checkpointPart = input.checkpointsTotal > 0
     ? (Math.min(input.checkpointsPassed, input.checkpointsTotal) / input.checkpointsTotal) * 15
     : 0;
-  parts.push({ label: "Section checkpoints", earned: checkpointPart, max: 15 });
+  parts.push({ label: "Section checkpoints", earned: checkpointPart, max: 15, unit: "pts" });
 
   const raw = parts.reduce((s, p) => s + p.earned, 0);
   const score = Math.max(0, Math.min(100, Math.round(raw)));

@@ -101,6 +101,35 @@ export function meetsQuestionFloor(guide: CountableGuide | null | undefined): bo
 }
 
 /**
+ * Curveball questions in a guide. Curveballs are open-ended,
+ * try-it-yourself application problems: the student reveals the
+ * answer instead of picking one, so they are never scored as
+ * right or wrong — but they ARE real questions in the guide total,
+ * and revealing the answer counts as attempting one.
+ */
+export function curveballQuestionTotal(
+  guide: CountableGuide | null | undefined,
+): number {
+  return countGuideQuestions(guide).curveball;
+}
+
+/**
+ * Questions with a checkable answer — everything in the canonical
+ * total EXCEPT the curveballs. "X of N scored questions correct"
+ * reads this, so a student who answers every scored question
+ * right and tries both curveballs sees a full score, never a
+ * permanent "2 wrong" that no amount of studying can fix. The
+ * answered fraction still reads guideQuestionTotal() — curveball
+ * attempts count there.
+ */
+export function scoredQuestionTotal(
+  guide: CountableGuide | null | undefined,
+): number {
+  const breakdown = countGuideQuestions(guide);
+  return breakdown.total - breakdown.curveball;
+}
+
+/**
  * THE total — the one number every "how many questions does this
  * guide have" display uses (Wave 19 Job A). The Dec 8 re-test
  * caught three different totals on one page (header 21, "Topics

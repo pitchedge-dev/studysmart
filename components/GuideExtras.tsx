@@ -335,10 +335,18 @@ export default function GuideExtras({
           {readiness.parts.map((p) => (
             <li key={p.label} className="flex justify-between gap-2">
               <span>{p.label}</span>
-              <span className="font-semibold">{Math.round(p.earned)} / {p.max}</span>
+              {/* Wave 20 Job B: the numbers are readiness POINTS, not
+                  counts — "Practice questions 0/35" read as 0 of 35
+                  questions in the Dec 8 re-test. The unit rides
+                  with the numbers (see lib/readiness.ts) and the
+                  line below says so in words. */}
+              <span className="font-semibold">{Math.round(p.earned)} / {p.max} {p.unit}</span>
             </li>
           ))}
         </ul>
+        <p className="mt-1 text-xs text-ink-400">
+          Readiness points out of 100 — not question counts.
+        </p>
         {daysLeft !== null && (
           <p className="mt-2 text-xs font-medium text-ink-500">
             {daysLeft > 0 ? `${daysLeft} day${daysLeft === 1 ? "" : "s"} until your test.` : daysLeft === 0 ? "Your test is today." : "Your test date has passed — set a new one to keep the plan honest."}
