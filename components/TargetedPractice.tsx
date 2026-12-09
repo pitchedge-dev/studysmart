@@ -149,6 +149,16 @@ export default function TargetedPractice({
     if (!progressRestoredKey) return;
     const restored = initialAnswers ?? {};
     setAnswers(restored);
+    // Wave 23 Job D — a new restored snapshot means a different
+    // guide copy (or a different account): the typed drafts and
+    // the on-demand extra problems belong to the PREVIOUS copy.
+    // The old code kept them — drafts are keyed by problem index
+    // (`0-0-0` …), so the old guide's half-typed text showed up
+    // under the new guide's same-index problems, and the old
+    // extras rendered under the new guide's groups. A fresh copy
+    // starts with empty drafts and no extras.
+    setDrafts({});
+    setExtraProblems({});
     syncedProgressKeyRef.current = progressRestoredKey;
     syncedAnswersRef.current = restored;
     answersDirtyRef.current = false;

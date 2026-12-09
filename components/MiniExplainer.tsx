@@ -14,13 +14,13 @@ import {
  * for one module, in a modal that PRESERVES scroll position — the
  * guide underneath never scrolls away, and closing returns the
  * student to exactly where they were. Triggered by the
- * "Watch 30-Second Explainer" pill, or automatically offered when a
- * student clicks "Still confused" or misses a practice question
- * twice (the parent decides when to open it — this component only
- * renders the popup; see shouldAutoOpenMiniVideo in
- * lib/videoExplainer.ts for the rule, and the parent's onClose is
- * the dismiss signal, so a dismissed module never auto-opens
- * again).
+ * "Watch 30-Second Explainer" pill, or by the inline
+ * "Still confused?" offer after two misses on a concept (the
+ * parent decides when to open it — this component only renders
+ * the popup). It never opens on its own: Wave 23 Job D removed
+ * the automatic open on the 2nd miss, because the full-screen
+ * modal fired mid-practice and again on every guide reload,
+ * once covering the Check button.
  *
  * LENGTH: the fetched script is capped to 20–45s here (see
  * capMiniVideoScenes) — a "quick" script can come back up to 72s,

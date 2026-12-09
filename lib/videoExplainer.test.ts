@@ -1,8 +1,12 @@
 /**
  * Logic tests for the mini-video rules in lib/videoExplainer.ts:
- * auto-open fires exactly once on the 2nd miss in a module (never
- * twice, dismiss respected), and the 20–45s cap drops whole trailing
- * scenes until the video fits.
+ * the 20–45s cap drops whole trailing scenes until the video fits.
+ *
+ * (Wave 23 Job D removed the mini-video auto-open on the 2nd miss
+ * — the full-screen modal fired mid-practice and again on every
+ * guide reload, once covering the Check button. The explainer now
+ * opens only on a tap, so the auto-open helpers and their tests
+ * are gone with it; the "Still confused?" banner is the offer.)
  *
  * Run: npx tsc lib/videoExplainer.test.ts --outDir /tmp/videoexplainer-test \
  *        --module commonjs --target es2020 --esModuleInterop --skipLibCheck \
@@ -13,13 +17,8 @@
 import assert from "node:assert";
 import {
   capMiniVideoScenes,
-  dismissMiniVideoAutoOpen,
-  emptyMiniVideoAutoOpenState,
-  markMiniVideoAutoOpened,
-  MINI_VIDEO_AUTO_OPEN_MISSES,
   MINI_VIDEO_MAX_SECONDS,
   MINI_VIDEO_MIN_SECONDS,
-  shouldAutoOpenMiniVideo,
   totalVideoSeconds,
   type ExplainerScene,
 } from "./videoExplainer";
@@ -33,108 +32,6 @@ function scene(words: number): ExplainerScene {
     visual: "A simple sketch.",
   };
 }
-
-// ---------------------------------------------------------------------------
-// Auto-open — fires exactly once, on the 2nd miss, never twice,
-// dismiss respected.
-// ---------------------------------------------------------------------------
-
-assert.strictEqual(
-  MINI_VIDEO_AUTO_OPEN_MISSES,
-  2,
-  "the auto-open threshold is 2 misses in one module"
-);
-
-const fresh = emptyMiniVideoAutoOpenState();
-assert.deepStrictEqual(
-  fresh,
-  { dismissed: [], autoOpened: [] },
-  "a fresh auto-open state has nothing dismissed or opened"
-);
-
-// One miss never opens it.
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(1, "Module 1", fresh),
-  false,
-  "one miss does not auto-open the mini-video"
-);
-
-// Zero misses never opens it.
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(0, "Module 1", fresh),
-  false,
-  "zero misses does not auto-open the mini-video"
-);
-
-// The 2nd miss opens it — exactly once.
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(2, "Module 1", fresh),
-  true,
-  "the 2nd miss in a module auto-opens the mini-video"
-);
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(3, "Module 1", fresh),
-  true,
-  "a 3rd miss also qualifies — until the module is marked opened"
-);
-
-// Once marked opened, it never fires again for that module, however
-// many more misses follow — but other modules are unaffected.
-const opened = markMiniVideoAutoOpened(fresh, "Module 1");
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(5, "Module 1", opened),
-  false,
-  "after auto-opening once, the same module never auto-opens again"
-);
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(2, "Module 2", opened),
-  true,
-  "marking one module opened does not block another module"
-);
-// Marking twice is a no-op (no duplicate keys).
-assert.deepStrictEqual(
-  markMiniVideoAutoOpened(opened, "Module 1"),
-  opened,
-  "marking an already-opened module opened changes nothing"
-);
-
-// Dismiss: closing the auto-opened video means it never re-opens
-// for that module, even on further misses — and again, other
-// modules are unaffected.
-const dismissed = dismissMiniVideoAutoOpen(fresh, "Module 1");
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(4, "Module 1", dismissed),
-  false,
-  "a dismissed module never auto-opens again, however many misses follow"
-);
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(2, "Module 2", dismissed),
-  true,
-  "dismissing one module does not block another module"
-);
-assert.deepStrictEqual(
-  dismissMiniVideoAutoOpen(dismissed, "Module 1"),
-  dismissed,
-  "dismissing an already-dismissed module changes nothing"
-);
-
-// An empty module key never opens — the key must identify a real
-// module, never an empty string.
-assert.strictEqual(
-  shouldAutoOpenMiniVideo(2, "", fresh),
-  false,
-  "an empty module key never auto-opens"
-);
-
-// The helpers never mutate the state they are given.
-const before = emptyMiniVideoAutoOpenState();
-markMiniVideoAutoOpened(before, "Module 1");
-dismissMiniVideoAutoOpen(before, "Module 2");
-assert.deepStrictEqual(
-  before,
-  { dismissed: [], autoOpened: [] },
-  "mark/dismiss return a new state and never mutate the old one"
-);
 
 // ---------------------------------------------------------------------------
 // 20–45s cap — trailing scenes are dropped whole until it fits.
