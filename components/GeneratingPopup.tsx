@@ -35,6 +35,11 @@ import type { GenerationProgressState } from "@/lib/generationProgress";
  *   appears when it is done. Escape hides, it never cancels.
  * - On failure the popup closes and the existing error message shows
  *   exactly as before — it never hangs on a spinner.
+ * - On a cache hit (progress.done with progress.cacheHit set, from
+ *   the `done` event's cache field) the heading, apology and
+ *   process text say the guide was loaded from the saved copy —
+ *   the fresh-build copy ("built from scratch", "made fresh")
+ *   would lie, since nothing was built (Wave 23 Job A).
  */
 
 export type GeneratingStage = "providers" | "checking" | "finishing";
@@ -79,6 +84,18 @@ export const GENERATING_STAGES: readonly GeneratingStageMeta[] = [
  *  present and reads as a real apology. */
 export const GENERATING_APOLOGY =
   "Sorry this is taking a while — your guide is built from scratch just for you, and that takes real work. Thanks for bearing with us.";
+
+/** Wave 23 Job A — the popup's copy when the guide came from the
+ *  cache instead of being built fresh (progress.done with
+ *  progress.cacheHit set). The fresh-build apology and process text
+ *  below would lie on a hit — a cached guide was NOT built from
+ *  scratch and did NOT take real work — so the cached variants say
+ *  what actually happened. Which pair renders is decided by the
+ *  progress state, never hardcoded. */
+export const GENERATING_CACHED_APOLOGY =
+  "This guide was already built, so it loaded in seconds — no need to build it again.";
+export const GENERATING_CACHED_PROCESS =
+  "Your saved guides are kept so an identical request loads straight away instead of being rebuilt. A new topic is still built fresh by Guide AI the moment you ask.";
 
 /** Plain-words explanation of the whole process behind the wait. */
 export const GENERATING_PROCESS =
@@ -177,12 +194,24 @@ export default function GeneratingPopup({
     dialogRef.current?.focus();
   }, []);
 
+  // Wave 23 Job A — on a cache hit the progress state says so
+  // (progress.done with progress.cacheHit set, from the `done`
+  // event's cache field). The heading, apology and process text
+  // then say the guide was loaded from the saved copy — never
+  // "Building your study guide…" / "built from scratch" / "made
+  // fresh", which is what the Dec 9 re-test caught on a repeat
+  // that completed in seconds. While the run is still in flight
+  // the outcome is unknown, so the neutral building copy stands.
+  const fromCache = progress.done && progress.cacheHit !== null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-ink-900/50 p-4 backdrop-blur-sm sm:items-center"
       role="dialog"
       aria-modal="true"
-      aria-label="Building your study guide"
+      aria-label={
+        fromCache ? "Loaded from your saved guide" : "Building your study guide"
+      }
       onClick={onHide}
     >
       <div
@@ -208,7 +237,9 @@ export default function GeneratingPopup({
           </div>
 
           <h3 className="mt-4 text-xl font-extrabold tracking-tight">
-            Building your study guide…
+            {fromCache
+              ? "Loaded from your saved guide"
+              : "Building your study guide…"}
           </h3>
           {topic ? (
             <p className="mt-1 truncate text-sm font-semibold text-ink-600">
@@ -216,7 +247,7 @@ export default function GeneratingPopup({
             </p>
           ) : null}
           <p className="mt-2 text-sm leading-relaxed text-ink-600">
-            {GENERATING_APOLOGY}
+            {fromCache ? GENERATING_CACHED_APOLOGY : GENERATING_APOLOGY}
           </p>
 
           {/* Real progress bar — driven ONLY by server progress
@@ -255,7 +286,7 @@ export default function GeneratingPopup({
           </div>
 
           <p className="mt-4 text-sm leading-relaxed text-ink-500">
-            {GENERATING_PROCESS}
+            {fromCache ? GENERATING_CACHED_PROCESS : GENERATING_PROCESS}
           </p>
 
           <ol className="mt-5 space-y-2">
