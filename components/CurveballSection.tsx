@@ -14,11 +14,31 @@ import type { CurveballQuestion } from "@/lib/curveball";
  * generated on the spot: these are the curveballQuestions the guide
  * itself was generated with.
  */
-export default function CurveballSection({ questions }: { questions: CurveballQuestion[] }) {
+export default function CurveballSection({
+  questions,
+  onAttempt,
+}: {
+  questions: CurveballQuestion[];
+  /**
+   * Fired once per question, the first time the student reveals its
+   * answer — they tried the problem, so it counts as attempted in
+   * "Your progress" (answered / total questions). Curveballs are
+   * never scored as right or wrong: they are open-ended, so they
+   * count toward answered, never toward correct (Wave 20 Job B).
+   */
+  onAttempt?: (index: number) => void;
+}) {
   const [hintOpen, setHintOpen] = useState<Record<number, boolean>>({});
   const [answerOpen, setAnswerOpen] = useState<Record<number, boolean>>({});
 
   if (!questions || questions.length === 0) return null;
+
+  function toggleAnswer(i: number) {
+    // First reveal only: re-hiding and re-showing is the same
+    // attempt, not a new one.
+    if (!answerOpen[i]) onAttempt?.(i);
+    setAnswerOpen((prev) => ({ ...prev, [i]: !prev[i] }));
+  }
 
   return (
     <section id="curveball" data-guide-section="curveball" className="scroll-mt-32">
@@ -46,7 +66,7 @@ export default function CurveballSection({ questions }: { questions: CurveballQu
               )}
               <button
                 type="button"
-                onClick={() => setAnswerOpen((prev) => ({ ...prev, [i]: !prev[i] }))}
+                onClick={() => toggleAnswer(i)}
                 className="btn-secondary px-3 py-1.5 text-sm"
               >
                 {answerOpen[i] ? "Hide answer" : "Show answer + explanation"}

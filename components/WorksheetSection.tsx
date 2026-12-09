@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { FileText, KeyRound, Printer, Share } from "lucide-react";
 import { buildWorksheet, WORKSHEET_LENGTHS, type WorksheetLength } from "@/lib/worksheet";
+import { guideQuestionTotal } from "@/lib/questionCount";
 import type { GenerateResult } from "@/app/page";
 
 /**
@@ -26,6 +27,13 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
   );
 
   if (worksheet.questions.length === 0) return null;
+
+  // Wave 20 Job B: the worksheet is a length-capped SELECTION of
+  // the guide's questions (Medium = 20), not the guide total — the
+  // Dec 8 re-test read "20 questions from this guide" next to a
+  // header saying 25 and they looked like they should agree. Say
+  // how many are on the worksheet AND how many the guide holds.
+  const guideTotal = guideQuestionTotal(result);
 
   // Print just the worksheet (not the whole app): open a clean
   // standalone document in a new window and print that. Pop-up
@@ -76,8 +84,12 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
           <FileText className="h-5 w-5 text-brand-600" /> Printable worksheet
         </h3>
         <span className="text-xs font-medium text-ink-400">
-          {worksheet.questions.length} questions from this guide
-          {worksheet.truncated ? ` (only ${worksheet.available} available — the guide has fewer questions than this length)` : ""}
+          {worksheet.questions.length} questions on this worksheet
+          {worksheet.truncated
+            ? ` (only ${worksheet.available} available — the guide has fewer questions than this length)`
+            : worksheet.questions.length < guideTotal
+              ? ` · ${guideTotal} questions in this guide`
+              : ""}
         </span>
       </div>
 

@@ -77,13 +77,17 @@ import { getTheme, toggleTheme } from "@/lib/theme";
  *  total (practice + checkpoints + quiz + final review +
  *  curveballs), not just practice + checkpoints: the live test
  *  showed "4 practice questions" on a guide that also had a quiz
- *  and a final review. The "X / Y correct" progress line next to
- *  it keeps the practice + checkpoint denominator on purpose —
- *  that is what the progress counters actually track. */
+ *  and a final review. Wave 20 Job B: the progress line next to it
+ *  now reads the same canonical total for "answered" and the
+ *  scored total (total minus the unscored curveballs) for
+ *  "correct" — the old practice + checkpoint denominator said 18
+ *  next to a header saying 25, and the final review, the quiz and
+ *  the curveballs were never counted at all. */
 import {
   countGuideQuestions,
   describeQuestionGrowth,
   guideQuestionTotal,
+  scoredQuestionTotal,
   MIN_GUIDE_QUESTIONS,
   questionFloorNote,
 } from "@/lib/questionCount";
@@ -151,6 +155,7 @@ import EmptyState from "@/components/EmptyState";
 import Pronunciation from "@/components/Pronunciation";
 import ShowYourReasoning from "@/components/ShowYourReasoning";
 import SectionCheckpoint from "@/components/SectionCheckpoint";
+import CurveballSection from "@/components/CurveballSection";
 import GuideVideos from "@/components/GuideVideos";
 import GivenResources from "@/components/GivenResources";
 import GuideSources from "@/components/GuideSources";
@@ -1893,6 +1898,8 @@ export default function Home() {
     setQuizSeconds({});
     setPracticeProgress({ answered: 0, correct: 0 });
     setCheckpointByModule({});
+    setFinalReviewProgress({ answered: 0, correct: 0 });
+    setCurveballAttempted({});
     setBestScores({});
     setCollapsedModules({});
     setActiveInlineSection("overview");
@@ -2864,12 +2871,22 @@ export default function Home() {
    * the "Generating" popup until it reaches the floor. `onPopupTotal`
    * reports the live total to the popup while the first render is
    * held (the banner's own progress is not visible yet).
+   *
+   * Wave 20 Job B: `announceGrowth` — true when the guide is
+   * already on screen (the parallel run, the second chance after
+   * enrichment, the open-guide runs). Then added questions get
+   * named in the emerald growth note, same as the enrichment
+   * merge does: before this, a post-render top-up grew the total
+   * with no emerald note at all, which is how the Dec 8 re-test
+   * saw a guide grow with nothing said. False (the default) for
+   * the held pre-render run — the first render is clean by design.
    */
   async function topUpGuideAfterGenerate(args: {
     base: GenerateResult;
     savedId: string | null;
     generation: number;
     onPopupTotal?: (total: number) => void;
+    announceGrowth?: boolean;
   }): Promise<GenerateResult | null> {
     if (enrichmentTokenRef.current !== args.generation) return null;
     if (countGuideQuestions(args.base).total >= MIN_GUIDE_QUESTIONS) {
@@ -2901,6 +2918,21 @@ export default function Home() {
         state: topped.reachedFloor ? "done" : "failed",
         total: topped.total,
       });
+      // Wave 20 Job B: name post-render growth in the emerald
+      // note — the guide was already open, so the new questions
+      // are never a silent change. (The held pre-render run passes
+      // no announceGrowth, so the first render stays clean.)
+      if (args.announceGrowth) {
+        const growth = describeQuestionGrowth(
+          countGuideQuestions(args.base),
+          countGuideQuestions(next),
+        );
+        if (growth) {
+          setGrowthNote(
+            `This guide grew after it first opened: ${growth} arrived.`
+          );
+        }
+      }
       if (args.savedId && user) {
         // Merge-save, not overwrite (Wave 16 Job C): the top-up
         // runs in parallel with enrichment, so the saved copy may
@@ -2951,6 +2983,18 @@ export default function Home() {
         state: topped.reachedFloor ? "done" : "failed",
         total: topped.total,
       });
+      // Wave 20 Job B: a manual tap grows a guide that is already
+      // open — name what arrived in the emerald note, same as the
+      // enrichment merge and the automatic top-up runs.
+      const growth = describeQuestionGrowth(
+        countGuideQuestions(current),
+        countGuideQuestions(next),
+      );
+      if (growth) {
+        setGrowthNote(
+          `This guide grew after it first opened: ${growth} arrived.`
+        );
+      }
       if (savedGuideId && user) {
         await updateGuideContent({
           id: savedGuideId,
@@ -3279,6 +3323,8 @@ export default function Home() {
       setAnswers({});
       setPracticeProgress({ answered: 0, correct: 0 });
       setCheckpointByModule({});
+      setFinalReviewProgress({ answered: 0, correct: 0 });
+      setCurveballAttempted({});
       setBestScores({});
       setCollapsedModules({});
       setActiveInlineSection("overview");
@@ -3314,6 +3360,7 @@ export default function Home() {
           base: guideToShow,
           savedId,
           generation,
+          announceGrowth: true,
         });
       }
       void enrichPromise.then((enriched) => {
@@ -3324,7 +3371,7 @@ export default function Home() {
         // ref only fires after a render, which may not have happened
         // yet for a signed-out guide.
         resultRef.current = base;
-        void topUpGuideAfterGenerate({ base, savedId, generation });
+        void topUpGuideAfterGenerate({ base, savedId, generation, announceGrowth: true });
       });
       // "Generating" popup: the finishing-sections pass has started in
       // the background. The popup closes with `loading` in the finally
@@ -3364,6 +3411,8 @@ export default function Home() {
     setAnswers({});
     setPracticeProgress({ answered: 0, correct: 0 });
     setCheckpointByModule({});
+    setFinalReviewProgress({ answered: 0, correct: 0 });
+    setCurveballAttempted({});
     setBestScores({});
     setCollapsedModules({});
     setActiveInlineSection("overview");
@@ -3389,6 +3438,7 @@ export default function Home() {
         base: saved,
         savedId: guideId ?? null,
         generation: enrichmentTokenRef.current,
+        announceGrowth: true,
       });
     } else {
       const generation = ++enrichmentTokenRef.current;
@@ -3409,6 +3459,7 @@ export default function Home() {
         base: saved,
         savedId: guideId ?? null,
         generation,
+        announceGrowth: true,
       });
       void enrichPromise.then((enriched) => {
         if (enrichmentTokenRef.current !== generation) return;
@@ -3418,6 +3469,7 @@ export default function Home() {
           base,
           savedId: guideId ?? null,
           generation,
+          announceGrowth: true,
         });
       });
     }
@@ -3666,10 +3718,6 @@ export default function Home() {
     return () => observer.disconnect();
   }, [result, resultView]);
   const totalCards = modules.reduce((n, m) => n + m.concepts.length, 0);
-  const totalPracticeProblems = modules.reduce(
-    (n, m) => n + m.practice.reduce((a, g) => a + g.problems.length, 0),
-    0
-  );
   const totalCheckpointQuestions = modules.reduce(
     (n, m) => n + (m.checkpoint?.questions.length ?? 0),
     0
@@ -3688,6 +3736,19 @@ export default function Home() {
     (acc, v) => ({ answered: acc.answered + v.answered, correct: acc.correct + v.correct }),
     { answered: 0, correct: 0 }
   );
+  // Wave 20 Job B: the final review is its own quiz, not a module
+  // checkpoint — before this its answers were never counted in
+  // "Your progress" at all (its SectionCheckpoint had no
+  // onProgress), which is part of why the card said 18 next to a
+  // header saying 25. Curveballs are attempted by revealing the
+  // answer (never scored — see lib/questionCount.ts).
+  const [finalReviewProgress, setFinalReviewProgress] = useState({
+    answered: 0,
+    correct: 0,
+  });
+  const [curveballAttempted, setCurveballAttempted] = useState<
+    Record<number, boolean>
+  >({});
   const [bestScores, setBestScores] = useState<Record<number, number>>({});
   const bestTestScore =
     Object.values(bestScores).length > 0
@@ -3711,6 +3772,30 @@ export default function Home() {
   const correctCount = quiz.filter(
     (q, i) => answers[i] === q.correctAnswer
   ).length;
+
+  // Wave 20 Job B — the ONE "Your progress" totals for the inline
+  // guide (GuideView has the same shape): "answered" reads the
+  // canonical guideQuestionTotal() — practice + checkpoints +
+  // final review + quiz + curveball attempts — and "correct" reads
+  // the scored total (the canonical total minus the unscored
+  // curveballs). The old card read practice + checkpoints only
+  // (18 on a 25-question guide) and never counted the final
+  // review, the quiz or the curveballs at all.
+  const guideTotal = result ? guideQuestionTotal(result) : 0;
+  const scoredTotal = result ? scoredQuestionTotal(result) : 0;
+  const curveballTotal = guideTotal - scoredTotal;
+  const curveballAttemptedCount = Object.values(curveballAttempted).filter(Boolean).length;
+  const progressAnswered =
+    practiceProgress.answered +
+    checkpointProgress.answered +
+    finalReviewProgress.answered +
+    answeredCount +
+    curveballAttemptedCount;
+  const progressCorrect =
+    practiceProgress.correct +
+    checkpointProgress.correct +
+    finalReviewProgress.correct +
+    correctCount;
 
   /** Panic Mode facts (Batch 3, item 11): the guide's concepts,
    *  weighted by module order — earlier modules are the core
@@ -5142,7 +5227,7 @@ export default function Home() {
                       {topUpStatus?.state === "done" && liveTotal >= MIN_GUIDE_QUESTIONS && (
                         <p className="font-medium text-emerald-700">
                           Added questions — this guide now has {liveTotal}{" "}
-                          practice questions.
+                          questions.
                         </p>
                       )}
                       {topUpStatus?.state === "failed" && liveNote && (
@@ -5294,8 +5379,15 @@ export default function Home() {
                 <div className="card overflow-hidden p-5 sm:p-6">
                   <div className="flex flex-wrap items-end justify-between gap-4">
                     <div className="flex items-center gap-4">
-                      <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-2xl font-extrabold text-white shadow-glow">
-                        {totalCards}
+                      {/* Wave 20 Job B: the big number is a TOPIC
+                          count, not a question count — the Dec 8
+                          re-test read the bare "9" next to "25
+                          practice questions" as two totals that
+                          should agree. The unit now rides with the
+                          number, and the subtitle names each count. */}
+                      <span className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow">
+                        <span className="text-2xl font-extrabold leading-none">{totalCards}</span>
+                        <span className="mt-0.5 text-[10px] font-bold uppercase tracking-wide text-white/80">topics</span>
                       </span>
                       <div>
                         <p className="text-base font-bold text-ink-900">
@@ -5304,18 +5396,22 @@ export default function Home() {
                         <p className="text-sm text-ink-400">
                           {modules.length} module
                           {modules.length === 1 ? "" : "s"} ·{" "}
-                          {guideQuestionTotal(result)}{" "}
-                          practice questions
+                          {guideTotal}{" "}
+                          questions
                         </p>
                       </div>
                     </div>
                     <div className="text-left sm:text-right">
                       <p className="text-sm font-bold text-ink-900">
-                        {practiceProgress.correct + checkpointProgress.correct}
-                        /
-                        {totalPracticeProblems + totalCheckpointQuestions}{" "}
-                        correct · Your progress
+                        {progressCorrect} of {scoredTotal} scored
+                        questions correct · {progressAnswered} of{" "}
+                        {guideTotal} questions answered · Your progress
                       </p>
+                      {curveballTotal > 0 && (
+                        <p className="mt-0.5 text-xs font-medium text-ink-400">
+                          {curveballTotal} curveball {curveballTotal === 1 ? "question is" : "questions are"} try-it-yourself — revealing the answer counts as attempting {curveballTotal === 1 ? "it" : "one"}, not as a correct answer.
+                        </p>
+                      )}
                       <p className="mt-0.5 text-xs font-medium text-ink-400">
                         Saved automatically · Best test score:{" "}
                         {bestTestScore === null ? (
@@ -5333,10 +5429,8 @@ export default function Home() {
                       className="progress-fill"
                       style={{
                         width: `${
-                          totalPracticeProblems + totalCheckpointQuestions
-                            ? ((practiceProgress.answered + checkpointProgress.answered) /
-                                (totalPracticeProblems + totalCheckpointQuestions)) *
-                              100
+                          guideTotal
+                            ? (progressAnswered / guideTotal) * 100
                             : 0
                         }%`,
                       }}
@@ -5743,10 +5837,27 @@ export default function Home() {
                       moduleTitle="Final review"
                       questions={result.finalReview.questions}
                       onAnswer={recordAnswer}
+                      onProgress={(answered, correct) =>
+                        setFinalReviewProgress({ answered, correct })
+                      }
                     />
                   </div>
                 </div>
               )}
+
+              {/* Curveball application questions (Wave 20 Job B):
+                  the inline guide never rendered this section, so
+                  the 2 curveballs were counted in the header total
+                  but invisible — and unanswerable — here. They
+                  render with the same component as the standalone
+                  view, and revealing an answer counts as attempting
+                  one for "Your progress" above. */}
+              <CurveballSection
+                questions={result.curveballQuestions ?? []}
+                onAttempt={(i) =>
+                  setCurveballAttempted((prev) => ({ ...prev, [i]: true }))
+                }
+              />
 
               {/* Printable worksheet (Dec 1–3 mega-spec, item 1; Dec 5
                   fix — it only existed in GuideView, so the inline
@@ -5845,8 +5956,12 @@ export default function Home() {
                     result.studyGuide
                   )
                 }
-                answeredTotal={practiceProgress.answered + checkpointProgress.answered + answeredCount}
-                correctTotal={practiceProgress.correct + checkpointProgress.correct + correctCount}
+                // Wave 20 Job B: the same "Your progress" totals
+                // as the card above — final review + curveball
+                // attempts included, so the readiness meter's
+                // question coverage agrees with "Topics to master".
+                answeredTotal={progressAnswered}
+                correctTotal={progressCorrect}
                 // Wave 19 Job A: the ONE total (lib/questionCount.ts)
                 // — practice + checkpoints + quiz + final review +
                 // curveballs — so the readiness meter's question

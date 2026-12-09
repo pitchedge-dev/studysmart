@@ -58,6 +58,7 @@ export function collectWorksheetQuestions(guide: CountableGuide & {
     title?: string;
     practice?: Array<{ problems?: Array<{ question?: string; correctAnswer?: string; answer?: string; explanation?: string }> }>;
     quiz?: { questions?: Array<{ question?: string; correctAnswer?: string; explanation?: string }> };
+    checkpoint?: { questions?: Array<{ question?: string; correctAnswer?: string; explanation?: string }> };
   }>;
   quiz?: Array<{ question?: string; correctAnswer?: string; explanation?: string }>;
   finalReview?: { questions?: Array<{ question?: string; correctAnswer?: string; explanation?: string }> };
@@ -84,6 +85,17 @@ export function collectWorksheetQuestions(guide: CountableGuide & {
       }
     }
     for (const q of mod.quiz?.questions ?? []) {
+      push(q.question, moduleLabel, q.correctAnswer, q.explanation);
+    }
+    // Section checkpoints are the module mastery quizzes — the
+    // field is `checkpoint`, not `quiz` (same Dec 5 shape bug as
+    // lib/questionCount.ts: the old code only read legacy
+    // `mod.quiz`, so a guide's checkpoint questions never reached
+    // the worksheet and its "available" count undercounted the
+    // guide). Legacy `quiz` still counts too; the dedupe above
+    // keeps a question that somehow lives in both from counting
+    // twice.
+    for (const q of mod.checkpoint?.questions ?? []) {
       push(q.question, moduleLabel, q.correctAnswer, q.explanation);
     }
   }
