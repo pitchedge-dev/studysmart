@@ -7,7 +7,12 @@
 import assert from "node:assert";
 import {
   ROAM_MAX_RADIUS,
+  ROAM_NUDGE_STEP,
   ROAM_SPEED,
+  TILE_HOP_HEIGHT,
+  TILE_HOP_MS,
+  hopPosition,
+  nudgeRoamOffset,
   roamFacingAngle,
   stepRoamOffset,
 } from "./arenaWorldRoam";
@@ -48,6 +53,69 @@ import { resolveTapTarget, type TapTargetObject } from "./arenaWorldTap";
 assert.equal(roamFacingAngle(0, 0), null);
 assert.ok(Math.abs((roamFacingAngle(0, -1) ?? 0) - Math.PI) < 1e-9);
 assert.equal(roamFacingAngle(1, 0), Math.PI / 2);
+
+// --- nudgeRoamOffset: one tap visibly moves the avatar (Wave 23
+//     Job C) -----------------------------------------------------------
+// The Dec 9 re-test pressed ArrowRight twice and the pad twice and
+// saw nothing: a ~100ms tap moves the continuous-roam target only
+// ~0.5 units and the avatar's lerp closes part of that, so a tap
+// moved the avatar ~0.2 units. A press now steps the offset by
+// ROAM_NUDGE_STEP at once.
+{
+  // One tap right steps +0.9 in x, nothing in z.
+  const one = nudgeRoamOffset({ x: 0, z: 0 }, "d");
+  assert.ok(Math.abs(one.x - ROAM_NUDGE_STEP) < 1e-9);
+  assert.equal(one.z, 0);
+  // Arrow keys are the same as WASD.
+  const arrow = nudgeRoamOffset({ x: 0, z: 0 }, "arrowright");
+  assert.ok(Math.abs(arrow.x - ROAM_NUDGE_STEP) < 1e-9);
+  const up = nudgeRoamOffset({ x: 0, z: 0 }, "arrowup");
+  assert.ok(Math.abs(up.z + ROAM_NUDGE_STEP) < 1e-9);
+  // Two taps add up: two rights = 1.8 units, plainly visible.
+  const two = nudgeRoamOffset(nudgeRoamOffset({ x: 0, z: 0 }, "d"), "d");
+  assert.ok(Math.abs(two.x - 2 * ROAM_NUDGE_STEP) < 1e-9);
+  // The step never leaves the roam radius: nudging past the edge
+  // clamps to the circle, it does not walk off the board.
+  const edge = nudgeRoamOffset({ x: ROAM_MAX_RADIUS, z: 0 }, "d");
+  assert.ok(Math.abs(Math.hypot(edge.x, edge.z) - ROAM_MAX_RADIUS) < 1e-9);
+  // Case-insensitive (the component lower-cases keys already; the
+  // helper does not depend on it) and unknown keys are no-ops.
+  assert.ok(Math.abs(nudgeRoamOffset({ x: 0, z: 0 }, "D").x - ROAM_NUDGE_STEP) < 1e-9);
+  const still = { x: 1, z: -1 };
+  assert.strictEqual(nudgeRoamOffset(still, " "), still);
+  assert.strictEqual(nudgeRoamOffset(still, "enter"), still);
+  // A custom step is honoured.
+  assert.ok(Math.abs(nudgeRoamOffset({ x: 0, z: 0 }, "w", 0.5).z + 0.5) < 1e-9);
+}
+
+// --- hopPosition: a correct answer visibly jumps the avatar
+//     (Wave 23 Job C) -------------------------------------------------
+// The camera used to follow the avatar's tile 1:1, so a correct
+// answer moved the avatar AND the camera by the same tile and the
+// avatar never changed screen position. The hop arcs the avatar
+// between tiles while the camera lags behind (see ArenaWorld3D).
+{
+  const from = { x: 0, z: 0 };
+  const to = { x: 2.4, z: 0 };
+  // Endpoints are exact, on the ground.
+  assert.deepStrictEqual(hopPosition(from, to, 0), { x: 0, y: 0, z: 0 });
+  assert.deepStrictEqual(hopPosition(from, to, 1), { x: 2.4, y: 0, z: 0 });
+  assert.deepStrictEqual(hopPosition(from, to, -0.5), { x: 0, y: 0, z: 0 });
+  assert.deepStrictEqual(hopPosition(from, to, 1.5), { x: 2.4, y: 0, z: 0 });
+  // Mid-hop the avatar is up in the air, between the tiles.
+  const mid = hopPosition(from, to, 0.5);
+  assert.ok(mid.y > 0.4 && mid.y <= TILE_HOP_HEIGHT, "the hop arcs upward");
+  assert.ok(mid.x > 1 && mid.x < 2.4, "mid-hop is past halfway (ease-out)");
+  // The hop is monotonic in x: no going backwards mid-jump.
+  let prev = -Infinity;
+  for (let i = 0; i <= 10; i++) {
+    const p = hopPosition(from, to, i / 10);
+    assert.ok(p.x >= prev, "the hop never moves backwards");
+    prev = p.x;
+  }
+  // The hop duration constant is the one the component uses.
+  assert.equal(TILE_HOP_MS, 650);
+}
 
 // --- resolveTapTarget ---------------------------------------------------
 function obj(

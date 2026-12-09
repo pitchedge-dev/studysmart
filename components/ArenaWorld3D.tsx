@@ -23,7 +23,13 @@ import {
   type ArenaWorldTheme,
 } from "@/lib/arenaWorldThemes";
 import { resolveTapTarget } from "@/lib/arenaWorldTap";
-import { roamFacingAngle, stepRoamOffset } from "@/lib/arenaWorldRoam";
+import {
+  hopPosition,
+  nudgeRoamOffset,
+  roamFacingAngle,
+  stepRoamOffset,
+  TILE_HOP_MS,
+} from "@/lib/arenaWorldRoam";
 import ArenaQuestionPanel from "./ArenaQuestionPanel";
 import type { ArenaRealmQuestion } from "./ArenaRealm";
 
@@ -332,6 +338,13 @@ export default function ArenaWorld3D({
   onNext,
   onUsePowerUp,
   onAskTutor,
+  /** Wave 23 Job C — fired once, after the scene builds and the
+   *  first frame renders. BattleArena holds the per-question timer
+   *  until this fires: the world is a lazily-loaded chunk, so the
+   *  timer used to tick while Q1 was still behind the "Building
+   *  your 3D world…" fallback and the first question timed out
+   *  before it could be answered. */
+  onReady,
 }: {
   concept: ArenaConcept | null;
   questions: ArenaRealmQuestion[];
@@ -363,12 +376,34 @@ export default function ArenaWorld3D({
   onNext: () => void;
   onUsePowerUp: (kind: ArenaPowerUpKind) => void;
   onAskTutor: () => void;
+  onReady?: () => void;
 }) {
   const total = questions.length;
   const question = questions[current];
   const theme = useMemo(() => classifyArenaConcept(concept), [concept]);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<SceneHandles | null>(null);
+  /** Wave 23 Job C — the tile-advance hop + camera lag (see the
+   *  animation loop): the hop runs from the tile the avatar is
+   *  leaving to the tile it is joining, and the camera chases a
+   *  smoothed tile position instead of the tile itself, so a
+   *  correct answer visibly moves the avatar across the frame.
+   *  `hop` is null when no hop is running. `camBase` is the tile
+   *  the camera is currently looking at. Both are refs — the
+   *  animation loop owns them, React never re-renders for them. */
+  const hopRef = useRef<{
+    from: { x: number; z: number };
+    to: { x: number; z: number };
+    start: number;
+  } | null>(null);
+  /** The tile the avatar's base is on (or hopping towards) — the
+   *  hop starts when this stops matching the current player's
+   *  tile. Null until the first frame, so mounting never hops. */
+  const baseTileRef = useRef<number | null>(null);
+  const camBaseRef = useRef<{ x: number; z: number } | null>(null);
+  const readyFiredRef = useRef(false);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   const keysRef = useRef<Set<string>>(new Set());
   const yawRef = useRef(0.6);
   const roamRef = useRef<{ x: number; z: number }>({ x: 0, z: 0 });
@@ -396,6 +431,9 @@ export default function ArenaWorld3D({
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
+    // A rebuilt scene fires onReady again once its first frame
+    // renders (see the animation loop).
+    readyFiredRef.current = false;
     const width = mount.clientWidth || 640;
     const height = mount.clientHeight || 420;
 
@@ -685,6 +723,13 @@ export default function ArenaWorld3D({
       if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) {
         e.preventDefault();
       }
+      // Wave 23 Job C — one press steps the avatar at once (see
+      // nudgeRoamOffset, lib/arenaWorldRoam.ts): holding still
+      // walks through the animation loop, but a tap now moves
+      // visibly instead of ~0.2 units. A held key repeats
+      // keydown — the continuous roam already covers repeats, so
+      // only the first press nudges.
+      if (!e.repeat) roamRef.current = nudgeRoamOffset(roamRef.current, k);
       keysRef.current.add(k);
     }
     function onKeyUp(e: KeyboardEvent) {
@@ -744,18 +789,70 @@ export default function ArenaWorld3D({
       );
       const turnBase = tilePosition(turnTile);
 
+      // Wave 23 Job C — the tile-advance hop: when the current
+      // player's tile changes (a correct answer), the avatar JUMPS
+      // from its old tile to the new one over TILE_HOP_MS (see
+      // hopPosition, lib/arenaWorldRoam.ts) instead of sliding
+      // with the camera. The old slide was invisible: the camera
+      // followed the tile 1:1, so avatar and camera moved together
+      // and the avatar never changed screen position — the Dec 9
+      // re-test saw "no visible avatar movement" through Q3 even
+      // though the token advanced. A hop interrupted by another
+      // tile change restarts from its current mid-hop position.
+      const now = performance.now();
+      if (baseTileRef.current === null) baseTileRef.current = turnTile;
+      if (baseTileRef.current !== turnTile) {
+        let from: { x: number; z: number };
+        if (hopRef.current) {
+          const mid = hopPosition(
+            hopRef.current.from,
+            hopRef.current.to,
+            (now - hopRef.current.start) / TILE_HOP_MS
+          );
+          from = { x: mid.x, z: mid.z };
+        } else {
+          const prev = tilePosition(baseTileRef.current);
+          from = { x: prev.x, z: prev.z };
+        }
+        hopRef.current = {
+          from,
+          to: { x: turnBase.x, z: turnBase.z },
+          start: now,
+        };
+        baseTileRef.current = turnTile;
+      }
+      let baseX = turnBase.x;
+      let baseZ = turnBase.z;
+      let baseY = 0.16;
+      if (hopRef.current) {
+        const progress = (now - hopRef.current.start) / TILE_HOP_MS;
+        if (progress >= 1) {
+          hopRef.current = null;
+        } else {
+          const hp = hopPosition(
+            hopRef.current.from,
+            hopRef.current.to,
+            progress
+          );
+          baseX = hp.x;
+          baseZ = hp.z;
+          baseY = 0.16 + hp.y;
+        }
+      }
+
       // Move the current player's avatar: keyboard / pad roam
       // (an offset around its tile, via lib/arenaWorldRoam.ts) +
       // the tile itself, which follows the correct-answer count.
+      // The lerp is fast (dt*8, was dt*5) so a tap's nudge lands
+      // in ~0.4s instead of trailing behind the press.
       if (avatar) {
-        const base = turnBase;
         roamRef.current = stepRoamOffset(roamRef.current, keysRef.current, dt);
         const target = new THREE.Vector3(
-          base.x + roamRef.current.x,
-          0.16,
-          base.z + roamRef.current.z
+          baseX + roamRef.current.x,
+          baseY,
+          baseZ + roamRef.current.z
         );
-        avatar.position.lerp(target, Math.min(1, dt * 5));
+        avatar.position.lerp(target, Math.min(1, dt * 8));
         // Face the movement direction.
         const mx =
           (keysRef.current.has("d") || keysRef.current.has("arrowright") ? 1 : 0) -
@@ -883,18 +980,42 @@ export default function ArenaWorld3D({
       // Camera follows the current player's TILE (Wave 19 Job D —
       // see turnBase above), so free-roam movement is visible on
       // screen instead of being cancelled out by the camera.
+      // Wave 23 Job C — the camera chases a SMOOTHED tile position
+      // (camBase, dt*1.5) instead of the tile itself: it used to
+      // sit exactly on the tile, so a correct answer moved the
+      // camera and the avatar by the same tile and the avatar never
+      // changed screen position. Now the avatar hops ahead at
+      // dt*8 while the camera lags behind, so the advance reads as
+      // the avatar moving across the frame — then the camera
+      // catches up. The yaw orbit still works: it offsets from
+      // camBase, not from the avatar.
       if (avatar) {
+        if (!camBaseRef.current) {
+          camBaseRef.current = { x: turnBase.x, z: turnBase.z };
+        }
+        const camBase = camBaseRef.current;
+        const camLerp = Math.min(1, dt * 1.5);
+        camBase.x += (turnBase.x - camBase.x) * camLerp;
+        camBase.z += (turnBase.z - camBase.z) * camLerp;
         const yaw = yawRef.current;
         const camTarget = new THREE.Vector3(
-          turnBase.x + Math.sin(yaw) * 9,
+          camBase.x + Math.sin(yaw) * 9,
           6.5,
-          turnBase.z + Math.cos(yaw) * 9
+          camBase.z + Math.cos(yaw) * 9
         );
         camera.position.lerp(camTarget, Math.min(1, dt * 3));
-        camera.lookAt(turnBase.x, 1.2, turnBase.z);
+        camera.lookAt(camBase.x, 1.2, camBase.z);
       }
 
       renderer.render(scene, camera);
+      // Wave 23 Job C — the world is ready: the scene built and a
+      // frame rendered, so Q1's panel is on screen and the
+      // per-question timer may start (see onReady). Fires once per
+      // scene build.
+      if (!readyFiredRef.current) {
+        readyFiredRef.current = true;
+        onReadyRef.current?.();
+      }
     }
     animate();
     handles.raf = raf;
@@ -943,7 +1064,14 @@ export default function ArenaWorld3D({
   const padButton =
     "flex h-11 w-11 items-center justify-center rounded-xl bg-white/85 text-lg font-extrabold text-ink-800 shadow-md ring-1 ring-ink-200 active:scale-95";
   function padDown(key: string) {
-    return () => keysRef.current.add(key);
+    return () => {
+      // Wave 23 Job C — a pad tap steps the avatar at once (see
+      // nudgeRoamOffset): holding the pad keeps walking through
+      // the animation loop, but a tap alone used to move the
+      // avatar ~0.2 units — invisible.
+      roamRef.current = nudgeRoamOffset(roamRef.current, key);
+      keysRef.current.add(key);
+    };
   }
   function padUp(key: string) {
     return () => keysRef.current.delete(key);

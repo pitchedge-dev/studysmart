@@ -63,3 +63,75 @@ export function roamFacingAngle(mx: number, mz: number): number | null {
   if (mx === 0 && mz === 0) return null;
   return Math.atan2(mx, mz);
 }
+
+/** One discrete step for a single key press / pad tap (Wave 23
+ *  Job C). Holding a key walks continuously through
+ *  stepRoamOffset, but a TAP lasts ~100ms — at speed 5 that moves
+ *  the roam target ~0.5 units, and the avatar's lerp closes only
+ *  part of the gap before the key is released, so a tap moved the
+ *  avatar ~0.2 units (~15px): the Dec 9 re-test's "2× ArrowRight,
+ *  2× pad Move right produced NO visible movement". A press now
+ *  ALSO steps the offset by NUDGE_STEP at once (0.9 units, clamped
+ *  to the roam radius), so one tap visibly moves the avatar
+ *  ~70px and holding keeps walking from there. Unknown keys
+ *  return the offset unchanged. */
+export const ROAM_NUDGE_STEP = 0.9;
+
+export function nudgeRoamOffset(
+  offset: RoamOffset,
+  key: string,
+  step: number = ROAM_NUDGE_STEP,
+  maxRadius: number = ROAM_MAX_RADIUS
+): RoamOffset {
+  const k = (key ?? "").toLowerCase();
+  let mx = 0;
+  let mz = 0;
+  if (k === "w" || k === "arrowup") mz -= 1;
+  else if (k === "s" || k === "arrowdown") mz += 1;
+  else if (k === "a" || k === "arrowleft") mx -= 1;
+  else if (k === "d" || k === "arrowright") mx += 1;
+  else return offset;
+  let x = offset.x + mx * step;
+  let z = offset.z + mz * step;
+  const r = Math.hypot(x, z);
+  if (r > maxRadius) {
+    x *= maxRadius / r;
+    z *= maxRadius / r;
+  }
+  return { x, z };
+}
+
+/** One tile-advance hop (Wave 23 Job C): the avatar's base position
+ *  while it travels from one tile to the next. `progress` is 0–1
+ *  across the hop; the position eases out (fast start, soft
+ *  landing) and arcs up to HOP_HEIGHT at the midpoint, so the move
+ *  reads as a jump, not a slide. Outside 0–1 the endpoints are
+ *  returned exactly (progress ≤ 0 → from, ≥ 1 → to, y = 0).
+ *
+ *  The hop exists because the camera used to follow the avatar's
+ *  tile 1:1 — a correct answer moved the avatar AND the camera by
+ *  the same tile, so the avatar never changed screen position and
+ *  the Dec 9 re-test saw "no visible avatar movement" through Q3
+ *  even though the token advanced. The hop (plus the camera now
+ *  lagging behind the tile, see ArenaWorld3D) makes the advance
+ *  visible: the avatar jumps forward while the camera catches up.
+ */
+export const TILE_HOP_MS = 650;
+export const TILE_HOP_HEIGHT = 0.55;
+
+export function hopPosition(
+  from: RoamOffset,
+  to: RoamOffset,
+  progress: number
+): { x: number; y: number; z: number } {
+  const p = Math.min(1, Math.max(0, progress));
+  if (p <= 0) return { x: from.x, y: 0, z: from.z };
+  if (p >= 1) return { x: to.x, y: 0, z: to.z };
+  // easeOutCubic: fast off the tile, soft landing.
+  const e = 1 - Math.pow(1 - p, 3);
+  return {
+    x: from.x + (to.x - from.x) * e,
+    y: Math.sin(p * Math.PI) * TILE_HOP_HEIGHT,
+    z: from.z + (to.z - from.z) * e,
+  };
+}

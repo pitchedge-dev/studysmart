@@ -407,6 +407,17 @@ export default function BattleArena({
     setWebglAvailable(detectWebGLSupport());
   }, []);
   const arenaWorldMode = resolveArenaWorldMode(webglAvailable);
+  /** Wave 23 Job C — the 3D world is ready (its scene built and
+   *  its first frame rendered). The per-question timer does not
+   *  start in the Realm until this is true: the world is a
+   *  lazily-loaded chunk, so the timer used to tick while Q1 was
+   *  still behind the "Building your 3D world…" fallback and the
+   *  first question timed out before it could be answered.
+   *  ArenaWorld3D fires onReady once per scene build; a new game
+   *  resets this to false until its world is ready. Trivia and
+   *  the 2D realm render their panels synchronously, so they never
+   *  wait on this. */
+  const [worldReady, setWorldReady] = useState(false);
   /** Player-count prompt (Wave 9, item 4d): a guide → Arena
    *  conversion asks how many people are playing BEFORE building.
    *  The pending build waits in this ref until the count is picked. */
@@ -939,6 +950,9 @@ export default function BattleArena({
     }
     const clean = cleanGame(g);
     setGame(clean);
+    // A loaded game mounts a fresh 3D world: the timer waits until
+    // it is ready (see worldReady above).
+    setWorldReady(false);
     setPlayMode(clean.questions.length > 0 ? "trivia" : "flashcards");
     // A saved game loaded this way is not a relay game — the relay
     // roster is fixed only when a game is generated with Relay on.
@@ -1406,6 +1420,9 @@ export default function BattleArena({
     setError(null);
     setLoading(true);
     setGame(null);
+    // A new game means a new 3D world: the timer waits until it is
+    // ready (see worldReady above).
+    setWorldReady(false);
     setFinished(false);
     setGameShortfall(null);
     setGameImageWarning(null);
@@ -1525,7 +1542,14 @@ export default function BattleArena({
       // later has Relay switched on for them. Best-effort, host-only
       // under RLS: relay play on this device never depends on it.
       if (nextRelayRoster && lobbyId) void markLobbyRelay(lobbyId);
-      setTimeLeft(g.timedSecondsPerQuestion ?? null);
+      // Wave 23 Job C — do NOT set the countdown here: the game is
+      // set but the build spinner is still up (the save below has
+      // not finished), so the chip would read "Ns left" while the
+      // timer is not running — the "timer runs while generating"
+      // misreading from the Dec 9 re-test. timeLeft is cleared
+      // instead (a previous game's leftover must not show), and
+      // the timer effect sets the real value the moment it starts.
+      setTimeLeft(null);
       // Signed in? Save the game to the account automatically.
       // An image-only game has no typed topic — save it under the
       // game's own title so it still has a name in Your Study Guides.
@@ -1675,6 +1699,7 @@ export default function BattleArena({
   // Go back to the template choices to pick a different one instead.
   function backToTemplates() {
     setGame(null);
+    setWorldReady(false);
     setFinished(false);
     setError(null);
     setGameShortfall(null);
@@ -2280,8 +2305,14 @@ export default function BattleArena({
   // after the player has answered, and it restarts fresh for every
   // question. Before this fix the interval started on game load, so the
   // first question could time out before the player could answer it.
+  // Wave 23 Job C — the Realm adds one more "not on screen yet":
+  // the 3D world is a lazily-loaded chunk, so Q1's panel (inside
+  // ArenaWorld3D) is not on screen until the world is ready — the
+  // timer waits for worldReady there, or Q1 ticks away behind the
+  // "Building your 3D world…" fallback.
   useEffect(() => {
     if (!game || (playMode !== "trivia" && playMode !== "realm") || !timedSeconds || selected || finished || loading) return;
+    if (playMode === "realm" && arenaWorldMode === "3d" && !worldReady) return;
     // A frozen opponent's timer starts 3s late (Freeze power-up).
     const bonus = freezeBonusRef.current;
     freezeBonusRef.current = 0;
@@ -2291,7 +2322,7 @@ export default function BattleArena({
     }, 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, playMode, current, finished, loading, selected]);
+  }, [game, playMode, current, finished, loading, selected, worldReady]);
 
   // Time ran out on this question: counts as a miss — streak lost, a life lost.
   useEffect(() => {
@@ -2744,6 +2775,7 @@ export default function BattleArena({
 
   function restart() {
     setGame(null);
+    setWorldReady(false);
     setGhost(null);
     setGhostCandidates([]);
     setGhostNote(null);
@@ -4654,6 +4686,7 @@ export default function BattleArena({
               onNext={nextQuestion}
               onUsePowerUp={usePowerUp}
               onAskTutor={openTutorForCurrentMiss}
+              onReady={() => setWorldReady(true)}
                 />
               ) : arenaWorldMode === "2d-fallback" ? (
                 <>

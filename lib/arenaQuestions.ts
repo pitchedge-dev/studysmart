@@ -33,6 +33,11 @@ const STOPWORDS = new Set([
   "via", "than", "then", "also", "such", "one", "two", "more", "most",
   "other", "others", "each", "all", "any", "some", "about", "over",
   "under", "between", "through", "during", "after", "before",
+  // Wave 23 Job C — "these"/"those" carry no fact signal either
+  // ("Which of these is a …?"); without them they leak into the
+  // question's property words (see questionPropertyWords) and a
+  // "which of these" question would match its own filler.
+  "these", "those",
 ]);
 
 /**
@@ -248,6 +253,381 @@ export function explanationClaimsAnotherOption<T extends ArenaQuestionLike>(
 }
 
 /**
+ * Two words that name the same thing up to a plural / superlative
+ * ending: "ocean" vs "oceans", "high" vs "highest", "moon" vs
+ * "moons". Exact equality first; otherwise a shared prefix of at
+ * least 4 letters (either direction) for words of 4+ letters, so a
+ * short word never prefix-matches by accident ("Io" matches only
+ * "Io", "Mars" only "Mars"). The scrub compares the model's own
+ * words across the question and its explanation, and the model
+ * inflects freely — without this, "subsurface oceans" in the
+ * explanation would never match "subsurface ocean" in the question.
+ */
+export function wordsMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4) {
+    const short = a.length <= b.length ? a : b;
+    const long = a.length <= b.length ? b : a;
+    return long.startsWith(short);
+  }
+  return false;
+}
+
+/** Copulas that link a subject to a claimed property ("Io is the
+ *  smallest …", "Ganymede is believed to have …"). */
+const COPULAS = new Set(["is", "are", "was", "were", "has", "have"]);
+
+/** Verbs that end a "which <noun phrase>" category phrase. */
+const CATEGORY_END_VERBS = new Set([
+  "is", "are", "was", "were", "has", "have", "had", "does", "did",
+  "can", "could", "will", "would",
+]);
+
+/**
+ * The category a "which" question asks about — the noun phrase
+ * being selected from, without the distinguishing claim. "Which
+ * moon is believed to have a subsurface ocean?" → ["moon"];
+ * "Which dwarf planet is located in the Kuiper Belt?" →
+ * ["dwarf", "planet"]; "Which is the smallest Galilean moon?" →
+ * ["galilean", "moon"] (the noun is the last content word when
+ * the question opens "Which is …", and the word before it counts
+ * when it is a modifier, not a distinguisher). A non-"which"
+ * question has no category phrase here. The category words are
+ * what every option trivially shares, so they are NOT property
+ * words: an explanation saying "Io is also a Galilean moon"
+ * attributes mere membership, not the claim, and must not trip
+ * the claim checks below.
+ */
+export function categoryWords(question: string): string[] {
+  const tokens = normalizeAnswer(question ?? "").split(" ").filter(Boolean);
+  if (tokens[0] !== "which") return [];
+  let i = 1;
+  while (i < tokens.length && ["of", "these", "those", "one"].includes(tokens[i])) i++;
+  if (i >= tokens.length) return [];
+  const content = contentWords(question ?? "");
+  if (content.length === 0) return [];
+  if (CATEGORY_END_VERBS.has(tokens[i])) {
+    // "Which is the <distinguisher> <modifier> <noun>?" — the noun
+    // is the last content word; the word before it is a category
+    // modifier when it is not itself the distinguisher.
+    const noun = content[content.length - 1];
+    const out = [noun];
+    if (content.length >= 2) {
+      const prev = content[content.length - 2];
+      if (!DISTINGUISHING_WORDS.has(prev)) out.unshift(prev);
+    }
+    return out;
+  }
+  // "Which <noun phrase> <verb> …" — the phrase runs up to the
+  // first verb or distinguisher.
+  const phrase: string[] = [];
+  for (let j = i; j < tokens.length; j++) {
+    const w = tokens[j];
+    if (CATEGORY_END_VERBS.has(w) || DISTINGUISHING_WORDS.has(w)) break;
+    if (!STOPWORDS.has(w) && w.length >= 3) phrase.push(w);
+  }
+  return phrase;
+}
+
+/**
+ * The words that name what makes the answer THE answer — the
+ * question's distinctive words minus the option names (an option
+ * word in the question is the category, e.g. "Jupiter" in "the
+ * largest moon of Jupiter") and minus the category phrase (every
+ * option shares it). "Which moon is believed to have a subsurface
+ * ocean?" → ["believed", "subsurface", "ocean"]; "Which is the
+ * smallest Galilean moon?" → ["smallest"]. A question with no
+ * property words (e.g. "Which planet has the most moons?" —
+ * "most" is a stopword, "planet" the category, "moons" the
+ * category plural) cannot be checked this way — the superlative
+ * itself singles the answer out, and the generation prompt is the
+ * defence there.
+ */
+export function questionPropertyWords(
+  question: string,
+  options: string[]
+): string[] {
+  const optionWords = new Set<string>();
+  for (const o of options ?? []) {
+    for (const w of contentWords(o)) optionWords.add(w);
+  }
+  const category = new Set(categoryWords(question));
+  return contentWords(question).filter(
+    (w) => !optionWords.has(w) && !category.has(w)
+  );
+}
+
+/**
+ * An explanation split into its claims: sentences, then the
+ * clauses either side of "but / while / whereas / however" — a
+ * concession after "but" is a different claim from the list
+ * before it ("Europa is also a moon of Jupiter, but it is
+ * smaller" must not read as one claim listing two moons). Commas
+ * are NOT split points: a list ("Europa, Ganymede, and Callisto
+ * are …") is one claim, and splitting it would hide the list.
+ */
+function explanationSegments(explanation: string): string[] {
+  const text = (explanation ?? "").trim();
+  if (!text) return [];
+  const out: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?;])\s+/)) {
+    for (const clause of sentence.split(
+      /\s+but\s+|\s+while\s+|\s+whereas\s+|\s+however,?\s+/i
+    )) {
+      const c = clause.trim();
+      if (c) out.push(c);
+    }
+  }
+  return out;
+}
+
+/** One option's mention in a text: its option index, the word
+ *  offset where the mention starts, and how many words it spans
+ *  (so the caller can take the window AFTER the mention). */
+type OptionMention = { index: number; at: number; len: number };
+
+/**
+ * Options mentioned in a text, in order of first mention. A
+ * mention is the option's words as a contiguous phrase
+ * (plural/superlative-tolerant per word, so "the Moon" matches
+ * "the Moons"), or — for options whose name is mostly filler
+ * ("One, the Moon") — all of the option's distinctive words
+ * present anywhere in the text. Short names ("Io") match only
+ * as whole words, never as a substring.
+ */
+function optionsMentionedInOrder(
+  text: string,
+  options: string[]
+): OptionMention[] {
+  const words = normalizeAnswer(text).split(" ").filter(Boolean);
+  const found: OptionMention[] = [];
+  options.forEach((opt, index) => {
+    const optWords = normalizeAnswer(opt ?? "").split(" ").filter(Boolean);
+    if (optWords.length === 0) return;
+    for (let start = 0; start + optWords.length <= words.length; start++) {
+      let ok = true;
+      for (let k = 0; k < optWords.length; k++) {
+        if (!wordsMatch(words[start + k], optWords[k])) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        found.push({ index, at: start, len: optWords.length });
+        return;
+      }
+    }
+    // No contiguous phrase: fall back to "all distinctive words
+    // present" (an option like "One, the Moon" is mentioned by
+    // "the Moon" alone).
+    const distinctive = contentWords(opt);
+    if (distinctive.length === 0) return;
+    let firstAt = -1;
+    const allPresent = distinctive.every((dw) => {
+      const at = words.findIndex((w) => wordsMatch(w, dw));
+      if (at === -1) return false;
+      if (firstAt === -1 || at < firstAt) firstAt = at;
+      return true;
+    });
+    if (allPresent && firstAt >= 0) {
+      found.push({ index, at: firstAt, len: 1 });
+    }
+  });
+  found.sort((a, b) => a.at - b.at);
+  return found;
+}
+
+/** Words that mark a segment as a COMPARISON, not a shared-property
+ *  list: "Ganymede is the largest moon, bigger than Europa" ranks
+ *  the options instead of saying they all qualify. */
+const COMPARATIVE_MARKERS = new Set([
+  "than", "more", "less", "bigger", "smaller", "larger", "greater",
+  "faster", "slower", "hotter", "colder", "brighter", "denser",
+  "older", "younger", "stronger", "heavier", "lighter", "deeper",
+  "taller", "wider", "further", "farther",
+]);
+
+/** Words that mark a segment as NOT attributing the property —
+ *  a denial or a contrast ("neither is red", "Io does not"). A
+ *  n't-contraction is two tokens after normalisation ("don't" →
+ *  "don t"), so a lone "t" counts only right after its stem. */
+const NEGATION_MARKERS = new Set([
+  "not", "never", "neither", "nor", "unlike",
+]);
+
+/** Stems of n't-contractions after normalisation ("don" + "t"). */
+const NEGATION_CONTRACTION_STEMS = new Set([
+  "don", "doesn", "isn", "aren", "wasn", "weren", "can", "couldn",
+  "wouldn", "shouldn", "didn", "hasn", "haven",
+]);
+
+/** True when a normalised token list contains a negation: a
+ *  negation word, or a n't-contraction ("don t"). */
+function hasNegation(tokens: string[]): boolean {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (NEGATION_MARKERS.has(t)) return true;
+    if (t === "t" && i > 0 && NEGATION_CONTRACTION_STEMS.has(tokens[i - 1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when a "which" question's own explanation lists TWO OR MORE
+ * options as sharing the property the question asks for — the Dec 9
+ * re-test's Q8 and Q12, which the Wave 22 check missed for two
+ * different reasons:
+ *
+ * - Q8 "Which moon is believed to have a subsurface ocean?" keyed
+ *   Europa, explanation "Europa, Ganymede, and Callisto are
+ *   believed to have subsurface oceans": explanationClaimsAnotherOption
+ *   needs an also-family marker ("also", "one of", "including") and
+ *   this explanation has none — it is a plain list. This check
+ *   reads the list itself: one segment names ≥2 options AND ≥2
+ *   property words, so the key is not unique.
+ * - Q12 "Which moon has the highest potential for extraterrestrial
+ *   life?" keyed Europa, explanation "Europa, Titan, and Enceladus
+ *   are all believed to have a high potential …": isBareMembershipQuestion
+ *   returns false ("highest" is a distinguisher), so the old check
+ *   never ran at all. A superlative does single one member out —
+ *   unless the explanation itself says several members share the
+ *   property, which is what this check listens for. The
+ *   distinguisher is no exemption when the explanation concedes
+ *   the property is shared.
+ *
+ * A segment is skipped when it compares instead of listing (a
+ * comparative marker: "bigger than Europa" ranks, it does not
+ * share) or denies (a negation marker). A good superlative
+ * question survives: "Ganymede is the largest moon, bigger than
+ * Europa" is a comparison, and "Europa is also a moon of
+ * Jupiter" names one option, not two. The check needs ≥2 property
+ * words in the segment, so a one-word property ("most moons")
+ * cannot trip it — the superlative is the defence there.
+ */
+export function explanationListsMultipleOptionsAsQualifying<
+  T extends ArenaQuestionLike
+>(q: T): boolean {
+  if (!/^\s*which\b/i.test(q?.question ?? "")) return false;
+  const options = (q?.options ?? []).map((o) => (o ?? "").trim()).filter(Boolean);
+  if (options.length < 2) return false;
+  const property = questionPropertyWords(q.question, options);
+  if (property.length === 0) return false;
+  for (const segment of explanationSegments(q?.explanation ?? "")) {
+    const tokens = normalizeAnswer(segment).split(" ").filter(Boolean);
+    if (tokens.some((t) => COMPARATIVE_MARKERS.has(t))) continue;
+    if (hasNegation(tokens)) continue;
+    const distinct = new Set(
+      optionsMentionedInOrder(segment, options).map((m) => m.index)
+    );
+    if (distinct.size < 2) continue;
+    const propertyHits = property.filter((pw) =>
+      tokens.some((t) => wordsMatch(t, pw))
+    );
+    if (propertyHits.length >= 2) return true;
+  }
+  return false;
+}
+
+/** "The answer is X" (or "The correct answer is X") naming an
+ *  option — the explanation's own verdict on which option is
+ *  right. */
+const ANSWER_IS_PATTERN =
+  /(?:the\s+)?(?:correct\s+)?answer\s+is\s+([^.,;!?\n]+)/i;
+
+/** Ordinals that rank an option BELOW the claimed one ("second
+ *  largest") — the option is not being named as the answer. */
+const RANKING_WORDS = new Set([
+  "second", "third", "fourth", "fifth", "sixth", "next",
+]);
+
+/**
+ * True when a question's own explanation attributes the claimed
+ * property — or the answer itself — to a DIFFERENT option than
+ * the key. The Dec 9 re-test's Q15: key Europa for "Which is the
+ * smallest Galilean moon?", explanation "Io is the smallest
+ * Galilean moon." The repair's explanation-switch never fired
+ * (the explanation also names Europa, in its first sentence, so
+ * the key's coverage was as high as Io's), and no check looked
+ * for the contradiction at all — the question shipped with a key
+ * its own explanation calls wrong.
+ *
+ * Two shapes:
+ * (a) "The answer is X" naming a non-key option — the model's
+ *     own verdict, stated outright.
+ * (b) Subject-claim: a sentence whose FIRST-mentioned option is
+ *     a non-key option, and the window after it (up to the next
+ *     option mention) links that option to the claim with a
+ *     copula plus a distinguishing word ("Io is the smallest …")
+ *     or at least two property words ("Ganymede is believed to
+ *     have a subsurface ocean"). The first-mention rule is what
+ *     keeps benign lists safe: "Io, Europa, Ganymede and
+ *     Callisto are the Galilean moons" names Io first but links
+ *     nothing to it before Europa appears, and "Europa is the
+ *     smallest …, smaller than Io" names the KEY first. Mere
+ *     membership never trips it ("Io is also a Galilean moon"
+ *     links no distinguishing word and only the category words,
+ *     which questionPropertyWords excludes), and a ranked option
+ *     ("Ganymede is the second largest") is skipped.
+ *
+ * The check needs the key to resolve to an option; a question
+ * whose stored answer matches nothing is unresolvable here and
+ * is handled by the repair's own fallbacks.
+ */
+export function explanationAttributesClaimToOtherOption<
+  T extends ArenaQuestionLike
+>(q: T): boolean {
+  const options = (q?.options ?? []).map((o) => (o ?? "").trim()).filter(Boolean);
+  if (options.length < 2) return false;
+  const keyIdx = options.findIndex((o) => sameAnswer(o, q.correctAnswer));
+  if (keyIdx < 0) return false;
+  const explanation = q?.explanation ?? "";
+
+  // (a) "The answer is X" — the model's own verdict.
+  const verdict = explanation.match(ANSWER_IS_PATTERN);
+  if (verdict) {
+    const named = normalizeAnswer(verdict[1] ?? "");
+    const namedIdx = options.findIndex(
+      (o) =>
+        sameAnswer(o, verdict[1] ?? "") ||
+        named === normalizeAnswer(o) ||
+        named.startsWith(`${normalizeAnswer(o)} `)
+    );
+    if (namedIdx >= 0 && namedIdx !== keyIdx) return true;
+  }
+
+  // (b) Subject-claim.
+  const property = questionPropertyWords(q.question, options);
+  const distinguishing = contentWords(q.question).filter(
+    (w) =>
+      DISTINGUISHING_WORDS.has(w) ||
+      claimedKnownForTrait(q.question).includes(w)
+  );
+  for (const sentence of explanation.split(/(?<=[.!?;])\s+/)) {
+    const mentioned = optionsMentionedInOrder(sentence, options);
+    if (mentioned.length === 0) continue;
+    const first = mentioned[0];
+    if (first.index === keyIdx) continue;
+    const words = normalizeAnswer(sentence).split(" ").filter(Boolean);
+    const windowEnd =
+      mentioned.length > 1 ? mentioned[1].at : words.length;
+    const window = words.slice(first.at + first.len, windowEnd);
+    if (window.length === 0) continue;
+    if (window.some((t) => RANKING_WORDS.has(t))) continue;
+    if (!window.some((t) => COPULAS.has(t))) continue;
+    const hasDistinguishing = distinguishing.some((dw) =>
+      window.some((t) => wordsMatch(t, dw))
+    );
+    const propertyHits = property.filter((pw) =>
+      window.some((t) => wordsMatch(t, pw))
+    );
+    if (hasDistinguishing || propertyHits.length >= 2) return true;
+  }
+  return false;
+}
+
+/**
  * Repair one generated question, or return null when it cannot be
  * trusted and must be dropped (the caller generates a replacement).
  *
@@ -263,18 +643,34 @@ export function explanationClaimsAnotherOption<T extends ArenaQuestionLike>(
  * 3. Otherwise trust the stored answer's own words, if they clearly
  *    point at one option (≥ 60% of its words).
  * 4. Otherwise the question is unanswerable — drop it.
- * 5. (Wave 22 Job C) Whatever the answer resolved to, the question
- *    is dropped when its own explanation shows it cannot be
- *    trusted: a "known for" claim the explanation contradicts with
- *    a rival trait (hasUnsupportedKnownForClaim — the Dec 9
+ * 5. (Wave 22 Job C, extended Wave 23 Job C) Whatever the answer
+ *    resolved to, the question is dropped when its own explanation
+ *    shows it cannot be trusted: a "known for" claim the explanation
+ *    contradicts with a rival trait (hasUnsupportedKnownForClaim — the Dec 9
  *    Titan/ring-system key, whose explanation said Titan is known
- *    for its thick atmosphere), or a bare membership question
- *    whose explanation admits another option is also right
+ *    for its thick atmosphere), a bare membership question whose
+ *    explanation admits another option is also right
  *    (explanationClaimsAnotherOption — the Dec 9
- *    three-moons-of-Jupiter and Kuiper dwarf-planet questions).
- *    Where the scrub cannot verify a fact from the question alone,
- *    dropping is the safe failure — the server refills dropped
- *    slots in its top-up loop.
+ *    three-moons-of-Jupiter and Kuiper dwarf-planet questions), a
+ *    "which" question whose explanation LISTS two or more options
+ *    as sharing the asked-for property
+ *    (explanationListsMultipleOptionsAsQualifying — the Dec 9 Q8
+ *    subsurface-ocean list, which has no also-marker, and Q12,
+ *    whose "highest" exempted it from the bare-membership check
+ *    even though its explanation lists three high-potential
+ *    moons), or an explanation that attributes the claim — or the
+ *    answer itself — to a different option than the key
+ *    (explanationAttributesClaimToOtherOption — the Dec 9 Q15,
+ *    whose explanation says "Io is the smallest" while keying
+ *    Europa). Where the scrub cannot verify a fact from the
+ *    question alone, dropping is the safe failure — the server
+ *    refills dropped slots in its top-up loop.
+ *    The last two checks ALSO run on the RAW question below, before
+ *    any repair: when the model disagrees with itself (its key says
+ *    Europa, its explanation says Io is the smallest), no repair
+ *    can pick the right side — the explanation-switch would just
+ *    bless the explanation's wrong fact — so the question is
+ *    dropped outright instead of repaired into a wrong key.
  *
  * The correct answer is always rewritten to the EXACT text of the
  * option it names, so client-side exact matching can never disagree
@@ -297,6 +693,22 @@ export function repairQuestion<T extends ArenaQuestionLike>(
   }
   const explanation = q?.explanation ?? "";
 
+  // Wave 23 Job C — the model disagreeing with itself is not
+  // repairable. When the stored answer already names an option and
+  // the explanation lists several options as sharing the property
+  // or attributes the claim to another option, the question is
+  // dropped before any repair: the explanation-switch below would
+  // otherwise resolve the disagreement by trusting the
+  // explanation — and the explanation is the side that is wrong
+  // (Dec 9 Q15: the explanation's "Io is the smallest" is false;
+  // switching the key to Io would ship a factually wrong answer).
+  if (
+    explanationListsMultipleOptionsAsQualifying(q) ||
+    explanationAttributesClaimToOtherOption(q)
+  ) {
+    return null;
+  }
+
   // Wave 22 Job C — a repaired question is only playable when its
   // single correct answer is actually single (a "which of these"
   // question whose explanation admits another option is also right
@@ -311,6 +723,8 @@ export function repairQuestion<T extends ArenaQuestionLike>(
     const resolved = { ...q, options, correctAnswer: options[idx] };
     if (hasUnsupportedKnownForClaim(resolved)) return null;
     if (explanationClaimsAnotherOption(resolved)) return null;
+    if (explanationListsMultipleOptionsAsQualifying(resolved)) return null;
+    if (explanationAttributesClaimToOtherOption(resolved)) return null;
     return resolved;
   };
 
