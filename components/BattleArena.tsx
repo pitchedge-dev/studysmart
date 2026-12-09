@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   ArrowLeft,
@@ -64,12 +64,16 @@ import {
   buildSpotTheLieRequest,
   buildTemplatesRequest,
   canGenerateGame,
+  clampArenaSeconds,
   correctAnswerAward,
+  dedupeArenaCards,
   deriveCardsFromQuestions,
   lieRoundSourceText,
+  matchingPairsFromCards,
   matchingProgressLabel,
   MAX_ARENA_QUESTIONS,
   shouldRetryShortGame,
+  shouldStartArenaTimer,
   SPOT_THE_LIE_BASE_POINTS,
   validateArenaQuestionCount,
   validateSpotTheLieRound,
@@ -300,14 +304,26 @@ const CONFETTI_COLORS = [
  *  game with no cards gets them derived from its questions (front =
  *  question, back = correct answer), so matching and flashcards can
  *  always play from the generated set — a matching-type game that
- *  came back card-less used to hide those modes entirely. */
+ *  came back card-less used to hide those modes entirely.
+ *  Wave 25 Job B — two more clean-ups on load: the per-question
+ *  seconds are clamped to the 15–60s floor/cap (a game stored
+ *  before the Wave 23 clamp — cached, saved, or browsed — can
+ *  otherwise arrive with a 5s timer that times Q1 out on launch),
+ *  and model-provided cards are deduped by front AND back (two
+ *  questions sharing one correct answer shipped two identical
+ *  answer cards into Matching). */
 function cleanGame(g: GameData): GameData {
   const questions = dedupeQuestions(g.questions);
   const cards =
     g.cards && g.cards.length > 0
-      ? g.cards
+      ? dedupeArenaCards(g.cards)
       : deriveCardsFromQuestions(questions);
-  return { ...g, questions, cards };
+  return {
+    ...g,
+    questions,
+    cards,
+    timedSecondsPerQuestion: clampArenaSeconds(g.timedSecondsPerQuestion),
+  };
 }
 
 export default function BattleArena({
@@ -418,6 +434,24 @@ export default function BattleArena({
    *  the 2D realm render their panels synchronously, so they never
    *  wait on this. */
   const [worldReady, setWorldReady] = useState(false);
+  /** Wave 25 Job B — the trivia twin of worldReady: the Q1 panel
+   *  is actually displayed. The per-question timer does not start
+   *  in trivia mode until this is true — the panel mounts only
+   *  once the build spinner is gone and the question is on screen,
+   *  so the timer can no longer tick while Q1 is still behind the
+   *  spinner or before its first paint (the Dec 9 re-test's "Quiz
+   *  showdown" Q1 timeout on launch: the old gate was `loading`
+   *  alone, and a game that landed with a short timer — or a slow
+   *  first paint — arrived at "0s left"). The panel remounts per
+   *  question (key={current}), so the ref fires null-then-node on
+   *  every advance and the timer restarts only after the new
+   *  question is displayed. A stable useCallback identity, so React
+   *  calls it only on mount/unmount — an inline ref would detach
+   *  and re-attach on every render. */
+  const [triviaPanelReady, setTriviaPanelReady] = useState(false);
+  const triviaPanelRef = useCallback((node: HTMLDivElement | null) => {
+    setTriviaPanelReady(node !== null);
+  }, []);
   /** Player-count prompt (Wave 9, item 4d): a guide → Arena
    *  conversion asks how many people are playing BEFORE building.
    *  The pending build waits in this ref until the count is picked. */
@@ -746,13 +780,25 @@ export default function BattleArena({
   const [pickedBack, setPickedBack] = useState<number | null>(null);
   const [matchMessage, setMatchMessage] = useState<string | null>(null);
   const [matchScore, setMatchScore] = useState(0);
-  const shuffledBacks = useMemo(
-    () =>
-      game?.cards
-        ? shuffle(game.cards.map((c, i) => ({ back: c.back, index: i })))
-        : [],
+  /** Wave 25 Job B — the pairs Matching actually plays from
+   *  (matchingPairsFromCards, lib/arenaGenerate.ts): "which of
+   *  these" stems filtered out, each answer exactly once — so the
+   *  right-hand column can never show a duplicate answer card and
+   *  every pair is unique. Flashcards keep the full card set; only
+   *  Matching plays from this pool. Indices in `matched` /
+   *  `shuffledBacks` refer to THIS array, never to game.cards. */
+  const matchingCards = useMemo(
+    () => (game?.cards ? matchingPairsFromCards(game.cards) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [game]
+  );
+  const shuffledBacks = useMemo(
+    () =>
+      matchingCards.length > 0
+        ? shuffle(matchingCards.map((c, i) => ({ back: c.back, index: i })))
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [matchingCards]
   );
 
   const playerCount =
@@ -1239,6 +1285,14 @@ export default function BattleArena({
     const o = opts ?? currentArenaOptions();
     setError(null);
     setTemplatesError(null);
+    // Wave 25 Job B — clear the CONCEPTS error too: the two idea
+    // paths share one setup screen, and a failed "Choose your game
+    // mode" left its red banner visible next to the working
+    // templates after "Browse game ideas" succeeded (Dec 9
+    // re-test: the stale error banner stayed visible). Starting
+    // either idea path clears both idea errors; a new failure sets
+    // only its own.
+    setConceptsError(null);
     setTemplatesLoading(true);
     setGame(null);
     setFinished(false);
@@ -1304,6 +1358,11 @@ export default function BattleArena({
     const o = opts ?? currentArenaOptions();
     setError(null);
     setConceptsError(null);
+    // Wave 25 Job B — clear the TEMPLATES error too (mirror of the
+    // generateTemplates fix above): starting either idea path clears
+    // both idea errors, so a stale banner from the other path can
+    // never outlive a new attempt or a later success.
+    setTemplatesError(null);
     setConceptsLoading(true);
     setGame(null);
     setFinished(false);
@@ -1418,6 +1477,13 @@ export default function BattleArena({
     if (loading) return;
     const resolvedPlayers = players ?? playerCount;
     setError(null);
+    // Wave 25 Job B — a full-game build supersedes any stale idea
+    // error too: the concepts/templates banners render whenever
+    // their error is set (they are not gated on !game), so a failed
+    // "Choose your game mode" would otherwise stay visible under
+    // the game built afterwards. A new build clears both.
+    setConceptsError(null);
+    setTemplatesError(null);
     setLoading(true);
     setGame(null);
     // A new game means a new 3D world: the timer waits until it is
@@ -2310,9 +2376,28 @@ export default function BattleArena({
   // ArenaWorld3D) is not on screen until the world is ready — the
   // timer waits for worldReady there, or Q1 ticks away behind the
   // "Building your 3D world…" fallback.
+  // Wave 25 Job B — trivia gets the same "on screen" gate
+  // (shouldStartArenaTimer, lib/arenaGenerate.ts): the timer waits
+  // for triviaPanelReady, set by the Q1 panel's mount ref — the
+  // Dec 9 re-test's "Quiz showdown" Q1 timed out on launch with
+  // only `loading` as the gate. The gate is the pure helper so the
+  // node tests can pin every branch.
   useEffect(() => {
-    if (!game || (playMode !== "trivia" && playMode !== "realm") || !timedSeconds || selected || finished || loading) return;
-    if (playMode === "realm" && arenaWorldMode === "3d" && !worldReady) return;
+    if (
+      !shouldStartArenaTimer({
+        hasGame: !!game,
+        playMode,
+        timedSeconds,
+        selected,
+        finished,
+        loading,
+        arenaWorldMode,
+        worldReady,
+        triviaPanelReady,
+      })
+    )
+      return;
+    if (!timedSeconds) return;
     // A frozen opponent's timer starts 3s late (Freeze power-up).
     const bonus = freezeBonusRef.current;
     freezeBonusRef.current = 0;
@@ -2322,7 +2407,7 @@ export default function BattleArena({
     }, 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, playMode, current, finished, loading, selected, worldReady]);
+  }, [game, playMode, current, finished, loading, selected, worldReady, triviaPanelReady]);
 
   // Time ran out on this question: counts as a miss — streak lost, a life lost.
   useEffect(() => {
@@ -2803,7 +2888,7 @@ export default function BattleArena({
   }
 
   function pickMatch(frontIdx: number | null, backIdx: number | null) {
-    if (!game?.cards) return;
+    if (matchingCards.length === 0) return;
     if (frontIdx !== null) setPickedFront(frontIdx);
     if (backIdx !== null) setPickedBack(backIdx);
     const f = frontIdx !== null ? frontIdx : pickedFront;
@@ -2829,7 +2914,8 @@ export default function BattleArena({
     ? overtime.questions[overtime.qIndex]
     : undefined;
   const cards = game?.cards ?? [];
-  const matchDone = cards.length > 0 && matched.size === cards.length;
+  const matchDone =
+    matchingCards.length > 0 && matched.size === matchingCards.length;
   const rankedPlayers = playerStats
     .map((s, i) => ({
       player: i + 1,
@@ -3969,7 +4055,7 @@ export default function BattleArena({
                   ? `Card ${cardIndex + 1} of ${cards.length}`
                   : playMode === "blitz"
                     ? "Blitz — 60 seconds, +3s per 5-streak"
-                    : matchingProgressLabel(matched.size, cards.length)}
+                    : matchingProgressLabel(matched.size, matchingCards.length)}
             </span>
           </div>
           {game.gameDescription && (
@@ -4010,7 +4096,15 @@ export default function BattleArena({
                 "trivia",
                 "blitz",
                 ...(hasLieSource ? (["spot-the-lie"] as PlayMode[]) : []),
-                ...(hasCards ? (["flashcards", "matching"] as PlayMode[]) : []),
+                ...(hasCards ? (["flashcards"] as PlayMode[]) : []),
+                // Wave 25 Job B — Matching is offered only when its
+                // pool is non-empty: a game whose every card is a
+                // "which of these" stem (or a duplicate answer) has
+                // no pairs to play, so the mode stays hidden instead
+                // of opening on a blank board.
+                ...(matchingCards.length > 0
+                  ? (["matching"] as PlayMode[])
+                  : []),
               ] as PlayMode[]
             ).map((pm) => (
                 <button
@@ -4345,7 +4439,7 @@ export default function BattleArena({
           )}
 
           {playMode === "trivia" && question && !overtime && (
-            <div key={current} className="arena-slide-in mt-4">
+            <div key={current} ref={triviaPanelRef} className="arena-slide-in mt-4">
               <div className="progress-track mt-3">
                 <div
                   className="progress-fill"
@@ -4788,18 +4882,18 @@ export default function BattleArena({
             </div>
           )}
 
-          {playMode === "matching" && cards.length > 0 && (
+          {playMode === "matching" && matchingCards.length > 0 && (
             <div className="mt-4">
               <p className="text-sm leading-relaxed text-ink-400">
                 Tap one card on each side to make a pair. Score: {matchScore} pts
-                · {matchingProgressLabel(matched.size, cards.length)}.
+                · {matchingProgressLabel(matched.size, matchingCards.length)}.
               </p>
               {matchMessage && (
                 <p className="mt-2 text-sm font-bold text-ink-700">{matchMessage}</p>
               )}
               <div className="mt-3 grid grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  {cards.map((c, i) => (
+                  {matchingCards.map((c, i) => (
                     <button
                       key={i}
                       type="button"

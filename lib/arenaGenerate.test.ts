@@ -148,11 +148,20 @@ assert.strictEqual(
 );
 
 // --- deriveCardsFromQuestions: every mode plays from the set --------
-const cards = deriveCardsFromQuestions(validGame(20).questions);
+// Twenty questions with twenty DISTINCT answers (the shared
+// validGame fixture answers "Alpha" to everything — with the Wave 25
+// Job B back-dedupe that is correctly ONE card, not twelve: twelve
+// identical "Alpha" answer cards would be unplayable as matching).
+const distinctAnswerQuestions = Array.from({ length: 20 }, (_, i) => ({
+  ...validQuestion(i),
+  options: [`Answer ${i + 1}`, "b", "c", "d"],
+  correctAnswer: `Answer ${i + 1}`,
+}));
+const cards = deriveCardsFromQuestions(distinctAnswerQuestions);
 assert.strictEqual(cards.length, 12, "cards are capped at 12 pairs");
 assert.deepStrictEqual(cards[0], {
   front: "Arena question 1 about photosynthesis?",
-  back: "Alpha",
+  back: "Answer 1",
 });
 assert.strictEqual(deriveCardsFromQuestions([]).length, 0);
 assert.strictEqual(

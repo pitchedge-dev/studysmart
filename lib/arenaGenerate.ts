@@ -315,26 +315,149 @@ export function mergeGameBatches(
  * student asked for concept cards — so matching and flashcards can
  * always play from the generated set instead of vanishing when a
  * matching-type game comes back card-less. Capped at 12 pairs and
- * deduped by normalized front, so a repeated question never makes a
- * duplicate card.
+ * deduped by normalized front AND normalized back, so a repeated
+ * question never makes a duplicate card — and two different
+ * questions with the SAME correct answer never make two identical
+ * answer cards (Wave 25 Job B, Dec 9 re-test: Callisto ×2 and
+ * Ganymede ×2 in the Matching view made pairs non-unique — the
+ * player could not tell which "Callisto" went with which front).
  */
 export function deriveCardsFromQuestions(
   questions: ArenaGameQuestion[],
   maxCards = 12
 ): ArenaGameCard[] {
-  const seen = new Set<string>();
+  const seenFronts = new Set<string>();
+  const seenBacks = new Set<string>();
   const cards: ArenaGameCard[] = [];
   for (const q of questions ?? []) {
     const front = (q?.question ?? "").trim();
     const back = (q?.correctAnswer ?? "").trim();
     if (!front || !back) continue;
-    const key = normalizeAnswer(front);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const frontKey = normalizeAnswer(front);
+    const backKey = normalizeAnswer(back);
+    if (seenFronts.has(frontKey) || seenBacks.has(backKey)) continue;
+    seenFronts.add(frontKey);
+    seenBacks.add(backKey);
     cards.push({ front, back });
     if (cards.length >= maxCards) break;
   }
   return cards;
+}
+
+/**
+ * Wave 25 Job B — dedupe a card set the model returned directly.
+ * Model-provided cards bypass deriveCardsFromQuestions (the route
+ * uses them as-is), so the same duplicate-back defect reached play
+ * from that path too. Keep the first card for each normalized front
+ * and each normalized back; drop cards with an empty front or back.
+ * Pure — the route applies it before caching/serving, and cleanGame
+ * applies it to games loaded from anywhere else (saved, browsed).
+ */
+export function dedupeArenaCards(
+  cards: ArenaGameCard[] | null | undefined
+): ArenaGameCard[] {
+  const seenFronts = new Set<string>();
+  const seenBacks = new Set<string>();
+  const out: ArenaGameCard[] = [];
+  for (const c of cards ?? []) {
+    const front = (c?.front ?? "").trim();
+    const back = (c?.back ?? "").trim();
+    if (!front || !back) continue;
+    const frontKey = normalizeAnswer(front);
+    const backKey = normalizeAnswer(back);
+    if (seenFronts.has(frontKey) || seenBacks.has(backKey)) continue;
+    seenFronts.add(frontKey);
+    seenBacks.add(backKey);
+    out.push({ front, back });
+  }
+  return out;
+}
+
+/**
+ * Wave 25 Job B — true when a card front is a "which of these"
+ * stem ("Which of these moons is known for being heavily
+ * cratered?", "Which of the following …?"). A stem like that is a
+ * multiple-choice question WITHOUT its options: as a matching
+ * front it is unanswerable — the player sees the stem and one
+ * answer with no options to choose from — so it never belongs in
+ * the matching pool. The trivia question itself is untouched (with
+ * its four options it is a fair question); only the matching pool
+ * filters it.
+ */
+export function isWhichOfTheseQuestion(text: string | null | undefined): boolean {
+  return /^\s*which of (these|the following)\b/i.test(text ?? "");
+}
+
+/**
+ * Wave 25 Job B — the matching pool for a card set: the pairs
+ * Matching actually plays from. "Which of these" stems are
+ * filtered out (see isWhichOfTheseQuestion), and each answer
+ * appears exactly once (dedupe by normalized back, keep first) —
+ * so the right-hand column can never show the same answer twice
+ * and every pair is unique. The full card set is untouched:
+ * flashcards keep every card; only Matching plays from this pool.
+ */
+export function matchingPairsFromCards(
+  cards: ArenaGameCard[] | null | undefined
+): ArenaGameCard[] {
+  const seenBacks = new Set<string>();
+  const out: ArenaGameCard[] = [];
+  for (const c of cards ?? []) {
+    const front = (c?.front ?? "").trim();
+    const back = (c?.back ?? "").trim();
+    if (!front || !back) continue;
+    if (isWhichOfTheseQuestion(front)) continue;
+    const backKey = normalizeAnswer(back);
+    if (seenBacks.has(backKey)) continue;
+    seenBacks.add(backKey);
+    out.push({ front, back });
+  }
+  return out;
+}
+
+/**
+ * Wave 25 Job B — the per-question timer's start gate, as a pure
+ * decision (the component wires it into the timer effect). The
+ * timer starts ONLY while the current question is actually on
+ * screen and answerable — the same rule the Realm already had via
+ * worldReady, now extended to trivia ("Quiz showdown"):
+ *
+ * - no game, no timer, a selected answer, a finished game, or a
+ *   game still loading: never start;
+ * - Realm on a 3D browser: wait for worldReady (the lazily-loaded
+ *   world — Wave 23 Job C);
+ * - Realm on the 2D fallback: the board renders synchronously, so
+ *   no wait;
+ * - Trivia: wait for triviaPanelReady — the Q1 panel mounts only
+ *   when the build spinner is gone and the question is displayed,
+ *   so the timer can no longer tick while Q1 is still behind the
+ *   spinner or before its first paint.
+ */
+export function shouldStartArenaTimer(input: {
+  hasGame: boolean;
+  playMode: string;
+  timedSeconds: number | undefined;
+  selected: string | null;
+  finished: boolean;
+  loading: boolean;
+  arenaWorldMode: string;
+  worldReady: boolean;
+  triviaPanelReady: boolean;
+}): boolean {
+  if (!input.hasGame) return false;
+  if (input.playMode !== "trivia" && input.playMode !== "realm") return false;
+  if (!input.timedSeconds) return false;
+  if (input.selected) return false;
+  if (input.finished) return false;
+  if (input.loading) return false;
+  if (
+    input.playMode === "realm" &&
+    input.arenaWorldMode === "3d" &&
+    !input.worldReady
+  )
+    return false;
+  if (input.playMode === "trivia" && !input.triviaPanelReady) return false;
+  return true;
 }
 
 /**
@@ -883,7 +1006,15 @@ export function classifyGameError(err: unknown): GameErrorKind {
     text.includes("resource exhausted") ||
     text.includes("too many requests") ||
     text.includes("unavailable") ||
-    text.includes("high demand")
+    text.includes("high demand") ||
+    // Wave 25 Job B — Pollinations' free-tier 429 carries only its
+    // body text ("Free limit reached: 1 reply every 45 seconds per
+    // IP") — no code, no "rate limit" — so a rate-limited chain
+    // used to be classified as a generic provider failure instead
+    // of overload. Match the body text (same patterns as
+    // isOverloadedError in lib/providers.ts).
+    text.includes("free limit reached") ||
+    text.includes("1 reply every")
   ) {
     return "overloaded";
   }
