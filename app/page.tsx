@@ -50,6 +50,14 @@ import {
 } from "@/lib/errorTracking";
 import { clearGuestActivity, useActivity } from "@/lib/activity";
 import {
+  FINAL_REVIEW_CHECKPOINT_KEY,
+  checkpointKeyForModule,
+  emptyGuideProgress,
+  loadGuideProgress,
+  updateGuideProgress,
+  type GuideProgressSnapshot,
+} from "@/lib/guideProgress";
+import {
   resolveEffectiveSiteVersion,
   SITE_VERSION_LABELS,
 } from "@/lib/accessCodes";
@@ -3735,13 +3743,21 @@ export default function Home() {
   );
   let cardIndex = 0;
 
-  // Live progress, kept in local state only and saved automatically as you work.
+  // Live progress, saved automatically as you work — and restored
+  // on load (Wave 22 Job B). It used to live only in this state,
+  // so a reload reset "Your progress" to 0 and the readiness meter
+  // to its module-only score; it now persists per (account, guide
+  // copy) in localStorage (lib/guideProgress.ts) — see the restore
+  // / save effects below. Checkpoint keys are the canonical
+  // `module-<n>` shape both views share (GuideView already used
+  // it; this view used bare numbers before this wave, which would
+  // have double-counted a checkpoint answered in both views).
   const [practiceProgress, setPracticeProgress] = useState({
     answered: 0,
     correct: 0,
   });
   const [checkpointByModule, setCheckpointByModule] = useState<
-    Record<number, { answered: number; correct: number }>
+    Record<string, { answered: number; correct: number }>
   >({});
   const checkpointProgress = Object.values(checkpointByModule).reduce(
     (acc, v) => ({ answered: acc.answered + v.answered, correct: acc.correct + v.correct }),
@@ -3765,6 +3781,50 @@ export default function Home() {
     Object.values(bestScores).length > 0
       ? Math.max(...Object.values(bestScores))
       : null;
+
+  // Progress persistence (Wave 22 Job B) — the guide copy on
+  // screen, and the restored snapshot the child components sync
+  // their own answer maps from. The guide key is the saved row id
+  // when known (`guide:<id>`, set together with the guide when it
+  // is generated or opened), else the content-hash local key — the
+  // same identity GuideExtras and the error tracker use, so the
+  // progress follows the guide between this view and /guide/[id].
+  // `progressRestoredKey` is null until the snapshot for THIS
+  // account + guide has actually loaded, so the mount-time empty
+  // state can never be saved over stored progress. The key carries
+  // the signed-in user id, so one account's answers never leak to
+  // the next account on a shared device.
+  const progressGuideKey = result
+    ? currentGuideId ??
+      localGuideKey(result.guideTitle ?? "Study guide", result.studyGuide ?? "")
+    : null;
+  const [progressSnapshot, setProgressSnapshot] = useState<GuideProgressSnapshot>(() => emptyGuideProgress());
+  const [progressRestoredKey, setProgressRestoredKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!progressGuideKey) return;
+    const snapshot = loadGuideProgress(user?.id ?? null, progressGuideKey) ?? emptyGuideProgress();
+    setProgressSnapshot(snapshot);
+    setProgressRestoredKey(`${user?.id ?? "guest"}:${progressGuideKey}`);
+    setAnswers(snapshot.quizAnswers);
+    setPracticeProgress(snapshot.practiceProgress);
+    setCheckpointByModule(snapshot.checkpointProgress);
+    setFinalReviewProgress(snapshot.finalReviewProgress);
+    setCurveballAttempted(snapshot.curveballAttempted);
+    setBestScores(snapshot.bestScores);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progressGuideKey, user?.id]);
+  useEffect(() => {
+    if (!progressGuideKey || !progressRestoredKey) return;
+    if (progressRestoredKey !== `${user?.id ?? "guest"}:${progressGuideKey}`) return;
+    updateGuideProgress(user?.id ?? null, progressGuideKey, {
+      quizAnswers: answers,
+      practiceProgress,
+      checkpointProgress: checkpointByModule,
+      finalReviewProgress,
+      curveballAttempted,
+      bestScores,
+    });
+  }, [answers, practiceProgress, checkpointByModule, finalReviewProgress, curveballAttempted, bestScores, progressGuideKey, user?.id, progressRestoredKey]);
   const guideContentForGame = result
     ? [
         result.studyGuide,
@@ -5729,13 +5789,14 @@ export default function Home() {
 
                       {mod.checkpoint && (
                         <SectionCheckpoint
+                          key={progressGuideKey ?? "local"}
                           moduleTitle={mod.title}
                           questions={mod.checkpoint.questions}
                           onAnswer={recordAnswer}
                           onProgress={(answered, correct) =>
                             setCheckpointByModule((prev) => ({
                               ...prev,
-                              [mod.moduleNumber]: { answered, correct },
+                              [checkpointKeyForModule(mod.moduleNumber)]: { answered, correct },
                             }))
                           }
                           onFinish={(score) => {
@@ -5748,6 +5809,13 @@ export default function Home() {
                               ),
                             }));
                           }}
+                          guideKey={progressGuideKey}
+                          userId={user?.id ?? null}
+                          progressId={checkpointKeyForModule(mod.moduleNumber)}
+                          initialAnswers={
+                            progressSnapshot.checkpointAnswers[checkpointKeyForModule(mod.moduleNumber)]
+                          }
+                          progressRestoredKey={progressRestoredKey}
                         />
                       )}
                         </>
@@ -5758,6 +5826,7 @@ export default function Home() {
 
               {modules.length > 0 && (
                 <TargetedPractice
+                  key={progressGuideKey ?? "local"}
                   modules={modules}
                   onAskTutor={openPracticeTutor}
                   onAnswer={recordAnswer}
@@ -5766,6 +5835,10 @@ export default function Home() {
                     setPracticeProgress({ answered, correct })
                   }
                   studyModeLocks={activeStudyMode?.locks}
+                  guideKey={progressGuideKey}
+                  userId={user?.id ?? null}
+                  initialAnswers={progressSnapshot.practiceAnswers}
+                  progressRestoredKey={progressRestoredKey}
                 />
               )}
 
@@ -5848,12 +5921,18 @@ export default function Home() {
                   </p>
                   <div className="mt-4">
                     <SectionCheckpoint
+                      key={progressGuideKey ?? "local"}
                       moduleTitle="Final review"
                       questions={result.finalReview.questions}
                       onAnswer={recordAnswer}
                       onProgress={(answered, correct) =>
                         setFinalReviewProgress({ answered, correct })
                       }
+                      guideKey={progressGuideKey}
+                      userId={user?.id ?? null}
+                      progressId={FINAL_REVIEW_CHECKPOINT_KEY}
+                      initialAnswers={progressSnapshot.checkpointAnswers[FINAL_REVIEW_CHECKPOINT_KEY]}
+                      progressRestoredKey={progressRestoredKey}
                     />
                   </div>
                 </div>
@@ -5867,10 +5946,12 @@ export default function Home() {
                   view, and revealing an answer counts as attempting
                   one for "Your progress" above. */}
               <CurveballSection
+                key={progressGuideKey ?? "local"}
                 questions={result.curveballQuestions ?? []}
                 onAttempt={(i) =>
                   setCurveballAttempted((prev) => ({ ...prev, [i]: true }))
                 }
+                attempted={curveballAttempted}
               />
 
               {/* Printable worksheet (Dec 1–3 mega-spec, item 1; Dec 5
@@ -5987,8 +6068,18 @@ export default function Home() {
                 // count agrees with "Topics to master" above. The
                 // old sum left the final review and curveballs out.
                 totalQuestions={guideQuestionTotal(result)}
-                checkpointsPassed={checkpointProgress.correct}
-                checkpointsTotal={totalCheckpointQuestions}
+                // Wave 22 Job B — the final review IS a section
+                // checkpoint (same component, same results screen),
+                // so it counts in the readiness meter's "Section
+                // checkpoints" part: the Dec 9 re-test's 5/5 final
+                // review awarded 0/15 because only module
+                // checkpoints fed the part. Counted in BOTH the
+                // passed count and the total, so the part stays
+                // proportional and reaches 15/15 when every
+                // checkpoint (module + final) is aced. Same
+                // composition as GuideView.
+                checkpointsPassed={checkpointProgress.correct + finalReviewProgress.correct}
+                checkpointsTotal={totalCheckpointQuestions + (result.finalReview?.questions.length ?? 0)}
                 studyModeLocks={activeStudyMode?.locks}
                 ageTier={effectiveAgeTier}
                 userId={user?.id ?? null}

@@ -58,7 +58,18 @@ import {
 import Avatar from "@/components/Avatar";
 import TargetedPractice, { type StudyModule } from "./TargetedPractice";
 import PersonalizedPractice from "./PersonalizedPractice";
-import { applyAnswer, MASTERY_STREAK, useGuideErrors, type ErrorAnswerInput } from "@/lib/errorTracking";
+import {
+  applyAnswer, MASTERY_STREAK, useGuideErrors, type ErrorAnswerInput, localGuideKey,
+} from "@/lib/errorTracking";
+import {
+  FINAL_REVIEW_CHECKPOINT_KEY,
+  checkpointKeyForModule,
+  clearGuideProgress,
+  emptyGuideProgress,
+  loadGuideProgress,
+  updateGuideProgress,
+  type GuideProgressSnapshot,
+} from "@/lib/guideProgress";
 import { recordActivityNow } from "@/lib/activity";
 import { MasteryBadge, MasterySummary } from "./MasteryBadge";
 import StudyPlan from "./StudyPlan";
@@ -331,6 +342,46 @@ export default function GuideView({
   // attempting it (they are never scored — see
   // lib/questionCount.ts scoredQuestionTotal).
   const [curveballAttempted, setCurveballAttempted] = useState<Record<number, boolean>>({});
+
+  // Progress persistence (Wave 22 Job B): practice / checkpoint /
+  // quiz / curveball answers used to live only in the state above,
+  // so a reload reset "Your progress" to 0 and the readiness meter
+  // to its module-only score — the Dec 9 re-test's 68% → 35% drop.
+  // The answers now persist per (account, guide copy) in
+  // localStorage (lib/guideProgress.ts) and are restored on load.
+  // `progressSnapshot` is the restored snapshot the child
+  // components sync their own answer maps from;
+  // `progressRestoredKey` is null until the snapshot for THIS
+  // account + guide has actually loaded, so the mount-time empty
+  // state can never be saved over stored progress (and so the
+  // children know when it is safe to start saving their slices).
+  // The key is `${userId ?? "guest"}:${guideKey}` — one account's
+  // answers never leak to the next account on a shared device.
+  const [progressSnapshot, setProgressSnapshot] = useState<GuideProgressSnapshot>(() => emptyGuideProgress());
+  const [progressRestoredKey, setProgressRestoredKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!guideKey) return;
+    const snapshot = loadGuideProgress(userId ?? null, guideKey) ?? emptyGuideProgress();
+    setProgressSnapshot(snapshot);
+    setProgressRestoredKey(`${userId ?? "guest"}:${guideKey}`);
+    setAnswers(snapshot.quizAnswers);
+    setPracticeProgress(snapshot.practiceProgress);
+    setCheckpointByModule(snapshot.checkpointProgress);
+    setFinalReviewProgress(snapshot.finalReviewProgress);
+    setCurveballAttempted(snapshot.curveballAttempted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guideKey, userId]);
+  useEffect(() => {
+    if (!guideKey || !progressRestoredKey) return;
+    if (progressRestoredKey !== `${userId ?? "guest"}:${guideKey}`) return;
+    updateGuideProgress(userId ?? null, guideKey, {
+      quizAnswers: answers,
+      practiceProgress,
+      checkpointProgress: checkpointByModule,
+      finalReviewProgress,
+      curveballAttempted,
+    });
+  }, [answers, practiceProgress, checkpointByModule, finalReviewProgress, curveballAttempted, guideKey, userId, progressRestoredKey]);
 
   // AI Tutor (local to this view)
   const [tutorOpen, setTutorOpen] = useState(false);
@@ -610,13 +661,42 @@ export default function GuideView({
   // When Builder Bot saves a new version, the guide content changes
   // under this view — reset per-question state so old answers can't
   // map onto changed questions.
+  //
+  // Wave 22 Job B — this used to fire on EVERY result change,
+  // including the mount (which would wipe the progress the restore
+  // effect above just loaded) and the enrichment / top-up merges
+  // (which only ADD questions — wiping answers when a guide grows
+  // is wrong). It now fires only when the guide's own text
+  // actually changes: the signature is the content hash of the
+  // study-guide markdown, which enrichment and top-up leave alone
+  // (they add finishing sections / questions, never rewrite the
+  // markdown) and Builder Bot rewrites. The first loaded version
+  // only records the signature — the restore above owns the state
+  // then. A rewrite also drops the stored snapshot, so the old
+  // answers cannot come back on the next open.
+  const contentSignatureRef = useRef<string | null>(null);
+  const contentSignature = localGuideKey(
+    result.guideTitle ?? "Study guide",
+    result.studyGuide ?? ""
+  );
   useEffect(() => {
+    if (contentSignatureRef.current === null) {
+      contentSignatureRef.current = contentSignature;
+      return;
+    }
+    if (contentSignatureRef.current === contentSignature) return;
+    contentSignatureRef.current = contentSignature;
     setAnswers({});
     setPracticeProgress({ answered: 0, correct: 0 });
     setCheckpointByModule({});
+    setFinalReviewProgress({ answered: 0, correct: 0 });
+    setCurveballAttempted({});
+    setProgressSnapshot(emptyGuideProgress());
+    if (guideKey) clearGuideProgress(userId ?? null, guideKey);
     setVideoSources(null);
     videoSourcesJsonRef.current = null;
-  }, [result]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contentSignature]);
 
   // Focus reading mode (Readwise pattern): hides the sidebar, narrows
   // the measure to ~65ch, larger type, warm key-term highlights.
@@ -771,6 +851,20 @@ export default function GuideView({
     (acc, v) => ({ answered: acc.answered + v.answered, correct: acc.correct + v.correct }),
     { answered: 0, correct: 0 }
   );
+  // Wave 22 Job B — the final review IS a section checkpoint (it
+  // renders the same SectionCheckpoint component and its results
+  // screen reads "Section checkpoint complete"), so the readiness
+  // meter's "Section checkpoints" part counts it: the Dec 9
+  // re-test's 5/5 final review awarded 0/15 because only module
+  // checkpoints fed the part. Wave 20 moved the final review out
+  // of checkpointByModule so it would stop INFLATING the
+  // module-only totals — the honest accounting counts it in BOTH
+  // the passed count and the total, so the part stays proportional
+  // and reaches 15/15 when every checkpoint (module + final) is
+  // aced. Both views use this same composition.
+  const finalReviewQuestionCount = result.finalReview?.questions.length ?? 0;
+  const checkpointsPassedTotal = checkpointProgress.correct + finalReviewProgress.correct;
+  const checkpointsTotalCount = totalCheckpointQuestions + finalReviewQuestionCount;
   const answeredTotal =
     practiceProgress.answered +
     checkpointProgress.answered +
@@ -1380,8 +1474,8 @@ export default function GuideView({
           // includes the curveball attempts, which are never scored
           // right or wrong.
           scoredAnsweredTotal={answeredTotal - curveballAttemptedCount}
-          checkpointsPassed={checkpointProgress.correct}
-          checkpointsTotal={totalCheckpointQuestions}
+          checkpointsPassed={checkpointsPassedTotal}
+          checkpointsTotal={checkpointsTotalCount}
           strugglingConcepts={weakConcepts(guideErrors.records).map((r) => r.conceptTitle)}
           studyModeLocks={studyModeLocks}
           ageTier={ageTier}
@@ -1764,6 +1858,7 @@ export default function GuideView({
                     )}
                     {mod.checkpoint && (
                       <SectionCheckpoint
+                        key={guideKey ?? "local"}
                         moduleTitle={mod.title}
                         questions={mod.checkpoint.questions}
                         onAnswer={recordAnswer}
@@ -1773,9 +1868,16 @@ export default function GuideView({
                         onProgress={(answered, correct) =>
                           setCheckpointByModule((prev) => ({
                             ...prev,
-                            [`module-${mod.moduleNumber}`]: { answered, correct },
+                            [checkpointKeyForModule(mod.moduleNumber)]: { answered, correct },
                           }))
                         }
+                        guideKey={guideKey}
+                        userId={userId}
+                        progressId={checkpointKeyForModule(mod.moduleNumber)}
+                        initialAnswers={
+                          progressSnapshot.checkpointAnswers[checkpointKeyForModule(mod.moduleNumber)]
+                        }
+                        progressRestoredKey={progressRestoredKey}
                       />
                     )}
                   </>
@@ -1860,12 +1962,18 @@ export default function GuideView({
               </p>
               <div className="mt-4">
                 <SectionCheckpoint
+                  key={guideKey ?? "local"}
                   moduleTitle="Final review"
                   questions={result.finalReview.questions}
                   onAnswer={recordAnswer}
                   onProgress={(answered, correct) =>
                     setFinalReviewProgress({ answered, correct })
                   }
+                  guideKey={guideKey}
+                  userId={userId}
+                  progressId={FINAL_REVIEW_CHECKPOINT_KEY}
+                  initialAnswers={progressSnapshot.checkpointAnswers[FINAL_REVIEW_CHECKPOINT_KEY]}
+                  progressRestoredKey={progressRestoredKey}
                 />
               </div>
             </section>
@@ -1875,12 +1983,17 @@ export default function GuideView({
           {modules.length > 0 && (
             <section id="practice" data-guide-section="practice" className="scroll-mt-32">
               <TargetedPractice
+                key={guideKey ?? "local"}
                 modules={modules}
                 onAskTutor={openPracticeTutor}
                 onAnswer={recordAnswer}
                 ageTier={ageTier}
                 onProgress={(answered, correct) => setPracticeProgress({ answered, correct })}
                 studyModeLocks={studyModeLocks}
+                guideKey={guideKey}
+                userId={userId}
+                initialAnswers={progressSnapshot.practiceAnswers}
+                progressRestoredKey={progressRestoredKey}
               />
             </section>
           )}
@@ -1945,10 +2058,12 @@ export default function GuideView({
               item 5) — the guide's 2 unfamiliar problems, in their own
               dedicated section, right after the final review. */}
           <CurveballSection
+            key={guideKey ?? "local"}
             questions={result.curveballQuestions ?? []}
             onAttempt={(i) =>
               setCurveballAttempted((prev) => ({ ...prev, [i]: true }))
             }
+            attempted={curveballAttempted}
           />
 
           {/* Practice quiz */}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Lightbulb, Zap } from "lucide-react";
 import type { CurveballQuestion } from "@/lib/curveball";
 
@@ -17,6 +17,7 @@ import type { CurveballQuestion } from "@/lib/curveball";
 export default function CurveballSection({
   questions,
   onAttempt,
+  attempted,
 }: {
   questions: CurveballQuestion[];
   /**
@@ -27,9 +28,43 @@ export default function CurveballSection({
    * count toward answered, never toward correct (Wave 20 Job B).
    */
   onAttempt?: (index: number) => void;
+  /**
+   * Attempts restored from the guide's persisted progress (Wave 22
+   * Job B — the parent owns this map and restores it on load). A
+   * curveball attempted before a reload re-opens with its answer
+   * revealed, matching the "Your progress" count. Without it the
+   * section behaves exactly as before.
+   */
+  attempted?: Record<number, boolean>;
 }) {
   const [hintOpen, setHintOpen] = useState<Record<number, boolean>>({});
-  const [answerOpen, setAnswerOpen] = useState<Record<number, boolean>>({});
+  const [answerOpen, setAnswerOpen] = useState<Record<number, boolean>>(() => attempted ?? {});
+
+  // Wave 22 Job B — the parent restores `attempted` after mount
+  // (its restore effect runs post-render), so merge restored
+  // attempts in when they arrive. Attempts only ever gain `true`
+  // entries. The merged set remembers which indices were already
+  // merged in, so hiding an answer the student re-hid is never
+  // undone by revealing a different one later — a re-hide is
+  // local display state, not an un-attempt.
+  const mergedAttemptedRef = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    if (!attempted) return;
+    const fresh: number[] = [];
+    for (const [k, v] of Object.entries(attempted)) {
+      const idx = Number(k);
+      if (v && !mergedAttemptedRef.current.has(idx)) {
+        mergedAttemptedRef.current.add(idx);
+        fresh.push(idx);
+      }
+    }
+    if (fresh.length === 0) return;
+    setAnswerOpen((prev) => {
+      const next = { ...prev };
+      for (const idx of fresh) next[idx] = true;
+      return next;
+    });
+  }, [attempted]);
 
   if (!questions || questions.length === 0) return null;
 
