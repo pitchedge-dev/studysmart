@@ -18,6 +18,21 @@ export type ReadinessInputs = {
   questionsAnswered: number;
   /** Of those, how many were right on the first try. */
   questionsCorrect: number;
+  /**
+   * Scored questions answered — `questionsAnswered` minus the
+   * curveball attempts. Curveballs are try-it-yourself: revealing
+   * the answer counts as attempting one (so they belong in
+   * `questionsAnswered` and in the coverage denominator), but they
+   * are never scored right or wrong (so they must NOT be in the
+   * accuracy denominator). Wave 21 Job B: without this the
+   * accuracy read `correct / answered` and a student who answered
+   * every scored question right and tried both curveballs scored
+   * 28/30 = 93% accuracy — a permanent cap no amount of studying
+   * could lift, the same "2 wrong" the Wave 20 fix removed from
+   * "Your progress". Optional for backward compatibility: when
+   * omitted, accuracy falls back to `questionsAnswered`.
+   */
+  questionsScoredAnswered?: number;
   /** Total practice questions the guide offers (0 = unknown). */
   questionsTotal: number;
   /** Brain Dump entries the student wrote (60-second canvases). */
@@ -72,14 +87,18 @@ export function computeReadiness(input: ReadinessInputs): ReadinessResult {
 
   // Practice accuracy: 35 points. Answering earns up to half; getting
   // them right earns the rest — so guessing through everything caps
-  // at ~17/35 and the meter says so.
+  // at ~17/35 and the meter says so. Accuracy divides by the SCORED
+  // questions answered (see questionsScoredAnswered above): the
+  // curveball attempts in `questionsAnswered` are never right or
+  // wrong, so they must not drag accuracy down.
   let practicePart = 0;
+  const scoredAnswered = input.questionsScoredAnswered ?? input.questionsAnswered;
   if (input.questionsTotal > 0 && input.questionsAnswered > 0) {
     const coverage = Math.min(input.questionsAnswered, input.questionsTotal) / input.questionsTotal;
-    const accuracy = input.questionsCorrect / Math.max(1, input.questionsAnswered);
+    const accuracy = input.questionsCorrect / Math.max(1, scoredAnswered);
     practicePart = coverage * 17.5 + coverage * accuracy * 17.5;
   } else if (input.questionsAnswered > 0) {
-    const accuracy = input.questionsCorrect / input.questionsAnswered;
+    const accuracy = input.questionsCorrect / Math.max(1, scoredAnswered);
     practicePart = 17.5 + accuracy * 17.5;
   }
   parts.push({ label: "Practice questions", earned: practicePart, max: 35, unit: "pts" });
