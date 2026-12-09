@@ -241,6 +241,17 @@ const GLOSSARY_META_PATTERNS = [
   /supplied for this guide/i,
   /the (supplied )?material (names?|covers?|discusses?|describes?)/i,
   /the topic (of|for) this (guide|lesson|material|chapter|unit)/i,
+  // Wave 25 Job A — the Dec 9 re-test's cached "Cell Division"
+  // glossary entry used NEITHER of the wordings above: "The
+  // supplied material identifies cell division as the topic but
+  // does not define it." "Identifies X as the topic" names the
+  // topic instead of defining the term, and "does not define"
+  // says outright that no definition follows — a real definition
+  // never says either. Both patterns are anchored to that
+  // meta-phrasing, so a definition that merely mentions
+  // identifying something in the topic still passes.
+  /\bidentif\w*\b[^.]{0,80}\bas the topic\b/i,
+  /does not define/i,
 ];
 
 /** Words a definition-about-the-guide is built from — they carry

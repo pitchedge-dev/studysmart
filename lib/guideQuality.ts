@@ -1,4 +1,5 @@
 import type { GuideJson } from "./guideSchema";
+import { missingQuestionCount } from "./questionCount";
 import {
   isTautologicalGlossaryEntry,
   isTautologicalQuestion,
@@ -650,6 +651,57 @@ export function countTautologicalItems(guide: TautologyCountable | null | undefi
     }
   }
   return n;
+}
+
+// ---------------------------------------------------------------------------
+// Cache-hit decision — Wave 25 Job A.
+// ---------------------------------------------------------------------------
+
+export type CachedGuideDecision =
+  | {
+      action: "serve";
+      guide: GuideJson;
+      tautologiesRemoved: number;
+      /** True when cleaning changed anything (the caller writes the cleaned copy back). */
+      changed: boolean;
+    }
+  | {
+      action: "topUp";
+      guide: GuideJson;
+      tautologiesRemoved: number;
+      changed: boolean;
+    };
+
+/**
+ * What /api/generate does with a cached guide (Wave 25 Job A).
+ *
+ * Root cause of the Dec 9 re-test failure (B2): the Wave 23 guard
+ * (sanitizeGuide) only ran at generation time, so a cached guide
+ * built before the fix was served as-is — the "Cell Division"
+ * repeat still carried a tautological checkpoint Q1, practice Q1,
+ * worksheet Q14 and a single tautological glossary entry, even
+ * though a fresh "Krebs Cycle" build was clean.
+ *
+ * The fix is clean-on-read: sanitize the cached guide first, then
+ * judge the floor on the CLEANED count. A guide still at 20+
+ * questions serves cleaned (and the caller writes the cleaned
+ * copy back under the key that hit, so the next repeat is already
+ * clean). A guide that drops below 20 once cleaned is NOT served
+ * thin — it becomes the core, so the route's top-up pass refills
+ * it to the floor first. sanitizeGuide is idempotent, so a clean
+ * cached guide comes back unchanged (`changed: false`) and serves
+ * exactly as before — no rebuild, no cache loss.
+ */
+export function decideCachedGuide<T extends GuideJson>(
+  cached: T
+): CachedGuideDecision {
+  const tautologiesRemoved = countTautologicalItems(cached);
+  const cleaned = sanitizeGuide(cached);
+  const changed = JSON.stringify(cleaned) !== JSON.stringify(cached);
+  if (missingQuestionCount(cleaned) === 0) {
+    return { action: "serve", guide: cleaned, tautologiesRemoved, changed };
+  }
+  return { action: "topUp", guide: cleaned, tautologiesRemoved, changed };
 }
 
 // ---------------------------------------------------------------------------

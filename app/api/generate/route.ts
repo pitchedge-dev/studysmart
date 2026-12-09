@@ -58,7 +58,7 @@ import {
 } from "@/lib/questionCount";
 import { sourceGroundingPrompt } from "@/lib/sourceGrounding";
 import { parseGivenResources } from "@/lib/givenResources";
-import { countTautologicalItems, qualityIssues, sanitizeGuide } from "@/lib/guideQuality";
+import { countTautologicalItems, decideCachedGuide, qualityIssues, sanitizeGuide } from "@/lib/guideQuality";
 // Dec 5 fix — the 20-question floor is ENFORCED by a top-up pass
 // (see lib/questionTopUp.ts): the repair pass never runs on the
 // common Pollinations-served path, so a short guide used to ship
@@ -589,13 +589,21 @@ export async function POST(req: NextRequest) {
         let cacheHitKind: "exact" | "topic" | null = cachedGuide
           ? "exact"
           : null;
+        // Wave 25 Job A — the key input that produced the hit, so a
+        // cleaned guide can be written back under it (see below).
+        let cacheHitKeyInput: string | null = cachedGuide
+          ? cacheKeyInput
+          : null;
         if (!cachedGuide && topicCacheKeyInput) {
           cachedGuide = await getCached(
             "guide-generation",
             serviceTier,
             topicCacheKeyInput
           );
-          if (cachedGuide) cacheHitKind = "topic";
+          if (cachedGuide) {
+            cacheHitKind = "topic";
+            cacheHitKeyInput = topicCacheKeyInput;
+          }
         }
         // Wave 22 Job A — log the lookup outcome on EVERY
         // generation, hit or miss: the Dec 9 re-test's three misses
@@ -623,14 +631,56 @@ export async function POST(req: NextRequest) {
         // here) and the grown guide is re-cached before it ships.
         // Serving the thin guide and relying on the client top-up
         // is what the Dec 8 re-test caught at 15 questions.
+        //
+        // Wave 25 Job A — the cached guide is CLEANED ON READ
+        // before either branch is taken. The Wave 23 guard only
+        // ran at generation time, so the Dec 9 re-test's "Cell
+        // Division" repeat was served pre-fix content (tautological
+        // checkpoint Q1, practice Q1, worksheet Q14, and a single
+        // tautological glossary entry) even though a fresh "Krebs
+        // Cycle" build was clean. decideCachedGuide sanitizes
+        // first and judges the floor on the CLEANED count: a guide
+        // that drops below 20 once cleaned takes the thin path
+        // below (top-up refills it), never the serve path.
         let cachedCore: z.infer<typeof GenerateResultSchema> | null = null;
         if (cachedGuide) {
-          if (missingQuestionCount(cachedGuide) === 0) {
+          const decision = decideCachedGuide(
+            cachedGuide as z.infer<typeof GenerateResultSchema>
+          );
+          if (decision.action === "serve") {
             await recordGuideUse();
-            console.log("[/api/generate] cache hit:", { kind: cacheHitKind });
+            // Write the cleaned copy back under the key that hit,
+            // so the next repeat is already clean. Best-effort: a
+            // store failure never fails the request — the guide
+            // served here is clean regardless.
+            if (decision.changed && cacheHitKeyInput) {
+              const cleanStore = await setCached(
+                "guide-generation",
+                serviceTier,
+                cacheHitKeyInput,
+                decision.guide
+              );
+              if (
+                cleanStore.supabaseStatus === "unavailable" ||
+                cleanStore.supabaseStatus === "write-failed"
+              ) {
+                console.error(
+                  "[/api/generate] cleaned cache store failed (shared tier):",
+                  {
+                    key: cacheHitKind,
+                    keyFp: keyFingerprint(cacheHitKeyInput),
+                    status: cleanStore.supabaseStatus,
+                  }
+                );
+              }
+            }
+            console.log("[/api/generate] cache hit:", {
+              kind: cacheHitKind,
+              cleanedTautologies: decision.tautologiesRemoved,
+            });
             progress.emit({
               type: "done",
-              guide: cachedGuide,
+              guide: decision.guide,
               cache: { hit: cacheHitKind, sharedTier: "served" },
             });
             progress.close();
@@ -638,9 +688,12 @@ export async function POST(req: NextRequest) {
           }
           console.log("[/api/generate] thin cache hit — topping up:", {
             kind: cacheHitKind,
-            questions: countGuideQuestions(cachedGuide).total,
+            questions: countGuideQuestions(decision.guide).total,
+            cleanedTautologies: decision.tautologiesRemoved,
           });
-          cachedCore = cachedGuide as z.infer<typeof GenerateResultSchema>;
+          cachedCore = decision.guide as z.infer<
+            typeof GenerateResultSchema
+          >;
         }
         const corePromise = (async (): Promise<{
       core: z.infer<typeof GenerateResultSchema> | null;
