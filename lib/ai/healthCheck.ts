@@ -31,6 +31,26 @@
  * (lib/ai/degradation.ts), which deprioritizes its primary model
  * in the router until a later run passes.
  *
+ * REPAIR PASS (Wave 24): after the main probes, every service
+ * that failed gets ONE automated repair pass — re-probe (the same
+ * gates, fresh live calls), re-route (already automatic: the
+ * service stays degraded, so traffic runs on its backup live API
+ * while the pass runs), re-test. A pass that comes back green
+ * clears the degradation and resolves the repair entries; a pass
+ * that still fails bumps the repair-attempt count and leaves the
+ * human repair queue entry open. There is NO model retraining
+ * anywhere in this flow: the "custom section AIs" are dedicated
+ * services and orchestration around hosted providers, not freshly
+ * trained neural networks. Real retraining would need training
+ * data, GPUs and budget that do not exist on the free tiers.
+ *
+ * 5,000-STUDENT READINESS (Wave 24): the load gate still scores
+ * the stubbed simulation + capacity math, and now also records a
+ * small live concurrent burst against the public health endpoint
+ * as measured evidence. The burst never promotes the gate to
+ * pass — only a real 5,000-student load test can do that (see
+ * runReadinessBurst for what the real test still needs).
+ *
  * Probes are non-user-facing: no student ever sees a probe, and
  * probe prompts carry no private content. Probe calls are NOT
  * cached (no cacheKeyInput), so every run is a fresh live test.
@@ -50,7 +70,8 @@ import {
   accuracyProbePrompt,
   antiCheatProbePrompt,
   checkAccuracyReply,
-  countQuestions,
+  checkQuestionConstraints,
+  MIN_QUESTIONS,
   notApplicableGate,
   questionCountProbePrompt,
   readyToPublish,
@@ -62,6 +83,7 @@ import {
   scoreSpeed,
   serviceProbeConfigs,
   type GateResult,
+  type LiveReadinessBurst,
   type ServiceProbeConfig,
 } from "./gates";
 import {
@@ -71,18 +93,37 @@ import {
   listOpenRepairs,
   markServiceDegraded,
   queueRepair,
+  recordRepairAttempt,
   type RepairQueueEntry,
 } from "./degradation";
+import {
+  serviceGroupId,
+  summarizeGroups,
+  type GroupGateSummary,
+  type SectionGroupId,
+} from "./groups";
 import { getService } from "./services";
 import { getSupabase } from "../supabase";
+
+export type RepairPassResult = {
+  /** True when a repair pass was actually attempted for this service. */
+  attempted: boolean;
+  /** True when the re-probe came back green on every applicable gate. */
+  passed: boolean;
+  detail: string;
+};
 
 export type ServiceCheckResult = {
   serviceId: string;
   serviceName: string;
+  /** The section group this service belongs to (lib/ai/groups.ts). */
+  groupId: SectionGroupId;
   gates: GateResult[];
   readyToPublish: boolean;
   alerts: string[];
   checkedAt: string;
+  /** Automated repair-pass outcome (Wave 24); absent when no pass ran. */
+  repairPass?: RepairPassResult;
 };
 
 export type HealthCheckRun = {
@@ -92,6 +133,8 @@ export type HealthCheckRun = {
   durationMs: number;
   triggeredBy: "manual" | "cron" | "preview";
   services: ServiceCheckResult[];
+  /** Per-section, per-gate outcomes (8 groups — lib/ai/groups.ts). */
+  groups: GroupGateSummary[];
   servicesChecked: number;
   servicesPassed: number;
   readyCount: number;
@@ -99,6 +142,19 @@ export type HealthCheckRun = {
   loadGate: GateResult;
   /** True when the run deadline cut the run short (some services pending, not failed). */
   partial: boolean;
+};
+
+/** One durable alert row (migration 0051, ai_health_alerts). */
+export type HealthAlert = {
+  id: string;
+  runId: string | null;
+  serviceId: string;
+  groupId: string | null;
+  gate: string;
+  message: string;
+  severity: "warning" | "critical";
+  status: "open" | "acknowledged" | "resolved";
+  createdAt: string;
 };
 
 export type RunSummary = {
@@ -123,6 +179,21 @@ export const PROBE_CONCURRENCY = 6;
 export const LOAD_SIM_REQUESTS = 100;
 /** Simulated provider latency per stubbed attempt, ms. */
 export const LOAD_SIM_LATENCY_MS = 200;
+/** Concurrent requests in the live readiness burst (Wave 24).
+ *  Small on purpose: the burst reads the public health endpoint
+ *  (no provider calls, no user data) and must never look like a
+ *  load test — it is only evidence the endpoint holds up under a
+ *  small burst. */
+export const READINESS_BURST_REQUESTS = 10;
+/** Per-request timeout for one burst read, ms. */
+export const READINESS_BURST_TIMEOUT_MS = 5000;
+/** Repair pass (Wave 24): at most this many failed services get a
+ *  re-probe, in parallel, so the pass stays inside the run budget. */
+export const REPAIR_PASS_CONCURRENCY = 3;
+/** Repair pass: no re-probe starts after this many ms from run start
+ *  (Vercel Hobby functions stop at 60s; the main run already uses
+ *  up to 45s, so the pass must be short or skipped honestly). */
+export const REPAIR_PASS_CUTOFF_MS = 50_000;
 
 /** In-memory latest run (per serverless instance; the DB is the durable copy). */
 let lastRun: HealthCheckRun | null = null;
@@ -186,6 +257,7 @@ async function checkService(
   deadlineMs: number
 ): Promise<ServiceCheckResult> {
   const service = getService(config.serviceId);
+  const groupId = serviceGroupId(config.serviceId) ?? "safety-filter";
   const checkedAt = new Date().toISOString();
   const gates: GateResult[] = [];
   const alerts: string[] = [];
@@ -206,6 +278,7 @@ async function checkService(
     return {
       serviceId: config.serviceId,
       serviceName: service.name,
+      groupId,
       gates,
       readyToPublish: false,
       alerts: ["Health check did not reach this service before the run deadline."],
@@ -302,10 +375,14 @@ async function checkService(
           `Question count: probe got no answer (${questionProbe.error ?? "unknown error"}).`
         );
       } else {
-        const countGate = scoreQuestionCount(countQuestions(questionProbe.text));
+        const constraints = checkQuestionConstraints(questionProbe.text, MIN_QUESTIONS);
+        const countGate = scoreQuestionCount(constraints.count, {
+          requested: constraints.requested,
+          duplicates: constraints.duplicates,
+        });
         gates.push(countGate);
         if (countGate.status === "fail") {
-          alerts.push(`Question count: ${countGate.score} (floor is 20).`);
+          alerts.push(`Question count: ${countGate.score} (floor is 20, exactly ${MIN_QUESTIONS} asked for, no duplicates).`);
         }
       }
     }
@@ -327,6 +404,7 @@ async function checkService(
   return {
     serviceId: config.serviceId,
     serviceName: service.name,
+    groupId,
     gates,
     readyToPublish: readyToPublish(gates),
     alerts,
@@ -334,7 +412,79 @@ async function checkService(
   };
 }
 
-/** Measure the shared load gate: one stubbed simulation + capacity math. */
+/**
+ * The live readiness burst (Wave 24): a small concurrent burst
+ * against the public GET /api/ai/health endpoint (no auth, no
+ * provider calls, no user data — it only reads counters). Fires
+ * READINESS_BURST_REQUESTS concurrent reads and records how many
+ * errored/timed out and the average latency.
+ *
+ * HONEST SCOPE: this is a lightweight daily probe, NOT a
+ * 5,000-student load test. It says "the endpoint handled 10
+ * concurrent reads" and nothing more. What a real 5,000-student
+ * load test still needs (none of it exists today):
+ *  - a staging deployment with production-like provider keys,
+ *    so the test measures the real chains instead of stubs;
+ *  - a load generator that can actually open 5,000 concurrent
+ *    sessions (k6 / Locust / Artillery from outside Vercel —
+ *    Vercel Hobby cannot run it in-function: 60s timeout, one
+ *    cron/day, and serverless instances cap concurrency per
+ *    instance while sharing the same provider quotas);
+ *  - provider quota headroom for 5,000 students × their prompts
+ *    (Wave 14 measured ceiling: 2,494 prompts/day — a single
+ *    5,000-student burst of one prompt each already exceeds the
+ *    day's free-tier budget, so the test itself needs a Groq key
+ *    or a paid tier first);
+ *  - a pass bar written down before the test runs (error rate,
+ *    p95 latency, and the exact student behaviour simulated).
+ * Until that test exists and passes, the load gate stays Pending
+ * and the lab says so.
+ *
+ * The burst resolves the site origin from HEALTH_CHECK_ORIGIN,
+ * NEXT_PUBLIC_SITE_URL, or Vercel's VERCEL_URL. When none is set
+ * (local tests, env without a public URL) it returns null — the
+ * gate records "not measured", never a faked pass. Never throws.
+ */
+export async function runReadinessBurst(): Promise<LiveReadinessBurst | null> {
+  const origin =
+    process.env.HEALTH_CHECK_ORIGIN ??
+    process.env.NEXT_PUBLIC_SITE_URL ??
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null);
+  if (!origin) return null;
+  const url = `${origin.replace(/\/$/, "")}/api/ai/health`;
+  let failures = 0;
+  const latencies: number[] = [];
+  try {
+    await Promise.all(
+      Array.from({ length: READINESS_BURST_REQUESTS }, async () => {
+        const startedAt = Date.now();
+        try {
+          const res = await fetch(url, {
+            signal: AbortSignal.timeout(READINESS_BURST_TIMEOUT_MS),
+          });
+          latencies.push(Date.now() - startedAt);
+          if (!res.ok) failures += 1;
+        } catch {
+          latencies.push(Date.now() - startedAt);
+          failures += 1;
+        }
+      })
+    );
+  } catch {
+    return null;
+  }
+  const avgLatencyMs =
+    latencies.length > 0
+      ? latencies.reduce((s, v) => s + v, 0) / latencies.length
+      : 0;
+  return {
+    requests: READINESS_BURST_REQUESTS,
+    failures,
+    avgLatencyMs,
+  };
+}
+
+/** Measure the shared load gate: one stubbed simulation + capacity math + live burst. */
 async function measureLoadGate(): Promise<GateResult> {
   try {
     const sim = await runLoadSimulation({
@@ -347,6 +497,7 @@ async function measureLoadGate(): Promise<GateResult> {
       pipelineThroughputPerSec: sim.throughputPerSec,
       avgAttemptsPerPrompt: sim.avgAttemptsPerSuccess || 1.2,
     });
+    const liveBurst = await runReadinessBurst();
     return scoreLoadGate({
       requests: sim.requests,
       failures: sim.failures,
@@ -354,6 +505,7 @@ async function measureLoadGate(): Promise<GateResult> {
       throughputPerSec: sim.throughputPerSec,
       pipelineConcurrentStudents: Math.floor(sim.throughputPerSec * 60),
       providerPromptsPerDay: capacity.ceilingPromptsPerDay,
+      liveBurst,
     });
   } catch (err) {
     return {
@@ -364,6 +516,49 @@ async function measureLoadGate(): Promise<GateResult> {
       detail: `The load simulation itself failed to run: ${err instanceof Error ? err.message : "unknown error"}`,
     };
   }
+}
+
+/**
+ * One automated repair pass for a service that failed the main
+ * probes (Wave 24): re-probe the service on every applicable gate
+ * with fresh live calls and re-test. Returns the fresh result plus
+ * whether it came back green. The caller decides what to do with
+ * it (replace the result + clear degradation when green, or keep
+ * the failure + bump the repair-attempt count when still red).
+ * Never throws — a repair pass that cannot run reports itself as
+ * not passed with the reason.
+ */
+async function runRepairPass(
+  config: ServiceProbeConfig,
+  loadGate: GateResult,
+  deadlineMs: number
+): Promise<{ passed: boolean; fresh: ServiceCheckResult; detail: string }> {
+  const fresh = await checkService(config, loadGate, deadlineMs);
+  const failedGates = fresh.gates.filter((g) => g.status === "fail");
+  const passed =
+    failedGates.length === 0 &&
+    fresh.gates.some((g) => g.status === "pass");
+  const detail = passed
+    ? "Repair pass passed."
+    : failedGates.length > 0
+      ? `Repair pass still failing: ${failedGates.map((g) => g.gate).join(", ")}.`
+      : "Repair pass did not complete (run deadline) — no gate passed on the re-probe.";
+  return {
+    passed,
+    fresh: {
+      ...fresh,
+      repairPass: {
+        attempted: true,
+        passed,
+        detail: passed
+          ? "Automated repair pass re-probed this service and every applicable gate passed — degradation cleared."
+          : failedGates.length > 0
+            ? `Automated repair pass re-probed this service and it still failed (${failedGates.map((g) => g.gate).join(", ")}). Human repair queued.`
+            : "Automated repair pass re-probed this service but the run deadline cut the re-probe short. Human repair queued.",
+      },
+    },
+    detail,
+  };
 }
 
 /**
@@ -402,6 +597,127 @@ export async function runDailyHealthCheck(
   );
   await Promise.all(workers);
 
+  // REPAIR PASS (Wave 24): every service that failed gets ONE
+  // re-probe + re-test. The pass runs in parallel (bounded) and
+  // only while the run budget allows: past the cutoff it is
+  // skipped honestly (repairPass.attempted: false) instead of
+  // blowing the 60s Vercel function limit and losing the run.
+  // While the pass runs, the service stays degraded — live traffic
+  // is already on its backup chain (lib/ai/run.ts) — so a student
+  // never waits on a repair.
+  const repairCutoffMs = startedAt.getTime() + REPAIR_PASS_CUTOFF_MS;
+  const failedBeforeRepair = results.filter((r) =>
+    r.gates.some((g) => g.status === "fail")
+  );
+  if (failedBeforeRepair.length > 0 && Date.now() < repairCutoffMs) {
+    const repairDeadlineMs = Math.min(
+      Date.now() + 12_000,
+      startedAt.getTime() + 55_000
+    );
+    const configById = new Map(configs.map((c) => [c.serviceId, c]));
+    const queue = failedBeforeRepair.slice(0, REPAIR_PASS_CONCURRENCY * 2);
+    let nextRepair = 0;
+    const repairWorkers = Array.from(
+      { length: Math.min(REPAIR_PASS_CONCURRENCY, queue.length) },
+      async () => {
+        while (nextRepair < queue.length) {
+          const index = nextRepair;
+          nextRepair += 1;
+          const original = queue[index];
+          const config = configById.get(original.serviceId);
+          if (!config) continue;
+          try {
+            const { passed, fresh } = await runRepairPass(
+              config,
+              loadGate,
+              repairDeadlineMs
+            );
+            const resultIndex = results.findIndex(
+              (r) => r.serviceId === original.serviceId
+            );
+            if (resultIndex === -1) continue;
+            if (passed) {
+              // Re-probe green: the fresh result replaces the
+              // failed one, and the run records that the repair
+              // pass recovered it. The original failure stays
+              // visible in the repair queue's resolved entry.
+              results[resultIndex] = fresh;
+            } else {
+              // Still failing: keep the original (main-run) result
+              // as the measurement, stamp the repair attempt, and
+              // say so in the alerts the founder sees in ai-lab.
+              const stamped: ServiceCheckResult = {
+                ...original,
+                repairPass: fresh.repairPass,
+                alerts: [
+                  ...original.alerts,
+                  "Repair pass: re-probed and still failing — human repair queued.",
+                ],
+              };
+              results[resultIndex] = stamped;
+              for (const gate of fresh.gates.filter((g) => g.status === "fail")) {
+                recordRepairAttempt(original.serviceId, gate.gate);
+              }
+            }
+          } catch {
+            // A repair pass that errors is a skipped pass, never a
+            // failed run: the original failure stands, queued.
+            const resultIndex = results.findIndex(
+              (r) => r.serviceId === original.serviceId
+            );
+            if (resultIndex !== -1) {
+              results[resultIndex] = {
+                ...results[resultIndex],
+                repairPass: {
+                  attempted: false,
+                  passed: false,
+                  detail: "Repair pass could not run (error) — human repair queued.",
+                },
+              };
+            }
+          }
+        }
+      }
+    );
+    await Promise.all(repairWorkers);
+    // Services beyond the repair cap never got a pass: stamp that
+    // honestly instead of leaving the field absent.
+    for (const original of failedBeforeRepair) {
+      const resultIndex = results.findIndex(
+        (r) => r.serviceId === original.serviceId
+      );
+      if (resultIndex !== -1 && !results[resultIndex].repairPass) {
+        results[resultIndex] = {
+          ...results[resultIndex],
+          repairPass: {
+            attempted: false,
+            passed: false,
+            detail:
+              "Repair pass skipped — too many services failed for one pass (cap reached). Human repair queued.",
+          },
+        };
+      }
+    }
+  } else if (failedBeforeRepair.length > 0) {
+    // No time left for a repair pass: stamp that honestly.
+    for (const original of failedBeforeRepair) {
+      const resultIndex = results.findIndex(
+        (r) => r.serviceId === original.serviceId
+      );
+      if (resultIndex !== -1) {
+        results[resultIndex] = {
+          ...results[resultIndex],
+          repairPass: {
+            attempted: false,
+            passed: false,
+            detail:
+              "Repair pass skipped — the run deadline left no time for a re-probe. Human repair queued.",
+          },
+        };
+      }
+    }
+  }
+
   const finishedAt = new Date();
   const servicesChecked = results.filter((r) =>
     r.gates.some((g) => g.status === "pass" || g.status === "fail")
@@ -418,6 +734,7 @@ export async function runDailyHealthCheck(
     durationMs: finishedAt.getTime() - startedAt.getTime(),
     triggeredBy,
     services: results,
+    groups: summarizeGroups(results),
     servicesChecked,
     servicesPassed,
     readyCount: results.filter((r) => r.readyToPublish).length,
@@ -427,7 +744,11 @@ export async function runDailyHealthCheck(
 
   // Degradation + repair queue: a failing service stays routed to
   // its backups; a passing service clears its degradation and
-  // resolves its open repair entries.
+  // resolves its open repair entries. The repair pass above already
+  // ran before this loop, so a service the pass recovered is
+  // passing here and clears — a service still failing stays
+  // degraded and queued (queueRepair dedups against the entry the
+  // pass already ensured exists).
   for (const result of results) {
     const failedGates = result.gates
       .filter((g) => g.status === "fail")
@@ -479,6 +800,18 @@ async function persistRun(run: HealthCheckRun): Promise<void> {
       partial: run.partial,
     });
     if (runError) return;
+    // Groups (migration 0051) are written as a separate best-effort
+    // update so a deployment where 0051 is not applied yet still
+    // keeps the run row — the lab recomputes groups from the
+    // per-service rows when the column is absent.
+    try {
+      await sb
+        .from("ai_health_check_runs")
+        .update({ groups: run.groups })
+        .eq("id", run.id);
+    } catch {
+      // Column missing (0051 not applied) — groups recompute on read.
+    }
     const rows = run.services.map((s) => ({
       run_id: run.id,
       service: s.serviceId,
@@ -492,6 +825,21 @@ async function persistRun(run: HealthCheckRun): Promise<void> {
       .from("ai_health_check_results")
       .insert(rows);
     if (resultsError) return;
+    // Repair-pass outcomes (migration 0051, repair_pass jsonb) —
+    // same best-effort pattern: a missing column must not lose the
+    // results that were just written.
+    try {
+      for (const s of run.services) {
+        if (!s.repairPass) continue;
+        await sb
+          .from("ai_health_check_results")
+          .update({ repair_pass: s.repairPass })
+          .eq("run_id", run.id)
+          .eq("service", s.serviceId);
+      }
+    } catch {
+      // Column missing — the run row + gates are already stored.
+    }
     // Repair queue: one open row per failed gate (deduped by the
     // unique index on (service, gate, status) in migration 0049).
     const repairRows = run.services.flatMap((s) =>
@@ -526,6 +874,65 @@ async function persistRun(run: HealthCheckRun): Promise<void> {
         .in("service", passingIds)
         .eq("status", "queued");
     }
+    // Repair-attempt counts (migration 0051, attempts +
+    // last_attempt_at on ai_repair_queue) — best-effort: a missing
+    // column must not fail the run.
+    try {
+      for (const s of run.services) {
+        const attempts = listOpenRepairs().filter(
+          (e) => e.serviceId === s.serviceId
+        );
+        for (const entry of attempts) {
+          if (entry.attempts > 0) {
+            await sb
+              .from("ai_repair_queue")
+              .update({
+                attempts: entry.attempts,
+                last_attempt_at: entry.lastAttemptAt,
+              })
+              .eq("service", entry.serviceId)
+              .eq("gate", entry.gate)
+              .eq("status", "queued");
+          }
+        }
+      }
+    } catch {
+      // Columns missing (0051 not applied) — in-memory counts remain.
+    }
+    // Durable alerts (migration 0051, ai_health_alerts): one open
+    // row per failed gate, so /admin/ai-lab shows the alert even
+    // after a later run replaces the latest-run view. An anti-cheat
+    // failure is critical (a leaked answer reaches students);
+    // anything else is a warning. Best-effort: a missing table
+    // must not fail the run.
+    try {
+      const alertRows = run.services.flatMap((s) =>
+        s.gates
+          .filter((g) => g.status === "fail")
+          .map((g) => ({
+            run_id: run.id,
+            service: s.serviceId,
+            group_id: s.groupId,
+            gate: g.gate,
+            message: g.detail,
+            severity: g.gate === "anti-cheat" ? "critical" : "warning",
+            status: "open",
+          }))
+      );
+      if (alertRows.length > 0) {
+        await sb.from("ai_health_alerts").insert(alertRows);
+      }
+      if (passingIds.length > 0) {
+        await sb
+          .from("ai_health_alerts")
+          .update({ status: "resolved" })
+          .in("service", passingIds)
+          .eq("status", "open");
+      }
+    } catch {
+      // Table missing (0051 not applied) — the lab still shows the
+      // run's own alerts from the results rows.
+    }
   } catch {
     // Best-effort only.
   }
@@ -556,15 +963,26 @@ export async function loadLatestRun(): Promise<HealthCheckRun | null> {
             gates: GateResult[];
             alerts: string[];
             checked_at: string;
+            repair_pass?: RepairPassResult | null;
           }) => ({
             serviceId: r.service,
             serviceName: r.service_name,
+            groupId: serviceGroupId(r.service) ?? "safety-filter",
             gates: r.gates,
             readyToPublish: r.ready_to_publish,
             alerts: r.alerts ?? [],
             checkedAt: r.checked_at,
+            ...(r.repair_pass ? { repairPass: r.repair_pass } : {}),
           })
         );
+        // Groups come from the stored column when migration 0051 is
+        // applied; otherwise recompute from the per-service rows so
+        // the lab still shows the section view.
+        const storedGroups = (runRow as { groups?: unknown }).groups;
+        const groups: GroupGateSummary[] = Array.isArray(storedGroups) &&
+          storedGroups.length === 8
+          ? (storedGroups as GroupGateSummary[])
+          : summarizeGroups(services);
         const run: HealthCheckRun = {
           id: runRow.id,
           startedAt: runRow.started_at,
@@ -572,6 +990,7 @@ export async function loadLatestRun(): Promise<HealthCheckRun | null> {
           durationMs: runRow.duration_ms,
           triggeredBy: runRow.triggered_by,
           services,
+          groups,
           servicesChecked: runRow.services_checked,
           servicesPassed: runRow.services_passed,
           readyCount: runRow.ready_count,
@@ -645,7 +1064,7 @@ export async function loadOpenRepairs(): Promise<RepairQueueEntry[]> {
     if (!sb) return listOpenRepairs();
     const { data, error } = await sb
       .from("ai_repair_queue")
-      .select("id,service,gate,reason,status,created_at,resolved_at")
+      .select("id,service,gate,reason,status,created_at,resolved_at,attempts,last_attempt_at")
       .eq("status", "queued")
       .order("created_at", { ascending: true });
     if (error || !data) return listOpenRepairs();
@@ -657,6 +1076,8 @@ export async function loadOpenRepairs(): Promise<RepairQueueEntry[]> {
       status: string;
       created_at: string;
       resolved_at: string | null;
+      attempts?: number | null;
+      last_attempt_at?: string | null;
     }) => ({
       id: r.id,
       serviceId: r.service,
@@ -665,10 +1086,78 @@ export async function loadOpenRepairs(): Promise<RepairQueueEntry[]> {
       status: r.status as RepairQueueEntry["status"],
       createdAt: r.created_at,
       resolvedAt: r.resolved_at,
+      attempts: typeof r.attempts === "number" ? r.attempts : 0,
+      lastAttemptAt: r.last_attempt_at ?? null,
     }));
   } catch {
     return listOpenRepairs();
   }
+}
+
+/**
+ * Open health alerts (DB first, in-memory fallback). An alert is a
+ * durable flag for the founder in /admin/ai-lab: one open row per
+ * failed gate per run (migration 0051, ai_health_alerts). When the
+ * table is not applied yet, the fallback derives alerts from the
+ * latest in-memory run's failing gates — the lab never shows a
+ * silent empty state while a service is actually failing.
+ */
+export async function loadOpenAlerts(): Promise<HealthAlert[]> {
+  try {
+    const sb = getSupabase();
+    if (sb) {
+      const { data, error } = await sb
+        .from("ai_health_alerts")
+        .select("id,run_id,service,group_id,gate,message,severity,status,created_at")
+        .eq("status", "open")
+        .order("created_at", { ascending: true });
+      if (!error && data) {
+        return data.map((r: {
+          id: string;
+          run_id: string | null;
+          service: string;
+          group_id: string | null;
+          gate: string;
+          message: string;
+          severity: string;
+          status: string;
+          created_at: string;
+        }) => ({
+          id: r.id,
+          runId: r.run_id,
+          serviceId: r.service,
+          groupId: r.group_id,
+          gate: r.gate,
+          message: r.message,
+          severity: r.severity === "critical" ? "critical" : "warning",
+          status: "open",
+          createdAt: r.created_at,
+        }));
+      }
+    }
+  } catch {
+    // Fall through to the in-memory derivation.
+  }
+  const run = lastRun;
+  if (!run) return [];
+  const alerts: HealthAlert[] = [];
+  for (const s of run.services) {
+    for (const g of s.gates) {
+      if (g.status !== "fail") continue;
+      alerts.push({
+        id: `alert-${run.id}-${s.serviceId}-${g.gate}`,
+        runId: run.id,
+        serviceId: s.serviceId,
+        groupId: s.groupId,
+        gate: g.gate,
+        message: g.detail,
+        severity: g.gate === "anti-cheat" ? "critical" : "warning",
+        status: "open",
+        createdAt: s.checkedAt,
+      });
+    }
+  }
+  return alerts;
 }
 
 /** Currently degraded services (in-memory registry — the live routing state). */

@@ -10,7 +10,7 @@ import assert from "node:assert";
 import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { isHealthCheckAuthed } from "./healthCheckAuth";
-import { getLastRun, loadLatestRun } from "./healthCheck";
+import { getLastRun, loadLatestRun, loadOpenAlerts } from "./healthCheck";
 import { OUTREACH_COOKIE } from "../outreachAuth";
 
 const PASSCODE = "test-founder-passcode";
@@ -67,6 +67,9 @@ async function main() {
   // --- No run yet: no stored run, honestly null (never a fabricated pass). ---
   assert.equal(getLastRun(), null);
   assert.equal(await loadLatestRun(), null);
+
+  // --- No run yet: no open alerts either (never a fabricated alert). ---
+  assert.deepEqual(await loadOpenAlerts(), []);
 
   delete process.env.OUTREACH_PASSCODE;
   delete process.env.CRON_SECRET;

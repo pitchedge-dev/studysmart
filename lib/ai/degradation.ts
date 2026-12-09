@@ -18,6 +18,21 @@
  *     staging pipeline) needs to look at this service" — the lab
  *     shows it as queued, and it resolves only when a later run
  *     passes.
+ *  3. The automated REPAIR PASS (Wave 24, lib/ai/healthCheck.ts)
+ *     re-probes the failed service, re-tests its gates, and — when
+ *     the re-probe passes — clears the degradation so the primary
+ *     model serves again. Re-routing to the backup is automatic
+ *     the whole time (resolveServiceModels in lib/ai/run.ts skips
+ *     the primary while a service is degraded). When the re-probe
+ *     still fails, the queue entry's attempt count is bumped
+ *     (recordRepairAttempt) and the entry stays queued for a
+ *     human. NOTHING here retrains a model: the "custom section
+ *     AIs" are dedicated services and orchestration around hosted
+ *     providers, not freshly trained neural networks — there is no
+ *     model to retrain. Real model retraining would be a separate
+ *     piece of work (training data, GPUs, budget) that is currently
+ *     impossible on the free tiers; it is not faked, queued, or
+ *     implied anywhere in this module.
  *
  * State is in-memory per serverless instance, like the breaker and
  * health stats. The durable copy lives in the ai_repair_queue
@@ -45,6 +60,10 @@ export type RepairQueueEntry = {
   status: "queued" | "in_progress" | "resolved";
   createdAt: string;
   resolvedAt: string | null;
+  /** Automated repair-pass attempts made against this entry (Wave 24). */
+  attempts: number;
+  /** ISO timestamp of the last repair-pass attempt, or null. */
+  lastAttemptAt: string | null;
 };
 
 const degraded = new Map<AiServiceId, DegradedService>();
@@ -110,8 +129,37 @@ export function queueRepair(
     status: "queued",
     createdAt: at,
     resolvedAt: null,
+    attempts: 0,
+    lastAttemptAt: null,
   };
   repairQueue.push(entry);
+  return entry;
+}
+
+/**
+ * Record one automated repair-pass attempt against a service's
+ * open repair entry for a gate (Wave 24). Bumps the attempt count
+ * and stamps the time so the founder can see in /admin/ai-lab how
+ * many times the automated pass has re-probed and still failed.
+ * When no open entry exists for the pair (e.g. the entry was
+ * resolved between the run and the repair pass), one is queued
+ * first so the attempt is not lost. The entry stays queued — an
+ * attempt never resolves it; only a passing run does (via
+ * clearServiceDegradation).
+ */
+export function recordRepairAttempt(
+  serviceId: AiServiceId,
+  gate: GateId,
+  at: string = new Date().toISOString()
+): RepairQueueEntry {
+  const entry = queueRepair(
+    serviceId,
+    gate,
+    "Automated repair pass re-probed this gate and it still failed.",
+    at
+  );
+  entry.attempts += 1;
+  entry.lastAttemptAt = at;
   return entry;
 }
 

@@ -4,6 +4,7 @@ import { isCronAuthed, isHealthCheckAuthed } from "@/lib/ai/healthCheckAuth";
 import {
   loadDegradedServices,
   loadLatestRun,
+  loadOpenAlerts,
   loadOpenRepairs,
   loadRunHistory,
   runDailyHealthCheck,
@@ -68,6 +69,7 @@ export async function GET(req: NextRequest) {
         history: await loadRunHistory(),
         repairs: await loadOpenRepairs(),
         degraded: loadDegradedServices(),
+        alerts: await loadOpenAlerts(),
         at: new Date().toISOString(),
       });
     }
@@ -78,6 +80,7 @@ export async function GET(req: NextRequest) {
       history: await loadRunHistory(),
       repairs: await loadOpenRepairs(),
       degraded: loadDegradedServices(),
+      alerts: await loadOpenAlerts(),
       note:
         run === null
           ? "No health-check run yet — call with ?run=1 to run the first check."
