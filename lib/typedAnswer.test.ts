@@ -18,6 +18,7 @@ import assert from "node:assert";
 import {
   analyseTypedAnswer,
   gradeTypedAnswer,
+  gradeTypedAnswerLocal,
 } from "./typedAnswer";
 
 let checks = 0;
@@ -176,6 +177,114 @@ check("plurals and possessives match", () => {
   assert.equal(
     gradeTypedAnswer("The Solar System's mass", "The Solar Systems mass"),
     true
+  );
+});
+
+// --- Wave 23 Job B — the Dec 9 re-test's three exact cases -----------
+// The keys below are the EXACT key strings from the re-test report;
+// the student answers are the EXACT answers that were marked
+// "Not quite" live at bc93e13 (coverage 33% / 50% / 25% under the
+// Wave 22 rule). All three must pass now: (ii) and (iii) pass
+// locally (subset of a verbose key / bare matching number), (i) is
+// undecided locally — word overlap cannot see that "holds nearly
+// all the mass" means "accounts for about 99.86% of the total
+// mass" — and is decided by the semantic AI grade (covered in
+// lib/gradeAnswerClient.test.ts, where the AI says correct).
+const RETEST_MASS_KEY = "Because it accounts for about 99.86% of the total mass.";
+const RETEST_MASS_PARAPHRASE =
+  "It holds nearly all the mass of the whole solar system, so its gravitational pull is far stronger than anything else and keeps the planets in orbit around it.";
+const RETEST_STAR_KEY =
+  "A G-type main-sequence star; it provides the light and heat that drive the entire system.";
+const RETEST_STAR_PARAPHRASE = "G-type main-sequence star";
+const RETEST_MOON_KEY = "One, the Moon.";
+const RETEST_MOON_ANSWER = "One";
+
+check("re-test (i): mass paraphrase in different words is undecided locally, not wrong", () => {
+  const a = analyseTypedAnswer(RETEST_MASS_PARAPHRASE, RETEST_MASS_KEY);
+  assert.equal(a.coverage < 0.6, true, `coverage ${a.coverage}`);
+  assert.equal(a.verdict, "undecided");
+  assert.equal(a.contradictoryNumber, false);
+  assert.equal(a.negated, false);
+});
+
+check("re-test (ii): short subset of a verbose key passes locally", () => {
+  assert.equal(gradeTypedAnswer(RETEST_STAR_PARAPHRASE, RETEST_STAR_KEY), true);
+  const a = analyseTypedAnswer(RETEST_STAR_PARAPHRASE, RETEST_STAR_KEY);
+  assert.equal(a.verdict, "correct");
+  assert.equal(a.subsetPass, true);
+});
+
+check("re-test (iii): bare matching number passes locally", () => {
+  assert.equal(gradeTypedAnswer(RETEST_MOON_ANSWER, RETEST_MOON_KEY), true);
+  const a = analyseTypedAnswer(RETEST_MOON_ANSWER, RETEST_MOON_KEY);
+  assert.equal(a.verdict, "correct");
+  assert.equal(a.numberOnlyPass, true);
+});
+
+check("re-test wrong answers still fail: wrong number, red giant, unrelated, wrong percent", () => {
+  // "10 times" vs "About 318 times" — a number the key does not
+  // have is a hard fail, never sent to the AI.
+  assert.equal(gradeTypedAnswer("10 times", "About 318 times"), false);
+  assert.equal(
+    gradeTypedAnswerLocal("10 times", "About 318 times").verdict,
+    "incorrect"
+  );
+  // A red-giant answer shares "star" with the key but adds words
+  // the key does not have — no subset pass, undecided locally,
+  // and the synchronous grader counts it incorrect.
+  assert.equal(
+    gradeTypedAnswer("The Sun is a red giant star", RETEST_STAR_KEY),
+    false
+  );
+  assert.equal(
+    gradeTypedAnswerLocal("The Sun is a red giant star", RETEST_STAR_KEY).verdict,
+    "undecided"
+  );
+  // An unrelated answer is undecided locally, incorrect synchronously.
+  assert.equal(
+    gradeTypedAnswer("Jupiter is the largest planet", RETEST_MASS_KEY),
+    false
+  );
+  // 98.86% vs 99.86% — wrong number, hard fail.
+  assert.equal(
+    gradeTypedAnswer("It holds 98.86% of the total mass", RETEST_MASS_KEY),
+    false
+  );
+  assert.equal(
+    gradeTypedAnswerLocal("It holds 98.86% of the total mass", RETEST_MASS_KEY)
+      .verdict,
+    "incorrect"
+  );
+});
+
+check("subset pass needs at least 2 covered key tokens", () => {
+  // One shared word ("star") is too thin to call correct without
+  // meaning — it stays undecided for the AI grade.
+  const a = analyseTypedAnswer("star", RETEST_STAR_KEY);
+  assert.equal(a.subsetPass, false);
+  assert.equal(a.verdict, "undecided");
+  assert.equal(gradeTypedAnswer("star", RETEST_STAR_KEY), false);
+});
+
+check("number-only pass needs the number to be in the key", () => {
+  assert.equal(gradeTypedAnswer("2", RETEST_MOON_KEY), false);
+  assert.equal(
+    gradeTypedAnswerLocal("2", RETEST_MOON_KEY).verdict,
+    "incorrect"
+  );
+  assert.equal(gradeTypedAnswer("1", RETEST_MOON_KEY), true);
+});
+
+check("subset pass does not rescue a wrong number", () => {
+  // Words are a subset, but 98.86% contradicts the key's 99.86%:
+  // the hard fail beats every pass rule.
+  assert.equal(
+    gradeTypedAnswer("98.86% of the total mass", RETEST_MASS_KEY),
+    false
+  );
+  assert.equal(
+    gradeTypedAnswerLocal("98.86% of the total mass", RETEST_MASS_KEY).verdict,
+    "incorrect"
   );
 });
 

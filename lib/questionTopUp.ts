@@ -209,6 +209,118 @@ export function isTautologicalQuestion(
   return questionSet.size > 0;
 }
 
+// ---------------------------------------------------------------------------
+// Tautological glossary entries (Wave 23 Job B).
+//
+// The Dec 9 re-test caught a bare-topic "Cell Division" guide whose
+// glossary carried "Cell division: The topic supplied for this
+// guide; no further definition was included." — a term defined by
+// saying it is the topic, which defines nothing. Same disease as
+// the tautological questions (rule b above), in the glossary: the
+// entry says nothing about the topic beyond naming it.
+//
+// Two ways an entry is tautological, and either one drops it:
+//   (a) the definition talks about the guide/material supplying the
+//       topic instead of defining the term ("The topic supplied for
+//       this guide; no further definition was included.");
+//   (b) the term is the topic (or part of it) AND the definition's
+//       content words say nothing beyond the topic or the meta-words
+//       a definition-about-the-guide is built from ("Cell division:
+//       Cell division."). A real definition always adds words
+//       outside the topic ("Cell division: The process by which one
+//       cell splits into two identical daughter cells." — "process",
+//       "splits", "daughter" are outside the topic, so it survives).
+// ---------------------------------------------------------------------------
+
+/** Phrasings that define a term by talking about the guide or the
+ *  supplied material instead of defining the term. */
+const GLOSSARY_META_PATTERNS = [
+  /topic supplied/i,
+  /no further definition/i,
+  /no definition was (included|provided)/i,
+  /supplied for this guide/i,
+  /the (supplied )?material (names?|covers?|discusses?|describes?)/i,
+  /the topic (of|for) this (guide|lesson|material|chapter|unit)/i,
+];
+
+/** Words a definition-about-the-guide is built from — they carry
+ *  no definition of their own. (topicWords already strips the
+ *  question words and "definition"/"guide"/"name".) */
+const GLOSSARY_META_WORDS = new Set([
+  "topic", "subject", "supplied", "provided", "included", "further",
+  "material", "notes", "text", "passage", "lesson", "chapter", "unit",
+  "content", "information", "named", "covers", "discusses", "describes",
+  "covered", "discussed", "described",
+]);
+
+/** True when a glossary entry defines nothing: its definition
+ *  talks about the guide/material supplying the topic, or its term
+ *  is the topic and its definition adds no word beyond the topic
+ *  and the meta-words above. A term that is not the topic is only
+ *  dropped by the meta-pattern rule — "Mitosis: Cell division"
+ *  stays (it defines mitosis by the topic, which is a real
+ *  definition). */
+export function isTautologicalGlossaryEntry(
+  term: string,
+  definition: string,
+  topic: string
+): boolean {
+  const def = (definition ?? "").trim();
+  if (!def) return false;
+  if (GLOSSARY_META_PATTERNS.some((re) => re.test(def))) return true;
+  const topicSet = topicWords(topic);
+  if (topicSet.size === 0) return false;
+  const termSet = topicWords(term);
+  if (termSet.size === 0) return false;
+  // The term must be the topic (or part of it)…
+  for (const w of termSet) if (!topicSet.has(w)) return false;
+  // …and the definition must add nothing beyond the topic and the
+  // meta-words.
+  const defSet = topicWords(def);
+  if (defSet.size === 0) return true;
+  for (const w of defSet) {
+    if (!topicSet.has(w) && !GLOSSARY_META_WORDS.has(w)) return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Top-up batching (Wave 23 Job B).
+//
+// WHY: the Dec 9 re-test's "Generate more questions" stalled at
+// 3/20 for ~60s and added nothing. The top-up asked for ALL missing
+// questions (17) in ONE generateObjectSafe call with maxTokens 3072:
+// one multiple-choice question with 4 options, an explanation and
+// whyWrong entries runs ~180-250 tokens, so 17 need ~3,500-4,000
+// and the call truncates — the schema validation fails, the second
+// model fails the same way, the route answers 502, and the client
+// loop retries the identical failing call twice more. Same shape in
+// the in-route top-up. Asking for 6 at a time fits comfortably
+// (~1,500 tokens), so the batches land; a batch that places nothing
+// stops the loop instead of retrying identically.
+// ---------------------------------------------------------------------------
+
+/** Most new questions asked for in a single top-up model call. */
+export const TOP_UP_BATCH_SIZE = 6;
+
+/** Split a missing count into per-call batch sizes of at most
+ *  TOP_UP_BATCH_SIZE (or the caller's batchSize): 17 -> [6, 6, 5],
+ *  3 -> [3], 0 -> []. */
+export function topUpBatchSizes(
+  missing: number,
+  batchSize: number = TOP_UP_BATCH_SIZE
+): number[] {
+  const size = Math.max(1, Math.floor(batchSize));
+  const out: number[] = [];
+  let left = Math.max(0, Math.floor(missing));
+  while (left > 0) {
+    const n = Math.min(size, left);
+    out.push(n);
+    left -= n;
+  }
+  return out;
+}
+
 /** Every question text already in the guide, normalised — across
  *  all five sources the UI displays. */
 export function collectExistingQuestionTexts(

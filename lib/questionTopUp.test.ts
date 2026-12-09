@@ -20,14 +20,17 @@ import {
   questionFloorNote,
 } from "./questionCount";
 import {
+  TOP_UP_BATCH_SIZE,
   TOP_UP_CHECKPOINT_SIZE,
   appendTopUpQuestions,
   collectExistingQuestionTexts,
   filterTopUpQuestions,
+  isTautologicalGlossaryEntry,
   isTautologicalQuestion,
   normalizeQuestionText,
   questionAsksForTopicItself,
   selectTopUpModels,
+  topUpBatchSizes,
   topUpPrompt,
   topicFromGuideTitle,
 } from "./questionTopUp";
@@ -615,6 +618,82 @@ assert.equal(
 assert.ok(
   topUpPrompt(cellDivisionGuide, 2).system.includes("naming the topic"),
   "the top-up prompt forbids topic-naming questions"
+);
+
+// --- Wave 23 Job B — top-up batching ------------------------------------
+// The Dec 9 re-test's "Generate more questions" stalled at 3/20 for
+// ~60s: one call asked for all 17 missing questions with maxTokens
+// 3072, which truncates (~180-250 tokens per MCQ). Batches of at
+// most 6 fit; a batch that places nothing stops the loop instead of
+// retrying the identical call.
+assert.deepEqual(
+  topUpBatchSizes(17),
+  [6, 6, 5],
+  "17 missing splits into 6 + 6 + 5"
+);
+assert.deepEqual(topUpBatchSizes(3), [3], "3 missing is one batch");
+assert.deepEqual(topUpBatchSizes(6), [6], "exactly one full batch");
+assert.deepEqual(topUpBatchSizes(0), [], "nothing missing is no batches");
+assert.deepEqual(topUpBatchSizes(-4), [], "negative missing is no batches");
+assert.deepEqual(topUpBatchSizes(12), [6, 6], "12 missing splits evenly");
+assert.equal(TOP_UP_BATCH_SIZE, 6, "batch size is 6");
+
+// --- Wave 23 Job B — tautological glossary entries ----------------------
+// The Dec 9 re-test's "Cell Division" guide carried this exact
+// glossary entry: a term defined by saying it is the topic.
+assert.equal(
+  isTautologicalGlossaryEntry(
+    "Cell division",
+    "The topic supplied for this guide; no further definition was included.",
+    "Cell Division"
+  ),
+  true,
+  "the Dec 9 glossary entry is dropped"
+);
+assert.equal(
+  isTautologicalGlossaryEntry(
+    "Cell division",
+    "Cell division.",
+    "Cell Division"
+  ),
+  true,
+  "a definition that only restates the topic is dropped"
+);
+assert.equal(
+  isTautologicalGlossaryEntry(
+    "Mitosis",
+    "The topic supplied for this guide.",
+    "Cell Division"
+  ),
+  true,
+  "a meta definition drops even when the term is not the topic"
+);
+assert.equal(
+  isTautologicalGlossaryEntry(
+    "Cell division",
+    "The process by which one cell splits into two identical daughter cells.",
+    "Cell Division"
+  ),
+  false,
+  "a real definition of the topic survives — it adds words outside the topic"
+);
+assert.equal(
+  isTautologicalGlossaryEntry(
+    "Mitosis",
+    "Cell division",
+    "Cell Division"
+  ),
+  false,
+  "'Mitosis: Cell division' defines mitosis by the topic — a real definition"
+);
+assert.equal(
+  isTautologicalGlossaryEntry(
+    "Daughter cells",
+    "The two identical cells produced when one cell divides.",
+    "Cell Division"
+  ),
+  false,
+  "a definition of a sub-topic survives"
 );
 
 console.log("questionTopUp.test.ts: all assertions passed");

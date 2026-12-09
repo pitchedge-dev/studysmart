@@ -19,6 +19,7 @@ import {
   countGuideQuestions,
   missingQuestionCount,
   selectTopUpModels,
+  topUpBatchSizes,
   topUpPrompt,
   TopUpQuestionsSchema,
 } from "@/lib/questionTopUp";
@@ -143,51 +144,88 @@ export async function POST(req: NextRequest) {
           { status: 502 }
         );
       }
+      // Wave 23 Job B — batched top-up. The old code asked for ALL
+      // missing questions (up to 17) in ONE call with maxTokens
+      // 3072: one MCQ with 4 options, an explanation and whyWrong
+      // entries runs ~180-250 tokens, so 17 need ~3,500-4,000 and
+      // the call truncates — the schema fails, the second model
+      // fails the same way, and the client loop retries the
+      // identical failing call twice more (~60s, 0 added — the Dec
+      // 9 re-test stall). Batches of at most 6 fit comfortably, so
+      // they land; a batch that places nothing stops the loop
+      // instead of retrying identically, and partial progress is
+      // returned honestly (the client loop, or another tap, fills
+      // the rest) instead of a bare 502. The whole pass stays
+      // inside a 40s deadline so an in-flight 15s attempt can never
+      // push the route past its 60s maxDuration.
+      const topUpStartedAt = Date.now();
+      const TOP_UP_DEADLINE_MS = 40000;
+      let toppedGuide = guide;
+      let addedTotal = 0;
       let lastErr: unknown = null;
-      for (const model of candidates.slice(0, 2)) {
-        try {
-          const { system, user } = topUpPrompt(guide, missing);
-          // Wave 10: the top-up questions are generated after the core
-          // guide, so they need the same tier wording — otherwise a
-          // K–2 guide gains high-school-worded questions at the end.
-          const tieredSystem = `${system} ${tierNote}`;
-          const { object } = await attemptWithService(
-            "personalized-practice",
-            serviceTier,
-            model,
-            () =>
-              generateObjectSafe({
-                model,
-                zodSchema: TopUpQuestionsSchema,
-                system: tieredSystem,
-                messages: [{ role: "user", content: user }],
-                maxTokens: 3072,
-                maxRetries: 0,
-                abortSignal: AbortSignal.timeout(15000),
-              }),
-            { isRetryable: isRetryableProviderError }
-          );
-          const placed = appendTopUpQuestions(guide, object.questions ?? [], {
-            includeQuiz: true,
-          });
-          const total = countGuideQuestions(placed.guide).total;
-          return NextResponse.json({
-            guide: placed.guide,
-            added: placed.added,
-            total,
-            reachedFloor: total >= 20,
-          });
-        } catch (err) {
-          lastErr = err;
-          if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
-          break;
+      for (const batchSize of topUpBatchSizes(missing)) {
+        if (missingQuestionCount(toppedGuide) === 0) break;
+        if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS) break;
+        const needed = Math.min(batchSize, missingQuestionCount(toppedGuide));
+        let placedInBatch = 0;
+        for (const model of candidates.slice(0, 2)) {
+          try {
+            const { system, user } = topUpPrompt(toppedGuide, needed);
+            // Wave 10: the top-up questions are generated after the core
+            // guide, so they need the same tier wording — otherwise a
+            // K–2 guide gains high-school-worded questions at the end.
+            const tieredSystem = `${system} ${tierNote}`;
+            const { object } = await attemptWithService(
+              "personalized-practice",
+              serviceTier,
+              model,
+              () =>
+                generateObjectSafe({
+                  model,
+                  zodSchema: TopUpQuestionsSchema,
+                  system: tieredSystem,
+                  messages: [{ role: "user", content: user }],
+                  maxTokens: 3072,
+                  maxRetries: 0,
+                  abortSignal: AbortSignal.timeout(15000),
+                }),
+              { isRetryable: isRetryableProviderError }
+            );
+            const placed = appendTopUpQuestions(toppedGuide, object.questions ?? [], {
+              includeQuiz: true,
+            });
+            if (placed.added > 0) {
+              toppedGuide = placed.guide;
+              addedTotal += placed.added;
+              placedInBatch = placed.added;
+              break;
+            }
+            // The model answered but nothing was placeable (all
+            // duplicates or tautological): try the next model once
+            // for this batch, then stop — retrying the identical
+            // batch is what stalled.
+          } catch (err) {
+            lastErr = err;
+            if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
+            break;
+          }
         }
+        if (placedInBatch === 0) break;
       }
-      console.error("[/api/more-practice top-up] all attempts failed:", lastErr);
-      return NextResponse.json(
-        { error: "Couldn't add more questions right now — the AI providers didn't answer. Your guide is unchanged; try again in a moment." },
-        { status: 502 }
-      );
+      const total = countGuideQuestions(toppedGuide).total;
+      if (addedTotal === 0) {
+        console.error("[/api/more-practice top-up] all attempts failed:", lastErr);
+        return NextResponse.json(
+          { error: "Couldn't add more questions right now — the AI providers didn't answer. Your guide is unchanged; try again in a moment." },
+          { status: 502 }
+        );
+      }
+      return NextResponse.json({
+        guide: toppedGuide,
+        added: addedTotal,
+        total,
+        reachedFloor: total >= 20,
+      });
     }
 
     if (typeof question !== "string" || !question.trim()) {
