@@ -211,13 +211,20 @@ function stripRefusalSentences(text: string): string {
  *  exact wording (proven in lib/w26-job-a.test.ts), so the live
  *  copy must sit in the guide's free text, where no structured
  *  check ever looked: the model writes the same glossary line
- *  into the study-guide Markdown (and the cheat sheet). A real
- *  definition never says any of this, so whole-sentence removal
- *  is safe; surrounding real sentences are untouched. Applied
- *  only to the glossary-bearing free-text fields (study guide,
- *  summary, cheat sheet) — NOT to explanations, where a sentence
- *  like "the material covers the stages of mitosis" is weak but
- *  real prose. */
+ *  into the study-guide Markdown (and the cheat sheet). Wave 27
+ *  Job A: it also sits in the CONCEPT CARDS — the re-test's
+ *  Term 1 card showed the exact sentence as its definition
+ *  (modules[].concepts[].formulaOrDefinition), a field the scrub
+ *  never touched: the concept loop below only ever stripped
+ *  refusal sentences from concept fields. A real definition
+ *  never says any of this, so whole-sentence removal is safe;
+ *  surrounding real sentences are untouched. Applied only to
+ *  the glossary-bearing free-text fields (study guide, summary,
+ *  cheat sheet), the concept fields (a concept's definition /
+ *  example / explanation is glossary-like prose), the module
+ *  intro and the reasoning example — NOT to question
+ *  explanations, where a sentence like "the material covers
+ *  the stages of mitosis" is weak but real prose. */
 function stripMetaDefinitionSentences(text: string): string {
   return filterSentences(text, (s) => !containsMetaDefinition(s));
 }
@@ -459,13 +466,28 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
   if (Array.isArray(g.modules)) {
     for (const m of g.modules as Record<string, unknown>[]) {
       if (!m || typeof m !== "object") continue;
+      // Wave 27 Job A — the module intro is free text the model
+      // can hide the meta-definition line in too.
+      if (typeof m.intro === "string") {
+        m.intro = stripMetaDefinitionSentences(
+          stripRefusalSentences(m.intro)
+        );
+      }
       if (Array.isArray(m.coreIdeas)) {
         m.coreIdeas = cleanStringList(m.coreIdeas);
       }
       if (m.reasoningExample && typeof m.reasoningExample === "object") {
         const r = m.reasoningExample as Record<string, unknown>;
         for (const k of ["question", "solution", "explanation"]) {
-          if (typeof r[k] === "string") r[k] = stripRefusalSentences(r[k]);
+          if (typeof r[k] === "string") {
+            // Wave 27 Job A — same meta scrub as the concept
+            // fields below: a reasoning example that "defines"
+            // the topic by saying the material does not define
+            // it defines nothing.
+            r[k] = stripMetaDefinitionSentences(
+              stripRefusalSentences(r[k])
+            );
+          }
         }
       }
       if (m.checkpoint && typeof m.checkpoint === "object") {
@@ -484,7 +506,24 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
             "formulaOrDefinition",
           ]) {
             if (typeof c[k] === "string") {
-              c[k] = stripRefusalSentences(c[k] as string);
+              // Wave 27 Job A — ROOT CAUSE of the Dec 9 re-test
+              // failure: the Term 1 concept card showed the exact
+              // forbidden sentence ("The supplied material
+              // identifies cell division as the topic but does
+              // not define it.") as its definition, because this
+              // loop only ever stripped REFUSAL sentences from
+              // concept fields. The definition box a student
+              // reads IS modules[].concepts[].formulaOrDefinition
+              // (GuideView / app/page.tsx concept card), so the
+              // meta-definition scrub must run here too — on
+              // every concept string field, since the model can
+              // put the line in the example or explanation as
+              // well. A field that IS the meta sentence comes
+              // back empty; the card render skips an empty
+              // definition box rather than showing a blank one.
+              c[k] = stripMetaDefinitionSentences(
+                stripRefusalSentences(c[k] as string)
+              );
             }
           }
           if (c.workedExample && typeof c.workedExample === "object") {
@@ -651,6 +690,16 @@ type TautologyCountable = {
   keyTerms?: Array<{ term?: unknown; definition?: unknown }>;
   faq?: Array<{ question?: unknown; answer?: unknown }>;
   modules?: Array<{
+    intro?: unknown;
+    reasoningExample?: { question?: unknown; solution?: unknown; explanation?: unknown };
+    concepts?: Array<{
+      example?: unknown;
+      explanation?: unknown;
+      commonMistake?: unknown;
+      memoryTip?: unknown;
+      tip?: unknown;
+      formulaOrDefinition?: unknown;
+    }>;
     practice?: Array<{ problems?: Array<{ question?: unknown; correctAnswer?: unknown }> }>;
     checkpoint?: { questions?: Array<{ question?: unknown; correctAnswer?: unknown }> };
     quiz?: { questions?: Array<{ question?: unknown; correctAnswer?: unknown }> };
@@ -700,6 +749,38 @@ export function countTautologicalItems(guide: TautologyCountable | null | undefi
     for (const grp of mod.practice ?? []) countMcq(grp.problems);
     countMcq(mod.checkpoint?.questions);
     countMcq(mod.quiz?.questions);
+    // Wave 27 Job A — the concept cards, the module intro and
+    // the reasoning example: sanitizeGuide scrubs meta-definition
+    // sentences from these fields now, so the count must cover
+    // them too, or the log lies about what was removed exactly
+    // the way it did on Dec 9 (cleanedTautologies 0 while the
+    // Term 1 card still showed the sentence).
+    n += countMetaDefinitionSentences(
+      typeof mod.intro === "string" ? mod.intro : undefined
+    );
+    const re = mod.reasoningExample;
+    if (re && typeof re === "object") {
+      for (const k of ["question", "solution", "explanation"] as const) {
+        n += countMetaDefinitionSentences(
+          typeof re[k] === "string" ? re[k] : undefined
+        );
+      }
+    }
+    for (const c of mod.concepts ?? []) {
+      if (!c || typeof c !== "object") continue;
+      for (const k of [
+        "example",
+        "explanation",
+        "commonMistake",
+        "memoryTip",
+        "tip",
+        "formulaOrDefinition",
+      ] as const) {
+        n += countMetaDefinitionSentences(
+          typeof c[k] === "string" ? c[k] : undefined
+        );
+      }
+    }
   }
   countMcq(guide.quiz);
   countMcq(guide.finalReview?.questions);
@@ -806,6 +887,21 @@ export type CachedGuideDecision =
  * (answer-equals-topic rule) and lib/guideQuality.ts (free-text
  * meta scrub + count), so the count here now reflects what was
  * actually removed.
+ *
+ * Wave 27 Job A — the Dec 9 re-test STILL failed after THAT fix:
+ * the Term 1 concept card showed the exact forbidden sentence
+ * ("The supplied material identifies cell division as the topic
+ * but does not define it.") in BOTH repeats, while the log
+ * showed cleanedTautologies 10 then 0. Same shape of cause, one
+ * field further down: the sentence lives in
+ * modules[].concepts[].formulaOrDefinition — the definition box
+ * the concept card renders — and sanitizeGuide only ever
+ * stripped refusal sentences from concept fields, never the
+ * meta-definition scrub. Fixed in lib/guideQuality.ts (the scrub
+ * now runs on every concept string field, the module intro and
+ * the reasoning example, and countTautologicalItems counts them),
+ * so the count here now reflects what was actually removed from
+ * the cards as well.
  */
 export function decideCachedGuide<T extends GuideJson>(
   cached: T
