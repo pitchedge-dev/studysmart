@@ -224,6 +224,8 @@ import {
   clearOnboardingSkippedLocally,
   clearTrialRoleLocally,
   clearTrialRoleOnSessionLoss,
+  clearVerifiedTrialCodeLocally,
+  clearVerifiedTrialCodeOnSessionLoss,
   earlyAdminRouteForPendingSignIn,
   effectiveSchoolRole,
   isRejectedNonStudentMembership,
@@ -238,6 +240,7 @@ import {
   shouldShowOnboarding,
   shouldWaitForWizardChoice,
   wasOnboardingSkippedLocally,
+  type VerifiedTrialCode,
 } from "@/lib/onboarding";
 import { strayMembershipIdsForIndividual } from "@/lib/membershipRepair";
 import {
@@ -738,6 +741,15 @@ export default function Home() {
     // Wave 15 Job 1: the verified active school detection matched
     // for this email — the wizard names it on the ask step.
     verifiedSchoolName?: string | null;
+    // Wave 25 Job C: signed-out code-first mode (the wizard opens
+    // directly on the code step before any account exists) and the
+    // callback that carries a verified code into account creation.
+    preAuth?: boolean;
+    onCodeVerified?: (verified: VerifiedTrialCode) => void;
+    // Wave 25 Job C: the user picked a role by hand in the wizard
+    // — the page's trialRole state tracks the pick, so a remount
+    // re-applies the picked role, not the stale link role.
+    onManualRolePick?: (role: OnboardingRole) => void;
     onDone: () => void;
     onSkip: () => void;
   }> | null>(null);
@@ -905,6 +917,17 @@ export default function Home() {
   // is done or skipped — a reload never re-opens the modal, because
   // the ?role= param is stripped from the URL when the modal opens.
   const [trialRole, setTrialRole] = useState<OnboardingRole | null>(null);
+  // Wave 25 Job C — the signed-out /?role= code-first wizard: true
+  // while the pre-auth wizard is open directly on the code step
+  // (no account yet). Cleared when a code verifies (the AuthModal
+  // signup opens instead) or the wizard is skipped.
+  const [preAuthWizardOpen, setPreAuthWizardOpen] = useState(false);
+  // The code a pre-auth /?role= visitor already verified, for the
+  // AuthModal's signup notice ("your code is already checked").
+  // The durable copy lives in localStorage (the verified-code
+  // handoff, lib/onboarding.ts); this is only the notice text.
+  const [verifiedTrialCode, setVerifiedTrialCode] =
+    useState<VerifiedTrialCode | null>(null);
   const [authInitialMode, setAuthInitialMode] =
     useState<"signin" | "signup">("signin");
   // Open the account modal on a specific tab — "Sign in" for existing
@@ -1105,6 +1128,19 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Wave 25 Job C — dedupe window for IMPORT saves (the /import →
+  // /?imported=guide|flashcards handoff below): when set, a guide
+  // on this topic the user already saved inside the window is
+  // reused instead of inserting a second row. The Dec 9 re-test
+  // ended with two "Photosynthesis Study Guide" rows — a
+  // re-import whose text differed slightly defeats the
+  // sessionStorage text-hash dedupe, and a regenerated guide
+  // defeats the content-match verify, so topic + window is the
+  // only identity that catches it. Only the import handoff sets
+  // this; the normal generate form passes nothing, so a
+  // deliberate regeneration still gets a fresh guide.
+  const IMPORT_DEDUPE_WINDOW_MS = 60 * 60 * 1000;
+
   // Wave 15 Job 4 — bookmarklet import handoff from /import:
   // /?imported=guide|flashcards|video|homework plus a sessionStorage
   // payload. Waits until auth has settled (onboardingState !==
@@ -1202,7 +1238,15 @@ export default function Home() {
             return;
           }
         }
-        const savedId = await generate(text);
+        const savedId = await generate(text, {
+          // Wave 25 Job C: the sessionStorage dedupe above cannot
+          // catch a re-import whose text differs slightly, so the
+          // save below ALSO dedupes server-side — same topic /
+          // title saved within the hour is reused instead of
+          // inserting a second "Photosynthesis Study Guide" row
+          // (Dec 9 re-test).
+          dedupeTopicWindowMs: IMPORT_DEDUPE_WINDOW_MS,
+        });
         if (savedId) {
           try {
             updateImportedTextGuide(window.sessionStorage, savedId);
@@ -2060,6 +2104,13 @@ export default function Home() {
           storage,
           opts?.hadSignedInUser === true
         );
+        // Wave 25 Job C — the same guard for the verified-code
+        // handoff: a genuine sign-out deletes it, a fresh
+        // signed-out load keeps it.
+        clearVerifiedTrialCodeOnSessionLoss(
+          storage,
+          opts?.hadSignedInUser === true
+        );
       }
     } catch {
       // Storage unavailable — the React resets below still apply.
@@ -2215,15 +2266,31 @@ export default function Home() {
   }, []);
 
   // Wave 12 Fix 4 — /?role=<role> trial deep link from the
-  // schools-partner trial page for a SIGNED-OUT visitor: auto-open
-  // the make-an-account modal with that role preselected. Signed-in
-  // visitors keep the current behaviour (no modal — the wizard's
-  // own ?role= deep link jumps to the code step once it mounts).
-  // The role is validated by roleFromQueryParam (only the four
-  // exact roles count; anything else is ignored, never rendered).
-  // The param is stripped from the URL as the modal opens, so a
-  // reload does not re-open it; the role survives in trialRole
-  // state and reaches the wizard through its initialRole prop.
+  // schools-partner trial page for a SIGNED-OUT visitor.
+  // Signed-in visitors keep the current behaviour (no modal —
+  // the wizard's own ?role= deep link jumps to the code step
+  // once it mounts). The role is validated by
+  // roleFromQueryParam (only the four exact roles count;
+  // anything else is ignored, never rendered). The param is
+  // stripped from the URL as the wizard opens, so a reload does
+  // not re-open it; the role survives in trialRole state and
+  // reaches the wizard through its initialRole prop.
+  //
+  // Wave 25 Job C — the signed-out visitor NO LONGER gets the
+  // generic make-an-account modal first: the Dec 9 re-test
+  // found /?role=teacher and /?role=student opening that signup
+  // form ("after creating your account, you'll enter the school
+  // code") instead of the code step directly. The wizard now
+  // opens FIRST, directly on the code step, in pre-auth mode —
+  // the code check needs no session
+  // (/api/onboarding/verify-role-code runs through the anon
+  // client), so the code verifies first and the account is
+  // created second. On a verified code the wizard saves the
+  // verified-code handoff and the page opens the signup modal;
+  // after account creation the wizard mounts again with the
+  // code pre-filled from that handoff, the role preselected,
+  // and "← Pick a different role" present — the post-sign-up
+  // landing the Dec 9 re-test already confirmed works.
   //
   // Wave 16 Job D(b): the role ALSO survives in localStorage
   // (saveTrialRoleLocally) — the in-memory copy dies on the
@@ -2266,8 +2333,9 @@ export default function Home() {
       if (!linked) return;
       setTrialRole(linked);
       saveTrialRoleLocally(onboardingLocalStorage(), linked);
-      setAuthInitialMode("signup");
-      setAuthOpen(true);
+      // Wave 25 Job C — open the wizard directly on the code
+      // step (pre-auth mode), not the generic signup form.
+      setPreAuthWizardOpen(true);
       try {
         window.history.replaceState(
           null,
@@ -2276,7 +2344,7 @@ export default function Home() {
         );
       } catch {
         // The param stays — worst case a reload re-opens the
-        // modal, never a broken page.
+        // wizard, never a broken page.
       }
     })();
     return () => {
@@ -3344,7 +3412,10 @@ export default function Home() {
    * guide this text already created, so a second import of the same
    * text reuses it instead of saving a duplicate (Wave 19 Job D).
    */
-  async function generate(notesOverride?: string): Promise<string | null> {
+  async function generate(
+    notesOverride?: string,
+    opts?: { dedupeTopicWindowMs?: number }
+  ): Promise<string | null> {
     const notes = notesOverride ?? combinedNotes;
     if ((!notes && images.length === 0) || loading) return null;
     // Wave 13 Fix 4 — the sign-out count at the start of this run:
@@ -3445,6 +3516,9 @@ export default function Home() {
           guide: generated as unknown as Record<string, unknown>,
           quiz: generated.quiz,
           kind: "guide",
+          ...(opts?.dedupeTopicWindowMs
+            ? { dedupeTopicWindowMs: opts.dedupeTopicWindowMs }
+            : {}),
         });
         // The saved row id powers the "Edit with Builder Bot" banner
         // shown right under a fresh guide.
@@ -6865,6 +6939,11 @@ export default function Home() {
         // Wave 12 Fix 4: the role the /?role= trial link
         // preselected, shown on the sign-up form.
         initialRole={trialRole ?? undefined}
+        // Wave 25 Job C: the code this visitor already verified
+        // in the pre-auth wizard — the signup notice says so
+        // instead of "after creating your account, you'll enter
+        // the school code".
+        verifiedTrialCode={verifiedTrialCode ?? undefined}
         // Wave 15 Job 1: the unregistered-school banner in the
         // Plan & billing block (see the flag above).
         showUnregisteredSchoolBanner={showUnregisteredSchoolBanner}
@@ -6903,6 +6982,13 @@ export default function Home() {
           // code step. Cleared here so a later manual sign-up in
           // the same session does not inherit a stale trial role.
           initialRole={trialRole ?? undefined}
+          onManualRolePick={(role) => {
+            // Wave 25 Job C: the wizard's hand-picked role is the
+            // role now — a remount re-applies this, not the stale
+            // link role, and the signup modal names it too.
+            setTrialRole(role);
+            saveTrialRoleLocally(onboardingLocalStorage(), role);
+          }}
           onDone={() => {
             // Completion clears any persisted skip for this
             // account (Wave 16 Job D(d)): a finished setup must
@@ -6914,11 +7000,14 @@ export default function Home() {
             // Wave 18 Job B: the stored /?role= copy is cleared
             // here too (the wizard clears it when the handoff
             // resolves) — a finished setup must not preselect a
-            // role for a later account on this device.
+            // role for a later account on this device. Wave 25
+            // Job C: the verified-code handoff clears here too.
             clearTrialRoleLocally(onboardingLocalStorage());
+            clearVerifiedTrialCodeLocally(onboardingLocalStorage());
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
             setTrialRole(null);
+            setVerifiedTrialCode(null);
             void refreshAuth();
           }}
           onSkip={() => {
@@ -6932,11 +7021,58 @@ export default function Home() {
             );
             // Wave 18 Job B: skipping resolves the /?role=
             // handoff too — clear the stored copy (the wizard
-            // clears it as well).
+            // clears it as well). Wave 25 Job C: the verified-code
+            // handoff clears here too.
             clearTrialRoleLocally(onboardingLocalStorage());
+            clearVerifiedTrialCodeLocally(onboardingLocalStorage());
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
             setTrialRole(null);
+            setVerifiedTrialCode(null);
+          }}
+        />
+      )}
+
+      {/* Pre-auth wizard (Wave 25 Job C): a signed-out /?role=
+          visitor lands here DIRECTLY on the code step — no
+          account yet, so the wizard runs in pre-auth mode (roles
+          + code steps only). On a verified code the wizard saves
+          the verified-code handoff and this opens the
+          make-an-account modal instead; after account creation
+          the wizard above mounts with the code pre-filled. On
+          skip, both handoffs clear and the visitor is back on the
+          plain home page. */}
+      {user === null && preAuthWizardOpen && OnboardingWizard !== null && (
+        <OnboardingWizard
+          email={null}
+          initialRole={trialRole ?? undefined}
+          preAuth
+          onCodeVerified={(verified) => {
+            setVerifiedTrialCode(verified);
+            // The role is the verified one: the visitor may have
+            // picked a different role inside the pre-auth wizard,
+            // and the page's trialRole state still holds the
+            // original link role. (onManualRolePick keeps it in
+            // sync on every pick; this is the backstop.)
+            setTrialRole(verified.role);
+            saveTrialRoleLocally(onboardingLocalStorage(), verified.role);
+            setPreAuthWizardOpen(false);
+            setAuthInitialMode("signup");
+            setAuthOpen(true);
+          }}
+          onManualRolePick={(role) => {
+            setTrialRole(role);
+            saveTrialRoleLocally(onboardingLocalStorage(), role);
+          }}
+          onDone={() => {
+            setPreAuthWizardOpen(false);
+          }}
+          onSkip={() => {
+            clearTrialRoleLocally(onboardingLocalStorage());
+            clearVerifiedTrialCodeLocally(onboardingLocalStorage());
+            setPreAuthWizardOpen(false);
+            setTrialRole(null);
+            setVerifiedTrialCode(null);
           }}
         />
       )}

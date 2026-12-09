@@ -12,12 +12,16 @@ import {
 import { joinSchool } from "@/lib/schoolSupabase";
 import {
   clearTrialRoleLocally,
+  clearVerifiedTrialCodeLocally,
   onboardingLocalStorage,
   readTrialRoleLocally,
+  readVerifiedTrialCodeLocally,
   resolveLinkedRole,
   saveOnboardingChoice,
+  saveVerifiedTrialCodeLocally,
   schoolJoinForVerifiedRole,
   type OnboardingCompleteBody,
+  type VerifiedTrialCode,
 } from "@/lib/onboarding";
 import {
   EMAILED_CODES_NOTICE,
@@ -52,6 +56,17 @@ import {
  * only; RLS forbids self-insert for administration /
  * tech_department). Domain detection never creates a membership,
  * and the home page never auto-joins.
+ *
+ * Wave 25 Job C (Dec 9 2026): the wizard also opens BEFORE any
+ * account exists — preAuth mode — for a signed-out /?role=
+ * visitor. The Dec 9 re-test found the link opening the generic
+ * make-an-account form first, with the code step only after
+ * sign-up; the link now opens the wizard directly on the code
+ * step, the code verifies (no session needed), and the account
+ * is created second. Only the roles + code steps are reachable
+ * pre-auth; the verified code crosses the sign-up gap in
+ * localStorage (lib/onboarding.ts) and the post-sign-up wizard
+ * pre-fills it.
  *
  * Wave 11 (Dec 6 2026): tapping "No" SAVES the individual choice
  * immediately (POST /api/onboarding/complete { individual: true })
@@ -169,6 +184,9 @@ export default function OnboardingWizard({
   email,
   initialRole,
   verifiedSchoolName,
+  preAuth,
+  onCodeVerified,
+  onManualRolePick,
   onDone,
   onSkip,
 }: {
@@ -195,6 +213,33 @@ export default function OnboardingWizard({
    * plain personal email) the ask step is unchanged.
    */
   verifiedSchoolName?: string | null;
+  /**
+   * Wave 25 Job C — signed-out code-first mode: the wizard opens
+   * directly on the code step for a /?role= visitor who has no
+   * account yet (the code check needs no session, so the code
+   * verifies FIRST and the account is created second). Only the
+   * roles + code steps are reachable here — there is no ask step
+   * (its No path saves an individual choice, which needs a
+   * session) and no success step (completion + roster join need
+   * one too). On a verified code the wizard saves the verified
+   * handoff and calls onCodeVerified; the parent then opens the
+   * make-an-account modal, and the post-sign-up wizard pre-fills
+   * the code from that handoff.
+   */
+  preAuth?: boolean;
+  /** Pre-auth only: a code just verified, for the parent to carry
+   *  into account creation. Never called post-auth. */
+  onCodeVerified?: (verified: VerifiedTrialCode) => void;
+  /**
+   * Wave 25 Job C — the user picked a role by hand on the roles
+   * step. The parent keeps its trialRole state in sync, so a
+   * wizard remount re-applies the PICKED role (not the stale link
+   * role the prop carried on mount) and the signup modal names
+   * the right role. Without this, a pre-auth visitor who picked
+   * a different role and then verified would get the link role
+   * back from the page state on the next mount.
+   */
+  onManualRolePick?: (role: OnboardingRole) => void;
   onDone: () => void;
   onSkip: () => void;
 }) {
@@ -286,6 +331,17 @@ export default function OnboardingWizard({
       setRole(linked);
       setCode("");
       setMessage(null);
+      // Wave 25 Job C: a code verified BEFORE sign-up (the /?role=
+      // code-first flow) is pre-filled when the wizard mounts
+      // after account creation — the student taps "Check my code"
+      // instead of retyping it. Only when the handoff's role
+      // matches the linked role; a code verified for another role
+      // is never pre-filled. In pre-auth mode nothing is verified
+      // yet, so this reads null and the field stays empty.
+      const verified = readVerifiedTrialCodeLocally(
+        onboardingLocalStorage()
+      );
+      if (verified && verified.role === linked) setCode(verified.code);
       setStep("code");
     };
     // Never override a role the student picked themselves: a
@@ -337,12 +393,22 @@ export default function OnboardingWizard({
   function clearStoredTrialRole(): void {
     clearTrialRoleLocally(onboardingLocalStorage());
   }
+  // Wave 25 Job C: the verified-code handoff resolves at the same
+  // points as the trial-role copy — a code verified post-auth, a
+  // different role picked by hand, an individual choice, or the
+  // wizard finishing / skipping. A pre-filled code must never
+  // survive into a later account's setup on this device.
+  function clearStoredVerifiedCode(): void {
+    clearVerifiedTrialCodeLocally(onboardingLocalStorage());
+  }
   function finishWizard(): void {
     clearStoredTrialRole();
+    clearStoredVerifiedCode();
     onDone();
   }
   function skipWizard(): void {
     clearStoredTrialRole();
+    clearStoredVerifiedCode();
     onSkip();
   }
 
@@ -399,7 +465,10 @@ export default function OnboardingWizard({
       // The handoff resolves: the user chose individual, not a
       // school role — the stored /?role= copy must not survive
       // to preselect a role for a later account on this device.
+      // A verified code resolves too: it was for a school role
+      // the user just declined.
       clearStoredTrialRole();
+      clearStoredVerifiedCode();
       setStep("individual");
     } finally {
       setBusy(false);
@@ -433,6 +502,29 @@ export default function OnboardingWizard({
       }
       setSchoolName(verify.schoolName);
       setOwnerBypass(verify.ownerBypass === true);
+      // Wave 25 Job C — pre-auth (code-first) mode: there is no
+      // account yet, so there is nothing to complete or join.
+      // The verified code is saved across the sign-up gap and the
+      // parent opens the make-an-account modal; the post-sign-up
+      // wizard pre-fills this code from the handoff (see
+      // applyLinked above) and re-verifies it there before
+      // /complete writes anything. The trial-role copy is NOT
+      // cleared here — the post-sign-up wizard still needs it as
+      // the role fallback.
+      if (preAuth) {
+        const verified: VerifiedTrialCode = {
+          code: code.trim(),
+          role,
+          schoolId: verify.schoolId,
+          schoolName: verify.schoolName,
+        };
+        saveVerifiedTrialCodeLocally(
+          onboardingLocalStorage(),
+          verified
+        );
+        onCodeVerified?.(verified);
+        return;
+      }
       // The code checked out — now record the onboarding result on
       // the profile. Wave 11: a failed /complete must not trap a
       // user whose code already verified this session — code
@@ -509,6 +601,7 @@ export default function OnboardingWizard({
       setSavedLocallyOnly(complete.saved === "device");
       // The handoff resolves: the code verified for this role.
       clearStoredTrialRole();
+      clearStoredVerifiedCode();
       setStep("success");
     } catch {
       setMessage("Couldn't reach the server — check your connection and try again.");
@@ -594,7 +687,9 @@ export default function OnboardingWizard({
       <div className="card my-auto max-h-[90dvh] w-full max-w-md overflow-y-auto p-6 shadow-lift animate-pop">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-extrabold tracking-tight">
-            Finish setting up your account
+            {preAuth
+              ? "Join your school"
+              : "Finish setting up your account"}
           </h2>
           <button
             type="button"
@@ -800,7 +895,14 @@ export default function OnboardingWizard({
                       // The handoff resolves: the user picked a
                       // role themselves — a later remount must
                       // never re-apply the stored link over it.
+                      // A verified code resolves too: it was for
+                      // the previous role, not this one.
                       clearStoredTrialRole();
+                      clearStoredVerifiedCode();
+                      // Wave 25 Job C: the parent's trialRole
+                      // state tracks the pick too, so a remount
+                      // re-applies THIS role, not the stale link.
+                      onManualRolePick?.(r.id);
                       setStep("code");
                     }}
                     className={
@@ -836,13 +938,22 @@ export default function OnboardingWizard({
                 button says so; with no role picked yet it is a
                 plain back to the "Are you part of a school?" step.
                 The destination is unchanged (the ask step) — only
-                the label is consistent now. */}
+                the label is consistent now.
+                Wave 25 Job C — pre-auth there IS no ask step (its
+                No path saves an individual choice, which needs a
+                session), so Back here exits the wizard instead. */}
             <button
               type="button"
-              onClick={() => setStep("ask")}
+              onClick={() => {
+                if (preAuth) {
+                  skipWizard();
+                  return;
+                }
+                setStep("ask");
+              }}
               className="text-xs font-semibold text-ink-500 underline"
             >
-              {role ? "← Pick a different role" : "← Back"}
+              {preAuth ? "← Back" : role ? "← Pick a different role" : "← Back"}
             </button>
           </div>
         )}

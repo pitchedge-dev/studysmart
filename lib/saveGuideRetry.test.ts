@@ -237,28 +237,46 @@ async function main() {
         }),
       };
     }
-    /** The verify step's chain: latest row for this user + topic. */
+    /** The verify step's chain: latest row for this user + topic.
+     *  Wave 25 Job C: the dedupe read's chain is supported too —
+     *  latest rows for this user created since a cutoff
+     *  (eq(user) → gte(created_at) → order → limit). */
     select(_cols: string) {
       const self = this;
+      const newestFirst = (rows: Array<Record<string, unknown>>) =>
+        [...rows].sort((a, b) =>
+          String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""))
+        );
       return {
         eq(_col: string, userId: string) {
+          const byUser = self.rows.filter((r) => r.user_id === userId);
           return {
             eq(_col2: string, topic: string) {
               return {
                 order(_col3: string, _opts: { ascending: boolean }) {
                   return {
                     limit(_n: number) {
-                      const found = self.rows
-                        .filter(
-                          (r) => r.user_id === userId && r.topic === topic
-                        )
-                        .sort((a, b) =>
-                          String(b.created_at ?? "").localeCompare(
-                            String(a.created_at ?? "")
-                          )
-                        )
-                        .slice(0, 1);
+                      const found = newestFirst(
+                        byUser.filter((r) => r.topic === topic)
+                      ).slice(0, 1);
                       return Promise.resolve({ data: found, error: null });
+                    },
+                  };
+                },
+              };
+            },
+            gte(_col2: string, since: string) {
+              const recent = byUser.filter(
+                (r) => String(r.created_at ?? "") >= since
+              );
+              return {
+                order(_col3: string, _opts: { ascending: boolean }) {
+                  return {
+                    limit(_n: number) {
+                      return Promise.resolve({
+                        data: newestFirst(recent).slice(0, _n),
+                        error: null,
+                      });
                     },
                   };
                 },
@@ -464,6 +482,112 @@ async function main() {
       "the retry drops the missing column"
     );
     assert.equal(auth.refreshCalls, 0, "a column error must not trigger a refresh");
+  }
+
+  // Wave 25 Job C — import dedupe (the flashcard-route duplicate):
+  // a re-import regenerates different guide content, so the
+  // content-match verify above cannot catch it — but the same
+  // topic saved within the window IS the same import run twice,
+  // and the save must return that row instead of inserting a
+  // second one. The Dec 9 re-test ended with two "Photosynthesis
+  // Study Guide" rows; this is the check that would have caught
+  // the second save.
+  {
+    const auth = new FakeAuth("user-1");
+    const table = new FakeGuidesTable([null]);
+    // Same topic, saved minutes ago, DIFFERENT guide content —
+    // a regenerated re-import, not the verify path's identical
+    // content.
+    table.rows.push({
+      user_id: "user-1",
+      topic: "Water Cycle",
+      guide: { guideTitle: "A Regenerated Water Cycle Guide", modules: [] },
+      created_at: new Date().toISOString(),
+      id: "guide-first-import",
+    });
+    setSupabaseClientForTests(fakeClient(auth, table));
+    const saved = await saveGuideToAccount({
+      ...baseArgs,
+      dedupeTopicWindowMs: 60 * 60 * 1000,
+    });
+    assert.equal(
+      saved?.id,
+      "guide-first-import",
+      "a same-topic import inside the window must reuse the first row"
+    );
+    assert.equal(
+      table.inserts.length,
+      0,
+      "the dedupe must not insert a second row"
+    );
+  }
+
+  // The title match: a re-import pasted from a slightly different
+  // excerpt keeps the generated title ("Photosynthesis Study
+  // Guide") while the topic column (the pasted text) differs —
+  // topic alone would miss it.
+  {
+    const auth = new FakeAuth("user-1");
+    const table = new FakeGuidesTable([null]);
+    table.rows.push({
+      user_id: "user-1",
+      topic: "A longer pasted excerpt about the water cycle…",
+      guide: { guideTitle: "The Water Cycle Study Guide", modules: [] },
+      created_at: new Date().toISOString(),
+      id: "guide-first-import",
+    });
+    setSupabaseClientForTests(fakeClient(auth, table));
+    const saved = await saveGuideToAccount({
+      ...baseArgs,
+      dedupeTopicWindowMs: 60 * 60 * 1000,
+    });
+    assert.equal(
+      saved?.id,
+      "guide-first-import",
+      "a same-title import inside the window must reuse the first row"
+    );
+    assert.equal(table.inserts.length, 0);
+  }
+
+  // Outside the window the same topic saves fresh — an hour-old
+  // guide is not this import.
+  {
+    const auth = new FakeAuth("user-1");
+    const table = new FakeGuidesTable([null]);
+    table.rows.push({
+      user_id: "user-1",
+      topic: "Water Cycle",
+      guide: { guideTitle: "The Water Cycle Study Guide", modules: [] },
+      created_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      id: "guide-old",
+    });
+    setSupabaseClientForTests(fakeClient(auth, table));
+    const saved = await saveGuideToAccount({
+      ...baseArgs,
+      dedupeTopicWindowMs: 60 * 60 * 1000,
+    });
+    assert.equal(saved?.id, "guide-1", "an out-of-window row must not dedupe");
+    assert.equal(table.inserts.length, 1);
+  }
+
+  // Without the dedupe option nothing changes: the normal
+  // generate form still gets a fresh guide for the same topic,
+  // even minutes later — a deliberate regeneration is not an
+  // import re-run.
+  {
+    const auth = new FakeAuth("user-1");
+    const table = new FakeGuidesTable([null]);
+    table.rows.push({
+      user_id: "user-1",
+      topic: "Water Cycle",
+      guide: { guideTitle: "The Water Cycle Study Guide", modules: [] },
+      created_at: new Date().toISOString(),
+      id: "guide-first",
+    });
+    setSupabaseClientForTests(fakeClient(auth, table));
+    const saved = await saveGuideToAccount(baseArgs);
+    assert.equal(saved?.id, "guide-1", "no dedupe option means a fresh save");
+    assert.equal(table.inserts.length, 1);
   }
 
   // Supabase unconfigured: null, exactly as before.

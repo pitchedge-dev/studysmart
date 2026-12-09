@@ -556,6 +556,22 @@ export function clearTrialRoleOnSessionLoss(
   clearTrialRoleLocally(storage);
 }
 
+/**
+ * Wave 25 Job C — the same guard for the verified-code handoff:
+ * only a genuine sign-out deletes it. A fresh signed-out load
+ * (the /?role= code-first visitor verifying a code, then the
+ * INITIAL_SESSION echo running refreshAuth with no session)
+ * must keep it — the code was verified for an account that does
+ * not exist yet, exactly like the trial role above.
+ */
+export function clearVerifiedTrialCodeOnSessionLoss(
+  storage: OnboardingChoiceStorage | null,
+  hadSignedInUser: boolean
+): void {
+  if (!hadSignedInUser) return;
+  clearVerifiedTrialCodeLocally(storage);
+}
+
 /** Which role the wizard preselects on mount: the initialRole
  *  prop wins (a sign-up that did not reload), then the stored
  *  /?role= copy (a sign-up that did — the confirmation reload),
@@ -571,6 +587,125 @@ export function resolveLinkedRole(
   urlRole: OnboardingRole | null
 ): OnboardingRole | null {
   return initialRole ?? storedRole ?? urlRole;
+}
+
+// ---------------------------------------------------------------------------
+// Verified trial-code handoff (Wave 25 Job C) —
+// /?role=teacher …
+// ---------------------------------------------------------------------------
+
+/** A school code verified BEFORE the account existed, kept
+ *  across the sign-up gap so the post-sign-up wizard can
+ *  pre-fill it instead of making the student retype it.
+ *
+ *  The Dec 9 re-test's /?role= complaint was the order of the
+ *  flow: a signed-out visitor saw the generic make-an-account
+ *  form first and only reached the code step after creating the
+ *  account. The /?role= link now opens the wizard DIRECTLY on
+ *  the code step, before any account exists — the code check
+ *  itself needs no session (/api/onboarding/verify-role-code
+ *  runs through the anon client + SECURITY DEFINER RPC), so the
+ *  code verifies first and the account is created second. This
+ *  handoff is the bridge between the two halves: the pre-auth
+ *  wizard saves the verified code here, and the post-auth
+ *  wizard reads it back and pre-fills the code field (the role
+ *  must match — a code verified for another role is never
+ *  pre-filled). It clears when the handoff resolves (the code
+ *  verifies post-auth, the user picks a different role, chooses
+ *  individual, or the wizard is done / skipped).
+ *
+ *  A school role code is a shared code the school was emailed —
+ *  not a password — and it is verified again server-side on
+ *  /complete before anything is written, so keeping it on this
+ *  device for the signup gap is the same trust level as the
+ *  trial-role copy above. The 30-minute life is the signup gap
+ *  only: long enough to create an account, short enough that an
+ *  abandoned code-first visit never pre-fills a code hours
+ *  later. */
+export const VERIFIED_TRIAL_CODE_STORAGE_KEY =
+  "studysmart:verified-trial-code";
+
+/** A verified code is a fresh handoff, not a standing
+ *  preference: older than 30 minutes it is stale (an abandoned
+ *  sign-up) and reads as absent. */
+export const VERIFIED_TRIAL_CODE_MAX_AGE_MS = 30 * 60 * 1000;
+
+export type VerifiedTrialCode = {
+  code: string;
+  role: OnboardingRole;
+  schoolId: string | null;
+  schoolName: string | null;
+};
+
+export function saveVerifiedTrialCodeLocally(
+  storage: OnboardingChoiceStorage | null,
+  verified: VerifiedTrialCode
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(
+      VERIFIED_TRIAL_CODE_STORAGE_KEY,
+      JSON.stringify({ ...verified, at: Date.now() })
+    );
+  } catch {
+    // Private mode / full storage: the post-auth wizard just
+    // shows an empty code field, as before.
+  }
+}
+
+export function readVerifiedTrialCodeLocally(
+  storage: OnboardingChoiceStorage | null
+): VerifiedTrialCode | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(VERIFIED_TRIAL_CODE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      code?: unknown;
+      role?: unknown;
+      schoolId?: unknown;
+      schoolName?: unknown;
+      at?: unknown;
+    };
+    if (typeof parsed.code !== "string" || !parsed.code.trim())
+      return null;
+    if (!isOnboardingRole(parsed.role)) return null;
+    if (
+      parsed.schoolId !== null &&
+      typeof parsed.schoolId !== "string"
+    )
+      return null;
+    if (
+      parsed.schoolName !== null &&
+      typeof parsed.schoolName !== "string"
+    )
+      return null;
+    if (
+      typeof parsed.at === "number" &&
+      Date.now() - parsed.at > VERIFIED_TRIAL_CODE_MAX_AGE_MS
+    ) {
+      return null;
+    }
+    return {
+      code: parsed.code,
+      role: parsed.role,
+      schoolId: parsed.schoolId ?? null,
+      schoolName: parsed.schoolName ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearVerifiedTrialCodeLocally(
+  storage: OnboardingChoiceStorage | null
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(VERIFIED_TRIAL_CODE_STORAGE_KEY);
+  } catch {
+    // Already gone or unwritable — nothing to do.
+  }
 }
 
 // ---------------------------------------------------------------------------

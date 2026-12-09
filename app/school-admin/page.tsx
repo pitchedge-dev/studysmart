@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   PILOT_MAX_TEACHERS,
@@ -67,6 +67,7 @@ import { parseSchedule } from "@/lib/schoolSchedule";
 import { panelMembershipForRoster } from "@/lib/classCodesServer";
 import { buildGradebookCsv, trackerRowsToGradebookRows } from "@/lib/gradebook";
 import { getSupabase, listMyGuides, getMyProfile, type AppUser, type Profile, type StudyGuideRow } from "@/lib/supabase";
+import { withDeadline } from "@/lib/withDeadline";
 import { applyStyle, getStyle, type StyleId } from "@/lib/style";
 import TeacherPortalNav, { type PortalSectionId } from "@/components/TeacherPortalNav";
 import ClassCodeGenerator from "@/components/ClassCodeGenerator";
@@ -148,6 +149,18 @@ export default function SchoolAdminPage() {
   const [membership, setMembership] = useState<SchoolMembership | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Wave 25 Job C — load timeout state (see load() below): the
+  // overall deadline fired, or one lookup timed out on its own.
+  // A timed-out lookup is NOT "no school" / "no membership" —
+  // the render below shows an honest retry screen instead of the
+  // register / join form for a check that never answered.
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const [schoolTimedOut, setSchoolTimedOut] = useState(false);
+  const [membershipTimedOut, setMembershipTimedOut] = useState(false);
+  // Bumps on every load() run: a stale run's late state (after a
+  // Retry, or a detached load finishing past its deadline) must
+  // never overwrite the current run's.
+  const loadRunIdRef = useRef(0);
   const [section, setSection] = useState<SectionId>("schedule");
   const [notice, setNotice] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -180,36 +193,140 @@ export default function SchoolAdminPage() {
       setLoading(false);
       return;
     }
-    const { data } = await sb.auth.getSession();
-    const session = data.session;
-    if (!session?.user) {
-      setError("Sign in to open your school's admin portal.");
-      setLoading(false);
-      return;
+    const runId = ++loadRunIdRef.current;
+    const alive = () => loadRunIdRef.current === runId;
+    // The load "settles" exactly once per run — either it lands,
+    // it fails honestly, or the overall deadline below fires.
+    // A late landing after the deadline still applies its state
+    // (and clears the timeout flag) — settle only guards the
+    // loading flag itself.
+    let settled = false;
+    const settle = (fn: () => void) => {
+      if (settled || !alive()) return;
+      settled = true;
+      fn();
+    };
+    // Wave 25 Job C — the Dec 9 re-test hung on "Loading your
+    // school…" for ~50s. The old load() ran FIVE awaits strictly
+    // in sequence (session → profile → school → membership →
+    // periods) with no try/catch and no timeout, so any single
+    // slow or throwing call — a network drop after one query, a
+    // hanging getSession — stranded the page on the blank loading
+    // screen: setLoading(false) sat at the end of the chain and
+    // was unreachable once anything threw. Three fixes:
+    // (1) PARALLEL: profile + school lookup run together (both
+    // need only the session), then membership + periods together
+    // (both need only the school) — the chain is 2 hops, not 5.
+    // (2) DEADLINES: every call races a withDeadline (8s; 6s for
+    // the profile, which the portal renders without), so a hung
+    // query resolves to its fallback instead of hanging the page.
+    // A lookup that times out is RECORDED (schoolTimedOut /
+    // membershipTimedOut) so the render below shows an honest
+    // "check timed out — retry" screen instead of the WRONG
+    // screen (the register-school form for a timed-out school
+    // lookup, or the join form for a timed-out membership one).
+    // (3) OVERALL BOUND: the whole load races a 15s deadline —
+    // past it the blank screen ends (the retry screen renders)
+    // and the load keeps running detached, filling in when it
+    // lands. A Retry bumps the run id, so a stale run's late
+    // state can never overwrite the new one.
+    setLoadTimedOut(false);
+    setSchoolTimedOut(false);
+    setMembershipTimedOut(false);
+    setError(null);
+    const deadline = setTimeout(() => {
+      settle(() => {
+        setLoadTimedOut(true);
+        setLoading(false);
+      });
+    }, 15000);
+    try {
+      const session = await withDeadline(
+        sb.auth
+          .getSession()
+          .then((r) => r.data.session ?? null)
+          .catch(() => null),
+        8000,
+        null
+      );
+      if (!alive()) return;
+      if (!session?.user) {
+        settle(() => {
+          setError("Sign in to open your school's admin portal.");
+          setLoading(false);
+        });
+        return;
+      }
+      setUserId(session.user.id);
+      setEmail(session.user.email ?? null);
+      setToken(session.access_token);
+      setUser(session.user);
+      // Hop 1 (parallel): the profile (display name only — the
+      // portal renders without it) and the school for this
+      // email's domain.
+      const [profile, schoolRes] = await Promise.all([
+        withDeadline(
+          getMyProfile(session.user.id).catch(() => null),
+          6000,
+          null
+        ),
+        withDeadline(
+          findSchoolByEmail(session.user.email, session.access_token)
+            .catch(() => null)
+            .then((school) => ({ timedOut: false, school })),
+          8000,
+          { timedOut: true, school: null }
+        ),
+      ]);
+      if (!alive()) return;
+      setProfile(profile);
+      setSchool(schoolRes.school);
+      setSchoolTimedOut(schoolRes.timedOut);
+      if (schoolRes.school) {
+        // Hop 2 (parallel): this user's membership row and the
+        // schedule periods the nav switcher needs. Wave 13 Fix 2:
+        // pass the token — getMySchoolMembership's own doc says
+        // the read silently returns nothing without it when the
+        // caller has no session of its own, and the token-less
+        // call left the panel disagreeing with the roster.
+        const [membershipRes, loadedPeriods] = await Promise.all([
+          withDeadline(
+            getMySchoolMembership(
+              schoolRes.school.id,
+              session.user.id,
+              session.access_token
+            )
+              .catch(() => null)
+              .then((membership) => ({ timedOut: false, membership })),
+            8000,
+            { timedOut: true, membership: null }
+          ),
+          withDeadline(
+            listSchedulePeriods(schoolRes.school.id).catch(() => []),
+            8000,
+            [] as SchedulePeriodRow[]
+          ),
+        ]);
+        if (!alive()) return;
+        setMembership(membershipRes.membership);
+        setMembershipTimedOut(membershipRes.timedOut);
+        setPeriods(loadedPeriods);
+        setSelectedPeriodId((cur) => cur ?? loadedPeriods[0]?.id ?? null);
+      }
+      // Landed — in time, or late past the deadline (the late
+      // landing still clears the timeout flag the deadline set).
+      if (alive()) setLoadTimedOut(false);
+      settle(() => setLoading(false));
+    } catch {
+      settle(() => {
+        setError(
+          "Couldn't load your school — check your connection and try again."
+        );
+        setLoading(false);
+      });
+    } finally {
+      clearTimeout(deadline);
     }
-    setUserId(session.user.id);
-    setEmail(session.user.email ?? null);
-    setToken(session.access_token);
-    setUser(session.user);
-    setProfile(await getMyProfile(session.user.id));
-    // Multi-domain aware (Dec 5): the token lets the extra-domains
-    // read pass RLS.
-    const found = await findSchoolByEmail(session.user.email, session.access_token);
-    setSchool(found);
-    if (found) {
-      // Wave 13 Fix 2: pass the token — getMySchoolMembership's own
-      // doc says the read silently returns nothing without it when
-      // the caller has no session of its own, and the token-less
-      // call left the panel disagreeing with the roster.
-      setMembership(await getMySchoolMembership(found.id, session.user.id, session.access_token));
-      // Period switcher data (Wave 6 nav): the real imported
-      // schedule periods; default to the first period when there is
-      // one, "All classes" (null) when there is none.
-      const loadedPeriods = await listSchedulePeriods(found.id);
-      setPeriods(loadedPeriods);
-      setSelectedPeriodId((cur) => cur ?? loadedPeriods[0]?.id ?? null);
-    }
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -281,6 +398,34 @@ export default function SchoolAdminPage() {
   }
 
   if (!school) {
+    // Wave 25 Job C — a school lookup that never answered is NOT
+    // "no school": show the honest retry screen, never the
+    // register-school form for a check that timed out. Same for a
+    // load that blew the overall 15s deadline with no school yet
+    // — the load keeps running detached and fills in when it
+    // lands, so this screen resolves itself or the Retry below
+    // starts a fresh run.
+    if (schoolTimedOut || loadTimedOut) {
+      return (
+        <main className="mx-auto max-w-5xl space-y-4 p-4">
+          <h1 className="text-2xl font-bold text-ink-900 dark:text-white">School Admin</h1>
+          <p className="text-ink-600 dark:text-ink-300">
+            {schoolTimedOut
+              ? "The school check timed out — your school's details didn't come back in time."
+              : "Still loading your school — this is taking longer than usual."}{" "}
+            Your connection may be slow, or the school service may be busy. Your
+            school details will appear here when the check finishes.
+          </p>
+          <button
+            type="button"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+            onClick={() => void load()}
+          >
+            Try again
+          </button>
+        </main>
+      );
+    }
     return (
       <main className="mx-auto max-w-5xl space-y-4 p-4">
         <h1 className="text-2xl font-bold text-ink-900 dark:text-white">School Admin</h1>
@@ -300,6 +445,32 @@ export default function SchoolAdminPage() {
   }
 
   if (!membership) {
+    // Wave 25 Job C — same honesty as the school branch: a
+    // membership lookup that never answered is NOT "no
+    // membership" — never show the join form for a check that
+    // timed out.
+    if (membershipTimedOut || loadTimedOut) {
+      return (
+        <main className="mx-auto max-w-5xl space-y-4 p-4">
+          <h1 className="text-2xl font-bold text-ink-900 dark:text-white">
+            {school.name} — checking your membership
+          </h1>
+          <p className="text-ink-600 dark:text-ink-300">
+            {membershipTimedOut
+              ? "The membership check timed out — we couldn't confirm your role at this school yet."
+              : "Still checking your membership — this is taking longer than usual."}{" "}
+            Your portal will open when the check finishes.
+          </p>
+          <button
+            type="button"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+            onClick={() => void load()}
+          >
+            Try again
+          </button>
+        </main>
+      );
+    }
     return (
       <main className="mx-auto max-w-5xl space-y-4 p-4">
         <h1 className="text-2xl font-bold text-ink-900 dark:text-white">
@@ -777,9 +948,17 @@ function ScheduleSection({
   const [importError, setImportError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Wave 25 Job C — periods + roster load together (the old
+  // sequential awaits doubled this section's load time), each
+  // with its own empty fallback so one failed read never blocks
+  // the other.
   const refresh = useCallback(async () => {
-    setPeriods(await listSchedulePeriods(school.id));
-    setMembers(await listSchoolMembers(school.id));
+    const [loadedPeriods, loadedMembers] = await Promise.all([
+      listSchedulePeriods(school.id).catch(() => []),
+      listSchoolMembers(school.id).catch(() => []),
+    ]);
+    setPeriods(loadedPeriods);
+    setMembers(loadedMembers);
   }, [school.id]);
 
   useEffect(() => {
@@ -2064,12 +2243,23 @@ function PlanSection({
   const [inviteBusy, setInviteBusy] = useState(false);
   const { names, namesLoaded } = useDisplayNames(members.map((m) => m.user_id));
 
+  // Wave 25 Job C — the roster, class codes, domains, invites
+  // and school list load together (five sequential awaits used to
+  // stack their latencies), each with its own empty fallback so
+  // one failed read never blocks the other four.
   const refresh = useCallback(async () => {
-    setMembers(await listSchoolMembers(school.id));
-    setCodes(await listVipCodes(school.id));
-    setDomains(await listSchoolDomains(school.id));
-    setInvites(await listTeacherInvites(school.id));
-    const all = await listSchools();
+    const [loadedMembers, loadedCodes, loadedDomains, loadedInvites, all] =
+      await Promise.all([
+        listSchoolMembers(school.id).catch(() => []),
+        listVipCodes(school.id).catch(() => []),
+        listSchoolDomains(school.id).catch(() => null),
+        listTeacherInvites(school.id).catch(() => null),
+        listSchools().catch(() => []),
+      ]);
+    setMembers(loadedMembers);
+    setCodes(loadedCodes);
+    setDomains(loadedDomains);
+    setInvites(loadedInvites);
     setFoundingCount(all.filter((s) => s.foundingLocked).length);
   }, [school.id]);
 
