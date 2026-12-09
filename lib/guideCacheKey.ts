@@ -116,6 +116,44 @@ export function topicFromText(text: string): string | null {
  * — a file upload of Water Cycle notes and a typed "Water Cycle"
  * are the same topic — but they stay in the exact key, so two
  * different homework photos never share a guide.
+ *
+ * KEY COMPOSITION — Wave 20 Job A (Dec 8 2026). Read this before
+ * re-testing a cache hit, because the composition is the whole
+ * reason a repeat can miss:
+ *
+ *   EXACT key  = JSON of { text, images, files, includeQuiz,
+ *                  extractConcepts, educationLevel, testTiming,
+ *                  studyHours, ageTier }
+ *   TOPIC key  = JSON of { text: <canonical topic>, includeQuiz,
+ *                  extractConcepts, educationLevel, testTiming,
+ *                  studyHours, ageTier }   (no images/files)
+ *
+ * The key INCLUDES the form settings — level, test timing,
+ * study hours, age tier, quiz and concepts toggles. That is
+ * deliberate: a Middle-School "Water Cycle" guide and a
+ * High-School one are different guides and must never share a
+ * cache entry. Consequence: a repeat loads from cache ONLY when
+ * the request is IDENTICAL — same topic AND same level, timing,
+ * study hours, age tier and toggles. The Dec 8 re-test repeated
+ * "Water Cycle" with DEFAULT form settings while the original
+ * guide's exact settings were never recorded, so a miss there
+ * proves nothing about the cache — it is correct-by-design
+ * behaviour for a different-settings request. To verify a hit,
+ * repeat with the SAME settings the original was built with
+ * (the form defaults — level/timing/hours blank, quiz and
+ * concepts on — are the settings to use when the original was
+ * also built with defaults; the signed-in account must be the
+ * same too, because the age tier comes from the profile).
+ *
+ * Both keys are built ONLY through exactCacheKeyInput /
+ * topicCacheKeyInput below, on both the store side and the
+ * lookup side of /api/generate, so the two sides can never
+ * drift apart again. (Dec 8 history: the original "Water
+ * Cycle" guide was stored the day before under the old 1-hour
+ * TTL, so it had expired by the re-test, and under the
+ * pre-Wave-19 topic key that kept the title's leading article
+ * — both fixed since, TTL is now 7 days and canonicalTopic
+ * strips the article on both sides.)
  */
 export type GuideCacheKeyFields = {
   text: string;
@@ -128,6 +166,16 @@ export type GuideCacheKeyFields = {
   studyHours: string;
   ageTier: string;
 };
+
+/**
+ * The exact cache key for a request: the JSON of every field in
+ * GuideCacheKeyFields, in declaration order. Two requests share
+ * this key only when they agree on text AND images/files AND
+ * every setting — see KEY COMPOSITION above.
+ */
+export function exactCacheKeyInput(keyFields: GuideCacheKeyFields): string {
+  return JSON.stringify(keyFields);
+}
 
 /**
  * The topic-level cache key for a request: the topic plus the

@@ -74,6 +74,7 @@ import { generateObjectSafe } from "@/lib/safeGenerate";
 import { getCached, setCached } from "@/lib/ai/cache";
 import {
   canonicalCacheText,
+  exactCacheKeyInput,
   topicCacheKeyInput as buildTopicCacheKeyInput,
   topicFromText,
   topicFromTitle,
@@ -368,6 +369,11 @@ export async function POST(req: NextRequest) {
     // gets a second, topic-level key (the guide is stored under
     // its title's topic when it lands): a repeat of the same topic
     // loads from cache instead of rebuilding for ~55s.
+    // Wave 20 Job A: the key INCLUDES the form settings (level,
+    // timing, study hours, age tier, quiz/concepts toggles) — see
+    // KEY COMPOSITION in lib/guideCacheKey.ts. A repeat loads
+    // from cache only with IDENTICAL settings; a same-topic
+    // different-settings miss is correct by design, not a bug.
     const keyFields: GuideCacheKeyFields = {
       text: canonicalCacheText(typeof text === "string" ? text : ""),
       images: Array.isArray(images) ? images : [],
@@ -379,7 +385,7 @@ export async function POST(req: NextRequest) {
       studyHours: studyHours ?? "",
       ageTier: tier,
     };
-    const cacheKeyInput = JSON.stringify(keyFields);
+    const cacheKeyInput = exactCacheKeyInput(keyFields);
     const requestTopic = topicFromText(
       typeof text === "string" ? text : ""
     );
