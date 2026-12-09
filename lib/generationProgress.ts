@@ -122,6 +122,27 @@ export type GenerationProgressEvent =
       /** The finished guide — the same object /api/generate used to
        *  return as plain JSON. */
       guide: unknown;
+      /**
+       * Wave 22 Job A — what the cache did for this request, so a
+       * re-test can prove the hit/miss from the browser (network
+       * tab) without Vercel log access. `hit` is the key kind that
+       * served the guide, null when it was freshly generated.
+       * `sharedTier` is the shared (Supabase) tier's outcome for
+       * this request: "served" when the guide came from the cache,
+       * otherwise the exact-key store's result ("stored" when the
+       * fresh guide reached the shared tier — the only tier another
+       * serverless instance can read).
+       */
+      cache?: {
+        hit: "exact" | "topic" | null;
+        sharedTier:
+          | "stored"
+          | "served"
+          | "unavailable"
+          | "write-failed"
+          | "not-configured"
+          | "not-cacheable";
+      };
     }
   | {
       type: "error";

@@ -11,6 +11,7 @@ import {
   aiCacheGet,
   aiCacheSet,
   cacheKeyFor,
+  CACHE_PROBE_KEY,
   checkSupabaseCacheTable,
   containsPrivateContent,
   getCached,
@@ -208,8 +209,16 @@ async function main() {
     "the guide must reach the shared tier — the memory tier alone cannot serve another instance"
   );
   assert.equal(stored.supabaseStatus, "stored");
-  assert.equal(fake.rows.size, 1, "exactly one shared-tier row for the exact key");
-  assert.equal(fake.writeCalls, 1);
+  // Wave 22 Job A: the probe writes one sentinel row (key
+  // __probe__) before the guide upsert, so the table holds the
+  // probe row plus exactly one guide row — count non-probe rows.
+  assert.equal(fake.rows.size, 2, "probe row + exactly one guide row");
+  assert.equal(
+    [...fake.rows.keys()].filter((k) => k !== CACHE_PROBE_KEY).length,
+    1,
+    "exactly one shared-tier row for the exact key"
+  );
+  assert.equal(fake.writeCalls, 2, "probe sentinel write + guide upsert");
 
   // Different instance: memory wiped, probe state reset. The
   // repeat must load from the shared tier through the same call

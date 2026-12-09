@@ -549,11 +549,46 @@ export async function saveGuideToAccount(args: {
   if (isMissingCourseColumn(error)) {
     delete insertRow.course;
     const retry = await insertOnce();
-    if (retry.error) {
-      console.error("[supabase] save guide failed:", retry.error.message);
-      return null;
-    }
-    return retry.data as StudyGuideRow;
+    if (!retry.error) return retry.data as StudyGuideRow;
+    error = retry.error;
+  }
+  // Wave 22 Job A — verify before giving up. The Dec 9 re-test's
+  // first Water Cycle generation reported "could not save it" once
+  // while signed in, and the next two saved fine — and Wave 21's
+  // retry only covers AUTH refusals, where the row was definitely
+  // not written. Two other failures leave the row in place while
+  // reporting failure: the response is lost after the commit
+  // (network drop), or the insert's select-back fails while the
+  // row itself landed. So before returning null, re-read the most
+  // recent row for this user + topic: when its guide content is
+  // the guide just attempted, the save DID land and that row is
+  // returned instead of a false "could not save". The content
+  // match (not just the topic) matters — a student can generate
+  // two different guides on the same topic minutes apart, and the
+  // verify must never hand back the older one.
+  const landed = await findRecentGuideRow(
+    sb,
+    args.user.id,
+    insertRow.topic as string,
+    args.guide
+  );
+  if (landed) return landed;
+  // A TRANSIENT failure (network drop, 502/503/504) with no row on
+  // the verify above gets exactly one more insert attempt: the
+  // verify just proved nothing landed, so the retry cannot create
+  // a duplicate. Any other error (constraint, policy, shape) is
+  // not retried — the row may already exist, or retrying cannot
+  // help.
+  if (isTransientSaveError(error)) {
+    ({ data, error } = await insertOnce());
+    if (!error) return data as StudyGuideRow;
+    const landedRetry = await findRecentGuideRow(
+      sb,
+      args.user.id,
+      insertRow.topic as string,
+      args.guide
+    );
+    if (landedRetry) return landedRetry;
   }
   console.error("[supabase] save guide failed:", error.message);
   return null;
@@ -563,13 +598,27 @@ export async function saveGuideToAccount(args: {
  * Minimal shape of the auth client the save path needs — the real
  * SupabaseAuthClient satisfies it, and the retry tests inject a
  * fake with the same two methods (lib/saveGuideRetry.test.ts).
+ * The session carries expires_at (seconds since epoch) when the
+ * client knows it — Wave 22 Job A reads it, see below.
  */
 export type SaveAuthClient = {
   getSession(): Promise<{
-    data: { session: { user: { id: string } } | null };
+    data: {
+      session: {
+        user: { id: string };
+        /** Access-token expiry, seconds since epoch (supabase-js
+         *  sessions carry it; absent on old/fake sessions). */
+        expires_at?: number | null;
+      } | null;
+    };
   }>;
   refreshSession(): Promise<{
-    data: { session: { user: { id: string } } | null };
+    data: {
+      session: {
+        user: { id: string };
+        expires_at?: number | null;
+      } | null;
+    };
   }>;
 };
 
@@ -581,6 +630,15 @@ export type SaveAuthClient = {
  * the write": an insert without a live JWT for this user is
  * refused by RLS anyway, so failing here only skips a doomed
  * request. Never throws.
+ *
+ * Wave 22 Job A — an EXPIRED access token is not a live session:
+ * getSession() returns the stored session as-is even after its
+ * token expired, so the old check trusted a dead token, the insert
+ * burned its one retry on a 401, and the refresh that followed
+ * could race the client's own background auto-refresh. When the
+ * session carries an expires_at already past (30s of clock-skew
+ * margin), refresh FIRST, before any insert is attempted. A
+ * session with no expires_at is trusted exactly as before.
  */
 export async function ensureSessionForSave(
   auth: SaveAuthClient,
@@ -588,7 +646,18 @@ export async function ensureSessionForSave(
 ): Promise<boolean> {
   try {
     const { data } = await auth.getSession();
-    if (data.session?.user?.id === userId) return true;
+    const session = data.session;
+    if (session?.user?.id === userId) {
+      const expiresAt = session.expires_at;
+      if (
+        typeof expiresAt !== "number" ||
+        expiresAt * 1000 > Date.now() + 30 * 1000
+      ) {
+        return true;
+      }
+      // Token already expired — fall through to the refresh below
+      // instead of trusting a dead token for the insert.
+    }
   } catch {
     // A failed read is not a live session — fall through to refresh.
   }
@@ -630,6 +699,91 @@ export function isAuthDeniedError(
   return /jwt|expired|row-level security|permission denied|not authenticated|invalid token/i.test(
     error.message ?? ""
   );
+}
+
+/**
+ * Wave 22 Job A — true when a save failure looks transient: the
+ * request never got a usable answer (network drop, gateway 502 /
+ * 503 / 504), so retrying after the verify step proved no row
+ * landed cannot duplicate anything. Auth refusals, constraint
+ * violations and shape errors are NOT transient — retrying those
+ * is either useless or risks a duplicate.
+ */
+export function isTransientSaveError(
+  error: { code?: string; message?: string; status?: number } | null | undefined
+): boolean {
+  if (!error) return false;
+  if (error.status === 502 || error.status === 503 || error.status === 504)
+    return true;
+  return /failed to fetch|network error|network request failed|econnreset|etimedout|timed out|socket hang up/i.test(
+    error.message ?? ""
+  );
+}
+
+/**
+ * Wave 22 Job A — order-insensitive deep equality for JSON values
+ * (the guide objects the verify step compares). Object key order
+ * never matters — Postgres jsonb does not preserve it — but array
+ * order does, and every leaf must match exactly.
+ */
+export function deepEqualJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b) return false;
+  if (a === null || b === null) return a === b;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return false;
+    if (a.length !== b.length) return false;
+    return a.every((item, i) => deepEqualJson(item, b[i]));
+  }
+  if (typeof a === "object") {
+    const aObj = a as Record<string, unknown>;
+    const bObj = b as Record<string, unknown>;
+    const aKeys = Object.keys(aObj);
+    const bKeys = Object.keys(bObj);
+    if (aKeys.length !== bKeys.length) return false;
+    return aKeys.every(
+      (key) =>
+        Object.prototype.hasOwnProperty.call(bObj, key) &&
+        deepEqualJson(aObj[key], bObj[key])
+    );
+  }
+  return false;
+}
+
+/**
+ * Wave 22 Job A — did the guide row land despite the insert error?
+ * Reads the user's most recent row for this topic and returns it
+ * only when it was created within the last 5 minutes AND its guide
+ * content is the guide just attempted. Never throws: any read
+ * failure is "not found", and the caller reports the save failure
+ * honestly. The 5-minute window + content match keep a genuinely
+ * older guide on the same topic from ever being handed back as
+ * this save.
+ */
+async function findRecentGuideRow(
+  sb: SupabaseClient,
+  userId: string,
+  topic: string,
+  guide: Record<string, unknown>
+): Promise<StudyGuideRow | null> {
+  try {
+    const { data, error } = await sb
+      .from("study_guides")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("topic", topic)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    if (error || !data || data.length === 0) return null;
+    const row = (data as StudyGuideRow[])[0];
+    if (!row?.created_at) return null;
+    if (Date.now() - new Date(row.created_at).getTime() > 5 * 60 * 1000)
+      return null;
+    if (!deepEqualJson(row.guide, guide)) return null;
+    return row;
+  } catch {
+    return null;
+  }
 }
 
 /** Fetch one saved guide by id — used by the dedicated guide page

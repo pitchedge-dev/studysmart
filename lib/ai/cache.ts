@@ -130,6 +130,13 @@ export function resetMemoryCache(): void {
   memoryStore.clear();
 }
 
+// Wave 22 Job A — one more probe gap, below the Wave 21 note:
+// the select probe cannot detect a tier that reads empty but
+// refuses writes (missing insert policy/grant). The probe now
+// also writes a sentinel row (CACHE_PROBE_KEY) and reports a
+// refused write as "write-failed", so a tier that can never store
+// is named as down instead of probing "available" while every
+// cross-instance repeat misses.
 // ---------------------------------------------------------------------------
 // Supabase tier (shared across instances, best-effort)
 //
@@ -166,12 +173,42 @@ let supabaseProbe: SupabaseProbeState = {
   available: false,
   lastProbeMs: 0,
 };
-/** Why the last probe failed: "not-configured" (no Supabase env)
- *  or "probe-failed" (a client exists but the ai_cache table could
- *  not be reached). Lets aiCacheSet report the failure honestly
- *  instead of guessing from the environment. */
-let supabaseProbeError: "not-configured" | "probe-failed" | null = null;
+/** Why the last probe failed: "not-configured" (no Supabase env),
+ *  "probe-failed" (a client exists but the ai_cache table could not
+ *  be reached), or "write-failed" (the table reads fine but refuses
+ *  writes — Wave 22 Job A, see below). Lets aiCacheSet report the
+ *  failure honestly instead of guessing from the environment. */
+let supabaseProbeError:
+  | "not-configured"
+  | "probe-failed"
+  | "write-failed"
+  | null = null;
 let supabaseFallbackLogged = false;
+
+/**
+ * Wave 22 Job A — the probe's sentinel row. The probe must prove
+ * the shared tier accepts WRITES, not just reads: a select that
+ * returns [] with no error (RLS enabled, no read policy) and a
+ * refused upsert (missing insert policy/grant) used to probe
+ * "available" while every store failed 42501 and every
+ * cross-instance read missed — the Dec 9 re-test's shape, with the
+ * health signal claiming the tier was up. The probe writes this
+ * one row (key __probe__, never looked up by the app, 5-minute
+ * expiry so it self-cleans) and treats a refused write as the tier
+ * being down, named as write-failed. One row ever: every probe
+ * upserts the same key.
+ */
+export const CACHE_PROBE_KEY = "__probe__";
+export const CACHE_PROBE_TTL_MS = 5 * 60 * 1000;
+
+/** Why the last probe failed, if it did — see supabaseProbeError. */
+export function supabaseCacheProbeError():
+  | "not-configured"
+  | "probe-failed"
+  | "write-failed"
+  | null {
+  return supabaseProbeError;
+}
 
 /**
  * Minimal structural shape of the Supabase client this module
@@ -260,8 +297,8 @@ export async function checkSupabaseCacheTable(
     } else {
       const { error } = await sb.from("ai_cache").select("key").limit(1);
       // 42P01 = table does not exist (migration 0026 not applied yet).
-      supabaseProbe.available = !error;
       if (error) {
+        supabaseProbe.available = false;
         supabaseProbeError = "probe-failed";
         console.error(
           "[ai-cache] Supabase cache probe failed, using memory cache only:",
@@ -269,7 +306,35 @@ export async function checkSupabaseCacheTable(
           error.message
         );
       } else {
-        supabaseProbeError = null;
+        // Wave 22 Job A — the select above CANNOT prove the tier
+        // works: it says nothing about writes, and with RLS
+        // enabled and no read policy it returns [] with no error
+        // at all. So the probe also writes the sentinel row: a
+        // refused upsert (missing insert policy/grant — 42501)
+        // means the tier is down, named as write-failed, instead
+        // of "available" with every store silently failing.
+        const { error: writeError } = await sb.from("ai_cache").upsert(
+          {
+            key: CACHE_PROBE_KEY,
+            service: "cache-probe",
+            value: { probe: 1 },
+            hits: 0,
+            expires_at: new Date(nowMs + CACHE_PROBE_TTL_MS).toISOString(),
+          },
+          { onConflict: "key" }
+        );
+        if (writeError) {
+          supabaseProbe.available = false;
+          supabaseProbeError = "write-failed";
+          console.error(
+            "[ai-cache] Supabase cache probe write failed, using memory cache only:",
+            writeError.code ?? "",
+            writeError.message
+          );
+        } else {
+          supabaseProbe.available = true;
+          supabaseProbeError = null;
+        }
       }
     }
   } catch (err) {
@@ -430,8 +495,16 @@ export async function aiCacheSet(
     supabaseStatus: "unavailable",
   };
   if (!(await checkSupabaseCacheTable())) {
+    // Wave 22 Job A: a write-denied tier reports "write-failed",
+    // not the generic "unavailable" — the route log then names the
+    // failing piece (missing insert policy/grant) instead of
+    // leaving the next re-test to guess.
     result.supabaseStatus =
-      supabaseProbeError === "not-configured" ? "not-configured" : "unavailable";
+      supabaseProbeError === "not-configured"
+        ? "not-configured"
+        : supabaseProbeError === "write-failed"
+          ? "write-failed"
+          : "unavailable";
     return result;
   }
   result.supabaseStored = await supabaseSet(key, serviceId, value, ttlMs);
