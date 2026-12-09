@@ -1,9 +1,16 @@
 // Group chats for friends — create a group with your accepted friends,
 // chat together, and share guides with the whole group at once.
 //
-// Privacy: groups are in-app only (no emails, no notifications). A group
-// can only ever contain the creator's ACCEPTED friends — strangers and
-// pending requests are rejected in the app code AND by the row-level
+// Privacy: groups live in the app, and members can also get new
+// messages forwarded to their email (Wave 28): after a message is
+// stored, the client fire-and-forget POSTs /api/messages/forward,
+// which emails every OTHER member whose email forwarding is on
+// (profiles.email_forward_messages, default on — the toggle UI is
+// in the account settings). The forward never blocks or fails the
+// send, nothing is ever emailed to the sender, and a double trigger
+// sends once (the outbox unique constraint). A group can only ever
+// contain the creator's ACCEPTED friends — strangers and pending
+// requests are rejected in the app code AND by the row-level
 // policies in migration 0010. Only members can read a group, its
 // members, or its messages. Messages are plain text (max 1000 chars)
 // or a shared guide (one message carrying the guide snapshot, visible
@@ -26,6 +33,7 @@ import {
   type StudyGuideRow,
 } from "@/lib/supabase";
 import { listSameSchoolUserIds } from "@/lib/friends";
+import { getAccessToken } from "@/lib/authedFetch";
 
 export const MAX_GROUP_NAME_LENGTH = 80;
 export const MAX_MESSAGE_LENGTH = 1000;
@@ -70,6 +78,9 @@ export type GroupWriteResult = {
   needsMigration?: boolean;
   message?: string;
   groupId?: string;
+  /** sendGroupMessage / shareGuideToGroup only: id of the message
+   *  just stored (used for the email-forward trigger). */
+  messageId?: string;
   /** leaveGroup only: true when the leaver was the last member, so
    *  the group itself was deleted instead of left empty. */
   groupDeleted?: boolean;
@@ -520,6 +531,42 @@ export async function createGroup(args: {
   return { ok: true, groupId: group.id };
 }
 
+/**
+ * Best-effort email-forward trigger (Wave 28 Job A). After a
+ * message is stored, the browser POSTs { groupId, messageId } to
+ * /api/messages/forward, which emails every OTHER member whose
+ * email forwarding is on. Fire-and-forget: it never throws, never
+ * blocks the send, and never runs outside the browser (in tsx
+ * tests `window` is undefined, so the trigger is skipped). The
+ * caller's access token rides as a Bearer header so the route can
+ * verify the caller IS the sender. `fetchImpl` is the test seam —
+ * pass a stub fetch in tests (same idea as setSupabaseClientForTests
+ * in lib/supabase.ts). A failed forward changes nothing: the
+ * message is already stored, and the route records the failure
+ * honestly on its side.
+ */
+export async function notifyMessageSent(
+  args: { groupId: string; messageId: string },
+  fetchImpl?: typeof fetch
+): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    const doFetch = fetchImpl ?? fetch;
+    const token = await getAccessToken();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    await doFetch("/api/messages/forward", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ groupId: args.groupId, messageId: args.messageId }),
+    });
+  } catch {
+    // Best-effort only: a failed forward must never fail the send.
+  }
+}
+
 /** Send a plain-text message to a group (members only, RLS-enforced). */
 export async function sendGroupMessage(args: {
   groupId: string;
@@ -530,19 +577,25 @@ export async function sendGroupMessage(args: {
   if (!sb) return { ok: false, message: "Accounts are not set up yet." };
   const error = validateMessageContent(args.content);
   if (error) return { ok: false, message: error };
-  const { error: insertError } = await sb.from("group_chat_messages").insert({
-    group_id: args.groupId,
-    sender_id: args.senderId,
-    message_type: "text",
-    content: args.content.trim(),
-  });
+  const { data, error: insertError } = await sb
+    .from("group_chat_messages")
+    .insert({
+      group_id: args.groupId,
+      sender_id: args.senderId,
+      message_type: "text",
+      content: args.content.trim(),
+    })
+    .select("id")
+    .single();
   if (insertError) {
     if (isMissingRelation(insertError))
       return { ok: false, needsMigration: true, message: "Group chats are not set up yet." };
     console.error("[groupChats] send message failed:", insertError.message);
     return { ok: false, message: "Could not send that message. Try again." };
   }
-  return { ok: true };
+  // Best-effort email forward — never blocks or fails the send.
+  void notifyMessageSent({ groupId: args.groupId, messageId: data.id });
+  return { ok: true, messageId: data.id };
 }
 
 /**
@@ -558,21 +611,27 @@ export async function shareGuideToGroup(args: {
 }): Promise<GroupWriteResult> {
   const sb = getSupabase();
   if (!sb) return { ok: false, message: "Accounts are not set up yet." };
-  const { error } = await sb.from("group_chat_messages").insert({
-    group_id: args.groupId,
-    sender_id: args.senderId,
-    message_type: "guide",
-    content: "",
-    guide_id: args.guideId,
-    guide_snapshot: args.snapshot,
-  });
+  const { data, error } = await sb
+    .from("group_chat_messages")
+    .insert({
+      group_id: args.groupId,
+      sender_id: args.senderId,
+      message_type: "guide",
+      content: "",
+      guide_id: args.guideId,
+      guide_snapshot: args.snapshot,
+    })
+    .select("id")
+    .single();
   if (error) {
     if (isMissingRelation(error))
       return { ok: false, needsMigration: true, message: "Group chats are not set up yet." };
     console.error("[groupChats] share guide failed:", error.message);
     return { ok: false, message: "Could not share that guide. Try again." };
   }
-  return { ok: true };
+  // Best-effort email forward — never blocks or fails the send.
+  void notifyMessageSent({ groupId: args.groupId, messageId: data.id });
+  return { ok: true, messageId: data.id };
 }
 
 /**

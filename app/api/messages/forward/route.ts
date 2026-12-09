@@ -1,0 +1,427 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getSupabaseWithToken, getSupabaseServiceRole, isSupabaseConfigured } from "@/lib/supabase";
+import { isMissingRelation } from "@/lib/groupChats";
+import { mailConfigured, sendOutreachEmail } from "@/lib/outreachMail";
+import { siteUrl } from "@/lib/outreach";
+import {
+  buildForwardEmailContent,
+  dedupeForwardJobs,
+  filterRecipientsByForwardPref,
+  forwardJobsForMessage,
+  sendResultToForwardStatus,
+  validateForwardMessage,
+  type ForwardJob,
+} from "@/lib/messageForward";
+
+export const maxDuration = 30;
+
+function bearerToken(req: NextRequest): string | null {
+  const auth = req.headers.get("authorization") ?? "";
+  return /^Bearer\s+(.+)$/i.exec(auth)?.[1]?.trim() ?? null;
+}
+
+type ForwardCounts = { forwarded: number; pending: number; skipped: number };
+
+function result(
+  ok: boolean,
+  counts: ForwardCounts,
+  extra?: Record<string, unknown>,
+  status = 200
+) {
+  return NextResponse.json({ ok, ...counts, ...extra }, { status });
+}
+
+/**
+ * Message-to-email forwarding trigger (Wave 28 Job A).
+ *
+ * POST /api/messages/forward { groupId, messageId } — called
+ * fire-and-forget by the browser right after sendGroupMessage /
+ * shareGuideToGroup stores the message. The caller must be the
+ * message SENDER (and a group member); anyone else gets a bare
+ * 404 that reveals nothing about whether the message exists.
+ *
+ * Flow: load the message with the caller's token-scoped client →
+ * load the group + member ids (service role when available, the
+ * caller's client otherwise — the caller is a member, so RLS
+ * allows it) → one forward job per member except the sender →
+ * drop recipients whose profiles.email_forward_messages is OFF
+ * (no row at all for them; a missing pref column counts as ON)
+ * → upsert one outbox row per remaining recipient with
+ * ignoreDuplicates on (message_id, recipient_id), so a double
+ * trigger inserts once and sends once → for each NEWLY inserted
+ * row only, resolve the recipient's email via the service-role
+ * admin API and send through lib/outreachMail.ts. Rows that
+ * cannot be sent stay 'pending'/'failed' with an honest reason
+ * in `error` — nothing is ever silently dropped, and nothing is
+ * ever marked 'sent' unless the provider accepted it.
+ *
+ * Response: { ok, forwarded, pending, skipped } — counts only,
+ * no emails or private data. forwarded = emails the provider
+ * accepted in this call; pending = new rows left queued (mail
+ * unconfigured, or the email could not be resolved); skipped =
+ * recipients with forwarding off, plus recipients whose forward
+ * row already existed (a repeat trigger sends nothing twice).
+ *
+ * Never throws: every failure path returns a JSON result.
+ * Degradation: 0052 not applied → { ok:false, needsMigration:true }
+ * (42P01 on the outbox insert); no service role → the outbox
+ * insert is refused by RLS and the route returns
+ * { ok:false, needsServiceRole:true }; mail unconfigured → rows
+ * stay 'pending' with the sender's reason. The in-app message
+ * itself was already sent before this trigger runs, so a failed
+ * forward never takes the message down with it.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json().catch(() => null)) as {
+      groupId?: unknown;
+      messageId?: unknown;
+    } | null;
+    const groupId = typeof body?.groupId === "string" ? body.groupId.trim() : "";
+    const messageId = typeof body?.messageId === "string" ? body.messageId.trim() : "";
+    if (!groupId || !messageId) {
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 400);
+    }
+
+    const token = bearerToken(req);
+    if (!token || !isSupabaseConfigured()) {
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 401);
+    }
+    const sb = getSupabaseWithToken(token);
+    if (!sb) {
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 401);
+    }
+    const { data: userData, error: userError } = await sb.auth.getUser(token);
+    const user = !userError ? userData?.user ?? null : null;
+    if (!user) {
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 401);
+    }
+
+    // (a) The message, read as the caller — RLS already limits
+    // this to groups the caller belongs to. Sender-only: a
+    // non-sender gets the same bare 404 as a missing message.
+    const { data: messageRow, error: messageError } = await sb
+      .from("group_chat_messages")
+      .select("id, group_id, sender_id, message_type, content, guide_snapshot")
+      .eq("id", messageId)
+      .maybeSingle();
+    if (messageError && isMissingRelation(messageError)) {
+      return result(
+        false,
+        { forwarded: 0, pending: 0, skipped: 0 },
+        { needsMigration: true },
+        503
+      );
+    }
+    const message = messageRow as {
+      id: string;
+      group_id: string;
+      sender_id: string;
+      message_type: "text" | "guide";
+      content: string;
+      guide_snapshot?: Record<string, unknown> | null;
+    } | null;
+    if (
+      !message ||
+      message.group_id !== groupId ||
+      message.sender_id !== user.id
+    ) {
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 404);
+    }
+    // Caller must still be a member (left the group after sending).
+    const { data: membership, error: memberError } = await sb
+      .from("group_chat_members")
+      .select("user_id")
+      .eq("group_id", groupId)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (memberError && isMissingRelation(memberError)) {
+      return result(
+        false,
+        { forwarded: 0, pending: 0, skipped: 0 },
+        { needsMigration: true },
+        503
+      );
+    }
+    if (!membership) {
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 404);
+    }
+
+    const contentError = validateForwardMessage({
+      messageType: message.message_type,
+      content: message.content,
+    });
+    if (contentError) {
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 422);
+    }
+
+    // (b) Group + member ids. Service role when configured; the
+    // caller's client otherwise (the caller is a member, so RLS
+    // allows these reads). The outbox write below still needs the
+    // service role — RLS has no policies for anon/authenticated.
+    const admin = getSupabaseServiceRole();
+    const db = admin ?? sb;
+    const { data: groupRow, error: groupError } = await db
+      .from("group_chats")
+      .select("id, name")
+      .eq("id", groupId)
+      .maybeSingle();
+    const group = groupRow as { id: string; name: string } | null;
+    if (groupError || !group) {
+      if (groupError) {
+        console.error("[messages/forward] load group failed:", groupError.message);
+      }
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 404);
+    }
+    const { data: memberRows, error: membersError } = await db
+      .from("group_chat_members")
+      .select("user_id")
+      .eq("group_id", groupId);
+    if (membersError) {
+      console.error("[messages/forward] load members failed:", membersError.message);
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 502);
+    }
+    const memberIds = ((memberRows ?? []) as Array<{ user_id: string }>).map(
+      (m) => m.user_id
+    );
+
+    // Sender display name for the email (profile first, then the
+    // auth metadata name, then the honest fallback).
+    let senderProfile: {
+      display_name?: string | null;
+      username?: string | null;
+    } | null = null;
+    if (admin) {
+      const { data: profileRow } = await admin
+        .from("profiles")
+        .select("display_name, username")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      const row = profileRow as {
+        display_name?: string | null;
+        username?: string | null;
+      } | null;
+      if (row) senderProfile = row;
+    }
+    const metaName = user.user_metadata?.display_name as string | undefined;
+    if (metaName && !senderProfile?.display_name) {
+      senderProfile = { ...(senderProfile ?? {}), display_name: metaName };
+    }
+
+    const jobs = forwardJobsForMessage({
+      message,
+      group,
+      memberIds,
+      senderProfile,
+    });
+    if (jobs.length === 0) {
+      return result(true, { forwarded: 0, pending: 0, skipped: 0 });
+    }
+
+    // (c) Per-user toggle. Service role only — another member's
+    // pref is not the caller's to read through RLS. A missing
+    // column/table (0052 not applied yet) means ON for everyone;
+    // any other read failure degrades the same way, never crashes.
+    // OFF means no outbox row at all for that user.
+    const recipientIds = jobs.map((j) => j.recipientId);
+    const prefByRecipient = new Map<string, boolean | null | undefined>();
+    if (admin && recipientIds.length > 0) {
+      const { data: prefRows, error: prefError } = await admin
+        .from("profiles")
+        .select("user_id, email_forward_messages")
+        .in("user_id", recipientIds);
+      if (prefError) {
+        console.error(
+          "[messages/forward] pref read failed, treating as ON:",
+          prefError.message
+        );
+      } else {
+        for (const row of (prefRows ?? []) as Array<{
+          user_id: string;
+          email_forward_messages?: boolean | null;
+        }>) {
+          prefByRecipient.set(row.user_id, row.email_forward_messages);
+        }
+      }
+    }
+    const onIds = new Set(
+      filterRecipientsByForwardPref(recipientIds, prefByRecipient)
+    );
+    const counts: ForwardCounts = {
+      forwarded: 0,
+      pending: 0,
+      skipped: recipientIds.length - onIds.size,
+    };
+    const jobsOn = dedupeForwardJobs(
+      jobs.filter((j) => onIds.has(j.recipientId))
+    );
+    if (jobsOn.length === 0) {
+      return result(true, counts);
+    }
+
+    // (d) Outbox upsert. ignoreDuplicates on (message_id,
+    // recipient_id) is the idempotency guarantee: only newly
+    // inserted rows come back in `data`, and ONLY those are
+    // processed below — a double trigger sends once.
+    const outboxRows = jobsOn.map((job) => ({
+      message_id: job.messageId,
+      recipient_id: job.recipientId,
+      chat_kind: "group",
+      chat_id: job.chatId,
+      chat_name: job.chatName,
+      sender_id: job.senderId,
+      sender_name: job.senderName,
+      content: job.content,
+      message_type: job.messageType,
+      guide_title: job.guideTitle,
+      status: "pending",
+      attempts: 0,
+    }));
+    const { data: inserted, error: insertError } = await db
+      .from("message_email_forwards")
+      .upsert(outboxRows, {
+        onConflict: "message_id,recipient_id",
+        ignoreDuplicates: true,
+      })
+      .select("id, message_id, recipient_id");
+    if (insertError) {
+      if (isMissingRelation(insertError)) {
+        return result(
+          false,
+          { forwarded: 0, pending: 0, skipped: 0 },
+          { needsMigration: true },
+          503
+        );
+      }
+      if (
+        insertError.code === "42501" ||
+        /row-level security/i.test(insertError.message ?? "")
+      ) {
+        console.error(
+          "[messages/forward] outbox insert refused (no service role):",
+          insertError.message
+        );
+        return result(
+          false,
+          { forwarded: 0, pending: 0, skipped: 0 },
+          { needsServiceRole: true },
+          503
+        );
+      }
+      console.error("[messages/forward] outbox insert failed:", insertError.message);
+      return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 502);
+    }
+    const insertedRows = (inserted ?? []) as Array<{
+      id: string;
+      message_id: string;
+      recipient_id: string;
+    }>;
+    // Rows that already existed were skipped by the upsert — a
+    // repeat trigger, counted as skipped, never re-sent.
+    counts.skipped += jobsOn.length - insertedRows.length;
+    const jobByRecipient = new Map(jobsOn.map((j) => [j.recipientId, j]));
+
+    // (e) Send each newly inserted row, sequentially (groups are
+    // small). A row that cannot be sent stays pending/failed with
+    // its reason — a later retry can pick it up.
+    for (const row of insertedRows) {
+      const job: ForwardJob | undefined = jobByRecipient.get(row.recipient_id);
+      if (!job) continue;
+      const mark = async (patch: Record<string, unknown>) => {
+        if (!admin) return;
+        const { error } = await admin
+          .from("message_email_forwards")
+          .update(patch)
+          .eq("id", row.id);
+        if (error) {
+          console.error("[messages/forward] outbox update failed:", error.message);
+        }
+      };
+      const leavePending = async (reason: string) => {
+        await mark({ status: "pending", error: reason, attempts: 1 });
+        counts.pending += 1;
+      };
+      // Email resolution needs the service role — profiles have
+      // no email column, the admin API is the only source.
+      if (!admin) {
+        await leavePending(
+          "Service role is not configured — cannot look up the recipient's email address. The forward stays queued."
+        );
+        continue;
+      }
+      const { data: recipientData, error: lookupError } =
+        await admin.auth.admin.getUserById(row.recipient_id);
+      const email = recipientData?.user?.email ?? null;
+      if (lookupError || !email) {
+        await leavePending(
+          lookupError
+            ? `Could not look up the recipient's email address: ${lookupError.message}. The forward stays queued.`
+            : "The recipient has no email address on file. The forward stays queued."
+        );
+        continue;
+      }
+      const content = buildForwardEmailContent({
+        senderName: job.senderName,
+        chatName: job.chatName,
+        chatKind: "group",
+        messageType: job.messageType,
+        content: job.content,
+        guideTitle: job.guideTitle,
+        siteUrl: siteUrl(),
+      });
+      if (!mailConfigured()) {
+        // sendOutreachEmail short-circuits to { queued:true } with
+        // no network call when unconfigured — reuse its reason
+        // verbatim so there is one source of truth for it.
+        const queued = await sendOutreachEmail({
+          to: email,
+          subject: content.subject,
+          body: content.text,
+        });
+        const reason =
+          !queued.sent && queued.queued
+            ? queued.reason
+            : "No mail provider is configured. The forward stays queued.";
+        await leavePending(reason);
+        continue;
+      }
+      const sendResult = await sendOutreachEmail({
+        to: email,
+        subject: content.subject,
+        body: content.text,
+      });
+      const mapped = sendResultToForwardStatus(sendResult);
+      if (mapped.status === "sent") {
+        await mark({
+          status: "sent",
+          provider_message_id: mapped.providerMessageId ?? null,
+          error: null,
+          attempts: 1,
+          sent_at: new Date().toISOString(),
+        });
+        counts.forwarded += 1;
+      } else if (mapped.status === "failed") {
+        // Counted under pending: the row is not sent, it awaits a
+        // later retry — same as a pending row, with its reason kept.
+        await mark({
+          status: "failed",
+          error: mapped.error ?? "Mail provider refused the send.",
+          attempts: 1,
+        });
+        counts.pending += 1;
+      } else {
+        await leavePending(
+          mapped.error ?? "Mail is not configured. The forward stays queued."
+        );
+      }
+    }
+
+    return result(true, counts);
+  } catch (err) {
+    console.error(
+      "[messages/forward] unexpected error:",
+      err instanceof Error ? err.message : "unknown"
+    );
+    return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 500);
+  }
+}
