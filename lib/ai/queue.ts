@@ -47,6 +47,8 @@ type Waiter = {
   resolve: () => void;
   reject: (err: Error) => void;
   enqueuedAtMs: number;
+  /** Bounded-wait timer (Wave 26 Job D) — cleared when the slot is granted. */
+  timeout?: ReturnType<typeof setTimeout>;
 };
 
 type ServiceState = {
@@ -120,7 +122,7 @@ export class ServiceQueue {
   async run<T>(
     serviceId: string,
     fn: () => Promise<T>,
-    opts?: { concurrency?: number }
+    opts?: { concurrency?: number; maxWaitMs?: number }
   ): Promise<T> {
     const slot = await this.acquire(serviceId, opts);
     try {
@@ -134,10 +136,19 @@ export class ServiceQueue {
    * Acquire one concurrency slot for this service. Waits in line
    * when the service is at its cap. The caller MUST call release(),
    * ideally in a finally block — run() does this for you.
+   *
+   * `maxWaitMs` (Wave 26 Job D) bounds the wait: a caller that
+   * cannot usefully wait — the grade-answer route, whose client
+   * already gives up after 12s — is refused with a
+   * ServiceBusyError instead of sitting in line indefinitely
+   * while a saturated service burns the student's wait. The
+   * timed-out waiter is removed from the line, so no slot leaks.
+   * Omitted (the default) keeps the old unbounded wait for the
+   * long routes that need it.
    */
   acquire(
     serviceId: string,
-    opts?: { concurrency?: number }
+    opts?: { concurrency?: number; maxWaitMs?: number }
   ): Promise<{ release: () => void }> {
     const state = this.stateFor(serviceId, opts?.concurrency);
     if (state.active < state.concurrency) {
@@ -150,11 +161,31 @@ export class ServiceQueue {
       );
     }
     return new Promise((resolve, reject) => {
-      state.waiting.push({
-        resolve: () => resolve(this.takeSlot(serviceId, state)),
-        reject,
+      const waiter: Waiter = {
+        resolve: () => {
+          if (waiter.timeout !== undefined) clearTimeout(waiter.timeout);
+          resolve(this.takeSlot(serviceId, state));
+        },
+        reject: (err: Error) => {
+          if (waiter.timeout !== undefined) clearTimeout(waiter.timeout);
+          reject(err);
+        },
         enqueuedAtMs: Date.now(),
-      });
+      };
+      if (typeof opts?.maxWaitMs === "number") {
+        waiter.timeout = setTimeout(() => {
+          const idx = state.waiting.indexOf(waiter);
+          if (idx !== -1) state.waiting.splice(idx, 1);
+          reject(
+            new ServiceBusyError(
+              serviceId,
+              state.waiting.length + 1,
+              this.retryAfterMs
+            )
+          );
+        }, opts.maxWaitMs);
+      }
+      state.waiting.push(waiter);
     });
   }
 
@@ -182,6 +213,7 @@ export class ServiceQueue {
   reset(): void {
     for (const state of this.states.values()) {
       for (const waiter of state.waiting) {
+        if (waiter.timeout !== undefined) clearTimeout(waiter.timeout);
         waiter.reject(new Error("Service queue reset."));
       }
     }

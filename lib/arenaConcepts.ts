@@ -53,6 +53,33 @@ export type ArenaConcept = {
 export const ARENA_CONCEPT_COUNT = 4;
 export const ARENA_CONCEPT_MIN_COUNT = 3;
 
+/**
+ * Honest progress while concepts generate (Wave 26 Job D).
+ *
+ * The concepts step is one non-streaming JSON call, so the server
+ * cannot report per-provider progress — the chain tries its
+ * models one at a time, and under a provider cooldown that can
+ * take minutes, while the old loader claimed "just a few seconds".
+ * This is the honest substitute: silence under the threshold,
+ * then the real elapsed time plus the true reason class (models
+ * tried one at a time, a busy one is slow) — no provider names,
+ * no fake progress bar, no invented percentage. Preferring a
+ * non-cooled provider first needs no new code: the route resolves
+ * its chain through serviceModels(), which already drops
+ * breaker-cooled models before ordering (lib/ai/run.ts →
+ * filterCooledModels).
+ */
+export const CONCEPT_WAIT_HONEST_AFTER_SEC = 15;
+
+/** The wait line for the concepts loader, or null while it is still early. */
+export function conceptWaitMessage(elapsedSec: number): string | null {
+  if (elapsedSec < CONCEPT_WAIT_HONEST_AFTER_SEC) return null;
+  return (
+    `Still working — ${elapsedSec}s so far. The game ideas are tried one AI at a time ` +
+    `and a busy one can be slow, so this can take a minute; they will appear here when they're ready.`
+  );
+}
+
 /** The zod schema the /api/generate-game step=concepts call uses —
  *  the same generateObjectSafe path as the template and full-game
  *  steps, through the arena-generation service. */

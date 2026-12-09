@@ -59,6 +59,20 @@ export const COMPACT_FALLBACK_MAX_CHARS = 1500;
 /** How long /import waits for a postMessage payload before offering paste. */
 export const IMPORT_RECEIVE_TIMEOUT_MS = 10000;
 
+/**
+ * How long the BOOKMARKLET side keeps sending/listening for the
+ * /import handshake (Wave 26 Job D). The old window was the same
+ * 10s as the receiver timeout: on a cold first visit /import can
+ * take longer than 10s to load and mount, so the opener had
+ * already stopped re-sending and removed its listener before
+ * /import ever said it was ready — the payload never arrived and
+ * the page sat on "Opening your import…" until a reload. 30s
+ * covers a slow first load; /import still offers the paste box
+ * after its own 10s, and a payload that lands late is still
+ * accepted (the listener stays registered until unmount).
+ */
+export const BOOKMARKLET_SEND_WINDOW_MS = 30000;
+
 /** Oversized captures are capped at this many characters, never crashed on. */
 export const MAX_IMPORT_TEXT_CHARS = 100000;
 
@@ -528,6 +542,6 @@ export function clearImportedText(storage: HandoffStorageLike): void {
  */
 export function buildBookmarkletCode(origin: string): string {
   const siteOrigin = origin.replace(/\/$/, "");
-  const body = `(function(){var d=document,w=window;var t='';try{t=(w.getSelection?w.getSelection().toString():'').trim();}catch(e){}if(!t){var a=null;try{a=d.querySelector('article');}catch(e){}if(a&&a.innerText){t=a.innerText.trim();}}if(!t){try{t=(d.body&&d.body.innerText?d.body.innerText:'').trim();}catch(e){}}var title=d.title||'';var url='';try{url=w.location.href||'';}catch(e){}var origin='${siteOrigin}';var base=origin+'/import?source=bookmarklet';if(!t){w.open(base,'_blank');return;}if(t.length<=${COMPACT_FALLBACK_MAX_CHARS}){w.open(base+'&title='+encodeURIComponent(title)+'&url='+encodeURIComponent(url)+'&text='+encodeURIComponent(t),'_blank');return;}var pop=w.open(base,'_blank');if(!pop){alert('StudySMART could not open a new tab — allow pop-ups for this site, then click the bookmark again.');return;}var payload={type:'${IMPORT_MESSAGE_TYPE}',title:title,url:url,text:t};var acked=false,tries=0,iv=null;function cleanup(){try{if(iv!==null){w.clearInterval(iv);}}catch(e){}try{w.removeEventListener('message',onMsg);}catch(e){}}function send(){if(acked){return;}tries++;try{pop.postMessage(payload,origin);}catch(e){}if(tries>=20){cleanup();}}function onMsg(e){if(!e||!e.data||e.origin!==origin){return;}var m=e.data;if(m.type==='${IMPORT_READY_TYPE}'){send();}else if(m.type==='${IMPORT_ACK_TYPE}'){acked=true;cleanup();}}w.addEventListener('message',onMsg);iv=w.setInterval(send,500);w.setTimeout(cleanup,${IMPORT_RECEIVE_TIMEOUT_MS});})();`;
+  const body = `(function(){var d=document,w=window;var t='';try{t=(w.getSelection?w.getSelection().toString():'').trim();}catch(e){}if(!t){var a=null;try{a=d.querySelector('article');}catch(e){}if(a&&a.innerText){t=a.innerText.trim();}}if(!t){try{t=(d.body&&d.body.innerText?d.body.innerText:'').trim();}catch(e){}}var title=d.title||'';var url='';try{url=w.location.href||'';}catch(e){}var origin='${siteOrigin}';var base=origin+'/import?source=bookmarklet';if(!t){w.open(base,'_blank');return;}if(t.length<=${COMPACT_FALLBACK_MAX_CHARS}){w.open(base+'&title='+encodeURIComponent(title)+'&url='+encodeURIComponent(url)+'&text='+encodeURIComponent(t),'_blank');return;}var pop=w.open(base,'_blank');if(!pop){alert('StudySMART could not open a new tab — allow pop-ups for this site, then click the bookmark again.');return;}var payload={type:'${IMPORT_MESSAGE_TYPE}',title:title,url:url,text:t};var acked=false,tries=0,iv=null;function cleanup(){try{if(iv!==null){w.clearInterval(iv);}}catch(e){}try{w.removeEventListener('message',onMsg);}catch(e){}}function send(){if(acked){return;}tries++;try{pop.postMessage(payload,origin);}catch(e){}if(tries>=${BOOKMARKLET_SEND_WINDOW_MS / 500}){cleanup();}}function onMsg(e){if(!e||!e.data||e.origin!==origin){return;}var m=e.data;if(m.type==='${IMPORT_READY_TYPE}'){send();}else if(m.type==='${IMPORT_ACK_TYPE}'){acked=true;cleanup();}}w.addEventListener('message',onMsg);iv=w.setInterval(send,500);w.setTimeout(cleanup,${BOOKMARKLET_SEND_WINDOW_MS});})();`;
   return `javascript:${body}`;
 }

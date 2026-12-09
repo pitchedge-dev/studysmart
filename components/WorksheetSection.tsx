@@ -49,7 +49,7 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
           .join("");
         const key =
           showAnswerKey && q.answer
-            ? `<p class="key"><strong>Answer:</strong> ${esc(q.answer)}${q.explanation ? ` — ${esc(q.explanation)}` : ""}</p>`
+            ? `<p class="key"><strong>Answer:</strong> ${esc(q.answer)}${q.explanation ? ` — ${esc(q.explanation)}` : ""}${q.keyNote === "repaired" ? ` <em>(corrected to match the working)</em>` : q.keyNote === "mismatch" ? ` <em>(double-check: the working and this key disagree)</em>` : ""}</p>`
             : "";
         return `<div class="q"><p><strong>${q.number}.</strong> ${esc(q.prompt)}</p><p class="src">${esc(q.source)}</p>${lines}${key}</div>`;
       })
@@ -63,7 +63,7 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
           worksheet.questions
             .map((q) =>
               q.answer
-                ? `<p><strong>${q.number}.</strong> ${esc(q.answer)}${q.explanation ? ` — ${esc(q.explanation)}` : ""}</p>`
+                ? `<p><strong>${q.number}.</strong> ${esc(q.answer)}${q.explanation ? ` — ${esc(q.explanation)}` : ""}${q.keyNote === "repaired" ? ` <em>(corrected to match the working)</em>` : q.keyNote === "mismatch" ? ` <em>(double-check: the working and this key disagree)</em>` : ""}</p>`
                 : `<p><strong>${q.number}.</strong> (no answer in this guide)</p>`
             )
             .join("")
@@ -155,6 +155,14 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
               <p className="mt-1 text-sm text-emerald-700">
                 <span className="font-bold">Answer:</span> {q.answer}
                 {q.explanation ? ` — ${q.explanation}` : ""}
+                {q.keyNote === "repaired" && (
+                  <span className="ml-1 italic">(corrected to match the working)</span>
+                )}
+                {q.keyNote === "mismatch" && (
+                  <span className="ml-1 font-semibold text-amber-700">
+                    (double-check: the working and this key disagree)
+                  </span>
+                )}
               </p>
             )}
           </div>
@@ -197,6 +205,15 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
                     <>
                       {q.answer}
                       {q.explanation ? ` — ${q.explanation}` : ""}
+                      {q.keyNote === "repaired" && (
+                        <span className="italic"> (corrected to match the working)</span>
+                      )}
+                      {q.keyNote === "mismatch" && (
+                        <span className="font-semibold text-amber-700">
+                          {" "}
+                          (double-check: the working and this key disagree)
+                        </span>
+                      )}
                     </>
                   ) : (
                     <span className="italic text-emerald-700">No answer in this guide.</span>

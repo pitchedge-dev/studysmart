@@ -97,6 +97,55 @@ async function main() {
   assert.equal(await waiting, "waited");
   assert.equal(depthQueue.depth("music:complex"), 0);
 
+  // Wave 26 Job D — bounded wait: a caller that cannot usefully
+  // wait (the grade-answer route, client cap 12s) is refused with
+  // a ServiceBusyError instead of sitting in line indefinitely,
+  // and the timed-out waiter leaves the line so no slot leaks.
+  const busyQueue = new ServiceQueue({ concurrency: 1, maxQueue: 5 });
+  const holder = busyQueue.run("tutor-chat:easy", async () => {
+    await sleep(200);
+    return "holder";
+  });
+  await sleep(5);
+  const start = Date.now();
+  let timedOut: unknown = null;
+  try {
+    await busyQueue.acquire("tutor-chat:easy", { maxWaitMs: 50 });
+  } catch (err) {
+    timedOut = err;
+  }
+  const waitedMs = Date.now() - start;
+  assert.ok(timedOut instanceof ServiceBusyError);
+  assert.ok(
+    waitedMs < 150,
+    `bounded wait refused in ~${waitedMs}ms, not after the 200ms holder`
+  );
+  assert.equal(busyQueue.depth("tutor-chat:easy"), 0);
+  assert.equal(busyQueue.active("tutor-chat:easy"), 1);
+  assert.equal(await holder, "holder");
+  assert.equal(busyQueue.active("tutor-chat:easy"), 0);
+  // The next request after the refusal still gets a slot.
+  assert.equal(
+    await busyQueue.run("tutor-chat:easy", async () => "after"),
+    "after"
+  );
+
+  // A waiter granted BEFORE its deadline still runs — the timer
+  // must not reject a request that already got its slot.
+  const quickQueue = new ServiceQueue({ concurrency: 1, maxQueue: 5 });
+  const quickHold = quickQueue.run("tutor-chat:easy", async () => {
+    await sleep(20);
+    return "quick-hold";
+  });
+  const quickWait = quickQueue.acquire("tutor-chat:easy", {
+    maxWaitMs: 500,
+  });
+  const quickSlot = await quickWait;
+  assert.equal(quickQueue.depth("tutor-chat:easy"), 0);
+  quickSlot.release();
+  assert.equal(await quickHold, "quick-hold");
+  assert.equal(quickQueue.active("tutor-chat:easy"), 0);
+
   console.log("queue.test.ts: all assertions passed");
 }
 

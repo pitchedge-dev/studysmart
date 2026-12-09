@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   acceptImportMessage,
+  BOOKMARKLET_SEND_WINDOW_MS,
   buildImportHandoff,
   capImportText,
   IMPORT_ACK_TYPE,
@@ -87,10 +88,19 @@ function ImportReceiver() {
   const [isBookmarklet, setIsBookmarklet] = useState(false);
   const receivedRef = useRef(false);
   const mountedAtRef = useRef(Date.now());
+  const readyIntervalRef = useRef<number | null>(null);
+
+  function stopReadyResends() {
+    if (readyIntervalRef.current !== null) {
+      window.clearInterval(readyIntervalRef.current);
+      readyIntervalRef.current = null;
+    }
+  }
 
   function acceptPayload(next: CapturedImport) {
     if (receivedRef.current) return;
     receivedRef.current = true;
+    stopReadyResends();
     const capped = capImportText(next.text);
     setPayload(next);
     setText(capped.text);
@@ -175,11 +185,33 @@ function ImportReceiver() {
       acceptPayload(incoming);
     }
     window.addEventListener("message", onMessage);
-    try {
-      window.opener?.postMessage({ type: IMPORT_READY_TYPE }, "*");
-    } catch {
-      // No opener (opened by hand) — the timeout below covers it.
+    // Wave 26 Job D — the opener only listens for a bounded
+    // window, and this page used to say "ready" exactly ONCE: on
+    // a cold first visit the page can mount AFTER the opener has
+    // already given up, so the payload never arrived and the page
+    // sat on "Opening your import…" until a reload. Re-send the
+    // ready signal every second until the payload lands (or the
+    // bookmarklet's own 30s window ends) — a late payload still
+    // lands, because the listener stays registered until unmount
+    // and acceptPayload works whenever it arrives.
+    function sendReady() {
+      try {
+        window.opener?.postMessage({ type: IMPORT_READY_TYPE }, "*");
+      } catch {
+        // No opener (opened by hand) — the timeout below covers it.
+      }
     }
+    sendReady();
+    readyIntervalRef.current = window.setInterval(() => {
+      if (
+        receivedRef.current ||
+        Date.now() - mountedAtRef.current > BOOKMARKLET_SEND_WINDOW_MS
+      ) {
+        stopReadyResends();
+        return;
+      }
+      sendReady();
+    }, 1000);
     const timer = window.setTimeout(() => {
       if (!receivedRef.current) {
         // Nothing arrived from the bookmarklet — fall back to the
@@ -194,6 +226,7 @@ function ImportReceiver() {
     return () => {
       window.removeEventListener("message", onMessage);
       window.clearTimeout(timer);
+      stopReadyResends();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -374,7 +407,22 @@ export default function ImportPage() {
         // takes over), and a reload link as the escape hatch — so a
         // slow first load still shows the student what this page is
         // and what to do, instead of a spinner with no way forward.
-        <main className="mx-auto w-full max-w-2xl px-4 py-10">
+        <main className="mx-auto w-full max-w-2xl px-4 py-10" data-import-fallback>
+          {/* Wave 26 Job D — self-heal for a stuck first load: this
+              fallback is static HTML that only disappears when the
+              page hydrates. If it is still on screen 12s after
+              load, the interactive part never arrived (the Dec 9
+              re-test sat on "Opening your import…" for 60s+ until
+              a manual reload fixed it) — reload ONCE, guarded by
+              a session flag so it can never loop. A reload picks
+              up the cached chunks and the page opens; if the
+              reload also fails, the manual reload link below is
+              still there. */}
+          <script
+            dangerouslySetInnerHTML={{
+              __html: `setTimeout(function(){try{if(!document.querySelector('[data-import-fallback]'))return;if(window.sessionStorage.getItem('studysmart:import-auto-reloaded'))return;window.sessionStorage.setItem('studysmart:import-auto-reloaded','1');window.location.reload();}catch(e){}},12000);`,
+            }}
+          />
           <p className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-brand-600">
             <Globe className="h-4 w-4" /> Imported from Web
           </p>
