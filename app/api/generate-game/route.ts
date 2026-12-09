@@ -243,6 +243,8 @@ export async function POST(req: NextRequest) {
       includeQuiz,
       includeConcepts,
       ageTier,
+      regenerate,
+      avoidConcepts,
     } = body as {
       topicOrNotes?: string;
       playerCount?: number;
@@ -259,7 +261,29 @@ export async function POST(req: NextRequest) {
       /** Age & grade tier (Wave 10) — the player's own profile tier,
        *  sent by the client when it has one. */
       ageTier?: string;
+      /**
+       * Wave 27 Job D — "New ideas": `regenerate` asks for a fresh
+       * set of concepts (skip the cache read), and `avoidConcepts`
+       * is the current set's names, which the fresh set must not
+       * repeat.
+       */
+      regenerate?: boolean;
+      avoidConcepts?: unknown;
     };
+
+    // Wave 27 Job D — the avoid list is client-supplied display
+    // names, so normalise it defensively: strings only, trimmed,
+    // capped (a junk list must not reach the prompt).
+    const avoidConceptNames = Array.isArray(avoidConcepts)
+      ? avoidConcepts
+          .filter((n): n is string => typeof n === "string")
+          .map((n) => n.trim())
+          .filter(Boolean)
+          .slice(0, 8)
+      : [];
+    // A regenerate is a fresh generation, not a re-read of the
+    // cached set (see the cache block below).
+    const isConceptsRegenerate = step === "concepts" && regenerate === true;
 
     // ---- Arena image upload (Batch 4, A1): up to 3 photos /
     // screenshots the student attached. Vision-capable models read
@@ -386,7 +410,13 @@ export async function POST(req: NextRequest) {
     // Identical game requests (same topic, template and options) are
     // served from the Arena AI's cache — no provider call. The key
     // includes the image data, so two different photos never share
-    // a game.
+    // a game. EXCEPT a concepts regenerate (Wave 27 Job D): "New
+    // ideas" asks for a FRESH set, and the identical request would
+    // otherwise hit this cache and return the same four concepts —
+    // the Dec 9 re-test's "New ideas did not visibly refresh".
+    // A regenerate skips the read below; the fresh set is still
+    // written to this key, so a later plain load serves the newest
+    // ideas.
     const cacheKeyInput = JSON.stringify({
       step: step ?? "full",
       topicText,
@@ -402,7 +432,9 @@ export async function POST(req: NextRequest) {
       questionCount,
       images,
     });
-    const cachedGame = await getCached("arena-generation", serviceTier, cacheKeyInput);
+    const cachedGame = isConceptsRegenerate
+      ? null
+      : await getCached("arena-generation", serviceTier, cacheKeyInput);
     if (cachedGame) {
       // Wave 19 Job D — a SHORT game cached before the no-cache-
       // short rule below must not be re-served either: a cached
@@ -663,6 +695,13 @@ export async function POST(req: NextRequest) {
         let object: z.infer<typeof ArenaConceptsSchema> | null = null;
         try {
           const conceptPrompt = `Topic / notes to dream up game concepts from:\n\n${topicText}`;
+          // Wave 27 Job D — a regenerate names the set being
+          // replaced, so the model dreams up four FRESH ones
+          // instead of the same four under new wording.
+          const avoidNote =
+            isConceptsRegenerate && avoidConceptNames.length > 0
+              ? `Do NOT repeat any of these game concepts — not their names and not their mechanics: ${avoidConceptNames.map((n) => `"${n}"`).join(", ")}. Dream up four fresh ones with different names and different mechanics. `
+              : "";
           const result = await attemptWithService(
             "arena-generation",
             serviceTier,
@@ -671,7 +710,7 @@ export async function POST(req: NextRequest) {
               generateObjectSafe({
                 model,
                 zodSchema: ArenaConceptsSchema,
-                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
+                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${avoidNote}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
                 ...(attachImages
                   ? { messages: buildImageMessage(conceptPrompt, images) }
                   : { prompt: conceptPrompt }),
@@ -719,6 +758,28 @@ export async function POST(req: NextRequest) {
             lastErr
           );
           continue;
+        }
+        // Wave 27 Job D — a regenerate that returns a name the
+        // student just rejected is not a fresh set: refuse it and
+        // try the next provider, the same way a non-distinct set
+        // is refused above. The picker only ever shows a set whose
+        // names are all new.
+        if (isConceptsRegenerate && avoidConceptNames.length > 0) {
+          const repeated = concepts.some((c) =>
+            avoidConceptNames.some(
+              (n) => c.name.trim().toLowerCase() === n.toLowerCase()
+            )
+          );
+          if (repeated) {
+            lastErr = new Error(
+              "The generator repeated a rejected game concept."
+            );
+            console.error(
+              "[/api/generate-game concepts] regenerated set repeated a rejected concept, trying the next provider:",
+              lastErr
+            );
+            continue;
+          }
         }
         await setCached("arena-generation", serviceTier, cacheKeyInput, { concepts });
         return NextResponse.json({ concepts });

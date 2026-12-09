@@ -74,10 +74,23 @@ export type WorksheetQuestion = {
 // flagged key): repair only when EVERY computable equality in the
 // working evaluates to the value it states (a self-consistent
 // working), the LAST computable equality is the working's final
-// step (no different number follows it in the explanation), the
-// recomputed final value disagrees with the key, and the key is a
-// bare number + optional unit in the same unit as the working's
-// final step. Otherwise a disagreement is only flagged.
+// step — a number after it blocks only when it is a genuinely new
+// result the working never mentioned, or the key's own value
+// derived with a reason ("because there are two groups"); a
+// restatement of a working value, an input, or the key itself
+// ("Final answer = 900 m³", "not 900 m³") does not block —
+// the recomputed final value disagrees with the key, and the key
+// is a bare number + optional unit in the same unit as the
+// working's final step. Otherwise a disagreement is only flagged.
+// Wave 27 Job D: the "no different number may follow" version of
+// the tail rule refused the live Q15 repair, because the model's
+// own "Wait, correction" explanation restates the wrong key after
+// the last equality ("... = 1,800 m³. Final answer = 900 m³" /
+// "not 900 m³") — the tail contained 900 and the headline stayed
+// wrong. The served worksheet is built at render time from the
+// guide object (components/WorksheetSection.tsx calls
+// buildWorksheet on every view, fresh or saved), so this fix
+// reaches cached guides too — no stored worksheet is ever served.
 // ---------------------------------------------------------------------------
 
 /** A number as the model writes it: commas, decimals, optional unit. */
@@ -142,6 +155,8 @@ type ComputableEquality = {
   stated: number;
   /** Unit on the stated value, if any. */
   unit: string;
+  /** The numbers the left-hand side's arithmetic was built from. */
+  operands: number[];
   /** Index just past the stated value in the explanation. */
   endIndex: number;
 };
@@ -153,12 +168,14 @@ type ComputableEquality = {
  * The arithmetic sits at the END of the clause ("so 60,000 m² ×
  * 0.060"), so each shape is searched for and the LAST match in
  * the side wins. Returns null when the side is not one of the
- * supported shapes.
+ * supported shapes. The operands are returned alongside the
+ * value: a tail restatement of an input ("50% of it runs off")
+ * is not a new result, so the tail check below allows them.
  */
 function evaluateEqualitySide(
   side: string,
   previous: number | null
-): number | null {
+): { value: number; operands: number[] } | null {
   const num = String.raw`(\d[\d,]*\.?\d*)`;
   const toNum = (s: string) => Number(s.replace(/,/g, ""));
   // "P% of A" — "50% of 3,600 m³".
@@ -167,7 +184,9 @@ function evaluateEqualitySide(
   let pm: RegExpExecArray | null;
   while ((pm = percentOfRe.exec(side)) !== null) lastPercentOf = pm;
   if (lastPercentOf) {
-    return (toNum(lastPercentOf[1]) / 100) * toNum(lastPercentOf[2]);
+    const p = toNum(lastPercentOf[1]);
+    const a = toNum(lastPercentOf[2]);
+    return { value: (p / 100) * a, operands: [p, a] };
   }
   // Binary op — "60,000 m² × 0.060", "3,600 × 50%", "18 / 2".
   // Operands may carry units; a % operand means "that percent of
@@ -185,24 +204,33 @@ function evaluateEqualitySide(
     const aIsPercent = lastBinary[2] === "%";
     const bIsPercent = lastBinary[5] === "%";
     const op = lastBinary[3];
-    if (aIsPercent && !bIsPercent) return (a / 100) * b;
-    if (bIsPercent && !aIsPercent) return a * (b / 100);
-    switch (op) {
-      case "×":
-      case "x":
-      case "*":
-        return a * b;
-      case "/":
-      case "÷":
-        return b === 0 ? null : a / b;
-      case "+":
-        return a + b;
-      case "-":
-      case "−":
-        return a - b;
-      default:
-        return null;
+    let value: number | null = null;
+    if (aIsPercent && !bIsPercent) value = (a / 100) * b;
+    else if (bIsPercent && !aIsPercent) value = a * (b / 100);
+    else {
+      switch (op) {
+        case "×":
+        case "x":
+        case "*":
+          value = a * b;
+          break;
+        case "/":
+        case "÷":
+          value = b === 0 ? null : a / b;
+          break;
+        case "+":
+          value = a + b;
+          break;
+        case "-":
+        case "−":
+          value = a - b;
+          break;
+        default:
+          value = null;
+      }
     }
+    if (value === null || !Number.isFinite(value)) return null;
+    return { value, operands: [a, b] };
   }
   // Bare percent of the previous result — "50% runoff", "half of that".
   if (previous !== null) {
@@ -214,9 +242,12 @@ function evaluateEqualitySide(
       lastBare &&
       !/\d/.test(side.slice(lastBare.index + lastBare[0].length))
     ) {
-      return (toNum(lastBare[1]) / 100) * previous;
+      return {
+        value: (toNum(lastBare[1]) / 100) * previous,
+        operands: [toNum(lastBare[1])],
+      };
     }
-    if (/\bhalf\b/i.test(side)) return previous / 2;
+    if (/\bhalf\b/i.test(side)) return { value: previous / 2, operands: [] };
   }
   return null;
 }
@@ -259,21 +290,66 @@ function computableEqualities(text: string): ComputableEquality[] {
     const stated = Number(numMatch[1].replace(/,/g, ""));
     if (!Number.isFinite(stated)) continue;
     const expected = evaluateEqualitySide(side, previous);
-    if (expected === null || !Number.isFinite(expected)) {
+    if (expected === null || !Number.isFinite(expected.value)) {
       // Not a computable step — but its stated value is still the
       // running result a later bare-percent step may mean.
       previous = stated;
       continue;
     }
     out.push({
-      expected,
+      expected: expected.value,
       stated,
       unit: (numMatch[2] ?? "").trim(),
+      operands: expected.operands,
       endIndex: eqIndex + 1 + numMatch[0].length,
     });
-    previous = expected;
+    previous = expected.value;
   }
   return out;
+}
+
+/**
+ * Correction words: the clause around a restated key value is
+ * flagging the key as wrong ("not 900 m³", "the key says 900 m³",
+ * "900 m³ is wrong") rather than deriving it. "correct" /
+ * "correction" are deliberately NOT here — "the correct answer is
+ * 900" affirms the key, it does not flag it.
+ */
+const KEY_CORRECTION_RE =
+  /\b(not|n't|never|wrong|incorrect|mistake|error|instead|rather|previously|originally|actually|key)\b|should be|as written/i;
+/** Reason connectives: the clause derives the key value by
+ * non-arithmetic reasoning ("The answer is 20 because there are
+ * two groups") — the arithmetic chain is an aside, not the
+ * answer's working, so the repair must not fire. */
+const KEY_REASON_RE =
+  /\b(because|since|therefore|there are|there is|which means|that means|comes from)\b/i;
+
+/**
+ * A tail number equal to the key's own value: does its clause
+ * derive it (block the repair) or merely restate / flag it
+ * (allow the repair)? The clause runs between sentence boundaries
+ * — commas are NOT boundaries, numbers carry them ("1,800").
+ * A correction flag wins over a reason connective: "not 900,
+ * because the runoff is half of 3,600" is flagging the key.
+ */
+function tailKeyValueIsDerived(tail: string, numberIndex: number): boolean {
+  let start = 0;
+  for (let i = numberIndex - 1; i >= 0; i--) {
+    if (tail[i] === "." || tail[i] === ";" || tail[i] === "\n") {
+      start = i + 1;
+      break;
+    }
+  }
+  let end = tail.length;
+  for (let i = numberIndex; i < tail.length; i++) {
+    if (tail[i] === "." || tail[i] === ";" || tail[i] === "\n") {
+      end = i;
+      break;
+    }
+  }
+  const clause = tail.slice(start, end);
+  if (KEY_CORRECTION_RE.test(clause)) return false;
+  return KEY_REASON_RE.test(clause);
 }
 
 export type WorksheetArithmeticStatus =
@@ -309,13 +385,42 @@ export function checkWorksheetArithmetic(
     return { status: "unknown" };
   }
   const last = steps[steps.length - 1];
-  // The last computable step must be the working's FINAL step: a
-  // different number after it means the working went on (a
-  // restatement of the same value is fine).
+  // The last computable step must be the working's FINAL step. A
+  // number after it blocks the repair ONLY when it is a genuinely
+  // new result — one the working never mentioned. Numbers the
+  // working already stated are restatements, not new results: the
+  // final value itself ("So the runoff is 1,800 m³"), an
+  // intermediate total ("out of 3,600 m³"), or an input ("50% of
+  // it runs off"). The key's own value is also not a new result —
+  // the explanation is restating or flagging the key ("Final
+  // answer = 900 m³", "not 900 m³", "the key says 900 m³") —
+  // UNLESS its clause derives the key with a reason ("The answer
+  // is 20 because there are two groups"), in which case the
+  // arithmetic chain is an aside, not the answer's working, and
+  // the repair must not fire. Wave 26's blunt version of this
+  // rule ("no different number may follow") refused the live
+  // Q15 repair: the model's own "Wait, correction" explanation
+  // restates the wrong key after the last equality, so the tail
+  // contained 900 and the headline stayed wrong.
+  const knownNumbers = new Set<number>();
+  for (const s of steps) {
+    knownNumbers.add(s.expected);
+    knownNumbers.add(s.stated);
+    for (const o of s.operands) knownNumbers.add(o);
+  }
+  const isKnown = (v: number) => {
+    for (const k of knownNumbers) if (closeEnough(v, k)) return true;
+    return false;
+  };
   const tail = text.slice(last.endIndex);
   for (const numMatch of tail.matchAll(/(\d[\d,]*\.?\d*)/g)) {
     const tailValue = Number(numMatch[1].replace(/,/g, ""));
-    if (Number.isFinite(tailValue) && !closeEnough(tailValue, last.expected)) {
+    if (!Number.isFinite(tailValue)) continue;
+    if (isKnown(tailValue)) continue;
+    if (!closeEnough(tailValue, key.value)) {
+      return { status: "unknown" };
+    }
+    if (tailKeyValueIsDerived(tail, numMatch.index ?? 0)) {
       return { status: "unknown" };
     }
   }
