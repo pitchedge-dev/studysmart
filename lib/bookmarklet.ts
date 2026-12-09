@@ -456,6 +456,47 @@ export function readImportedText(
 }
 
 /**
+ * Save pasted/typed import text to the persistent session record
+ * (Wave 20 Job C) — the call the /import page was missing. Wave 19
+ * added the record and the home page's side of it, but the /import
+ * page itself never wrote it (pasted text lived only in React
+ * state) and never read it back on mount, so returning to /import
+ * showed an empty textbox and every route after the first needed a
+ * re-paste. This is the single write path the page uses, from both
+ * the bookmarklet accept and the textarea's onChange:
+ *  - Non-empty text is written (trimmed), so a return to /import
+ *    restores it and all four destinations share it.
+ *  - Empty text clears the record — the student deleted the import.
+ *  - The savedGuideId carries forward only when the text hashes to
+ *    the same key, so editing the text into something different
+ *    starts a fresh import (no stale guide reuse), while a
+ *    same-text edit keeps the dedupe memory.
+ * Returns the written record, or null when the text was empty and
+ * the record was cleared. Never throws.
+ */
+export function saveImportedText(
+  storage: HandoffStorageLike,
+  payload: CapturedImport,
+): ImportedTextRecord | null {
+  const text = (payload.text ?? "").trim();
+  if (!text) {
+    clearImportedText(storage);
+    return null;
+  }
+  const existing = readImportedText(storage);
+  const savedGuideId =
+    existing && existing.key === importTextKey(text)
+      ? existing.savedGuideId
+      : null;
+  const record = buildImportedTextRecord(
+    { title: payload.title ?? "", url: payload.url ?? "", text, source: payload.source },
+    savedGuideId,
+  );
+  writeImportedText(storage, record);
+  return record;
+}
+
+/**
  * Remember which guide row this import created, so a later import
  * of the same text reuses it instead of generating a duplicate.
  * No-ops when no record is stored.
