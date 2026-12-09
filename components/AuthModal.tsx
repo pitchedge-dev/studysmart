@@ -132,6 +132,7 @@ export default function AuthModal({
   onClose,
   user,
   profile,
+  profileLoaded,
   onAuthChanged,
   style,
   onStyleChange,
@@ -144,6 +145,19 @@ export default function AuthModal({
   onClose: () => void;
   user: AppUser | null;
   profile: Profile | null;
+  /**
+   * Wave 22 Job C — whether the profile/role has finished loading.
+   * When the caller knows (app/page.tsx: refreshAuth has returned),
+   * pass it; when omitted, a non-null profile is the signal. While
+   * a signed-in account's profile is still loading, the version is
+   * UNKNOWN — the modal must render a loading state, never the
+   * "student" default, or a teacher-role account flashes "Student
+   * version" right after sign-in until the profile lands (Dec 9
+   * re-test). A null profile with profileLoaded true means the
+   * account genuinely has no profile row, and the documented
+   * fallbacks apply.
+   */
+  profileLoaded?: boolean;
   onAuthChanged: () => void;
   style: StyleId;
   onStyleChange: (id: StyleId) => void;
@@ -197,7 +211,16 @@ export default function AuthModal({
   // The profile columns (migration 0035) are the source of truth;
   // until they are applied live the choice falls back to this
   // device's localStorage — the modal says so honestly.
-  const [currentVersion, setCurrentVersion] = useState<SiteVersion>("student");
+  // Wave 22 Job C — tri-state: null means the version is NOT YET
+  // KNOWN (a signed-in account whose profile/role is still
+  // loading). The old useState("student") default was the flash:
+  // the modal opens on sign-in, shows "Student version" from the
+  // default/device mirror, and only settles to Teacher when the
+  // profile lands and the open effect re-runs. Null renders a
+  // neutral loading line instead — never a wrong version.
+  const [currentVersion, setCurrentVersion] = useState<SiteVersion | null>(
+    null
+  );
   const [toggleUnlocked, setToggleUnlocked] = useState(false);
   const [versionCode, setVersionCode] = useState("");
   const [versionCodeBusy, setVersionCodeBusy] = useState(false);
@@ -280,12 +303,21 @@ export default function AuthModal({
       // choice and the device mirror, so a teacher-role account
       // with no stored choice reads Teacher from its own role,
       // not from whatever the shared device mirror says.
-      setCurrentVersion(
-        resolveEffectiveSiteVersion(
-          profile,
-          profile?.onboarding_school_role ?? null,
-        ),
-      );
+      // Wave 22 Job C: while a signed-in account's profile/role
+      // is still loading, the version is unknown — set null and
+      // let the render show a loading line, never a guessed
+      // version. (profileLoaded is the caller's signal when it
+      // knows; otherwise a non-null profile is the signal.)
+      if (user && (profileLoaded ?? profile !== null) === false) {
+        setCurrentVersion(null);
+      } else {
+        setCurrentVersion(
+          resolveEffectiveSiteVersion(
+            profile,
+            profile?.onboarding_school_role ?? null,
+          ),
+        );
+      }
       setToggleUnlocked(resolveEffectiveToggleUnlocked(profile));
       // Account deep-link (signed-in view only): scroll the asked
       // block into view, expanding the collapsed AI health details
@@ -309,7 +341,7 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialMode, initialAccountSection, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.onboarding_school_role]);
+  }, [open, initialMode, initialAccountSection, profileLoaded, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.onboarding_school_role]);
 
   // A Scholar code typed at sign-up — before the account existed,
   // or while email confirmation was still pending — waits in
@@ -469,6 +501,15 @@ export default function AuthModal({
     setVersionCodeBusy(true);
     setVersionCodeMessage(null);
     if (entered.kind === "unlock") {
+      // Wave 22 Job C — the version is still unknown (profile
+      // loading): there is nothing to persist yet.
+      if (!currentVersion) {
+        setVersionCodeBusy(false);
+        setVersionCodeMessage(
+          "Your account is still loading — try again in a moment.",
+        );
+        return;
+      }
       const result = await persistSiteVersion(currentVersion, true);
       setVersionCodeBusy(false);
       if (result === "failed") {
@@ -1038,12 +1079,22 @@ export default function AuthModal({
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
                 Site version
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-ink-500">
-                You are on the{" "}
-                <strong>{SITE_VERSION_LABELS[currentVersion]}</strong>{" "}
-                version.{" "}
-                {SITE_VERSION_DESCRIPTIONS[currentVersion]}
-              </p>
+              {/* Wave 22 Job C — while the version is unknown
+                  (currentVersion null: the profile/role is still
+                  loading), show a neutral loading line, never a
+                  guessed version. */}
+              {currentVersion === null ? (
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  Loading your version…
+                </p>
+              ) : (
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  You are on the{" "}
+                  <strong>{SITE_VERSION_LABELS[currentVersion]}</strong>{" "}
+                  version.{" "}
+                  {SITE_VERSION_DESCRIPTIONS[currentVersion]}
+                </p>
+              )}
               {toggleUnlocked ? (
                 <>
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -1052,7 +1103,11 @@ export default function AuthModal({
                         key={v}
                         type="button"
                         onClick={() => void handleSwitchVersion(v)}
-                        disabled={versionSaving || v === currentVersion}
+                        disabled={
+                          versionSaving ||
+                          currentVersion === null ||
+                          v === currentVersion
+                        }
                         aria-pressed={v === currentVersion}
                         className={
                           v === currentVersion

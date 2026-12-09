@@ -24,9 +24,12 @@ import {
   appendTopUpQuestions,
   collectExistingQuestionTexts,
   filterTopUpQuestions,
+  isTautologicalQuestion,
   normalizeQuestionText,
+  questionAsksForTopicItself,
   selectTopUpModels,
   topUpPrompt,
+  topicFromGuideTitle,
 } from "./questionTopUp";
 import { resolveBlitzPlayMode } from "./blitz";
 
@@ -472,5 +475,146 @@ assert.strictEqual(noModulesTopped.added, 9);
 assert.strictEqual(countGuideQuestions(noModulesTopped.guide).total, 20);
 assert.strictEqual(noModulesTopped.guide.quiz!.length, 15);
 assert.strictEqual(questionFloorNote(noModulesTopped.guide), null);
+
+// --- Wave 22 Job C: tautological questions ---------------------------
+// The Dec 9 re-test caught bare-topic guides padding with questions
+// whose answer is just the topic name — "What topic does the
+// supplied material name?" answered "Cell Division". That tests
+// nothing: reading the guide's title is enough. The top-up filter
+// drops them, so the next top-up round refills the slot with a
+// real question instead.
+assert.equal(
+  topicFromGuideTitle("Cell Division Study Guide"),
+  "Cell Division",
+  "the guide title's 'Study Guide' suffix is stripped to get the topic"
+);
+assert.equal(
+  topicFromGuideTitle("Cell Division"),
+  "Cell Division",
+  "a title with no suffix is used as-is"
+);
+assert.equal(topicFromGuideTitle(undefined), "", "no title means no topic");
+assert.equal(
+  questionAsksForTopicItself("What topic does the supplied material name?"),
+  true,
+  "the Dec 9 Cell Division question asks for the topic itself"
+);
+assert.equal(
+  questionAsksForTopicItself("What is the topic of this guide?"),
+  true,
+  "'what is the topic of this guide?' asks for the topic itself"
+);
+assert.equal(
+  questionAsksForTopicItself("What is the name of the process that splits a cell?"),
+  false,
+  "'what is the name of the process…' is a real question, not a topic ask"
+);
+assert.equal(
+  isTautologicalQuestion(
+    "What topic does the supplied material name?",
+    "Cell Division",
+    "Cell Division"
+  ),
+  true,
+  "the Dec 9 tautology is dropped"
+);
+assert.equal(
+  isTautologicalQuestion("What is cell division?", "Cell Division", "Cell Division"),
+  true,
+  "a question and answer that are both just the topic are dropped"
+);
+assert.equal(
+  isTautologicalQuestion("What is mitosis?", "Cell division", "Cell Division"),
+  false,
+  "'what is mitosis?' answered 'cell division' is a REAL question — it tests that mitosis is cell division"
+);
+assert.equal(
+  isTautologicalQuestion(
+    "Which process produces two identical daughter cells?",
+    "Mitosis",
+    "Cell Division"
+  ),
+  false,
+  "a real concept question survives even on a bare-topic guide"
+);
+assert.equal(
+  isTautologicalQuestion(
+    "What topic does the supplied material name?",
+    "Cell Division",
+    ""
+  ),
+  true,
+  "the topic-ask pattern drops even with no topic to compare against"
+);
+
+// The filter drops tautologies from a top-up batch and keeps the
+// real questions; appendTopUpQuestions places only the survivors.
+const cellDivisionGuide = {
+  guideTitle: "Cell Division Study Guide",
+  summary: "How cells divide by mitosis.",
+  modules: [],
+  quiz: [],
+  curveballQuestions: [],
+};
+const mixedTopUp = filterTopUpQuestions(cellDivisionGuide, [
+  {
+    question: "What topic does the supplied material name?",
+    options: ["Cell Division", "Photosynthesis", "Mitosis", "Respiration"],
+    correctAnswer: "Cell Division",
+    explanation: "The material is about cell division.",
+  },
+  {
+    question: "What is cell division?",
+    options: ["Cell Division", "Photosynthesis", "Mitosis", "Respiration"],
+    correctAnswer: "Cell Division",
+    explanation: "Cell division is the topic.",
+  },
+  {
+    question: "What is mitosis?",
+    options: ["Cell division", "Photosynthesis", "Respiration", "Fermentation"],
+    correctAnswer: "Cell division",
+    explanation: "Mitosis is the division of a cell's nucleus.",
+  },
+  {
+    question: "Which phase of mitosis separates sister chromatids?",
+    options: ["Anaphase", "Prophase", "Metaphase", "Telophase"],
+    correctAnswer: "Anaphase",
+    explanation: "Sister chromatids separate during anaphase.",
+  },
+]);
+assert.deepEqual(
+  mixedTopUp.map((q) => q.question),
+  [
+    "What is mitosis?",
+    "Which phase of mitosis separates sister chromatids?",
+  ],
+  "the filter drops both tautologies and keeps the real questions"
+);
+const cellTopped = appendTopUpQuestions(cellDivisionGuide, [
+  {
+    question: "What topic does the supplied material name?",
+    options: ["Cell Division", "Photosynthesis", "Mitosis", "Respiration"],
+    correctAnswer: "Cell Division",
+    explanation: "The material is about cell division.",
+  },
+  {
+    question: "Which phase of mitosis separates sister chromatids?",
+    options: ["Anaphase", "Prophase", "Metaphase", "Telophase"],
+    correctAnswer: "Anaphase",
+    explanation: "Sister chromatids separate during anaphase.",
+  },
+]);
+assert.equal(cellTopped.added, 1, "only the real question is placed");
+assert.equal(
+  countGuideQuestions(cellTopped.guide).total,
+  1,
+  "the tautology never counts toward the floor"
+);
+// The top-up prompt tells the model the same rule, so the padding
+// is prevented at the source as well as filtered.
+assert.ok(
+  topUpPrompt(cellDivisionGuide, 2).system.includes("naming the topic"),
+  "the top-up prompt forbids topic-naming questions"
+);
 
 console.log("questionTopUp.test.ts: all assertions passed");

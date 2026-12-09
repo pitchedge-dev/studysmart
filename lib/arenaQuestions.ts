@@ -128,6 +128,126 @@ function bestAnswerMatch(
 }
 
 /**
+ * The trait a "known for / known as" question claims about its
+ * answer — the distinctive words after "known for" or "known as",
+ * up to the end of the question. "Which moon of Saturn is known
+ * for its unique ring system?" claims ["unique", "ring", "system"];
+ * a question with no such claim returns [].
+ */
+export function claimedKnownForTrait(question: string): string[] {
+  const m = (question ?? "").match(/known\s+(?:for|as)\s+([^?]+)/i);
+  if (!m) return [];
+  return contentWords(m[1] ?? "");
+}
+
+/**
+ * True when a "known for / known as" question's own explanation
+ * contradicts its key — the Dec 9 re-test's Q12 keyed "Titan" for
+ * "Which moon of Saturn is known for its unique ring system?"
+ * (factually wrong: Titan has no ring system) while its
+ * explanation said Titan "is known for its thick orange
+ * atmosphere". The scrub cannot fact-check the world, so it asks
+ * whether the explanation itself attributes a DIFFERENT "known
+ * for" trait to the answer: when the explanation makes its own
+ * "known for/as" claim whose trait shares no word with the
+ * question's claimed trait, the model disagrees with itself and
+ * the question is dropped. An explanation that makes no rival
+ * claim — including a thin one ("The answer is Mars.") — is not
+ * a contradiction: dropping on mere absence of support would
+ * drop good questions for thin explanations. A model that
+ * confidently asserts the false trait in the explanation too
+ * cannot be caught by a local text check; the generation prompt
+ * is the defence there.
+ */
+export function hasUnsupportedKnownForClaim<T extends ArenaQuestionLike>(
+  q: T
+): boolean {
+  const trait = claimedKnownForTrait(q?.question ?? "");
+  if (trait.length === 0) return false;
+  const explainedTrait = claimedKnownForTrait(q?.explanation ?? "");
+  if (explainedTrait.length === 0) return false;
+  const traitSet = new Set(trait);
+  return !explainedTrait.some((w) => traitSet.has(w));
+}
+
+/** Words that single one member of a category out — a superlative
+ *  or an "only/first/main" qualifier. A question carrying one of
+ *  these asks for THE distinguished member, not just any member,
+ *  so another option merely belonging to the category is not also
+ *  correct. */
+const DISTINGUISHING_WORDS = new Set([
+  "largest", "smallest", "biggest", "fastest", "slowest", "hottest",
+  "coldest", "closest", "farthest", "furthest", "first", "last",
+  "only", "main", "primary", "longest", "shortest", "highest",
+  "lowest", "most", "least", "best", "brightest", "densest",
+  "oldest", "youngest", "strongest", "heaviest", "lightest",
+  "deepest", "tallest", "widest",
+]);
+
+/** Markers that an explanation is conceding another option also
+ *  qualifies: "also", "one of several", "another", "including". */
+const ALSO_MARKERS = [
+  "also",
+  "too",
+  "as well",
+  "one of",
+  "another",
+  "likewise",
+  "similarly",
+  "including",
+];
+
+/**
+ * True when a question asks for ONE member of a category with
+ * nothing that would single one member out — "Which of these is a
+ * moon of Jupiter?", "Which dwarf planet is in the Kuiper Belt?".
+ * A "known for / known as" question is never bare membership: its
+ * criterion is the distinctive trait, handled by
+ * hasUnsupportedKnownForClaim instead. A question with a
+ * superlative or an only/first/main qualifier is not bare either:
+ * "Which is the largest moon of Jupiter?" stays fair even when
+ * its explanation mentions that Europa is also a moon.
+ */
+export function isBareMembershipQuestion(question: string): boolean {
+  const text = (question ?? "").trim();
+  if (!/^\s*which\b/i.test(text)) return false;
+  if (/known\s+(?:for|as)\b/i.test(text)) return false;
+  const words = normalizeAnswer(text).split(" ").filter(Boolean);
+  if (words.some((w) => DISTINGUISHING_WORDS.has(w))) return false;
+  return true;
+}
+
+/**
+ * True when a bare membership question has MORE THAN ONE correct
+ * option — the Dec 9 re-test's Q10 "Which of these is a moon of
+ * Jupiter?" keyed Ganymede while Europa and Callisto (also options)
+ * are moons of Jupiter too, and Q26 "dwarf planet in the Kuiper
+ * Belt" (Pluto, Eris, Makemake all qualify). The scrub cannot
+ * know the world, so it listens to the question's own explanation:
+ * when the explanation concedes another option also qualifies
+ * (an also-family marker plus at least half that option's
+ * distinctive words in the explanation), the question is dropped.
+ * A bare membership question whose explanation never concedes
+ * another option cannot be caught here — the generation prompt is
+ * the defence there, and it must check every "which of these"
+ * question for exactly one member of the category before
+ * returning it.
+ */
+export function explanationClaimsAnotherOption<T extends ArenaQuestionLike>(
+  q: T
+): boolean {
+  if (!isBareMembershipQuestion(q?.question ?? "")) return false;
+  const explanation = (q?.explanation ?? "").toLowerCase();
+  if (!explanation) return false;
+  if (!ALSO_MARKERS.some((m) => explanation.includes(m))) return false;
+  for (const opt of q?.options ?? []) {
+    if (sameAnswer(opt, q.correctAnswer)) continue;
+    if (coverage(opt, explanation) >= 0.5) return true;
+  }
+  return false;
+}
+
+/**
  * Repair one generated question, or return null when it cannot be
  * trusted and must be dropped (the caller generates a replacement).
  *
@@ -143,6 +263,18 @@ function bestAnswerMatch(
  * 3. Otherwise trust the stored answer's own words, if they clearly
  *    point at one option (≥ 60% of its words).
  * 4. Otherwise the question is unanswerable — drop it.
+ * 5. (Wave 22 Job C) Whatever the answer resolved to, the question
+ *    is dropped when its own explanation shows it cannot be
+ *    trusted: a "known for" claim the explanation contradicts with
+ *    a rival trait (hasUnsupportedKnownForClaim — the Dec 9
+ *    Titan/ring-system key, whose explanation said Titan is known
+ *    for its thick atmosphere), or a bare membership question
+ *    whose explanation admits another option is also right
+ *    (explanationClaimsAnotherOption — the Dec 9
+ *    three-moons-of-Jupiter and Kuiper dwarf-planet questions).
+ *    Where the scrub cannot verify a fact from the question alone,
+ *    dropping is the safe failure — the server refills dropped
+ *    slots in its top-up loop.
  *
  * The correct answer is always rewritten to the EXACT text of the
  * option it names, so client-side exact matching can never disagree
@@ -165,6 +297,23 @@ export function repairQuestion<T extends ArenaQuestionLike>(
   }
   const explanation = q?.explanation ?? "";
 
+  // Wave 22 Job C — a repaired question is only playable when its
+  // single correct answer is actually single (a "which of these"
+  // question whose explanation admits another option is also right
+  // has two correct answers) and when its "known for" claim is not
+  // contradicted by its own explanation (a rival "known for"
+  // trait for the same answer). Either failure drops the question:
+  // the server refills dropped slots in its top-up loop, so a
+  // dropped question costs one slot, never a wrong grade. The
+  // checks run on the RESOLVED answer (after the explanation
+  // switch above), never on the model's raw key.
+  const accept = (idx: number): T | null => {
+    const resolved = { ...q, options, correctAnswer: options[idx] };
+    if (hasUnsupportedKnownForClaim(resolved)) return null;
+    if (explanationClaimsAnotherOption(resolved)) return null;
+    return resolved;
+  };
+
   let correctIdx = options.findIndex((o) => sameAnswer(o, q.correctAnswer));
   if (correctIdx >= 0) {
     const candidateScore = coverage(options[correctIdx], explanation);
@@ -176,17 +325,17 @@ export function repairQuestion<T extends ArenaQuestionLike>(
     ) {
       correctIdx = other.index;
     }
-    return { ...q, options, correctAnswer: options[correctIdx] };
+    return accept(correctIdx);
   }
 
   const byExplanation = bestExplanationMatch(options, explanation, -1);
   if (byExplanation && byExplanation.score >= 0.5) {
-    return { ...q, options, correctAnswer: options[byExplanation.index] };
+    return accept(byExplanation.index);
   }
 
   const byAnswer = bestAnswerMatch(options, q.correctAnswer);
   if (byAnswer && byAnswer.score >= 0.6) {
-    return { ...q, options, correctAnswer: options[byAnswer.index] };
+    return accept(byAnswer.index);
   }
 
   return null;

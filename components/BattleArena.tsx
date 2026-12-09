@@ -2392,10 +2392,15 @@ export default function BattleArena({
         const kind = kinds[Math.floor(Math.random() * kinds.length)];
         setPowerUps((prev) => [...prev, kind]);
       }
-      // Realm power-up tile (Wave 9, item 4): in the Realm, a correct
-      // answer on a power-up tile earns that tile's power-up. Trivia
-      // has no board, so it never grants one.
-      if (playMode === "realm") {
+      // Power-up tile (Wave 9, item 4; Wave 22 Job C): a correct
+      // answer on a power-up tile earns that tile's power-up — in
+      // the Realm AND in classic trivia, which labels the same
+      // tiles. The old "Trivia has no board, so it never grants
+      // one" left the classic game handing out power-ups only on
+      // 3-streaks while the 3D game also granted them on tiles
+      // 5/10/15…; the label below would have promised a power-up
+      // trivia never gave.
+      if (playMode === "realm" || playMode === "trivia") {
         const tileKind = powerUpTileKind(current);
         if (tileKind) setPowerUps((prev) => [...prev, tileKind]);
       }
@@ -4388,9 +4393,11 @@ export default function BattleArena({
                   </span>
                 )}
               </div>
-              {/* Power-ups (Batch 4, B3): earned every 3-in-a-row streak.
-                  Freeze needs an opponent; 50/50 removes two wrong
-                  options; Shield doubles the next correct answer. */}
+              {/* Power-ups (Batch 4, B3): earned every 3-in-a-row streak
+                  and on power-up tiles (every 5th question — see the
+                  label under the question). Freeze needs an opponent;
+                  50/50 removes two wrong options; Shield doubles the
+                  next correct answer. */}
               {(powerUps.length > 0 || shieldActive || bountyMode) && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {bountyMode && bountyHolder && (
@@ -4428,6 +4435,17 @@ export default function BattleArena({
               {relayActive && relayHandoff && (
                 <p className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-900 ring-1 ring-inset ring-emerald-200">
                   🤝 {relayHandoff}
+                </p>
+              )}
+              {/* Power-up tile label (Wave 22 Job C): the classic
+                  Arena never labelled its every-5th questions, while
+                  the 2D realm and the 3D world both do — same label,
+                  same tile, same power-up (granted above on a
+                  correct answer). */}
+              {powerUpTileKind(current) && (
+                <p className="mt-3 text-xs font-bold uppercase tracking-wide text-violet-700">
+                  Power-up tile — answer right to earn:{" "}
+                  {POWER_UP_LABELS[powerUpTileKind(current) ?? "fifty"]}
                 </p>
               )}
               <p className="mt-4 text-base font-bold leading-relaxed text-ink-900">
@@ -4536,6 +4554,9 @@ export default function BattleArena({
                         ? ` · +${lastAward.combo} streak bonus`
                         : ""}{" "}
                       = +{lastAward.total} points — correct, nice work!
+                      {powerUpTileKind(current)
+                        ? ` Power-up tile — you earned: ${POWER_UP_LABELS[powerUpTileKind(current) ?? "fifty"]}.`
+                        : ""}
                       {relayActive ? " Those points go to the team score." : ""}
                     </p>
                   ) : (

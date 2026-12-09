@@ -1,5 +1,6 @@
 import type { LanguageModel } from "ai";
 import { z } from "zod";
+import { normalizeAnswer } from "./arenaQuestions";
 import {
   MIN_GUIDE_QUESTIONS,
   countGuideQuestions,
@@ -98,6 +99,116 @@ export function normalizeQuestionText(text: string): string {
     .replace(/\s+/g, " ");
 }
 
+// ---------------------------------------------------------------------------
+// Tautological questions (Wave 22 Job C).
+//
+// The Dec 9 re-test caught bare-topic guides padding with questions
+// whose answer is just the topic name — "What topic does the
+// supplied material name?" answered "Cell Division". Such a question
+// tests nothing: a student who can read the guide's title gets it
+// right without knowing anything about the topic. It is padding,
+// not practice, and the top-up pass is exactly where padding lands
+// (a compact core guide is short of the 20-question floor, so the
+// top-up fills the gap — with whatever the model offers).
+//
+// Two ways a question is tautological, and either one drops it:
+//   (a) the question asks for the topic itself — it can only be
+//       answered by naming the topic ("What topic does the supplied
+//       material name?", "What is the topic of this guide?");
+//   (b) the answer says nothing beyond the topic AND the question
+//       asks about nothing beyond the topic ("What is cell
+//       division?" answered "Cell Division" — question and answer
+//       are the same words). The question side matters: "What is
+//       mitosis?" answered "Cell division" is a REAL question (it
+//       tests that mitosis is cell division), so an answer that
+//       merely equals the topic is not enough on its own — the
+//       question must also add nothing beyond the topic.
+// The topic comes from the guide title ("Cell Division Study
+// Guide" -> "Cell Division"); when there is no title, rule (a)
+// still runs — it needs no topic to recognise a question that asks
+// for one.
+// ---------------------------------------------------------------------------
+
+/** Words that carry no signal in the topic comparison — articles,
+ *  prepositions, and the interrogative/auxiliary words every
+ *  question is built from ("what is …" must not count as content
+ *  beyond the topic, or "What is cell division?" would look like
+ *  it asks about something more than the topic). */
+const TOPIC_STOPWORDS = new Set([
+  "a", "an", "the", "of", "to", "in", "on", "for", "and", "or",
+  "study", "guide",
+  "what", "is", "are", "was", "were", "be", "been", "being",
+  "do", "does", "did", "how", "why", "when", "where", "who",
+  "which", "define", "definition", "called", "name", "mean",
+  "means", "by", "with", "as", "at", "from", "it", "its",
+  "this", "that",
+]);
+
+/** Distinctive words of a text: normalized, stopwords out. */
+function topicWords(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of normalizeAnswer(text).split(" ").filter(Boolean)) {
+    if (w.length < 2 || TOPIC_STOPWORDS.has(w)) continue;
+    out.add(w);
+  }
+  return out;
+}
+
+/** The guide's topic from its title: the title is the topic
+ *  followed by "Study Guide" (see /api/generate), so that suffix
+ *  is stripped. A title with no such suffix is used as-is. */
+export function topicFromGuideTitle(title: unknown): string {
+  if (typeof title !== "string") return "";
+  return title.replace(/\s+study\s+guide\s*$/i, "").trim();
+}
+
+/** Question wordings that ask for the topic itself — answerable
+ *  only by naming it. Kept narrow on purpose: "What is the name
+ *  of the process that …" is a real question, so a bare "name"
+ *  does not count — the wording must name the topic/subject, or
+ *  ask what the supplied material names/covers. */
+const TOPIC_QUESTION_PATTERNS = [
+  /\bwhat\s+(is\s+the\s+)?(topic|subject)\b/i,
+  /\bwhat\s+(topic|subject)\s+does\b/i,
+  /\bwhich\s+(topic|subject)\b/i,
+  /\bname\s+the\s+(topic|subject)\b/i,
+  /\bwhat\s+is\s+this\s+(guide|lesson|material|chapter|unit|topic)\s+about\b/i,
+  /\bwhat\s+does\s+(the\s+)?(supplied\s+)?(material|text|passage|notes|guide|lesson)\s+(name|cover|discuss|describe)\b/i,
+];
+
+/** True when the question asks for the topic itself. */
+export function questionAsksForTopicItself(question: string): boolean {
+  const text = (question ?? "").trim();
+  if (!text) return false;
+  return TOPIC_QUESTION_PATTERNS.some((re) => re.test(text));
+}
+
+/**
+ * True when a question is tautological for this topic: either it
+ * asks for the topic itself (rule a), or its answer says nothing
+ * beyond the topic and its question asks about nothing beyond the
+ * topic either (rule b). A question whose answer merely equals the
+ * topic but which tests a real concept ("What is mitosis?" ->
+ * "Cell division") is NOT tautological and survives.
+ */
+export function isTautologicalQuestion(
+  question: string,
+  correctAnswer: string,
+  topic: string
+): boolean {
+  if (questionAsksForTopicItself(question)) return true;
+  const topicSet = topicWords(topic);
+  if (topicSet.size === 0) return false;
+  const answerSet = topicWords(correctAnswer);
+  if (answerSet.size === 0) return false;
+  // The answer says nothing beyond the topic…
+  for (const w of answerSet) if (!topicSet.has(w)) return false;
+  // …and the question asks about nothing beyond the topic either.
+  const questionSet = topicWords(question);
+  for (const w of questionSet) if (!topicSet.has(w)) return false;
+  return questionSet.size > 0;
+}
+
 /** Every question text already in the guide, normalised — across
  *  all five sources the UI displays. */
 export function collectExistingQuestionTexts(
@@ -137,12 +248,20 @@ type PlaceableQuestion = {
 /** Keep only real, usable top-up questions: non-empty text, 3–4
  *  non-empty options, an answer that matches one of them, an
  *  explanation — and nothing that duplicates a question already in
- *  the guide or an earlier question in this batch. */
+ *  the guide or an earlier question in this batch. Wave 22 Job C:
+ *  nothing tautological either — a question whose answer is just
+ *  the guide's topic, or that can only be answered by naming the
+ *  topic, is padding, not practice (see isTautologicalQuestion);
+ *  dropping it here is what lets the next top-up round refill the
+ *  slot with a real question instead. */
 export function filterTopUpQuestions(
   guide: CountableGuide | null | undefined,
   questions: unknown
 ): PlaceableQuestion[] {
   const seen = collectExistingQuestionTexts(guide);
+  const topic = topicFromGuideTitle(
+    (guide as { guideTitle?: unknown } | null | undefined)?.guideTitle
+  );
   const out: PlaceableQuestion[] = [];
   if (!Array.isArray(questions)) return out;
   for (const raw of questions) {
@@ -157,6 +276,7 @@ export function filterTopUpQuestions(
     if (options.length < 3) continue;
     if (typeof q.correctAnswer !== "string" || !options.includes(q.correctAnswer)) continue;
     if (typeof q.explanation !== "string" || !q.explanation.trim()) continue;
+    if (isTautologicalQuestion(q.question, q.correctAnswer, topic)) continue;
     seen.add(norm);
     out.push({
       question: q.question.trim(),
@@ -464,6 +584,7 @@ export function topUpPrompt(
     `You are StudySMART, an expert study assistant. Write exactly ${count} NEW multiple-choice practice question${count === 1 ? "" : "s"} ` +
     `on the concepts below — each one must test something different from every existing question listed, and different from each other. ` +
     `Never repeat or rephrase a listed question, never invent facts beyond the concepts below, and never write a question whose answer is not in the concepts. ` +
+    `Never write a question whose answer is just the guide's topic itself, or that can only be answered by naming the topic (for example "What topic does the supplied material name?"). ` +
     `Each question has exactly 4 short options, a correctAnswer matching one of them, and a one- or two-sentence explanation of why the correct answer is right.`;
   const user =
     `Concepts:\n${conceptLines.join("\n") || "(no concepts listed — use the guide summary)"}\n\n` +

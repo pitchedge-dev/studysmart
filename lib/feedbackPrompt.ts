@@ -33,6 +33,16 @@
  *     per-account key — feedbackLastPromptDayKey(userId) — so a
  *     different account gets its own prompt. A signed-out guest
  *     keeps the original un-suffixed key, exactly as before.)
+ *     (Wave 22 Job C — caller contract: the userId passed here
+ *     must be the LIVE account id at prompt time, never a stale
+ *     closure's user. app/page.tsx reads userIdRef — written by
+ *     refreshAuth the moment the session is read — and skips the
+ *     prompt while auth is unsettled (authSettledRef). A null id
+ *     means "confirmed signed-out guest", never "auth still
+ *     loading": a prompt stamped under a null id does NOT cap
+ *     the account, so a guide generated seconds after sign-in
+ *     stamped the guest key and the next guide prompted again —
+ *     the Dec 9 re-test's twice-in-one-day toast for account B.)
  *   - Never twice for the same guide (the per-guide list below).
  *   - Never while the prompt is already open.
  *   - Never again in this session once the student has successfully
