@@ -225,6 +225,12 @@ export type Profile = {
   /** Whether the version switcher is unlocked for this account
    *  (migration 0035). False = Account info shows the code entry. */
   version_toggle_unlocked?: boolean | null;
+  /** Whether group-chat messages are forwarded to the account's
+   *  email (migration 0052, Wave 28 Job C). Null / never read =
+   *  ON — the forward route treats a missing pref as on, and the
+   *  Account modal shows the toggle checked until the column
+   *  exists and says otherwise. */
+  email_forward_messages?: boolean | null;
   /** The account's school role from onboarding (migration 0037),
    *  written by /api/onboarding/complete for both the wizard and
    *  the in-app role-code entry. Null = individual learner, or a
@@ -320,12 +326,12 @@ export async function getMyProfile(userId: string): Promise<Profile | null> {
 /** Column names a profile select may name that only exist once
  *  their migration is applied live (age_tier 0020, avatar_choice
  *  0034, site_version / version_toggle_unlocked 0035,
- *  onboarding_* 0037). A 42703 — or a message naming one of
+ *  onboarding_* 0037, email_forward_messages 0052). A 42703 — or a message naming one of
  *  them — means "retry with the older column set", never "the
  *  profile is missing". Shared so the helpers and the tests can
  *  never disagree about which columns degrade. */
 export const PROFILE_MISSING_COLUMN_PATTERN =
-  /age_tier|avatar_choice|avatar_url|site_version|version_toggle_unlocked|onboarding_completed|onboarding_school_id|onboarding_school_role/i;
+  /age_tier|avatar_choice|avatar_url|site_version|version_toggle_unlocked|email_forward_messages|onboarding_completed|onboarding_school_id|onboarding_school_role/i;
 
 /** The ONE shared profile column set (Wave 7): every profile read
  *  in the app selects exactly these columns, so the main app and
@@ -338,7 +344,7 @@ export const PROFILE_MISSING_COLUMN_PATTERN =
  *  only so a select still degrades gracefully when a migration has
  *  not been applied live yet. */
 export const PROFILE_COLUMNS =
-  "user_id, username, display_name, age_tier, avatar_choice, avatar_url, site_version, version_toggle_unlocked, onboarding_completed, onboarding_school_id, onboarding_school_role, created_at";
+  "user_id, username, display_name, age_tier, avatar_choice, avatar_url, site_version, version_toggle_unlocked, email_forward_messages, onboarding_completed, onboarding_school_id, onboarding_school_role, created_at";
 
 /** Profile column sets, newest first. A select that names a column
  *  from a migration not yet applied live fails with 42703, so the
@@ -455,6 +461,61 @@ export async function updateProfileSiteVersion(
     return { ok: false, needsMigration: true };
   }
   console.error("[supabase] save site version failed:", error.message);
+  return { ok: false };
+}
+
+export type EmailForwardWriteResult = {
+  ok: boolean;
+  /** True when the write failed only because migration 0052 is not
+   *  applied live yet. The profile itself is untouched — the caller
+   *  reports that honestly and leaves the toggle where it was. */
+  needsMigration?: boolean;
+};
+
+/** Whether this profile wants group-chat messages forwarded to its
+ *  account email (migration 0052, Wave 28 Job C). Default ON:
+ *  a null profile, a null/undefined field, or a row read before
+ *  the column existed all mean forwarding is on — the forward
+ *  route and the Account modal share this rule, so a user is
+ *  never silently opted out by a missing column. Never throws. */
+export function getProfileEmailForward(profile: Profile | null): boolean {
+  if (!profile) return true;
+  if (profile.email_forward_messages === null) return true;
+  if (profile.email_forward_messages === undefined) return true;
+  return profile.email_forward_messages;
+}
+
+/** The shared forward decision (Wave 28 Job C): the message-email
+ *  forward route and the Account modal toggle both read this, so
+ *  "pref off → no forward" can never drift between the two. */
+export function shouldForwardMessageEmail(profile: Profile | null): boolean {
+  return getProfileEmailForward(profile);
+}
+
+/** Save the signed-in user's message-email-forward preference
+ *  (migration 0052, Wave 28 Job C). RLS allows a user to update
+ *  their own profile row. Returns needsMigration when the column
+ *  does not exist yet (migration 0052 not applied) — the caller
+ *  reports that honestly and reverts the toggle. Never throws
+ *  for a missing column. */
+export async function updateProfileEmailForward(
+  userId: string,
+  enabled: boolean
+): Promise<EmailForwardWriteResult> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false };
+  const { error } = await sb
+    .from("profiles")
+    .update({ email_forward_messages: enabled })
+    .eq("user_id", userId);
+  if (!error) return { ok: true };
+  if (
+    error.code === "42703" ||
+    /email_forward_messages/i.test(error.message ?? "")
+  ) {
+    return { ok: false, needsMigration: true };
+  }
+  console.error("[supabase] save email forward pref failed:", error.message);
   return { ok: false };
 }
 
