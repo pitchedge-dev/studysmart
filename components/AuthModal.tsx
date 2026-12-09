@@ -448,18 +448,11 @@ export default function AuthModal({
     let cancelled = false;
     void (async () => {
       try {
-        // Built from segments, not a literal: the route-manifest
-        // test (lib/apiRoutes.test.ts) requires a route file for
-        // every literal "/api/..." a client calls, and this route
-        // is Job B's — it does not exist in this worktree yet.
-        // The fetch is defensive by design (any failure or 404
-        // hides the line), so a missing route is the expected
-        // state here, not a bug. Once Job B's route has merged,
-        // call it as a literal again so the manifest test covers
-        // this URL: GET /api/messages/forward-status.
-        const res = await authedFetch(
-          ["/api", "messages", "forward-status"].join("/")
-        );
+        // Literal URL: the route-manifest test
+        // (lib/apiRoutes.test.ts) requires a route file for every
+        // literal "/api/..." a client calls, and the route now
+        // exists (app/api/messages/forward-status/route.ts).
+        const res = await authedFetch("/api/messages/forward-status");
         if (!res.ok) return;
         const body = (await res.json()) as { mailConfigured?: unknown };
         if (!cancelled && typeof body?.mailConfigured === "boolean") {
