@@ -77,6 +77,32 @@ export type SchoolTask = {
   created_at?: string;
 };
 
+/**
+ * Wave 33 Job F — which state the "From Your Teachers" task list
+ * is in. Mirrors lib/groupChats.ts groupChatsListState (same class,
+ * same fix): the empty state ("No assigned tasks yet") may render
+ * ONLY after a load has actually completed with zero tasks. While
+ * `loading` is true the list is still unknown, so it renders
+ * "loading" — never the empty state. The Dec 10 re-test saw the
+ * list flicker between the Photosynthesis Quiz and "No assigned
+ * tasks yet" across loads: schoolTasks starts as [] and the panel
+ * rendered the empty state for [] before the first
+ * listSchoolTasks read landed (the panel mounts as soon as the
+ * school matches, before the tasks arrive). The home page
+ * initialises the loading flag true and renders through this
+ * helper, so the first paint is the loading line and the empty
+ * state is earned, not assumed.
+ */
+export type SchoolTasksListState = "loading" | "empty" | "list";
+
+export function schoolTasksListState(
+  loading: boolean,
+  taskCount: number,
+): SchoolTasksListState {
+  if (loading) return "loading";
+  return taskCount === 0 ? "empty" : "list";
+}
+
 export type TaskProgress = {
   task_id: string;
   user_id: string;

@@ -69,6 +69,28 @@ export function shouldShowOnboarding(
 }
 
 /**
+ * Wave 33 Job F — whether a membership status counts as APPROVED
+ * for the home page's hasApprovedMembership flag (the input to
+ * shouldShowOnboarding, the "setup isn't finished" banner, the
+ * unregistered-school banner, and onboardingSetupOpen). Approved
+ * only: a pending or rejected membership grants no school access
+ * yet, and an unknown status (null / undefined — no row read, or
+ * the detect fetch never ran) fails closed. The flag must be
+ * recorded the moment ANY detection path learns of an approved
+ * membership, for EVERY role — the Dec 10 re-test's approved
+ * student (signup68) kept seeing the setup banner because the flag
+ * was only ever set in the /school-admin route branch, which a
+ * student never takes, so the banner's only suppression for
+ * students was matchedSchool — null whenever detection settled
+ * without loading the school.
+ */
+export function isApprovedMembershipStatus(
+  status: string | null | undefined,
+): boolean {
+  return status === "approved";
+}
+
+/**
  * Wave 29 Job A — the one-shot early close of the Account modal
  * for a JUST-CREATED account whose onboarding wizard is pending.
  *

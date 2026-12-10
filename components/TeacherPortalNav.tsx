@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import type { RegisteredSchool } from "@/lib/school";
+import { portalLinksForRole } from "@/lib/school";
 import {
   createStudyModeSession,
   endStudyModeSession,
@@ -457,6 +458,16 @@ export default function TeacherPortalNav({
   const [activeSession, setActiveSession] = useState<StudyModeSession | null>(null);
   const [studyModeBusy, setStudyModeBusy] = useState(false);
   const [unreadHelp, setUnreadHelp] = useState<number | null>(null);
+
+  // Wave 33 Job F — which portal links this nav may offer, through
+  // the single tested predicate (lib/school.ts portalLinksForRole):
+  // Executive for school_admin only, Tech for school_admin +
+  // tech_department, neither for teachers or students. The props
+  // stay booleans; the role is re-derived here so the avatar menu
+  // and the mobile drawer cannot drift apart.
+  const portalLinks = portalLinksForRole(
+    isAdmin ? "school_admin" : isTech ? "tech_department" : "teacher",
+  );
 
   const toggleMenu = (id: string) => setOpenMenu((cur) => (cur === id ? null : id));
   const closeMenus = () => setOpenMenu(null);
@@ -934,8 +945,11 @@ export default function TeacherPortalNav({
                 </a>
                 {/* Executive / Tech portals (Wave 8): role-gated links,
                     not center tabs — the pinned width budget leaves no
-                    room for two more tabs (see the file header). */}
-                {isAdmin && (
+                    room for two more tabs (see the file header). The
+                    gate is portalLinksForRole (Wave 33 Job F): the
+                    same predicate the Account modal uses, so the two
+                    menus cannot disagree about who sees which link. */}
+                {portalLinks.executive && (
                   <a
                     href="/school-admin/executive"
                     className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-ink-50 dark:hover:bg-ink-900"
@@ -943,7 +957,7 @@ export default function TeacherPortalNav({
                     <ShieldCheck className="h-4 w-4" /> Executive portal
                   </a>
                 )}
-                {(isAdmin || isTech) && (
+                {portalLinks.tech && (
                   <a
                     href="/school-admin/tech"
                     className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold hover:bg-ink-50 dark:hover:bg-ink-900"
@@ -1097,10 +1111,10 @@ export default function TeacherPortalNav({
             </nav>
 
             {/* Executive / Tech portals (Wave 8) — same role gating
-                as the avatar menu above. */}
-            {(isAdmin || isTech) && (
+                as the avatar menu above (portalLinksForRole). */}
+            {portalLinks.tech && (
               <div className="border-t border-ink-100 px-2 py-2 dark:border-ink-700">
-                {isAdmin && (
+                {portalLinks.executive && (
                   <a
                     href="/school-admin/executive"
                     className="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-extrabold text-ink-900 dark:text-white"

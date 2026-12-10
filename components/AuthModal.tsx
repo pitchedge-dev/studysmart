@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, LogOut, Mail, ShieldCheck, User, X } from "lucide-react";
+import { Loader2, LogOut, Mail, ShieldCheck, User, Wrench, X } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
@@ -53,6 +53,7 @@ import {
   type RoleCodeVerifyResult,
 } from "@/lib/roleCodeEntry";
 import { joinSchool as joinSchoolMembership } from "@/lib/schoolSupabase";
+import { portalLinksForRole } from "@/lib/school";
 import { classifySignupResponse } from "@/lib/authSignup";
 import {
   getProfileByUsername,
@@ -681,6 +682,19 @@ export default function AuthModal({
   const planDisplay: AccountPlanDisplay = !versionSettled
     ? "loading"
     : resolveAccountPlanDisplay(schoolPlanName);
+
+  // Wave 33 Job F — which portal links the Teacher / Classroom
+  // section may offer, from the APPROVED membership role alone
+  // (portalLinksForRole, lib/school.ts): Executive for
+  // school_admin, Tech for school_admin + tech_department, neither
+  // for teachers, students, or an unknown role (null fails closed
+  // — no link flash while detection is still in flight). The
+  // portals' own role gates are still the real enforcement; this
+  // just stops advertising a door the account cannot use — and
+  // makes the portals discoverable for the roles that can use
+  // them, which the Dec 10 re-test found missing: the portals
+  // worked by direct URL but no UI link reached them from the Hub.
+  const portalLinks = portalLinksForRole(membershipRole ?? null);
 
   async function handleSignOut() {
     if (!sb) return;
@@ -1448,6 +1462,28 @@ export default function AuthModal({
                     className="btn-secondary btn-sm"
                   >
                     <ShieldCheck className="h-4 w-4" /> Teacher Portal
+                  </a>
+                )}
+                {/* Wave 33 Job F — Executive / Tech portals, same
+                    section, same approved-membership gate
+                    (portalLinks above): an admin reaches both
+                    portals from the Hub without knowing the URLs,
+                    tech staff reach the Tech portal, and teachers /
+                    students see neither link at all. */}
+                {portalLinks.executive && (
+                  <a
+                    href="/school-admin/executive"
+                    className="btn-secondary btn-sm"
+                  >
+                    <ShieldCheck className="h-4 w-4" /> Executive portal
+                  </a>
+                )}
+                {portalLinks.tech && (
+                  <a
+                    href="/school-admin/tech"
+                    className="btn-secondary btn-sm"
+                  >
+                    <Wrench className="h-4 w-4" /> Tech portal
                   </a>
                 )}
                 <a href="/admin/outreach" className="btn-secondary btn-sm">

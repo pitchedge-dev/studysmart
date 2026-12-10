@@ -306,10 +306,22 @@ export default function FinalTestPage() {
                   {correct ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0" />}
                   <span>
                     Your answer: {picked ?? "— no answer —"}
+                    {/* Wave 33 Job F — the corrected-value note, next
+                        to the corrected value wherever it is shown:
+                        after "Your answer" when the student got the
+                        repaired key right, after "Correct:" when they
+                        did not. The note never appears during the
+                        test itself (it would leak the answer). */}
+                    {correct && q.keyNote === "repaired" && (
+                      <span className="italic"> (corrected to match the working)</span>
+                    )}
                     {!correct && (
                       <>
                         {" "}
                         · Correct: <strong>{q.correctAnswer}</strong>
+                        {q.keyNote === "repaired" && (
+                          <span className="italic"> (corrected to match the working)</span>
+                        )}
                       </>
                     )}
                   </span>

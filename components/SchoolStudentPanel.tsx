@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Flag, HelpCircle, Lightbulb, MessageSquareText, Users } from "lucide-react";
+import { Flag, HelpCircle, Lightbulb, Loader2, MessageSquareText, Users } from "lucide-react";
 import type { SchoolFeedback, SchoolTask, StudySquad, TaskProgress } from "@/lib/schoolSupabase";
+import { schoolTasksListState } from "@/lib/schoolSupabase";
 import { decodeAssignmentDescription } from "@/lib/assignmentBuilder";
 import AssignmentStudentView from "@/components/AssignmentStudentView";
 import MessageTeacherCard from "@/components/MessageTeacherCard";
@@ -22,6 +23,12 @@ import MessageTeacherCard from "@/components/MessageTeacherCard";
  */
 export default function SchoolStudentPanel({
   tasks,
+  /** Wave 33 Job F — true while the task list is still loading:
+   *  the panel shows "Loading your tasks…" instead of the empty
+   *  state, which is only earned by a completed load with zero
+   *  tasks (schoolTasksListState). Defaults false so a caller that
+   *  already holds a loaded list needs no change. */
+  tasksLoading = false,
   progressByTask,
   feedbackByTask,
   squads,
@@ -35,6 +42,7 @@ export default function SchoolStudentPanel({
   studentId = null,
 }: {
   tasks: SchoolTask[];
+  tasksLoading?: boolean;
   progressByTask: Record<string, TaskProgress | undefined>;
   feedbackByTask: Record<string, SchoolFeedback[]>;
   squads: StudySquad[];
@@ -47,6 +55,11 @@ export default function SchoolStudentPanel({
   const [askingFor, setAskingFor] = useState<string | null>(null);
   const [questionText, setQuestionText] = useState("");
   const [openAssignmentFor, setOpenAssignmentFor] = useState<string | null>(null);
+
+  // Wave 33 Job F — computed once: loading / empty / list (see the
+  // helper's contract — the empty state is only earned by a
+  // completed load with zero tasks).
+  const taskListState = schoolTasksListState(tasksLoading, tasks.length);
 
   const overdue = (t: SchoolTask) =>
     t.due_date ? new Date(t.due_date) < new Date(new Date().toISOString().slice(0, 10)) : false;
@@ -62,7 +75,19 @@ export default function SchoolStudentPanel({
       <MessageTeacherCard schoolId={schoolId} studentId={studentId} />
       <div className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-700 dark:bg-ink-800">
         <h3 className="font-bold text-ink-900 dark:text-white">From Your Teachers</h3>
-        {tasks.length === 0 ? (
+        {/* Wave 33 Job F — the list renders through
+            schoolTasksListState: "loading" while the first load is
+            in flight, "empty" only after a load completed with zero
+            tasks, "list" otherwise. The old ternary keyed the empty
+            state on `tasks.length === 0` alone, which is also true
+            before the first load has even started — the Dec 10
+            re-test's flicker between the Photosynthesis Quiz and
+            "No assigned tasks yet" across loads. */}
+        {taskListState === "loading" ? (
+          <p className="mt-2 flex items-center gap-2 text-sm text-ink-500 dark:text-ink-400">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading your tasks…
+          </p>
+        ) : taskListState === "empty" ? (
           <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
             No assigned tasks yet. When a teacher assigns work, it shows up here with its due date.
           </p>

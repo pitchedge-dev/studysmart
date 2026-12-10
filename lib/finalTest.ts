@@ -83,6 +83,19 @@ export type FinalTestQuestion = {
   correctAnswer: string;
   explanation?: string;
   source: string;
+  /**
+   * Wave 33 Job F — the worksheet repair's verdict on this
+   * question's key, same vocabulary as WorksheetQuestion.keyNote
+   * (lib/worksheet.ts): "repaired" when the key was corrected to
+   * match its own working, "mismatch" when the working and the key
+   * still disagree. The results screen renders the "(corrected to
+   * match the working)" note next to the corrected value when this
+   * is "repaired" — the Dec 10 re-test saw the corrected 1,800 m³
+   * with no note, because pickFinalTestQuestions used the repaired
+   * key but discarded the repair status. Never set during the
+   * test itself: the note next to an option would leak the answer.
+   */
+  keyNote?: "repaired" | "mismatch";
 };
 
 type TestQuestionSource = {
@@ -138,6 +151,9 @@ export function pickFinalTestQuestions(
     // Wave 32 Job C — same corrected key as the worksheet (see
     // above): repair the guide's key against its own working,
     // and grade against the repaired key when it is an option.
+    // Wave 33 Job F — carry the repair's verdict on the question
+    // (keyNote) so the results screen can show the "(corrected to
+    // match the working)" note next to the corrected value.
     const repair = checkWorksheetArithmetic(rawAnswer, q.explanation?.trim() || undefined);
     const answer = repair.status === "repaired" && repair.repairedAnswer ? repair.repairedAnswer : rawAnswer;
     // Only multiple-choice questions with a matching answer can be
@@ -150,6 +166,12 @@ export function pickFinalTestQuestions(
       correctAnswer: answer,
       explanation: q.explanation?.trim() || undefined,
       source,
+      keyNote:
+        repair.status === "repaired"
+          ? "repaired"
+          : repair.status === "mismatch"
+            ? "mismatch"
+            : undefined,
     });
   };
   // Spread across modules first: one pass over every module in order.
