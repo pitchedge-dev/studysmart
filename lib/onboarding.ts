@@ -212,6 +212,97 @@ export function shouldCloseAuthModalForJustCreatedAccount(input: {
 }
 
 /**
+ * Wave 33 Job D — how long a profile counts as "just created"
+ * for the wizard gate's bypass (below): long enough to cover a
+ * slow email-confirmation click (the confirmation link can take
+ * minutes to arrive and be clicked), short enough that no
+ * returning account ever matches (test accounts are days old).
+ * Pure and unit-tested (lib/w33-job-d.test.ts).
+ */
+export const JUST_CREATED_PROFILE_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * Wave 33 Job D — whether this profile row was created recently
+ * enough to count as a just-created account, WITHOUT the
+ * in-memory signedUpUserId.
+ *
+ * ROOT CAUSE it fixes (Dec 10 re-test, deployment 6e27faf:
+ * signup69 ~40s, signup71 ~10s+, signup72 ~2min for the wizard,
+ * while signup68/70 were immediate): the Wave 32 Job F bypass
+ * keys on `signedUpUserId`, which AuthModal's onSignUpSuccess
+ * sets ONLY for a sign-up that returns a session right away.
+ * When email confirmation is on, sign-up returns no session —
+ * onSignUpSuccess never fires — and the account only exists
+ * after the user clicks the confirmation link, in a FRESH page
+ * load where signedUpUserId is null. The wizard gate then waits
+ * for school detection to settle, i.e. the /api/school/detect
+ * round trip, which cold-starts for up to ~2min on the preview
+ * deployment. The profile row's created_at survives the reload
+ * (it is the account's own creation time, read by refreshAuth),
+ * so a profile created minutes ago with onboarding still
+ * incomplete is a just-created account by construction — no
+ * membership row can exist yet for it (memberships are created
+ * only by the wizard's own /complete, which completes
+ * onboarding), and no admin redirect can fire before the wizard
+ * completes (detection has no membership and no onboarding role
+ * to route on for a fresh account). An invalid / missing /
+ * far-future timestamp reads as not-recently-created, never as
+ * a bypass. A date a minute in the future is clock skew, not a
+ * different account.
+ */
+export function isRecentlyCreatedProfile(
+  createdAt: string | null | undefined,
+  nowMs: number,
+  windowMs: number = JUST_CREATED_PROFILE_WINDOW_MS,
+): boolean {
+  if (!createdAt) return false;
+  const createdMs = Date.parse(createdAt);
+  if (Number.isNaN(createdMs)) return false;
+  const ageMs = nowMs - createdMs;
+  return ageMs >= -60 * 1000 && ageMs <= windowMs;
+}
+
+/**
+ * Wave 33 Job D — whether a decided once-per-sign-in admin
+ * route may fire RIGHT NOW, or must be held for a later moment.
+ *
+ * ROOT CAUSE it fixes (Dec 10 re-test F5/F2, deployment
+ * 6e27faf): the admin redirect (router.push to /school-admin)
+ * fires the moment school detection decides it — including
+ * while the Account modal is still open showing "Loading your
+ * version…" for a teacher/admin who just signed in through
+ * that modal. The navigation unmounts the home page, so the
+ * tester sees the modal close BY ITSELF (F5, 5 times) — or,
+ * when the push wins the race before the modal's post-sign-in
+ * account view ever paints, no modal at all (F2). The modal
+ * never closes itself: the redirect closes it by navigating
+ * away. The redirect is therefore HELD while the modal is open
+ * (and while the wizard is showing, or the account is
+ * just-created — the wizard, not the portal, is that account's
+ * next step), and fires when the modal closes. The once-per-
+ * sign-in flag is NOT consumed while held, so the decision
+ * survives until the modal closes — the redirect is deferred,
+ * never dropped. Pure and unit-tested (lib/w33-job-d.test.ts).
+ */
+export function shouldFireAdminRedirect(input: {
+  /** The Account modal is open right now. */
+  authModalOpen: boolean;
+  /** The onboarding wizard is mounted right now. */
+  wizardOpen: boolean;
+  /** This tab just created this account (in-memory id, or a
+   *  profile created minutes ago — see isRecentlyCreatedProfile). */
+  justCreatedAccount: boolean;
+  /** The once-per-sign-in admin-route flag is still pending. */
+  routePending: boolean;
+}): boolean {
+  if (!input.routePending) return false;
+  if (input.authModalOpen) return false;
+  if (input.wizardOpen) return false;
+  if (input.justCreatedAccount) return false;
+  return true;
+}
+
+/**
  * Wave 32 Job F — the school whose panel may load EARLY, without
  * waiting for the /api/school/detect round trip: the school from a
  * COMPLETED school onboarding, when the onboarded role is a

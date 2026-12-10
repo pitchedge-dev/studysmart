@@ -237,17 +237,20 @@ import {
   earlyPanelSchoolId,
   effectiveSchoolRole,
   isJustCreatedAccount,
+  isRecentlyCreatedProfile,
   isRejectedNonStudentMembership,
   localChoiceToCompleteBody,
   markOnboardingSkippedLocally,
   onboardingLocalStorage,
   readOnboardingChoiceLocally,
   readTrialRoleLocally,
+  readVerifiedTrialCodeLocally,
   resolveSchoolDetectionSource,
   saveOnboardingChoice,
   saveTrialRoleLocally,
   shouldCloseAuthModalForJustCreatedAccount,
   shouldCloseAuthModalForNewAccount,
+  shouldFireAdminRedirect,
   shouldShowOnboarding,
   shouldWaitForWizardChoice,
   wasOnboardingSkippedLocally,
@@ -753,9 +756,39 @@ export default function Home() {
   // intercepted by the wizard). False at the start of every
   // detection run, true in the run's finally.
   const [schoolDetectionSettled, setSchoolDetectionSettled] = useState(false);
+  // Wave 33 Job D — whether the membership role has actually been
+  // DETERMINED for this user in this detection run (recorded, or
+  // definitively absent). schoolDetectionSettled alone is not
+  // that signal: it is set in a `finally` that also runs when the
+  // detect fetch failed or a fallback returned before the
+  // membership lookup — and the version resolver treats
+  // "settled" as "every source reported nothing", so a settled-
+  // without-role run flashed the shared device mirror's
+  // "Student" for a teacher member whose role had not landed
+  // yet (Dec 10 re-test (2)). knownVersion below passes
+  // `schoolDetectionSettled && membershipDetermined` as its
+  // settled signal, so the version stays "Loading…" until the
+  // membership source has actually reported, never a guess.
+  // Reset at every detection start (and on user change /
+  // sign-out, with the rest of the school state); set true at
+  // exactly the points where the membership is known — the
+  // individual branch (no membership can exist), the no-email
+  // branch, the early membership read, the /api/school/detect
+  // answer (hasMembership is definitive there), and each
+  // fallback's membership read.
+  const [membershipDetermined, setMembershipDetermined] = useState(false);
   // True only when detection actually decided "/school-admin" for a
   // pending admin sign-in (the redirect is about to fire).
   const [adminRouteTaken, setAdminRouteTaken] = useState(false);
+  // Wave 33 Job D — the decided admin route, HELD while the
+  // Account modal is open (see fireOrHoldAdminRoute below): the
+  // redirect fires when the modal closes, never by navigating
+  // away underneath it. A ref, not state: the held route is a
+  // routing decision, not render input, and the detection effect
+  // must read it without re-running.
+  const heldAdminRouteRef = useRef<
+    "/school-admin" | "/school-admin/executive" | "/school-admin/tech" | null
+  >(null);
   // Scholar status for the navbar Upgrade button: null until the
   // own-subscription read resolves (the button stays hidden while
   // unknown, so a Scholar never sees it flash), false = Free.
@@ -823,6 +856,16 @@ export default function Home() {
 
   // Account / library state
   const [user, setUser] = useState<AppUser | null>(null);
+  // Wave 33 Job D — whether refreshAuth has read the session at
+  // least once in this tab (true forever after the first read:
+  // after a sign-out it means "known signed-out"). The /?role=
+  // restore/open effect below keys on it: the old code awaited a
+  // fresh getSession() before handling the ?role= param, so on a
+  // cold preview / stale stored session the pre-auth wizard
+  // opened only after the visitor had already acted (Dec 10
+  // re-test (4): plain home, plain signup form). Set in
+  // refreshAuth, right after the session read.
+  const [authSettled, setAuthSettled] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
   // Wave 22 Job C — live identity for the automatic feedback cap
   // (see promptFeedbackForGuide below): the generate handler that
@@ -921,6 +964,49 @@ export default function Home() {
       return false;
     }
   }
+  // Wave 33 Job D — fire a decided once-per-sign-in admin route,
+  // or HOLD it while the Account modal is open (F5/F2).
+  //
+  // ROOT CAUSE (Dec 10 re-test, deployment 6e27faf): the redirect
+  // fired the moment detection decided it — including while the
+  // Account modal was still open showing "Loading your version…"
+  // for a teacher/admin who had just signed in through that
+  // modal. The navigation unmounts the home page, so the modal
+  // closed BY ITSELF (F5, five times, 1:56–2:12 PM) — or, when
+  // the push won the race before the modal's post-sign-in
+  // account view ever painted, no modal was visible at all (F2,
+  // 2:21 PM). The Wave 32 removal of the wizardPending effect
+  // did not fix it because that effect was never the closer: the
+  // redirect was. While held, the once-per-sign-in flag is NOT
+  // consumed and adminRouteTaken stays false, so the decision
+  // survives until the modal closes — the held-push effect below
+  // fires it then. The redirect is deferred, never dropped.
+  // The full hold rule lives in lib/onboarding.ts
+  // (shouldFireAdminRedirect); the refs mirror the live values
+  // because the detection effect closes over its mount render.
+  function fireOrHoldAdminRoute(
+    route:
+      | "/school-admin"
+      | "/school-admin/executive"
+      | "/school-admin/tech",
+    userId: string,
+  ): void {
+    if (
+      !shouldFireAdminRedirect({
+        authModalOpen: authOpenRef.current,
+        wizardOpen: showOnboardingWizardRef.current,
+        justCreatedAccount: justCreatedAccountRef.current,
+        routePending: true,
+      })
+    ) {
+      heldAdminRouteRef.current = route;
+      return;
+    }
+    heldAdminRouteRef.current = null;
+    consumeAdminRoutePending(window.sessionStorage, userId);
+    setAdminRouteTaken(true);
+    router.push(route);
+  }
   // Wave 29 Job A — the user id the Account modal just created in
   // this tab (AuthModal's onSignUpSuccess). It is the ONLY signal
   // that separates a fresh sign-up — whose wizard is the next step,
@@ -947,10 +1033,32 @@ export default function Home() {
   // tab's modal session just created (lib/onboarding.ts
   // isJustCreatedAccount). The wizard gate below bypasses the
   // detection-settled and admin-flag waits for exactly this case.
-  const justCreatedAccount = isJustCreatedAccount(
-    signedUpUserId,
-    user?.id ?? null,
-  );
+  //
+  // Wave 33 Job D — the second disjunct covers the email-
+  // confirmation reload: sign-up returned no session, so
+  // onSignUpSuccess never fired and signedUpUserId is null in
+  // the fresh page load — but the profile row's created_at
+  // survives the reload, and a profile created minutes ago with
+  // onboarding still incomplete is a just-created account by
+  // construction (no membership row can exist yet for it, and no
+  // admin redirect can fire before the wizard completes). The
+  // Dec 10 re-test's signup69 (~40s), signup71 (~10s+) and
+  // signup72 (~2min) wizard delays are exactly this path: the
+  // gate waited for the /api/school/detect cold-start because
+  // the bypass only recognised the in-memory id.
+  const justCreatedAccount =
+    isJustCreatedAccount(signedUpUserId, user?.id ?? null) ||
+    isRecentlyCreatedProfile(profile?.created_at, Date.now());
+  // Wave 33 Job D — ref mirrors for the detection effect's
+  // fire-or-hold decision (shouldFireAdminRedirect): the effect
+  // closes over its mount render, so it reads these instead of
+  // stale state. Mirrored every render, like showTasksRef.
+  const justCreatedAccountRef = useRef(false);
+  const showOnboardingWizardRef = useRef(false);
+  useEffect(() => {
+    justCreatedAccountRef.current = justCreatedAccount;
+    showOnboardingWizardRef.current = showOnboardingWizard;
+  });
   // The wizard mounts only when every condition holds: signed in
   // with a loaded profile, onboarding not completed, school
   // detection settled for this user, no admin redirect pending or
@@ -1020,6 +1128,15 @@ export default function Home() {
     !hasApprovedMembership &&
     wizardSchoolHint === null;
   const [authOpen, setAuthOpen] = useState(false);
+  // Wave 33 Job D — ref mirror of authOpen for the detection
+  // effect's fire-or-hold decision (shouldFireAdminRedirect):
+  // the effect closes over its mount render, so it reads this
+  // instead of stale state. Mirrored every render, like
+  // showTasksRef above.
+  const authOpenRef = useRef(false);
+  useEffect(() => {
+    authOpenRef.current = authOpen;
+  });
   // Wave 30 Job B — Free-plan welcome popup: signed-in Free
   // individual learners whose onboarding is resolved (finished, or
   // skipped with "Skip for now"), who have not seen it yet, and
@@ -1055,6 +1172,23 @@ export default function Home() {
   // (no account yet). Cleared when a code verifies (the AuthModal
   // signup opens instead) or the wizard is skipped.
   const [preAuthWizardOpen, setPreAuthWizardOpen] = useState(false);
+  // Wave 33 Job D — whether the pre-auth wizard has RESOLVED
+  // this visit (a code verified, or the wizard skipped): once
+  // resolved it must never re-open on its own — the restore/open
+  // effect below would otherwise re-open it over the signup
+  // modal the verify step just opened (same trialRole, still
+  // signed out). A ref, not state: it is a one-way latch, never
+  // render input.
+  const preAuthWizardResolvedRef = useRef(false);
+  // Wave 33 Job D — whether the ?role= param was present on THIS
+  // load (fresh deep link, not a restored copy): only a fresh
+  // param — or a restored verified code, i.e. a code-first flow
+  // already in progress — auto-opens the pre-auth wizard for a
+  // signed-out visitor. A merely restored trial role (an
+  // abandoned link click, param stripped long ago) only stashes
+  // the role for the wizard / signup modal; it must not pop the
+  // wizard open on a plain home visit.
+  const roleParamFreshRef = useRef(false);
   // The code a pre-auth /?role= visitor already verified, for the
   // AuthModal's signup notice ("your code is already checked").
   // The durable copy lives in localStorage (the verified-code
@@ -1193,6 +1327,40 @@ export default function Home() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closeModalForNewAccount]);
+  // Wave 33 Job D — a HELD admin redirect fires when the Account
+  // modal closes (F5/F2, see fireOrHoldAdminRoute above). The
+  // flag is still pending (it was never consumed while held), so
+  // this is the same once-per-sign-in redirect, deferred — not
+  // dropped. The wizard and just-created guards are belt and
+  // braces (a held route cannot exist for those cases — the
+  // wizard is blocked by the pending flag, and no admin route
+  // can be decided pre-wizard for a just-created account) — but
+  // if either ever holds, the push waits rather than navigating
+  // away underneath the setup flow. The route is cleared before
+  // the push, so a second run can never double-fire it; the
+  // detection paths clear it too when they push directly.
+  useEffect(() => {
+    if (authOpen || showOnboardingWizard || justCreatedAccount) return;
+    const held = heldAdminRouteRef.current;
+    if (!held || !user?.id) return;
+    if (!peekAdminRoutePending(user.id)) {
+      // The flag went away (a sign-out cleared it, or another
+      // path consumed it): the held decision is dead, drop it.
+      heldAdminRouteRef.current = null;
+      return;
+    }
+    heldAdminRouteRef.current = null;
+    consumeAdminRoutePending(window.sessionStorage, user.id);
+    setAdminRouteTaken(true);
+    router.push(held);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    authOpen,
+    showOnboardingWizard,
+    justCreatedAccount,
+    user?.id,
+    schoolDetectionSettled,
+  ]);
   // Sign out from the You menu (Wave 19 Job C): the SIGNED_OUT
   // listener above clears the previous account's client state and
   // the guest buckets, then refreshAuth sets the user to null.
@@ -1271,7 +1439,17 @@ export default function Home() {
           profile,
           onboardingState?.role ?? profile?.onboarding_school_role ?? null,
           membershipRole,
-          schoolDetectionSettled,
+          // Wave 33 Job D — the settled signal is detection
+          // settled AND the membership determined (see the
+          // membershipDetermined state above): detection's
+          // `finally` also fires when the fetch failed or a
+          // fallback returned before the membership lookup, and
+          // "settled" then meant "no role recorded" — which
+          // flashed the shared mirror's "Student" for a teacher
+          // member (Dec 10 re-test (2)). Until the membership
+          // source has actually reported, the version is
+          // unknown (loading), never a guess.
+          schoolDetectionSettled && membershipDetermined,
           onboardingSetupOpen,
         )
       : null;
@@ -2154,6 +2332,9 @@ export default function Home() {
       setUser(null);
       setProfile(null);
       setOnboardingState(null);
+      // Wave 33 Job D — no client, no session: the identity is
+      // known (nobody) and settled.
+      setAuthSettled(true);
       // Wave 22 Job C — no client, no session: the identity is
       // known (nobody) and settled; see userIdRef above.
       userIdRef.current = null;
@@ -2169,6 +2350,10 @@ export default function Home() {
     const { data } = await sb.auth.getSession();
     const sessionUser = data.session?.user ?? null;
     setUser(sessionUser);
+    // Wave 33 Job D — the session read has returned (see the
+    // authSettled state): the /?role= restore/open effect keys
+    // on this, not on its own getSession() await.
+    setAuthSettled(true);
     // Wave 22 Job C — the session read is the moment the identity
     // is known: record it (and that auth has settled) HERE, before
     // the profile/onboarding awaits below, so a prompt firing later
@@ -2226,6 +2411,14 @@ export default function Home() {
       setMembershipSchoolName(null);
       setWizardSchoolHint(null);
       setAdminRouteTaken(false);
+      // Wave 33 Job D — the membership determination and any
+      // held admin route belong to the previous account too: a
+      // stale "determined" would let the new account's version
+      // settle from the mirror before its own membership is
+      // known, and a stale held route could bounce the new
+      // account to a portal it never earned.
+      setMembershipDetermined(false);
+      heldAdminRouteRef.current = null;
     }
     // A signed-in user with no profile row is invisible to friend
     // search (see lib/profileRepair.ts) — the sign-up insert is the
@@ -2545,6 +2738,12 @@ export default function Home() {
     // The school / friends data that belongs to the signed-in user.
     setMatchedSchool(null);
     setHasApprovedMembership(false);
+    // Wave 33 Job D — the membership determination and any held
+    // admin route belong to the signed-in user too: a sign-out
+    // drops both, so the next account never inherits a settled
+    // membership it never had, or a redirect it never earned.
+    setMembershipDetermined(false);
+    heldAdminRouteRef.current = null;
     // Wave 27 Job C — the membership role / school name belong to
     // the signed-in user too: a stale "school_admin" must never
     // survive into the next account's version badge or Plan line.
@@ -2726,54 +2925,88 @@ export default function Home() {
   // The copy survives remounts and is cleared only when the
   // handoff resolves (role picked, individual chosen, code
   // verified, Scholar redeemed, wizard done/skipped).
+  //
+  // Wave 33 Job D — the param stash is SYNCHRONOUS now: the old
+  // effect awaited sb.auth.getSession() before it even read the
+  // param, so on a cold preview / stale stored session the role
+  // landed only after the visitor had already acted — the Dec
+  // 10 re-test's (4): signed-out /?role=teacher showed the
+  // plain home, "Make an account" opened the plain signup form,
+  // and the role only surfaced ~2min later in the post-sign-up
+  // wizard (by which time no code had ever been verified, so
+  // the code box was empty and the "already checked" notice
+  // never appeared). The stash below runs on mount with no
+  // await; the session-dependent half (restore the handoffs,
+  // open the pre-auth wizard) runs in the authSettled effect
+  // below, keyed on the page's own auth state.
   useEffect(() => {
-    const sb = getSupabase();
-    if (!sb) return;
-    let cancelled = false;
-    void (async () => {
-      const { data } = await sb.auth.getSession();
-      if (cancelled) return;
-      // Signed in already — leave the param for the wizard.
-      // Wave 23 Job D: also restore the stored handoff into
-      // trialRole state. After the email-confirmation reload the
-      // in-memory copy is dead and the URL param is already
-      // stripped, so the wizard only had its own storage read to
-      // fall back on — one missed read and it opened on "ask"
-      // with all four cards plain (Dec 9 re-test). Restoring it
-      // here hands the wizard the initialRole prop too, so the
-      // role reaches the code step through both paths. The copy
-      // is still cleared only when the handoff resolves (wizard
-      // pick / verify / done / skip), never here.
-      if (data.session?.user) {
-        const stored = readTrialRoleLocally(onboardingLocalStorage());
-        if (stored) setTrialRole(stored);
-        return;
-      }
-      const linked = roleFromQueryParam(
-        new URLSearchParams(window.location.search).get("role"),
+    if (typeof window === "undefined") return;
+    const linked = roleFromQueryParam(
+      new URLSearchParams(window.location.search).get("role"),
+    );
+    if (!linked) return;
+    // A fresh deep link this load: the pre-auth wizard may
+    // auto-open for it (see the effect below).
+    roleParamFreshRef.current = true;
+    setTrialRole(linked);
+    saveTrialRoleLocally(onboardingLocalStorage(), linked);
+    try {
+      window.history.replaceState(
+        null,
+        "",
+        urlWithoutQueryParam(window.location.href, "role"),
       );
-      if (!linked) return;
-      setTrialRole(linked);
-      saveTrialRoleLocally(onboardingLocalStorage(), linked);
-      // Wave 25 Job C — open the wizard directly on the code
-      // step (pre-auth mode), not the generic signup form.
-      setPreAuthWizardOpen(true);
-      try {
-        window.history.replaceState(
-          null,
-          "",
-          urlWithoutQueryParam(window.location.href, "role"),
-        );
-      } catch {
-        // The param stays — worst case a reload re-opens the
-        // wizard, never a broken page.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    } catch {
+      // The param stays — worst case a reload re-opens the
+      // wizard, never a broken page.
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Wave 33 Job D — once the session is known, restore the
+  // /?role= handoffs into page state and open the pre-auth
+  // wizard for a signed-out visitor. Signed-in: the stored
+  // copies are what the post-sign-up wizard reads after the
+  // email-confirmation reload (Wave 23 Job D — the in-memory
+  // copies died in the reload), so they are restored into the
+  // initialRole / verifiedTrialCode props here. Signed-out:
+  // the same restore feeds the signup modal's notices ("You're
+  // signing up as a Teacher", "your school code … is already
+  // checked") — which the Dec 10 re-test never observed,
+  // because the verified code lived only in React state and
+  // died in the reload. The pre-auth wizard opens only for a
+  // fresh param this load, or for a restored verified code (a
+  // code-first flow already in progress) — a merely restored
+  // trial role (an abandoned link click) only stashes the role,
+  // it never pops the wizard open on a plain home visit. And
+  // it never opens over the signup modal, or after it resolved
+  // (verified / skipped).
+  useEffect(() => {
+    if (!authSettled) return;
+    if (trialRole === null) {
+      const stored = readTrialRoleLocally(onboardingLocalStorage());
+      if (stored) setTrialRole(stored);
+    }
+    if (verifiedTrialCode === null) {
+      const storedCode = readVerifiedTrialCodeLocally(
+        onboardingLocalStorage(),
+      );
+      if (storedCode) setVerifiedTrialCode(storedCode);
+    }
+    if (user !== null) return;
+    if (authOpen) return;
+    if (preAuthWizardOpen || preAuthWizardResolvedRef.current) return;
+    if (trialRole === null) return;
+    if (!roleParamFreshRef.current && verifiedTrialCode === null) return;
+    setPreAuthWizardOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    authSettled,
+    user,
+    trialRole,
+    verifiedTrialCode,
+    preAuthWizardOpen,
+    authOpen,
+  ]);
 
   // Onboarding wizard loader (Wave 8): resolve Worker B's
   // components/OnboardingWizard lazily, once. The specifier is
@@ -2889,6 +3122,11 @@ export default function Home() {
     // Wave 12 Fix 7: the approved-membership flag is re-derived
     // every run, never carried across users or runs.
     setHasApprovedMembership(false);
+    // Wave 33 Job D — the membership determination is re-derived
+    // every run too (see the membershipDetermined state): a run
+    // that ends without determining the membership must not keep
+    // the previous run's "determined".
+    setMembershipDetermined(false);
     // Wave 27 Job C — same for the membership role / school name
     // (see the state comment): a run that ends without a
     // membership must not keep the previous run's admin role on
@@ -2976,6 +3214,11 @@ export default function Home() {
       // stays hidden: onboarding is completed).
       if (detectionSource.kind === "individual") {
         clearSchool();
+        // Wave 33 Job D — an individual-complete account holds no
+        // school membership by definition: the membership is
+        // determined (none), so the version may settle from the
+        // decided setup instead of loading forever.
+        setMembershipDetermined(true);
         // Wave 12 Fix 1: heal any membership rows domain
         // detection created for this account before the fix.
         if (user?.id) void healStrayMemberships(user.id);
@@ -2983,6 +3226,9 @@ export default function Home() {
       }
       if (!user?.email) {
         clearSchool();
+        // Wave 33 Job D — no email, no lookup possible: the
+        // membership is determined (none).
+        setMembershipDetermined(true);
         return;
       }
       const sb = getSupabase();
@@ -3052,6 +3298,13 @@ export default function Home() {
             token,
           );
           if (cancelled) return;
+          // Wave 33 Job D — the membership read completed: the
+          // role is determined (an approved row, a pending /
+          // rejected row, or no row at all). The version may
+          // resolve from it at once, instead of waiting for the
+          // detect fetch — which is also why the "Loading your
+          // version…" stretch ends here, not at the redirect.
+          setMembershipDetermined(true);
           // Wave 27 Job C — record the approved membership role
           // for the version badge / Account modal (same rule as
           // the API path below: approved only — a pending or
@@ -3066,9 +3319,11 @@ export default function Home() {
                 : null,
             )
           ) {
-            consumeAdminRoutePending(window.sessionStorage, user.id);
-            setAdminRouteTaken(true);
-            router.push(earlyRoute);
+            // Wave 33 Job D — the push goes through
+            // fireOrHoldAdminRoute: while the Account modal is
+            // open the route is HELD (F5/F2), never fired
+            // underneath the modal.
+            fireOrHoldAdminRoute(earlyRoute, user.id);
           }
         }
       }
@@ -3094,6 +3349,15 @@ export default function Home() {
         if (!res.ok) throw new Error(`school detect ${res.status}`);
         const api = (await res.json()) as SchoolDetectResult;
         if (cancelled) return;
+        // Wave 33 Job D — the server has answered: whether this
+        // user holds a membership is now definitive
+        // (api.hasMembership), so the membership is determined
+        // and the version may settle. A malformed answer (no
+        // boolean) leaves it undetermined — the version stays
+        // loading rather than guessing from the mirror.
+        if (typeof api.hasMembership === "boolean") {
+          setMembershipDetermined(true);
+        }
         // Wave 27 Job C — record the APPROVED membership role for
         // the version badge / Account modal / Plan line: the
         // onboarding columns can be null for an approved member
@@ -3114,12 +3378,18 @@ export default function Home() {
         ) {
           setMembershipRole(api.role);
         }
-        // The once-per-sign-in routing decision is made now, whatever
-        // the route turns out to be — consume the flag so a reload or
-        // a return to the Hub later can never bounce the admin away.
-        const routePending = consumeAdminRoutePending(window.sessionStorage, user.id);
+        // Wave 33 Job D — PEEK the once-per-sign-in flag here, do
+        // not consume it yet: a decided admin route that must be
+        // HELD (Account modal open — F5/F2) keeps its flag until
+        // the modal closes, and fireOrHoldAdminRoute owns the
+        // consume when it fires. Every non-admin exit below
+        // consumes the flag instead — the routing decision is
+        // spent either way, so a reload or a return to the Hub
+        // later can never bounce the admin away.
+        const routePending = peekAdminRoutePending(user.id);
         if (!api.matched || !api.school) {
           clearSchool();
+          consumeAdminRoutePending(window.sessionStorage, user.id);
           return;
         }
         // Wave 12 Fix 1 + Fix 6: onboarding is incomplete and this
@@ -3139,6 +3409,9 @@ export default function Home() {
           // No goes to Free (with the banner).
           if (api.school) setWizardSchoolHint(api.school.name);
           clearSchool();
+          // Wave 33 Job D — the routing decision is spent (no
+          // redirect for a waiting user): consume the flag.
+          consumeAdminRoutePending(window.sessionStorage, user.id);
           return;
         }
         if (api.route.startsWith("/school-admin")) {
@@ -3164,13 +3437,25 @@ export default function Home() {
             // onboarding wizard must never mount for this user.
             // Wave 11: the route is the portal for their role
             // (/school-admin, /school-admin/executive, /school-admin/tech).
-            setAdminRouteTaken(true);
-            router.push(api.route);
+            // Wave 33 Job D — the push goes through
+            // fireOrHoldAdminRoute: while the Account modal is
+            // open the route is HELD (F5/F2), never fired
+            // underneath the modal.
+            if (
+              api.route === "/school-admin" ||
+              api.route === "/school-admin/executive" ||
+              api.route === "/school-admin/tech"
+            ) {
+              fireOrHoldAdminRoute(api.route, user.id);
+            }
           }
           return;
         }
         if (api.route === "standard") {
           clearSchool();
+          // Wave 33 Job D — the routing decision is spent (no
+          // redirect for a standard route): consume the flag.
+          consumeAdminRoutePending(window.sessionStorage, user.id);
           return;
         }
         // Student route: load the school the user already belongs
@@ -3182,6 +3467,9 @@ export default function Home() {
         // a code, so their school loads even if the wizard's join
         // failed — the row is missing, not the entitlement.
         await loadStudentSchool(api.school, user.id);
+        // Wave 33 Job D — the routing decision is spent (a
+        // student never routes to a portal): consume the flag.
+        consumeAdminRoutePending(window.sessionStorage, user.id);
         return;
       } catch {
         // API unreachable — the once-per-sign-in routing decision is
@@ -3190,10 +3478,17 @@ export default function Home() {
         // (which never routes admins — they stay on the Hub and can
         // reach the portal from the account menu). The early push
         // above already fired for onboarded-school admins before
-        // this fetch, so a failed detect cannot lose their redirect;
-        // the flag is left consumed here so a waiting-for-choice
-        // user is not left with the wizard hidden by a stale flag.
-        consumeAdminRoutePending(window.sessionStorage, user.id);
+        // this fetch, so a failed detect cannot lose their redirect.
+        // Wave 33 Job D — …unless a route is HELD from the early
+        // path (the modal was open when it was decided): the flag
+        // is the held route's lifeline, so it survives the failed
+        // fetch and the held-push effect fires it when the modal
+        // closes. Without a held route the flag is consumed as
+        // before, so a waiting-for-choice user is not left with
+        // the wizard hidden by a stale flag.
+        if (!heldAdminRouteRef.current) {
+          consumeAdminRoutePending(window.sessionStorage, user.id);
+        }
       }
       // FALLBACK (client-side detection, pre-Dec-5 behavior): only
       // used when the API call itself failed. Teachers/admins stay on
@@ -3225,6 +3520,11 @@ export default function Home() {
           token
         );
         if (cancelled) return;
+        // Wave 33 Job D — the membership read completed (a row or
+        // no row — the school lookup just above already proved
+        // the token and the connection): the membership is
+        // determined and the version may settle.
+        setMembershipDetermined(true);
         // Wave 27 Job C — approved membership role for the version
         // badge / Account modal (fallback path; same approved-only
         // rule as the API path above).
@@ -3259,6 +3559,11 @@ export default function Home() {
       }
       const membership = await getMySchoolMembership(school.id, user.id, token);
       if (cancelled) return;
+      // Wave 33 Job D — the membership read completed (a row or
+      // no row — the school lookup just above already proved the
+      // token and the connection): the membership is determined
+      // and the version may settle.
+      setMembershipDetermined(true);
       // Wave 12 Fix 1 + Fix 6: the fallback used to load the
       // school home for any domain match, membership or not —
       // that showed the school banner to a user who had not
@@ -7557,7 +7862,18 @@ export default function Home() {
       />
 
       <AuthModal
-        open={authOpen}
+        // Wave 33 Job D — the modal never renders over the
+        // onboarding wizard: the Wave 26 effect below closes it
+        // (sets authOpen false) when the wizard mounts, but that
+        // is an effect — one commit still painted the modal on
+        // top of the wizard (Dec 10 re-test: signup68 once had
+        // the Account modal open behind the wizard). Deriving
+        // `open` from the wizard hides the modal in the SAME
+        // commit the wizard appears. The effect stays as the
+        // state cleanup, so authOpen does not stay true while
+        // the wizard is up (which would pop the modal back open
+        // the moment the wizard unmounts).
+        open={authOpen && !showOnboardingWizard}
         onClose={() => {
           setAuthOpen(false);
           setAuthAccountSection(null);
@@ -7596,6 +7912,16 @@ export default function Home() {
         // be presented as Free in Plan & billing.
         membershipRole={membershipRole ?? undefined}
         versionReady={versionReady}
+        // Wave 33 Job D — the onboarding role, from the same
+        // read the page's knownVersion uses (onboardingState):
+        // the modal used to read it only from the profile row,
+        // a different query that lands at a different time (and
+        // degrades separately), so the modal's derivation could
+        // see "no role" while the page already knew "teacher" —
+        // and then settle to the mirror's "Student". The profile
+        // column is still the fallback when the prop is omitted
+        // (the portal modals do not track onboarding).
+        onboardingRole={onboardingState?.role ?? undefined}
         // Wave 31 Job F — whether this account's setup is still
         // open (see onboardingSetupOpen above): while open, the
         // modal never renders the shared device mirror's version
@@ -7753,6 +8079,10 @@ export default function Home() {
           preAuth
           onCodeVerified={(verified) => {
             setVerifiedTrialCode(verified);
+            // Wave 33 Job D — the pre-auth wizard has RESOLVED:
+            // the restore/open effect must never re-open it over
+            // the signup modal below.
+            preAuthWizardResolvedRef.current = true;
             // The role is the verified one: the visitor may have
             // picked a different role inside the pre-auth wizard,
             // and the page's trialRole state still holds the
@@ -7774,6 +8104,9 @@ export default function Home() {
           onSkip={() => {
             clearTrialRoleLocally(onboardingLocalStorage());
             clearVerifiedTrialCodeLocally(onboardingLocalStorage());
+            // Wave 33 Job D — the pre-auth wizard has RESOLVED
+            // (skipped): it must never re-open on its own.
+            preAuthWizardResolvedRef.current = true;
             setPreAuthWizardOpen(false);
             setTrialRole(null);
             setVerifiedTrialCode(null);
