@@ -119,6 +119,11 @@ type Scenario = {
   memberError?: PgError | null;
   group?: Record<string, unknown> | null;
   groupError?: PgError | null;
+  /** Error the CALLER client (not the service client) gets on the
+   *  group load — Wave 32 Job A pinning test: the route must use
+   *  the service client for the group load, so a caller-only 42501
+   *  must not stop the happy path. */
+  groupErrorCaller?: PgError | null;
   members?: Array<{ user_id: string }>;
   membersError?: PgError | null;
   senderProfile?: Record<string, unknown> | null;
@@ -136,7 +141,7 @@ type Log = {
   emailLookups: string[];
 };
 
-function buildHandler(scenario: Scenario, log: Log) {
+function buildHandler(scenario: Scenario, log: Log, isAdmin: boolean) {
   return (call: QueryCall): QueryResult => {
     const { table, kind } = call;
     if (table === "group_chat_messages" && kind === "maybeSingle") {
@@ -146,6 +151,12 @@ function buildHandler(scenario: Scenario, log: Log) {
       return { data: scenario.membership ?? null, error: scenario.memberError ?? null };
     }
     if (table === "group_chats" && kind === "maybeSingle") {
+      // The caller client and the service client are different
+      // fakes: only the caller sees groupErrorCaller, so a test
+      // can prove which client the route used for this load.
+      if (!isAdmin && scenario.groupErrorCaller) {
+        return { data: null, error: scenario.groupErrorCaller };
+      }
       return { data: scenario.group ?? null, error: scenario.groupError ?? null };
     }
     if (table === "group_chat_members" && kind === "list") {
@@ -183,7 +194,7 @@ function buildHandler(scenario: Scenario, log: Log) {
 }
 
 function makeFakeClient(scenario: Scenario, log: Log, isAdmin: boolean) {
-  const handler = buildHandler(scenario, log);
+  const handler = buildHandler(scenario, log, isAdmin);
   const client = {
     auth: {
       getUser: async (_token?: string) => {
@@ -201,7 +212,6 @@ function makeFakeClient(scenario: Scenario, log: Log, isAdmin: boolean) {
     },
     from: (table: string) => new FakeQuery(table, handler),
   };
-  void isAdmin;
   return client as unknown as SupabaseClient;
 }
 
@@ -259,11 +269,22 @@ function clearSeams() {
 
 async function main(): Promise<void> {
   // --- isServiceRoleAuthError: the detector itself -----------------------
+  // Wave 32 Job A: 42501 IS a service-role auth error — but only
+  // when it came from the admin client (the route gates every use
+  // on `admin &&`): a genuine service key bypasses RLS and can
+  // never get a 42501, so a 42501 from the admin client proves the
+  // key in use is the anon key, not a service key. A 42501 from
+  // the caller's own client is still an ordinary RLS refusal —
+  // the detector cannot tell which client produced the error, so
+  // the gate lives at the call sites, not here.
   assert.equal(isServiceRoleAuthError({ code: "", message: "Invalid API key" }), true);
   assert.equal(isServiceRoleAuthError({ code: "PGRST301", message: "JWT expired" }), true);
   assert.equal(isServiceRoleAuthError({ message: "JWT expired" }), true);
   assert.equal(isServiceRoleAuthError({ message: "Invalid JWT" }), true);
-  assert.equal(isServiceRoleAuthError({ code: "42501", message: "new row violates row-level security policy" }), false);
+  assert.equal(isServiceRoleAuthError({ code: "42501", message: 'permission denied for table "group_chats"' }), true);
+  assert.equal(isServiceRoleAuthError({ code: "42501", message: "new row violates row-level security policy" }), true);
+  assert.equal(isServiceRoleAuthError({ message: 'permission denied for table "group_chats"' }), true);
+  assert.equal(isServiceRoleAuthError({ message: "new row violates row-level security policy" }), true);
   assert.equal(isServiceRoleAuthError({ code: "42P01", message: 'relation "public.message_email_forwards" does not exist' }), false);
   assert.equal(isServiceRoleAuthError(null), false);
   assert.equal(isServiceRoleAuthError(undefined), false);
@@ -424,6 +445,124 @@ async function main(): Promise<void> {
       assert.equal(body.needsServiceRole, true);
       assert.equal(body.serviceRoleInvalid, true);
       assert.equal(log.upserted.length, 0);
+    } finally {
+      clearSeams();
+    }
+  }
+
+  // --- Wave 32 Job A: the Dec 10 live case -------------------------------
+  // B's DM and group message sent fine in-app, but the outbox stayed
+  // at 0 rows and Vercel logged "load group failed: permission denied
+  // for table group_chats" (42501) at 07:53–07:56. The anon key pasted
+  // as SUPABASE_SERVICE_ROLE_KEY runs as role `anon`, which has no
+  // grant on group_chats (migration 0014 grants `authenticated`
+  // only), so the FIRST admin-client call fails with 42501 instead
+  // of a 401 — and a genuine service key bypasses RLS, so a 42501
+  // from the admin client proves the key in use is not a service
+  // key. The route must answer the distinguishable 503
+  // serviceRoleInvalid, never a bare 404 and never a silent 0-row
+  // success.
+  {
+    const log: Log = { upserted: [], updates: [], emailLookups: [] };
+    const scenario = baseScenario({
+      groupError: {
+        code: "42501",
+        message: 'permission denied for table "group_chats"',
+      },
+    });
+    install(scenario, log);
+    try {
+      const { status, body } = await postJson(
+        post({ groupId: "group-1", messageId: "msg-1" })
+      );
+      assert.equal(status, 503);
+      assert.equal(body.ok, false);
+      assert.equal(body.needsServiceRole, true);
+      assert.equal(body.serviceRoleInvalid, true);
+      assert.equal(log.upserted.length, 0);
+    } finally {
+      clearSeams();
+    }
+  }
+
+  // --- 42501 at the members load: same flag -------------------------------
+  {
+    const log: Log = { upserted: [], updates: [], emailLookups: [] };
+    const scenario = baseScenario({
+      membersError: {
+        code: "42501",
+        message: 'permission denied for table "group_chat_members"',
+      },
+    });
+    install(scenario, log);
+    try {
+      const { status, body } = await postJson(
+        post({ groupId: "group-1", messageId: "msg-1" })
+      );
+      assert.equal(status, 503);
+      assert.equal(body.needsServiceRole, true);
+      assert.equal(body.serviceRoleInvalid, true);
+      assert.equal(log.upserted.length, 0);
+    } finally {
+      clearSeams();
+    }
+  }
+
+  // --- 42501 at the outbox insert WITH a service client: the key is
+  // wrong, not missing — serviceRoleInvalid, unlike the no-key case
+  // above (admin null), which stays needsServiceRole only. --------
+  {
+    const log: Log = { upserted: [], updates: [], emailLookups: [] };
+    const scenario = baseScenario({
+      upsert: () => ({
+        data: null,
+        error: {
+          code: "42501",
+          message: 'new row violates row-level security policy for table "message_email_forwards"',
+        },
+      }),
+    });
+    install(scenario, log);
+    try {
+      const { status, body } = await postJson(
+        post({ groupId: "group-1", messageId: "msg-1" })
+      );
+      assert.equal(status, 503);
+      assert.equal(body.ok, false);
+      assert.equal(body.needsServiceRole, true);
+      assert.equal(body.serviceRoleInvalid, true);
+    } finally {
+      clearSeams();
+    }
+  }
+
+  // --- the group load uses the SERVICE client, not the caller client -----
+  // The caller client alone would fail this load with 42501 (role
+  // `anon` has no grant on group_chats) — but the route loads the
+  // group through the admin client, so the caller-only failure
+  // must not stop the happy path: 200 with 2 pending rows. If the
+  // route ever regressed to the caller client here, this test
+  // would answer 503 serviceRoleInvalid instead of 200.
+  {
+    const log: Log = { upserted: [], updates: [], emailLookups: [] };
+    const scenario = baseScenario({
+      groupErrorCaller: {
+        code: "42501",
+        message: 'permission denied for table "group_chats"',
+      },
+    });
+    install(scenario, log);
+    try {
+      const { status, body } = await postJson(
+        post({ groupId: "group-1", messageId: "msg-1" })
+      );
+      assert.equal(status, 200);
+      assert.deepEqual(body, { ok: true, forwarded: 0, pending: 2, skipped: 0 });
+      assert.equal(log.upserted.length, 2);
+      assert.deepEqual(
+        log.upserted.map((r) => r.recipient_id),
+        ["user-b", "user-c"]
+      );
     } finally {
       clearSeams();
     }
