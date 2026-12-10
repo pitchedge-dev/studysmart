@@ -76,9 +76,25 @@ export function sameAnswer(a: string, b: string): boolean {
  * still matches itself. Deliberately NOT synonym handling —
  * "The Moon" vs "Luna" are different strings and stay different
  * cards; same-referent synonyms stay out of scope.
+ *
+ * Wave 32 Job D — also strip a leading prepositional phrase
+ * ("in"/"on"/"at"/"of"/"for"/"to"/"with"/"by"/"from", plus an
+ * optional following article), so "In the thylakoid membrane"
+ * and "In the stroma" compare equal to their bare forms (Dec 10
+ * re-test, "Photosynthesis Speed Drill" matching: both
+ * "In the thylakoid membrane" AND "Thylakoid membrane", both
+ * "In the stroma" AND "Stroma", showed as separate cards). The
+ * strip is anchored to the START of the text only — a
+ * preposition mid-text ("The Calvin cycle in the stroma") is
+ * untouched. A lone preposition ("In") has no trailing word to
+ * strip, so it survives unchanged and the key is never empty.
+ * Still deliberately NOT synonym handling — "Glucose" vs
+ * "Sugar" stay different cards.
  */
 export function normalizeCardText(value: string): string {
-  return normalizeAnswer(value).replace(/^(the|a|an)\s+/, "");
+  return normalizeAnswer(value)
+    .replace(/^(?:in|on|at|of|for|to|with|by|from)\s+(?:(?:the|a|an)\s+)?/, "")
+    .replace(/^(the|a|an)\s+/, "");
 }
 
 /** Distinctive words of a text: normalized, stopwords and short words out. */
