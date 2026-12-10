@@ -63,6 +63,15 @@ export default function TasksPage() {
       }
   >({ kind: "loading" });
   const [tasks, setTasks] = useState<SchoolTask[]>([]);
+  // Wave 33 Job F — true while the task list is still loading.
+  // The panel mounts as soon as this page goes "ready" (below),
+  // before listSchoolTasks resolves — with tasks starting as []
+  // it would otherwise render the false "No assigned tasks yet"
+  // empty state for one paint, the same flicker the Hub's panel
+  // had. Cleared in a finally so a throw mid-load never strands
+  // the panel on "Loading…". Only the ready branch renders the
+  // panel, so early returns (no school, signed out) never need it.
+  const [tasksLoading, setTasksLoading] = useState(true);
   const [progressByTask, setProgressByTask] = useState<
     Record<string, TaskProgress | undefined>
   >({});
@@ -150,21 +159,28 @@ export default function TasksPage() {
       }
       const school = api.school;
       setState({ kind: "ready", school, userId: sessionUser.id });
-      const loaded = await listSchoolTasks(school.id);
-      if (cancelled) return;
-      setTasks(loaded);
-      const progress: Record<string, TaskProgress | undefined> = {};
-      const feedback: Record<string, SchoolFeedback[]> = {};
-      for (const task of loaded) {
-        const rows = await listTaskProgress(task.id);
-        const mine = rows.find((r) => r.user_id === sessionUser.id);
-        if (mine) progress[task.id] = mine;
-        feedback[task.id] = await listTaskFeedback(task.id);
+      // Wave 33 Job F — the task list is unknown until this load
+      // lands (see the tasksLoading comment above).
+      setTasksLoading(true);
+      try {
+        const loaded = await listSchoolTasks(school.id);
+        if (cancelled) return;
+        setTasks(loaded);
+        const progress: Record<string, TaskProgress | undefined> = {};
+        const feedback: Record<string, SchoolFeedback[]> = {};
+        for (const task of loaded) {
+          const rows = await listTaskProgress(task.id);
+          const mine = rows.find((r) => r.user_id === sessionUser.id);
+          if (mine) progress[task.id] = mine;
+          feedback[task.id] = await listTaskFeedback(task.id);
+        }
+        if (cancelled) return;
+        setProgressByTask(progress);
+        setFeedbackByTask(feedback);
+        setSquads(await listStudySquads(school.id));
+      } finally {
+        if (!cancelled) setTasksLoading(false);
       }
-      if (cancelled) return;
-      setProgressByTask(progress);
-      setFeedbackByTask(feedback);
-      setSquads(await listStudySquads(school.id));
     })();
     return () => {
       cancelled = true;
@@ -262,6 +278,7 @@ export default function TasksPage() {
             <SchoolBranding school={school} />
             <SchoolStudentPanel
               tasks={tasks}
+              tasksLoading={tasksLoading}
               progressByTask={progressByTask}
               feedbackByTask={feedbackByTask}
               squads={squads}

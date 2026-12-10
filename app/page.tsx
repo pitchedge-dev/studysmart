@@ -236,6 +236,7 @@ import {
   earlyAdminRouteForPendingSignIn,
   earlyPanelSchoolId,
   effectiveSchoolRole,
+  isApprovedMembershipStatus,
   isJustCreatedAccount,
   isRejectedNonStudentMembership,
   localChoiceToCompleteBody,
@@ -711,6 +712,20 @@ export default function Home() {
   const [membershipRole, setMembershipRole] = useState<SchoolRole | null>(null);
   const [membershipSchoolName, setMembershipSchoolName] = useState<string | null>(null);
   const [schoolTasks, setSchoolTasks] = useState<SchoolTask[]>([]);
+  // Wave 33 Job F — true while the "From Your Teachers" task list
+  // is still loading. Starts TRUE: the panel mounts as soon as the
+  // school matches (before the tasks arrive), and with tasks
+  // starting as [] the panel would otherwise render the false
+  // "No assigned tasks yet" empty state for one paint — the Dec 10
+  // re-test's flicker. loadStudentSchool clears it in a finally
+  // (a throw mid-load must never strand the panel on "Loading…");
+  // clearSchool clears it too, so a settled no-school run never
+  // leaves a stale loading flag behind. The section-open refresh
+  // (refreshSchoolTasks) deliberately does NOT touch it: a refresh
+  // updates the already-shown list in place, and two concurrent
+  // loads must not let the first finisher clear the flag while the
+  // other is still in flight.
+  const [schoolTasksLoading, setSchoolTasksLoading] = useState(true);
   const [schoolProgressByTask, setSchoolProgressByTask] = useState<Record<string, TaskProgress | undefined>>({});
   const [schoolFeedbackByTask, setSchoolFeedbackByTask] = useState<Record<string, SchoolFeedback[]>>({});
   const [schoolSquads, setSchoolSquads] = useState<StudySquad[]>([]);
@@ -2904,6 +2919,7 @@ export default function Home() {
       if (cancelled) return;
       setMatchedSchool(null);
       setSchoolTasks([]);
+      setSchoolTasksLoading(false);
       setSchoolProgressByTask({});
       setSchoolFeedbackByTask({});
       setSchoolSquads([]);
@@ -2912,21 +2928,31 @@ export default function Home() {
     // for a matched school. Shared by the API path and the fallback.
     const loadStudentSchool = async (school: RegisteredSchool, userId: string) => {
       setMatchedSchool(school);
-      const tasks = await listSchoolTasks(school.id);
-      if (cancelled) return;
-      setSchoolTasks(tasks);
-      const progress: Record<string, TaskProgress | undefined> = {};
-      const feedback: Record<string, SchoolFeedback[]> = {};
-      for (const task of tasks) {
-        const rows = await listTaskProgress(task.id);
-        const mine = rows.find((r) => r.user_id === userId);
-        if (mine) progress[task.id] = mine;
-        feedback[task.id] = await listTaskFeedback(task.id);
+      // Wave 33 Job F — the task list is unknown until this load
+      // lands: the flag is set here (before the first await) and
+      // cleared in the finally, so the panel shows "Loading your
+      // tasks…" instead of the false empty state, and a throw
+      // mid-load never strands it on "Loading…".
+      setSchoolTasksLoading(true);
+      try {
+        const tasks = await listSchoolTasks(school.id);
+        if (cancelled) return;
+        setSchoolTasks(tasks);
+        const progress: Record<string, TaskProgress | undefined> = {};
+        const feedback: Record<string, SchoolFeedback[]> = {};
+        for (const task of tasks) {
+          const rows = await listTaskProgress(task.id);
+          const mine = rows.find((r) => r.user_id === userId);
+          if (mine) progress[task.id] = mine;
+          feedback[task.id] = await listTaskFeedback(task.id);
+        }
+        if (cancelled) return;
+        setSchoolProgressByTask(progress);
+        setSchoolFeedbackByTask(feedback);
+        setSchoolSquads(await listStudySquads(school.id));
+      } finally {
+        if (!cancelled) setSchoolTasksLoading(false);
       }
-      if (cancelled) return;
-      setSchoolProgressByTask(progress);
-      setSchoolFeedbackByTask(feedback);
-      setSchoolSquads(await listStudySquads(school.id));
     };
     // Wave 11: the stored onboarding choice decides the source
     // (lib/onboarding.ts resolveSchoolDetectionSource) — a
@@ -3056,8 +3082,12 @@ export default function Home() {
           // for the version badge / Account modal (same rule as
           // the API path below: approved only — a pending or
           // rejected membership grants no school access yet).
-          if (existing?.status === "approved" && existing.role) {
+          // Wave 33 Job F — the approved-membership flag too: this
+          // path learns of the membership before the detect fetch
+          // returns, and the banner / wizard gates read the flag.
+          if (existing && isApprovedMembershipStatus(existing.status) && existing.role) {
             setMembershipRole(existing.role);
+            setHasApprovedMembership(true);
           }
           if (
             !isRejectedNonStudentMembership(
@@ -3094,6 +3124,22 @@ export default function Home() {
         if (!res.ok) throw new Error(`school detect ${res.status}`);
         const api = (await res.json()) as SchoolDetectResult;
         if (cancelled) return;
+        // Wave 33 Job F — record an APPROVED membership HERE, for
+        // EVERY role, the moment the detect result lands — not only
+        // in the /school-admin branch below. The banner / wizard /
+        // version gates read hasApprovedMembership, and students
+        // never take the admin branch, so an approved student whose
+        // school never loads (waiting-for-choice with a missed
+        // membership read, a failed detect, an inactive plan) kept
+        // seeing the "Your setup isn't finished yet" nudge despite
+        // being an approved member (Dec 10 re-test, signup68).
+        // Approved-only (isApprovedMembershipStatus): a pending or
+        // rejected membership grants no school access yet. This is
+        // the same rule the admin branch used to apply on its own —
+        // that branch's set is now redundant and removed.
+        if (isApprovedMembershipStatus(api.membershipStatus)) {
+          setHasApprovedMembership(true);
+        }
         // Wave 27 Job C — record the APPROVED membership role for
         // the version badge / Account modal / Plan line: the
         // onboarding columns can be null for an approved member
@@ -3143,20 +3189,16 @@ export default function Home() {
         }
         if (api.route.startsWith("/school-admin")) {
           clearSchool();
-          // Wave 12 Fix 7: teachers/admins never match a school on
-          // the Hub (clearSchool above), so matchedSchool cannot
-          // tell the wizard gate they are already members. Record
-          // the approved membership the detect result already
-          // carries — only an APPROVED row counts; a pending or
-          // rejected membership still gets the setup prompt.
-          // Read-only: this never writes onboarding or membership.
+          // Wave 12 Fix 7 / Wave 27 Job C: teachers/admins never
+          // match a school on the Hub (clearSchool above), so the
+          // school name for the Account modal's School Plan line
+          // comes from here, not matchedSchool — a School Plan
+          // account must never be presented as Free. Only for an
+          // approved membership: the name is the plan holder, not
+          // a domain guess. The approved-membership flag itself is
+          // recorded for every role from the detect result above
+          // (Wave 33 Job F), not in this branch.
           if (api.hasMembership && api.membershipStatus === "approved") {
-            setHasApprovedMembership(true);
-            // Wave 27 Job C — the school name for the Account
-            // modal's School Plan line (a School Plan account must
-            // never be presented as Free). Only for an approved
-            // membership: the name is the plan holder, not a
-            // domain guess.
             if (api.school) setMembershipSchoolName(api.school.name);
           }
           if (routePending) {
@@ -3227,10 +3269,12 @@ export default function Home() {
         if (cancelled) return;
         // Wave 27 Job C — approved membership role for the version
         // badge / Account modal (fallback path; same approved-only
-        // rule as the API path above).
-        if (membership?.status === "approved" && membership.role) {
+        // rule as the API path above). Wave 33 Job F — the
+        // approved-membership flag too (see the API path).
+        if (membership && isApprovedMembershipStatus(membership.status) && membership.role) {
           setMembershipRole(membership.role);
           setMembershipSchoolName(school.name);
+          setHasApprovedMembership(true);
         }
         if (
           effectiveSchoolRole(
@@ -3272,9 +3316,11 @@ export default function Home() {
       // badge / Account modal (fallback path; same approved-only
       // rule as the API path above). A student member's school
       // name comes from matchedSchool via loadStudentSchool
-      // below; a non-student member's comes from here.
-      if (membership.status === "approved" && membership.role) {
+      // below; a non-student member's comes from here. Wave 33
+      // Job F — the approved-membership flag too (see the API path).
+      if (isApprovedMembershipStatus(membership.status) && membership.role) {
         setMembershipRole(membership.role);
+        setHasApprovedMembership(true);
         if (membership.role !== "student") {
           setMembershipSchoolName(school.name);
         }
@@ -4825,6 +4871,7 @@ export default function Home() {
   const schoolStudentPanel = (
     <SchoolStudentPanel
       tasks={schoolTasks}
+      tasksLoading={schoolTasksLoading}
       progressByTask={schoolProgressByTask}
       feedbackByTask={schoolFeedbackByTask}
       squads={schoolSquads}

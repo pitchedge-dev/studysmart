@@ -343,6 +343,28 @@ export function hasSchoolPermission(
   return (SCHOOL_PERMISSIONS[permission] as readonly SchoolRole[]).includes(role);
 }
 
+/**
+ * Wave 33 Job F — which portal links the nav / Account modal may
+ * offer for a membership role. Built on SCHOOL_PERMISSIONS above
+ * (the same map the portal pages enforce with
+ * hasSchoolPermission): Executive for school_admin only; Tech for
+ * school_admin + tech_department. Teachers and students get
+ * neither — a student must never be offered a link to a portal
+ * they cannot access. Null / unknown / unrecognised fails closed
+ * (no links). Takes a plain string so callers with a loosely-typed
+ * role (the Account modal's membershipRole prop) need no cast.
+ */
+export function portalLinksForRole(role: string | null | undefined): {
+  executive: boolean;
+  tech: boolean;
+} {
+  const r = role as SchoolRole | null | undefined;
+  return {
+    executive: hasSchoolPermission(r, "viewExecutivePortal"),
+    tech: hasSchoolPermission(r, "viewTechPortal"),
+  };
+}
+
 export function canAccessSchoolAdmin(role: SchoolRole | null | undefined): boolean {
   return role === "school_admin" || role === "teacher";
 }
