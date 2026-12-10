@@ -41,6 +41,24 @@ export type ReadinessInputs = {
   checkpointsPassed: number;
   /** Total section checkpoints in the guide (0 = none). */
   checkpointsTotal: number;
+  /**
+   * Graded Final Test bonus points ON TOP of the "Section
+   * checkpoints" part (Wave 32 Job C — lib/guideProgress.ts
+   * checkpointTotals' finalTestBonus). The final test earns its
+   * own points instead of being mixed into the section ratio:
+   * mixing let a 15/16 final test drag a perfect 15/15 down to
+   * 14 pts (Dec 10 re-test). Optional: 0 when no final test has
+   * been taken (the old behaviour).
+   */
+  checkpointsBonus?: number;
+  /**
+   * How many bonus points the final test can add at most (Wave
+   * 32 Job C — checkpointTotals' finalTestMax: 15 once a final
+   * test result exists, else 0). Widens the part's max so the
+   * meter reads "29 / 30 pts" after a 15/16 final test on a
+   * 15/15 guide, never "29 / 15 pts".
+   */
+  checkpointsBonusMax?: number;
 };
 
 export type ReadinessResult = {
@@ -109,10 +127,18 @@ export function computeReadiness(input: ReadinessInputs): ReadinessResult {
 
   // Section checkpoints: 15 points, proportional (0/15 when the
   // guide has no checkpoints — the meter says so in the detail).
-  const checkpointPart = input.checkpointsTotal > 0
+  // Wave 32 Job C: the Graded Final Test's points ADD on top
+  // (checkpointsBonus) instead of being mixed into this ratio —
+  // mixing let a 15/16 final test drag a perfect 15/15 down to
+  // 14 pts (Dec 10 re-test). The part's max widens by
+  // checkpointsBonusMax (15 once a final test exists), so the
+  // meter reads "29 / 30 pts" after a 15/16 final test on a
+  // 15/15 guide.
+  const checkpointBase = input.checkpointsTotal > 0
     ? (Math.min(input.checkpointsPassed, input.checkpointsTotal) / input.checkpointsTotal) * 15
     : 0;
-  parts.push({ label: "Section checkpoints", earned: checkpointPart, max: 15, unit: "pts" });
+  const checkpointPart = checkpointBase + Math.max(0, input.checkpointsBonus ?? 0);
+  parts.push({ label: "Section checkpoints", earned: checkpointPart, max: 15 + Math.max(0, input.checkpointsBonusMax ?? 0), unit: "pts" });
 
   const raw = parts.reduce((s, p) => s + p.earned, 0);
   const score = Math.max(0, Math.min(100, Math.round(raw)));

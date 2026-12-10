@@ -8,8 +8,14 @@
  * itself (timing, rendering, show-work capture) lives in
  * app/final-test/[id]/page.tsx.
  *
- * Pure logic, no imports, unit tested in scripts/batch1-logic.test.ts.
+ * Pure logic; the one import is the shared worksheet answer-key
+ * repair (lib/worksheet.ts checkWorksheetArithmetic), itself
+ * pure — the final test must use the same corrected key as the
+ * worksheet (Wave 32 Job C, see pickFinalTestQuestions).
+ * Unit tested in lib/batch1.test.ts and lib/w32-job-c.test.ts.
  */
+
+import { checkWorksheetArithmetic } from "./worksheet";
 
 /** Letter grade from a percentage. Standard 10-point scale. */
 export function letterGrade(pct: number): string {
@@ -94,6 +100,18 @@ type TestQuestionSource = {
  * with the quiz / final review / curveball questions. Caps at
  * `count` (default 20). Returns fewer when the guide has fewer —
  * never invents a question to fill the test.
+ *
+ * Wave 32 Job C — the sampled key is the guide's model-written
+ * correctAnswer run through the SAME repair the worksheet uses
+ * (lib/worksheet.ts checkWorksheetArithmetic): a key can
+ * contradict its own working (Dec 10 re-test, Water Cycle Q6:
+ * key "900 m³" while the working computes 60,000 m² × 0.060 =
+ * 3,600 m³ and 50% runoff = 1,800 m³ — the worksheet served
+ * "1,800 m³ (corrected to match the working)" while the final
+ * test graded against the stale 900). A repaired key is used
+ * only when it is one of the options; when the effective key
+ * matches no option the question cannot be auto-graded honestly
+ * and is skipped, never guessed at.
  */
 export function pickFinalTestQuestions(
   guide: {
@@ -115,10 +133,16 @@ export function pickFinalTestQuestions(
     const text = (q.question ?? "").trim();
     if (!text || seen.has(text.toLowerCase())) return;
     const options = Array.isArray(q.options) ? q.options.filter((o) => typeof o === "string" && o.trim()) : [];
-    const answer = (q.correctAnswer ?? q.answer ?? "").trim();
+    const rawAnswer = (q.correctAnswer ?? q.answer ?? "").trim();
+    if (!rawAnswer) return;
+    // Wave 32 Job C — same corrected key as the worksheet (see
+    // above): repair the guide's key against its own working,
+    // and grade against the repaired key when it is an option.
+    const repair = checkWorksheetArithmetic(rawAnswer, q.explanation?.trim() || undefined);
+    const answer = repair.status === "repaired" && repair.repairedAnswer ? repair.repairedAnswer : rawAnswer;
     // Only multiple-choice questions with a matching answer can be
     // auto-graded — anything else is skipped, never guessed at.
-    if (options.length < 2 || !answer || !options.includes(answer)) return;
+    if (options.length < 2 || !options.includes(answer)) return;
     seen.add(text.toLowerCase());
     pool.push({
       question: text,

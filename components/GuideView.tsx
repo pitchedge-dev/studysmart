@@ -876,16 +876,18 @@ export default function GuideView({
   // of checkpointByModule so it would stop INFLATING the
   // module-only totals — the honest accounting counts it in BOTH
   // the passed count and the total, so the part stays proportional
-  // and reaches 15/15 when every checkpoint (module + final) is
-  // aced. Wave 31 Job C adds the Graded Final Test's best result
-  // the same way: the Dec 10 re-test's 5/5 final test awarded
-  // 0/15 because the test page recorded its score nowhere. The
-  // ONE composition lives in lib/guideProgress.ts
+  // and reaches 15/15 when every section checkpoint is aced.
+  // Wave 31 Job C added the Graded Final Test's best result the
+  // same way; Wave 32 Job C fixed the mixing — the final test
+  // now earns its own points ON TOP (finalTestBonus) instead of
+  // being folded into the section ratio, which let a 15/16 final
+  // test drag a perfect 15/15 down to 14 pts (Dec 10 re-test).
+  // The ONE composition lives in lib/guideProgress.ts
   // checkpointTotals; both views use it. The final test's
   // questions are sampled from the guide's own questions, so
   // they belong ONLY here — never in "Your progress" totals.
   const finalReviewQuestionCount = result.finalReview?.questions.length ?? 0;
-  const { passed: checkpointsPassedTotal, total: checkpointsTotalCount } = checkpointTotals({
+  const { passed: checkpointsPassedTotal, total: checkpointsTotalCount, finalTestBonus: checkpointsFinalTestBonus, finalTestMax: checkpointsFinalTestMax } = checkpointTotals({
     moduleCorrect: checkpointProgress.correct,
     moduleTotal: totalCheckpointQuestions,
     finalReviewCorrect: finalReviewProgress.correct,
@@ -1515,6 +1517,8 @@ export default function GuideView({
           scoredAnsweredTotal={answeredTotal - curveballAttemptedCount}
           checkpointsPassed={checkpointsPassedTotal}
           checkpointsTotal={checkpointsTotalCount}
+          checkpointsBonus={checkpointsFinalTestBonus}
+          checkpointsBonusMax={checkpointsFinalTestMax}
           strugglingConcepts={weakConcepts(guideErrors.records).map((r) => r.conceptTitle)}
           studyModeLocks={studyModeLocks}
           ageTier={ageTier}

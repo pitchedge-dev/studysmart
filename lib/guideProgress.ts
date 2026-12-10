@@ -56,6 +56,11 @@
  * result. Best-attempt semantics, like bestScores: retaking and
  * doing worse never lowers the meter.
  *
+ * Wave 32 Job C — the checkpoint COMPOSITION changed (see
+ * checkpointTotals): the final test used to be mixed into the
+ * section ratio, which let a 15/16 final test drag a perfect
+ * 15/15 down to 14 pts. It now earns its own points on top.
+ *
  * Deliberately NOT stored here: TargetedPractice's generated
  * extra problems (they are session-only AI extras, not part of
  * the guide) and typed drafts (unsubmitted text). On reload, an
@@ -354,16 +359,55 @@ export function recordFinalTestResult(
 }
 
 /**
+ * Points the Graded Final Test is worth in the readiness meter's
+ * "Section checkpoints" part (Wave 31 Job C scale, kept by Wave
+ * 32): a perfect final test earns a full 15 — the same as acing
+ * every section checkpoint — so a 5/5 final test on its own still
+ * earns the full 15 pts. Wave 31 got this scale right; the mixing
+ * was what was wrong.
+ */
+export const FINAL_TEST_CHECKPOINT_POINTS = 15;
+
+/**
+ * The final test's earned points in the checkpoint bucket: its
+ * best-result ratio scaled to FINAL_TEST_CHECKPOINT_POINTS. Pure,
+ * so the scaling is unit-testable. 0 when no final test has been
+ * taken, or the result has no auto-graded questions.
+ */
+export function finalTestCheckpointPoints(
+  finalTestBest: FinalTestResult | null
+): number {
+  if (!finalTestBest || !(finalTestBest.total > 0)) return 0;
+  const ratio = Math.max(
+    0,
+    Math.min(1, finalTestBest.correct / finalTestBest.total)
+  );
+  return ratio * FINAL_TEST_CHECKPOINT_POINTS;
+}
+
+/**
  * The ONE checkpoint composition both guide views pass to the
- * readiness meter (Wave 31 Job C). Module checkpoints + the
- * inline final review (Wave 22) + the Graded Final Test's best
- * result — counted in BOTH the passed count and the total, so
- * the "Section checkpoints" part stays proportional and reaches
- * 15/15 when every checkpoint (module + final review + final
- * test) is aced. The final test's questions are sampled from
- * the guide's own questions, so they belong ONLY here — never
- * in "Your progress" totals, whose denominator
- * (guideQuestionTotal) does not include them.
+ * readiness meter (Wave 31 Job C, fixed Wave 32 Job C). Module
+ * checkpoints + the inline final review (Wave 22) form the
+ * section-checkpoint ratio (passed/total); the Graded Final
+ * Test's best result is NO LONGER folded into that ratio — it
+ * earns its own points ON TOP (finalTestBonus) and widens the
+ * part's max by the same amount (finalTestMax).
+ *
+ * WHY (Dec 10 re-test, Water Cycle guide c1b2b8c1-f264-4c33-b55c-
+ * 0e154137f70a): Wave 31 counted the final test in BOTH the
+ * passed count and the total of the one proportional part, so a
+ * 15/16 final test (94%, grade A) REPLACED the module
+ * checkpoints' perfect 15/15 ratio with a 30/31 blend — the
+ * part fell 15 → 14 pts and readiness fell 39% → 38% for doing
+ * well on the final test. The exact line was the `total:` sum
+ * below: adding the final test's total to the section
+ * denominator let the test's ratio displace the modules' ratio
+ * in the single proportional part. Now the section ratio is the
+ * modules' alone, and the final test ADDS its points on top:
+ * 15 + (15/16 × 15) = 29.06 pts, readiness 39% → 53%. A worse
+ * retake still never lowers the meter — recordFinalTestResult
+ * keeps only the best attempt, so finalTestBonus never falls.
  */
 export function checkpointTotals(args: {
   moduleCorrect: number;
@@ -371,15 +415,16 @@ export function checkpointTotals(args: {
   finalReviewCorrect: number;
   finalReviewTotal: number;
   finalTestBest: FinalTestResult | null;
-}): { passed: number; total: number } {
+}): {
+  passed: number;
+  total: number;
+  finalTestBonus: number;
+  finalTestMax: number;
+} {
   return {
-    passed:
-      args.moduleCorrect +
-      args.finalReviewCorrect +
-      (args.finalTestBest?.correct ?? 0),
-    total:
-      args.moduleTotal +
-      args.finalReviewTotal +
-      (args.finalTestBest?.total ?? 0),
+    passed: args.moduleCorrect + args.finalReviewCorrect,
+    total: args.moduleTotal + args.finalReviewTotal,
+    finalTestBonus: finalTestCheckpointPoints(args.finalTestBest),
+    finalTestMax: args.finalTestBest ? FINAL_TEST_CHECKPOINT_POINTS : 0,
   };
 }

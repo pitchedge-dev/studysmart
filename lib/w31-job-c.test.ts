@@ -22,6 +22,14 @@
  * computeReadiness. Pinned here end-to-end: record → snapshot →
  * totals → readiness, including the exact Dec 10 re-test shape.
  *
+ * Wave 32 Job C supersedes the COMPOSITION below (not the
+ * recording): mixing the final test into the section ratio let a
+ * 15/16 final test drag a perfect 15/15 down to 14 pts, so the
+ * final test now earns its own points ON TOP of the section
+ * ratio — see the updated expectations in this file and the
+ * Water Cycle re-test shape in lib/w32-job-c.test.ts. The
+ * record/best-attempt half is unchanged.
+ *
  * Run: npx tsx lib/w31-job-c.test.ts
  * (Plain node:assert, no network, no live database. localStorage
  * is faked on globalThis for the test only.)
@@ -62,9 +70,11 @@ function result(correct: number, total: number, takenAt: string): FinalTestResul
 }
 
 /** Readiness inputs for a guide, with the checkpoint part fed by
- *  checkpointTotals — the same composition both guide views use. */
+ *  checkpointTotals — the same composition both guide views use.
+ *  Wave 32: the totals carry the final test's bonus points and
+ *  max separately from the section ratio. */
 function readinessWith(
-  totals: { passed: number; total: number },
+  totals: { passed: number; total: number; finalTestBonus: number; finalTestMax: number },
   practice: { questionsAnswered?: number; questionsCorrect?: number } = {}
 ) {
   return computeReadiness({
@@ -76,6 +86,8 @@ function readinessWith(
     brainDumps: 0,
     checkpointsPassed: totals.passed,
     checkpointsTotal: totals.total,
+    checkpointsBonus: totals.finalTestBonus,
+    checkpointsBonusMax: totals.finalTestMax,
   });
 }
 
@@ -141,7 +153,11 @@ check("best keeps the higher percentage; ties go to the longer, then newer, test
 });
 
 // --- checkpointTotals ------------------------------------------------------
-check("checkpoint totals compose module + final review + final test", () => {
+// Wave 32 Job C: the final test is NO LONGER mixed into the section
+// ratio — it earns its own points on top (finalTestBonus, max 15)
+// and widens the part's max (finalTestMax). Mixing it in let a
+// 15/16 final test drag a perfect 15/15 down to 14 pts.
+check("checkpoint totals compose module + final review, final test adds on top", () => {
   assert.deepEqual(
     checkpointTotals({
       moduleCorrect: 10,
@@ -150,7 +166,7 @@ check("checkpoint totals compose module + final review + final test", () => {
       finalReviewTotal: 5,
       finalTestBest: result(5, 5, "t1"),
     }),
-    { passed: 20, total: 25 }
+    { passed: 15, total: 20, finalTestBonus: 15, finalTestMax: 15 }
   );
   // No final test taken yet: the totals are exactly the Wave 22 shape.
   assert.deepEqual(
@@ -161,14 +177,29 @@ check("checkpoint totals compose module + final review + final test", () => {
       finalReviewTotal: 5,
       finalTestBest: null,
     }),
-    { passed: 0, total: 20 }
+    { passed: 0, total: 20, finalTestBonus: 0, finalTestMax: 0 }
+  );
+  // An imperfect final test still adds its points (15/16 -> 14.06),
+  // and never touches the section ratio.
+  assert.deepEqual(
+    checkpointTotals({
+      moduleCorrect: 15,
+      moduleTotal: 15,
+      finalReviewCorrect: 0,
+      finalReviewTotal: 0,
+      finalTestBest: result(15, 16, "t1"),
+    }),
+    { passed: 15, total: 15, finalTestBonus: 14.0625, finalTestMax: 15 }
   );
 });
 
 // --- Readiness: the Dec 10 re-test shape ----------------------------------
 // 3 modules done, practice quiz 5/5, module checkpoints untouched
 // (15 questions), final review untouched (5 questions).
-check("Dec 10 re-test shape: 5/5 final test lifts checkpoints 0 -> 3 pts, readiness 41 -> 44", () => {
+// Wave 32 Job C: the 5/5 final test now ADDS its full 15 points on
+// top of the 0-point section ratio (was 3 pts under the Wave 31
+// proportional mix: 5/25 * 15).
+check("Dec 10 re-test shape: 5/5 final test lifts checkpoints 0 -> 15 pts, readiness 41 -> 56", () => {
   const beforeTotals = checkpointTotals({
     moduleCorrect: 0,
     moduleTotal: 15,
@@ -191,17 +222,19 @@ check("Dec 10 re-test shape: 5/5 final test lifts checkpoints 0 -> 3 pts, readin
     finalTestBest: best,
   });
   const after = readinessWith(afterTotals);
-  assert.equal(Math.round(checkpointPart(after)?.earned ?? -1), 3); // 5/25 * 15
+  assert.equal(Math.round(checkpointPart(after)?.earned ?? -1), 15); // 0 + 5/5 * 15
+  assert.equal(checkpointPart(after)?.max, 30); // 15 section + 15 final test
   assert.ok(checkpointPart(after)?.earned ?? 0 > 0, "a 5/5 final test must award checkpoint points");
   assert.ok(after.score > before.score, `readiness must rise after the final test (${before.score} -> ${after.score})`);
-  assert.equal(after.score, 44);
+  assert.equal(after.score, 56);
 });
 
 // --- Readiness: full completion -------------------------------------------
 // Practice done, module checkpoints 10/15, final review 5/5 — then
-// the final test 5/5. The checkpoint part rises 11 -> 12 pts and
+// the final test 5/5. The checkpoint part rises 11 -> 26 pts and
 // readiness rises with it; it can no longer stay flat at 0/15.
-check("full guide + 5/5 final test: checkpoints 11 -> 12 pts, readiness rises", () => {
+// (Wave 32: was 11 -> 12 pts under the Wave 31 proportional mix.)
+check("full guide + 5/5 final test: checkpoints 11 -> 26 pts, readiness rises", () => {
   const beforeTotals = checkpointTotals({
     moduleCorrect: 10,
     moduleTotal: 15,
@@ -221,12 +254,13 @@ check("full guide + 5/5 final test: checkpoints 11 -> 12 pts, readiness rises", 
     finalTestBest: result(5, 5, "t1"),
   });
   const after = readinessWith(afterTotals, { questionsAnswered: 10, questionsCorrect: 10 });
-  assert.equal(Math.round(checkpointPart(after)?.earned ?? -1), 12); // 20/25 * 15
+  assert.equal(Math.round(checkpointPart(after)?.earned ?? -1), 26); // 15/20 * 15 + 15
+  assert.equal(checkpointPart(after)?.max, 30);
   assert.ok(after.score > before.score, `readiness must rise after the final test (${before.score} -> ${after.score})`);
-  assert.equal(after.score, 59);
+  assert.equal(after.score, 73);
 });
 
-check("acing every checkpoint (module + final review + final test) earns 15/15", () => {
+check("acing every checkpoint (module + final review + final test) earns 30/30", () => {
   const totals = checkpointTotals({
     moduleCorrect: 15,
     moduleTotal: 15,
@@ -234,9 +268,10 @@ check("acing every checkpoint (module + final review + final test) earns 15/15",
     finalReviewTotal: 5,
     finalTestBest: result(5, 5, "t1"),
   });
-  assert.deepEqual(totals, { passed: 25, total: 25 });
+  assert.deepEqual(totals, { passed: 20, total: 20, finalTestBonus: 15, finalTestMax: 15 });
   const r = readinessWith(totals, { questionsAnswered: 0, questionsCorrect: 0 });
-  assert.equal(Math.round(checkpointPart(r)?.earned ?? -1), 15);
+  assert.equal(Math.round(checkpointPart(r)?.earned ?? -1), 30);
+  assert.equal(checkpointPart(r)?.max, 30);
 });
 
 check("5/5 final test as the guide's only checkpoint earns the full 15 pts", () => {
@@ -247,7 +282,7 @@ check("5/5 final test as the guide's only checkpoint earns the full 15 pts", () 
     finalReviewTotal: 0,
     finalTestBest: result(5, 5, "t1"),
   });
-  assert.deepEqual(totals, { passed: 5, total: 5 });
+  assert.deepEqual(totals, { passed: 0, total: 0, finalTestBonus: 15, finalTestMax: 15 });
   const r = readinessWith(totals, { questionsAnswered: 0, questionsCorrect: 0 });
   assert.equal(Math.round(checkpointPart(r)?.earned ?? -1), 15);
   assert.equal(r.score, 50); // 35 modules + 15 checkpoints

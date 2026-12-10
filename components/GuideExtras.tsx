@@ -147,6 +147,8 @@ export default function GuideExtras({
   scoredAnsweredTotal,
   checkpointsPassed,
   checkpointsTotal,
+  checkpointsBonus = 0,
+  checkpointsBonusMax = 0,
   strugglingConcepts = [],
   studyModeLocks,
   userId = null,
@@ -170,6 +172,16 @@ export default function GuideExtras({
   scoredAnsweredTotal?: number;
   checkpointsPassed: number;
   checkpointsTotal: number;
+  /**
+   * Graded Final Test bonus points on top of the readiness
+   * meter's "Section checkpoints" part, and how many it can add
+   * at most (Wave 32 Job C — lib/guideProgress.ts
+   * checkpointTotals' finalTestBonus / finalTestMax). The final
+   * test ADDS its points instead of diluting the section ratio.
+   * Optional: both default to 0 (no final test taken).
+   */
+  checkpointsBonus?: number;
+  checkpointsBonusMax?: number;
   strugglingConcepts?: string[];
   /** Study Mode (Batch 4, B6): the teacher blocked hints and/or
    *  reading simplifiers — those sections are hidden, with a short
@@ -230,6 +242,8 @@ export default function GuideExtras({
     brainDumps: brainDumps.length,
     checkpointsPassed,
     checkpointsTotal,
+    checkpointsBonus,
+    checkpointsBonusMax,
   });
 
   /* --- Brain Dump: the one shared implementation lives in
