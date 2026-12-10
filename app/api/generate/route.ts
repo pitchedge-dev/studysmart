@@ -37,6 +37,11 @@ export const maxDuration = 60;
 
 import { GenerateResultSchema } from "@/lib/guideSchema";
 import { moderateText, tierGuidance, type AgeTierId } from "@/lib/ageTier";
+// Wave 33 Job C — the education-level -> tier map (same one the
+// Arena route uses): a level the form actually offers wins the
+// tier, so an Elementary request is keyed as Elementary, never as
+// the account's profile tier.
+import { ageTierForEducationLevel } from "@/lib/arenaGenerate";
 import { resolveRequestAgeTier, validTierId } from "@/lib/requestAgeTier";
 import {
   depthFloor,
@@ -197,11 +202,11 @@ function keyFingerprint(input: string): string {
  * Middle. A failed profile read must never fail a generation.
  *
  * The tier resolution itself lives in lib/requestAgeTier.ts
- * (resolveRequestAgeTier, pure + unit-tested): the profile tier
- * WINS over the body tier — see there for why (Wave 21 Job A: the
- * body tier comes from client profile state that loads
- * asynchronously, so body-first gave the same user two different
- * cache keys for the same form).
+ * (resolveRequestAgeTier, pure + unit-tested): an explicitly picked
+ * education level first, then a valid body tier, then the profile
+ * tier, then Middle (Wave 33 Job C — see there for why the level
+ * wins and why body-first is the codebase's standing order; Wave 21
+ * Job A's profile-first flip is reverted by that change).
  */
 async function profileAgeTier(ctx: PlanContext): Promise<AgeTierId | null> {
   if (!ctx.user || !ctx.sb) return null;
@@ -218,19 +223,37 @@ async function profileAgeTier(ctx: PlanContext): Promise<AgeTierId | null> {
 }
 
 /**
- * Wave 10 — the tier for this request. The profile tier wins (see
- * lib/requestAgeTier.ts — Wave 21 Job A: the body tier comes from
- * client profile state that loads asynchronously, so body-first
- * gave the same user two different cache keys for the same form);
- * otherwise a valid tier in the body; otherwise Middle. A body
- * tier of "" or "nonsense" no longer silently becomes Middle while
- * a real profile tier exists.
+ * Wave 10 — the tier for this request (Wave 33 Job C order — see
+ * lib/requestAgeTier.ts): an explicitly picked education level
+ * wins, then a valid tier in the body, then the signed-in user's
+ * profile tier, otherwise Middle. Only a level the form actually
+ * offers counts: an empty pick ("", the form default) must NOT win,
+ * or it would mask the profile tier with
+ * ageTierForEducationLevel("")'s "middle" — the same guard the
+ * Arena route's resolveGameAgeTier uses. A body tier of "" or
+ * "nonsense" no longer silently becomes Middle while a real profile
+ * tier exists.
  */
 async function resolveRequestAgeTierForRequest(
   bodyTier: unknown,
-  ctx: PlanContext
+  ctx: PlanContext,
+  educationLevel?: string,
 ): Promise<AgeTierId> {
-  return resolveRequestAgeTier(bodyTier, await profileAgeTier(ctx));
+  // Wave 33 Job C — the Dec 10 fix: the form's level pick is the
+  // request's declared audience. Without this branch a
+  // form-declared Elementary request from a High-tier account
+  // resolved to High, was keyed as High, and was served the High
+  // School guide's cache entry.
+  const levelTier =
+    typeof educationLevel === "string" &&
+    levelGuidance(educationLevel) !== ""
+      ? ageTierForEducationLevel(educationLevel)
+      : null;
+  return resolveRequestAgeTier(
+    bodyTier,
+    await profileAgeTier(ctx),
+    levelTier,
+  );
 }
 
 /**
@@ -341,11 +364,16 @@ export async function POST(req: NextRequest) {
       }
     };
 
-    // Age & grade tier (Batch 4, B8; Wave 10): shapes wording,
+    // Age & grade tier (Batch 4, B8; Wave 10; Wave 33 Job C): shapes wording,
     // examples, difficulty and tutor tone. Resolved BEFORE the cache
     // key below, so the key carries the tier actually used — two
-    // students on different tiers never share a cached guide.
-    const tier = await resolveRequestAgeTierForRequest(ageTier, planGate.ctx);
+    // students on different tiers never share a cached guide. The
+    // form's education-level pick is the request's declared
+    // audience and wins the tier (Wave 33 Job C — the Dec 10 fix:
+    // without it an Elementary form pick from a High-tier account
+    // resolved to High and was served the High School guide); then
+    // a valid body tier, then the profile tier, then Middle.
+    const tier = await resolveRequestAgeTierForRequest(ageTier, planGate.ctx, educationLevel);
     // Full tier guidance (promptModifier + tutor tone) — the
     // vocabulary instruction lives in it: very simple words and
     // short sentences for K–2 / 3–5, precise academic language for

@@ -1,18 +1,22 @@
 /**
- * Tests for the request age-tier resolution (Wave 21 Job A).
+ * Tests for the request age-tier resolution (Wave 21 Job A, order
+ * revised Wave 33 Job C).
  * Run: npx tsx lib/requestAgeTier.test.ts
  * (Plain node:assert, no network.)
  *
- * The property under test: for a signed-in user the resolved tier
- * is STABLE across requests, because the guide cache key carries
- * it. The client sends effectiveAgeTier from profile state that
- * loads asynchronously — a generation fired before the profile
- * lands sends the "middle" fallback, a later one sends the real
- * profile tier — so body-first resolution gave the SAME user two
- * different cache keys for the SAME form, and the Dec 8 "Water
- * Cycle" repeat rebuilt from scratch. Profile-first fixes that:
- * the server reads the profile tier authoritatively (through the
- * token the client already sends) and it wins over the body tier.
+ * The property under test: the tier in the guide cache key is the
+ * tier the request was actually made at. Order — an explicitly
+ * picked education level first (its tier, passed in as levelTier),
+ * then a valid body tier, then the signed-in user's profile tier,
+ * then Middle. See lib/requestAgeTier.ts for why the level wins
+ * (Dec 10: an Elementary form pick from a High-tier account was
+ * keyed as High and served the High School guide) and why
+ * body-first is the codebase's standing order (resolveAgeTierId,
+ * the chat route, resolveGameAgeTier) even though Wave 21 Job A
+ * had flipped this route to profile-first for the pre-profile
+ * async race — that race now returns for the narrow case of a
+ * blank education level AND a generation fired before the client's
+ * profile state loads, and is documented in lib/requestAgeTier.ts.
  */
 import assert from "node:assert";
 import { resolveRequestAgeTier, validTierId } from "./requestAgeTier";
@@ -29,42 +33,64 @@ assert.equal(validTierId(null), null);
 assert.equal(validTierId(undefined), null);
 assert.equal(validTierId(42), null);
 
-// THE fix: the profile tier wins over the body tier — even when
-// the body carries the stale fallback the client sent before its
-// profile state loaded. Both generations of the same signed-in
-// user resolve to the same tier, so their cache keys agree.
+// Wave 33 Job C — the level branch: an explicitly picked education
+// level wins over BOTH the body tier and the profile tier, so a
+// form-declared Elementary request is keyed as Elementary even
+// when the account's profile tier is High (the Dec 10 bug).
 assert.equal(
-  resolveRequestAgeTier("middle", "high"),
-  "high",
-  "profile tier must win over a stale body tier"
+  resolveRequestAgeTier("high", "high", "upper-elementary"),
+  "upper-elementary",
+  "level tier must win over body and profile tiers"
 );
 assert.equal(
-  resolveRequestAgeTier("middle", "early-elementary"),
+  resolveRequestAgeTier("middle", "high", "high"),
+  "high",
+  "level tier wins even when body and profile agree on another tier"
+);
+assert.equal(
+  resolveRequestAgeTier("high", "high", "college-adult"),
+  "college-adult"
+);
+// No level picked (null/undefined): the level branch does not fire
+// — a missing level must never mask a real body/profile tier.
+assert.equal(resolveRequestAgeTier("high", "middle", null), "high");
+assert.equal(resolveRequestAgeTier("high", "middle"), "high");
+assert.equal(resolveRequestAgeTier("high", "middle", undefined), "high");
+
+// Wave 33 Job C — the standing order: a valid body tier wins over
+// the profile tier (resolveAgeTierId, the chat route,
+// resolveGameAgeTier all resolve body-first). The body tier is the
+// tier the request was made at — the client sends the loaded
+// profile tier (or the school-derived tier) as the body tier — so
+// for a signed-in user with a loaded profile the two agree, and
+// the order only matters when they disagree.
+assert.equal(
+  resolveRequestAgeTier("high", "middle"),
+  "high",
+  "valid body tier must win over the profile tier"
+);
+assert.equal(
+  resolveRequestAgeTier("early-elementary", "high"),
   "early-elementary"
 );
 assert.equal(
   resolveRequestAgeTier("college-adult", "middle"),
-  "middle",
-  "profile tier wins even when the body names a different real tier"
+  "college-adult"
 );
 
-// No profile tier (signed out, or none stored): the body tier is
-// the fallback — signed-out behaviour is unchanged.
+// No valid body tier: the profile tier is the fallback —
+// signed-out behaviour and the Assignment Builder path (which
+// sends no tier) are unchanged.
+assert.equal(resolveRequestAgeTier("", "high"), "high");
+assert.equal(resolveRequestAgeTier("nonsense", "high"), "high");
+assert.equal(resolveRequestAgeTier(undefined, "high"), "high");
+assert.equal(resolveRequestAgeTier(null, "high"), "high");
+
+// No profile tier either (signed out, or none stored): Middle.
 assert.equal(resolveRequestAgeTier("high", null), "high");
 assert.equal(resolveRequestAgeTier("", null), "middle");
 assert.equal(resolveRequestAgeTier("nonsense", null), "middle");
 assert.equal(resolveRequestAgeTier(undefined, null), "middle");
 assert.equal(resolveRequestAgeTier(null, null), "middle");
-
-// The repeat scenario, end to end at the resolver level: the first
-// generation's body tier is the pre-profile fallback ("middle"),
-// the repeat's body tier is the loaded profile tier ("high"), the
-// stored profile tier is "high" both times — the resolved tier is
-// "high" both times, so the exact and topic cache keys agree.
-assert.equal(
-  resolveRequestAgeTier("middle", "high"),
-  resolveRequestAgeTier("high", "high"),
-  "same user + same form must resolve to the same tier on both generations"
-);
 
 console.log("requestAgeTier.test: OK");

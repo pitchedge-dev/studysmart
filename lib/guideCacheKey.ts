@@ -142,8 +142,11 @@ export function topicFromText(text: string): string | null {
  * repeat with the SAME settings the original was built with
  * (the form defaults — level/timing/hours blank, quiz and
  * concepts on — are the settings to use when the original was
- * also built with defaults; the signed-in account must be the
- * same too, because the age tier comes from the profile).
+ * also built with defaults; the age tier must match too — Wave 33
+ * Job C: the tier comes from the form's level pick first, then
+ * the body tier, then the signed-in account's profile tier, so a
+ * repeat with a different level pick, or a different account when
+ * no level is picked, is a different key by design).
  *
  * Both keys are built ONLY through exactCacheKeyInput /
  * topicCacheKeyInput below, on both the store side and the
