@@ -184,6 +184,20 @@ export function shouldCloseAuthModalForNewAccount(
  * it fires. An admin redirect taken already is the only guard:
  * the page is navigating away anyway, and the modal unmounts.
  */
+/**
+ * Wave 32 Job F — the one-shot just-created scope, shared by the
+ * modal close (below) and the wizard gate (app/page.tsx): true
+ * only when this tab's modal session just created the account
+ * that is currently signed in. A returning user never sets
+ * signedUpUserId, so every rule scoped on this is inert for them.
+ */
+export function isJustCreatedAccount(
+  signedUpUserId: string | null,
+  userId: string | null,
+): boolean {
+  return signedUpUserId !== null && userId !== null && signedUpUserId === userId;
+}
+
 export function shouldCloseAuthModalForJustCreatedAccount(input: {
   /** The user id the modal just created, or null when this tab did not just sign up. */
   signedUpUserId: string | null;
@@ -192,11 +206,51 @@ export function shouldCloseAuthModalForJustCreatedAccount(input: {
   /** Whether the admin redirect has fired for this sign-in. */
   adminRouteTaken: boolean;
 }): boolean {
-  if (input.signedUpUserId === null) return false;
-  if (input.userId === null || input.userId !== input.signedUpUserId)
-    return false;
+  if (!isJustCreatedAccount(input.signedUpUserId, input.userId)) return false;
   if (input.adminRouteTaken) return false;
   return true;
+}
+
+/**
+ * Wave 32 Job F — the school whose panel may load EARLY, without
+ * waiting for the /api/school/detect round trip: the school from a
+ * COMPLETED school onboarding, when the onboarded role is a
+ * student (or absent — a completed school onboarding with no role
+ * recorded loads the school-student home, same as
+ * routeForOnboardedSchool(null, null)). Returns null for an
+ * individual choice (no school), an incomplete onboarding (the
+ * wizard has not chosen yet — the panel must wait for the choice,
+ * never guess from the email domain), and every non-student role
+ * (teachers / admins / tech never get the student panel — the
+ * portal route is theirs). The caller still runs detection for
+ * routing / flags / tasks; this only moves the panel's school
+ * earlier, and it loads the same school the normal path would
+ * (loadStudentSchool for an onboarded-school student), so an
+ * early load can never show a school the settled path would not.
+ * Uses the onboarding columns only — never the membership role
+ * state, which the detection effect's own closure may hold stale
+ * from a previous account.
+ */
+export function earlyPanelSchoolId(
+  onboardingState:
+    | {
+        completed: boolean | null;
+        schoolId: string | null;
+        role: OnboardingRole | null;
+      }
+    | null
+    | undefined,
+): string | null {
+  if (!onboardingState) return null;
+  if (onboardingState.completed !== true) return null;
+  if (!onboardingState.schoolId) return null;
+  if (
+    onboardingState.role !== null &&
+    onboardingState.role !== "student"
+  ) {
+    return null;
+  }
+  return onboardingState.schoolId;
 }
 
 /** Where a role's portal lives — a thin wrapper over roleRoute

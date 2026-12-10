@@ -141,6 +141,26 @@ export function friendSearchEmptyMessage(
 }
 
 /**
+ * Wave 32 Job F — the friends list's render state, mirroring
+ * lib/groupChats.ts groupChatsListState (same class, same fix):
+ * "loading" while the first (or any) load is in flight, "empty"
+ * only after a load completed with zero friends, "list"
+ * otherwise. The empty state is earned by a completed load, never
+ * assumed from a zero count — the count is zero before the first
+ * load has even started, and rendering the empty state then is
+ * the "Your friends (0) / No friends yet" flash.
+ */
+export type FriendsListState = "loading" | "empty" | "list";
+
+export function friendsListState(
+  loading: boolean,
+  friendCount: number,
+): FriendsListState {
+  if (loading) return "loading";
+  return friendCount === 0 ? "empty" : "list";
+}
+
+/**
  * Pure school rule: may these two people become friends?
  * `actorSchoolIds` / `otherSchoolIds` are each person's APPROVED
  * school_memberships school ids (empty = individual account).

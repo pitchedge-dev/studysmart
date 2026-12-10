@@ -25,6 +25,7 @@ import {
   filterProfilesToSchoolMembers,
   filterShareableFriends,
   friendSearchEmptyMessage,
+  friendsListState,
   listSameSchoolUserIds,
   loadOpenedAuthorIds,
   respondToFriendRequestChecked,
@@ -68,7 +69,14 @@ export default function Friends({
 }) {
   const [rows, setRows] = useState<FriendshipRow[]>([]);
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
-  const [loading, setLoading] = useState(false);
+  // Wave 32 Job F — loading starts TRUE (was false): the first
+  // paint happens before the mount effect's first list load runs,
+  // and with false + zero rows it rendered "Your friends (0) /
+  // No friends yet" for an account that has friends — the same
+  // class as the Wave 31 group-chats fix (loading initialised
+  // false). The list renders through friendsListState below:
+  // empty only after a completed load with zero friends.
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   /** Live partial-search matches (up to 8) — not just one exact hit. */
   const [results, setResults] = useState<Profile[]>([]);
@@ -133,40 +141,48 @@ export default function Friends({
   ) {
     const scope = scopeArg ?? (await getSchoolScope());
     setLoading(true);
-    const list = await listFriendships(user.id);
-    setRows(list);
-    const ids = list.flatMap((r) => [r.requester_id, r.addressee_id]);
-    const found = await getProfilesByIds([...new Set(ids)]);
-    const byId: Record<string, Profile> = {};
-    for (const p of found) byId[p.user_id] = p;
-    setProfiles(byId);
-    const accepted = list
-      .filter((r) => r.status === "accepted")
-      .map((r) => ({
-        friendshipId: r.id,
-        profile:
-          byId[r.requester_id === user.id ? r.addressee_id : r.requester_id] ??
-          null,
-      }));
-    // Sharing surfaces (GroupChats picker, YourGuides send-to-friend
-    // dropdown) only ever offer same-school friends to a school
-    // account. Until the scope has loaded, offer nothing — fail
-    // closed, never an unrestricted list. The "Your friends" list
-    // below is NOT filtered: grandfathered friendships stay visible.
-    // Staff Lounge (Wave 30 Job D): when staffOnlyIds is set, the
-    // staff set IS the scope — it is already loaded by the parent,
-    // so there is nothing to wait for, and it never includes
-    // students.
-    const shareScope = staffOnlyIds ?? scope.sameSchoolIds;
-    onFriendsChanged(
-      staffOnlyIds != null
-        ? filterShareableFriends(accepted, staffOnlyIds)
-        : scope.loaded
-          ? filterShareableFriends(accepted, shareScope)
-          : []
-    );
-    setLoading(false);
-    void loadSuggestions(list, scope);
+    let list: FriendshipRow[] | null = null;
+    try {
+      list = await listFriendships(user.id);
+      setRows(list);
+      const ids = list.flatMap((r) => [r.requester_id, r.addressee_id]);
+      const found = await getProfilesByIds([...new Set(ids)]);
+      const byId: Record<string, Profile> = {};
+      for (const p of found) byId[p.user_id] = p;
+      setProfiles(byId);
+      const accepted = list
+        .filter((r) => r.status === "accepted")
+        .map((r) => ({
+          friendshipId: r.id,
+          profile:
+            byId[r.requester_id === user.id ? r.addressee_id : r.requester_id] ??
+            null,
+        }));
+      // Sharing surfaces (GroupChats picker, YourGuides send-to-friend
+      // dropdown) only ever offer same-school friends to a school
+      // account. Until the scope has loaded, offer nothing — fail
+      // closed, never an unrestricted list. The "Your friends" list
+      // below is NOT filtered: grandfathered friendships stay visible.
+      // Staff Lounge (Wave 30 Job D): when staffOnlyIds is set, the
+      // staff set IS the scope — it is already loaded by the parent,
+      // so there is nothing to wait for, and it never includes
+      // students.
+      const shareScope = staffOnlyIds ?? scope.sameSchoolIds;
+      onFriendsChanged(
+        staffOnlyIds != null
+          ? filterShareableFriends(accepted, staffOnlyIds)
+          : scope.loaded
+            ? filterShareableFriends(accepted, shareScope)
+            : []
+      );
+    } finally {
+      // Wave 32 Job F — the load always settles: a throw mid-load
+      // must never strand the list on "Loading…" (with loading
+      // starting true now, the old code's missing finally would
+      // strand it there instead of on the false empty state).
+      setLoading(false);
+    }
+    if (list) void loadSuggestions(list, scope);
   }
 
   /**
@@ -225,6 +241,14 @@ export default function Friends({
   useEffect(() => {
     schoolScopePromiseRef.current = null;
     setSchoolScope({ loaded: false, sameSchoolIds: null });
+    // Wave 32 Job F — a new user never sees the previous account's
+    // rows (or their zero count) while the new load runs: clear the
+    // list and re-arm loading before the scope await, which
+    // refresh() below only sets after it resolves.
+    setRows([]);
+    setProfiles({});
+    setSuggestions([]);
+    setLoading(true);
     void (async () => {
       const scope = await getSchoolScope();
       await refresh(scope);
@@ -417,6 +441,13 @@ export default function Friends({
           const other = otherProfile(row);
           return other !== null && staffOnlyIds.has(other.user_id);
         });
+
+  // Wave 32 Job F — computed once: loading / empty / list (see the
+  // helper's contract — the empty state is only earned by a
+  // completed load with zero friends). The heading count is honest
+  // only after a load too: while loading it shows no count, never
+  // "(0)" for an account whose friends have not loaded yet.
+  const listState = friendsListState(loading, visibleAccepted.length);
 
   return (
     <div className="card p-5 sm:p-6">
@@ -783,15 +814,23 @@ export default function Friends({
 
       <div className="mt-5">
         <h3 className="text-sm font-bold tracking-tight">
-          {staffOnlyIds != null ? "Your staff friends" : "Your friends"} (
-          {visibleAccepted.length})
+          {staffOnlyIds != null ? "Your staff friends" : "Your friends"}
+          {listState !== "loading" && ` (${visibleAccepted.length})`}
         </h3>
-        {loading && (
+        {/* Wave 32 Job F — the list renders through
+            friendsListState: "loading" while the first (or any)
+            load is in flight, "empty" only after a load completed
+            with zero friends, "list" otherwise. The old render
+            keyed the empty state on `!loading && length === 0`
+            with loading starting false, so the first paint —
+            before the mount effect's first list load ran —
+            rendered "Your friends (0) / No friends yet" for an
+            account that has friends. */}
+        {listState === "loading" ? (
           <p className="mt-2 flex items-center gap-2 text-sm text-ink-400">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading…
           </p>
-        )}
-        {!loading && visibleAccepted.length === 0 && (
+        ) : listState === "empty" ? (
           <div className="mt-2 rounded-2xl border border-dashed border-brand-300 bg-white/70 p-5 text-center">
             <p className="text-sm font-bold text-ink-900">
               {staffOnlyIds != null
@@ -804,7 +843,7 @@ export default function Friends({
                 : "Search for a username above to add a friend. Once you are friends, you can send each other study guides."}
             </p>
           </div>
-        )}
+        ) : null}
         <div className="mt-2 space-y-2">
           {visibleAccepted.map((row) => {
             const p = otherProfile(row);

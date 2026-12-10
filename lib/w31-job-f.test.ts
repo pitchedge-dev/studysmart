@@ -267,7 +267,7 @@ assert.equal(
   shouldShowTeacherPortalLink({
     membershipRole: null,
     onboardingRole: null,
-    displayVersion: null,
+    storedSiteVersion: null,
     versionSettled: false,
   }),
   false,
@@ -277,7 +277,7 @@ assert.equal(
   shouldShowTeacherPortalLink({
     membershipRole: null,
     onboardingRole: null,
-    displayVersion: null,
+    storedSiteVersion: null,
     versionSettled: true,
   }),
   false,
@@ -287,7 +287,7 @@ assert.equal(
   shouldShowTeacherPortalLink({
     membershipRole: "student",
     onboardingRole: "student",
-    displayVersion: "student",
+    storedSiteVersion: "student",
     versionSettled: true,
   }),
   false,
@@ -297,7 +297,7 @@ assert.equal(
   shouldShowTeacherPortalLink({
     membershipRole: "teacher",
     onboardingRole: null,
-    displayVersion: null,
+    storedSiteVersion: null,
     versionSettled: true,
   }),
   true,
@@ -307,7 +307,7 @@ assert.equal(
   shouldShowTeacherPortalLink({
     membershipRole: null,
     onboardingRole: "teacher",
-    displayVersion: null,
+    storedSiteVersion: null,
     versionSettled: true,
   }),
   true,
@@ -317,7 +317,7 @@ assert.equal(
   shouldShowTeacherPortalLink({
     membershipRole: "school_admin",
     onboardingRole: null,
-    displayVersion: null,
+    storedSiteVersion: null,
     versionSettled: true,
   }),
   true,
@@ -327,11 +327,11 @@ assert.equal(
   shouldShowTeacherPortalLink({
     membershipRole: null,
     onboardingRole: null,
-    displayVersion: "teacher",
+    storedSiteVersion: "teacher",
     versionSettled: true,
   }),
   true,
-  "(2) link: explicit Teacher display version — shown",
+  "(2) link: explicit Teacher stored choice — shown",
 );
 
 // ---------------------------------------------------------------------------
