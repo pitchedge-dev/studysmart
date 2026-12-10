@@ -48,7 +48,24 @@ import {
   weakConcepts,
   type ErrorAnswerInput,
 } from "@/lib/errorTracking";
-import { clearGuestActivity, useActivity } from "@/lib/activity";
+import { clearGuestActivity, isStudyDay, useActivity } from "@/lib/activity";
+import {
+  applyPetEggDailyCheck,
+  computeProtectedStreak,
+  eggDisplayName,
+  isPetEggDead,
+  petDisplayName,
+  recordEggActivity,
+  type PetEggState,
+} from "@/lib/petEgg";
+import {
+  clearGuestPetEgg,
+  ensurePetEggForUser,
+  savePetEgg,
+  syncPetEggToSupabase,
+} from "@/lib/petEggStore";
+import { notifyPetDeath } from "@/lib/petDeathNotify";
+import { loadShop } from "@/lib/shopStore";
 import {
   FINAL_REVIEW_CHECKPOINT_KEY,
   checkpointKeyForModule,
@@ -1540,6 +1557,121 @@ export default function Home() {
   // Streaks + XP + daily goal, from real activity only (0 for a new user).
   const activity = useActivity(user?.id ?? null);
 
+  // Study Mascot egg (Wave 34 Job A) — the account's ONE egg, created
+  // exactly once the first time this account loads (a brand-new account
+  // loads with no stored egg, so creation here IS account creation for
+  // the egg). Legacy shop shields / accessories are adopted at creation
+  // only, never on later loads — see lib/petEggStore.ts.
+  const [petEgg, setPetEgg] = useState<PetEggState | null>(null);
+
+  const handlePetEggChange = useCallback(
+    (next: PetEggState) => {
+      const userId = user?.id ?? null;
+      setPetEgg(next);
+      savePetEgg(userId, next);
+      void syncPetEggToSupabase(userId, next);
+    },
+    [user?.id]
+  );
+
+  useEffect(() => {
+    const userId = user?.id ?? null;
+    const legacyShop = loadShop();
+    const egg = ensurePetEggForUser(userId, todayKey(), {
+      shieldsOwned: legacyShop.shieldsOwned,
+      accessoryIds: legacyShop.ownedIds,
+    });
+    setPetEgg(egg);
+    void syncPetEggToSupabase(userId, egg);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  // Shield-aware streak (Wave 34): the freeze is applied by the walk
+  // itself — a gap day spends a shield instead of breaking the streak.
+  // The old code never did this: the Wake Up button only decremented
+  // a counter while computeStreak still reset on the gap day.
+  const protectedStreak = useMemo(() => {
+    if (!petEgg || isPetEggDead(petEgg)) {
+      return {
+        streak: activity.streak,
+        shieldsOwned: petEgg?.shieldsOwned ?? 0,
+        shieldedDates: petEgg?.shieldedDates ?? [],
+      };
+    }
+    const days: Record<string, boolean> = {};
+    for (const [key, day] of Object.entries(activity.state.days)) {
+      days[key] = isStudyDay(day);
+    }
+    return computeProtectedStreak({
+      days,
+      shieldsOwned: petEgg.shieldsOwned,
+      shieldedDates: petEgg.shieldedDates,
+      today: todayKey(),
+    });
+  }, [activity.state.days, activity.streak, petEgg]);
+
+  // Persist shields the protected-streak walk spent (shielded dates
+  // only ever grow, so the length + count guard below is a complete
+  // "nothing changed" check — no setState loop).
+  useEffect(() => {
+    if (!petEgg || isPetEggDead(petEgg)) return;
+    if (
+      protectedStreak.shieldsOwned === petEgg.shieldsOwned &&
+      protectedStreak.shieldedDates.length === petEgg.shieldedDates.length
+    ) {
+      return;
+    }
+    const next: PetEggState = {
+      ...petEgg,
+      shieldsOwned: protectedStreak.shieldsOwned,
+      shieldedDates: protectedStreak.shieldedDates,
+    };
+    setPetEgg(next);
+    const userId = user?.id ?? null;
+    savePetEgg(userId, next);
+    void syncPetEggToSupabase(userId, next);
+  }, [protectedStreak, petEgg, user?.id]);
+
+  // Daily egg lifecycle (Wave 34): record today's activity on the egg,
+  // then run the hatch/death check with the shield-aware streak. On a
+  // fresh pet death, fire the pet-death email trigger exactly once
+  // (the route's (recipient_id, died_at) upsert is the second layer).
+  useEffect(() => {
+    if (!activity.ready || !petEgg) return;
+    const today = todayKey();
+    let next = petEgg;
+    if (isStudyDay(activity.state.days[today])) {
+      const recorded = recordEggActivity(next, today);
+      if (recorded) next = recorded;
+    }
+    const wasDead = isPetEggDead(next);
+    const checked = applyPetEggDailyCheck(next, {
+      streak: protectedStreak.streak,
+      today,
+    });
+    if (checked !== next) {
+      next = checked;
+      const userId = user?.id ?? null;
+      setPetEgg(next);
+      savePetEgg(userId, next);
+      void syncPetEggToSupabase(userId, next);
+    }
+    if (!wasDead && isPetEggDead(next) && next.hatched && next.petDiedAt) {
+      void notifyPetDeath({
+        petName: petDisplayName(next),
+        eggName: eggDisplayName(next),
+        diedAt: next.petDiedAt,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activity.ready,
+    activity.state.days,
+    petEgg,
+    protectedStreak.streak,
+    user?.id,
+  ]);
+
   /* Teacher metrics sync (Dec 5, job 3): a student's own device
      syncs Music /100 + Pomodoro minutes to Supabase so the teacher
      tracker can read them. Best-effort, once per sign-in, never
@@ -2947,6 +3079,7 @@ export default function Home() {
         // opt-in key did the same for its checkbox. Signed-in
         // state lives under per-user keys and is untouched.
         clearGuestActivity();
+        clearGuestPetEgg();
         clearGuestBrainSaverOptIn();
       }
       refreshAuth();
@@ -6010,6 +6143,9 @@ export default function Home() {
             streak={activity.streak}
             lastStudyDate={lastStudyDate}
             todayKey={todayKey()}
+            egg={petEgg}
+            onEggChange={handlePetEggChange}
+            displayStreak={protectedStreak.streak}
           />
           <div id="syllabus-scanner">
             <SyllabusScanner

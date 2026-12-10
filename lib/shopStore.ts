@@ -59,6 +59,17 @@ export function equipItem(state: ShopState, itemId: string): ShopState {
   return next;
 }
 
+/** Spend XP without buying an item (e.g. a Streak Shield, whose count
+ *  now lives on the egg — see lib/petEgg.ts). Returns the new state,
+ *  or null when unaffordable. */
+export function spendXp(state: ShopState, xpCost: number, totalXp: number): ShopState | null {
+  const balance = totalXp - state.spentXp;
+  if (balance < xpCost) return null;
+  const next = { ...state, spentXp: state.spentXp + xpCost };
+  saveShop(next);
+  return next;
+}
+
 /** Buy one Streak Shield (50 XP). Returns the new state, or null when unaffordable. */
 export function buyShield(state: ShopState, totalXp: number, costXp: number): ShopState | null {
   if (totalXp - state.spentXp < costXp) return null;
