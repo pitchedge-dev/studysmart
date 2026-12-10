@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { GraduationCap, Loader2, Plus } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
 import { normalizeClassCode } from "@/lib/classCodes";
@@ -35,13 +35,39 @@ export type JoinedClass = {
   joinedAt: string | null;
 };
 
-export default function JoinClassButton() {
+export default function JoinClassButton({
+  initialCode,
+  onInitialCodeConsumed,
+}: {
+  /**
+   * Wave 34 Job E — a class code from a scanned QR (`/?section=
+   * tasks&classCode=ALGEBRA-P2`): the dialog opens pre-filled with
+   * it. The student still taps Join themselves — a scan never
+   * auto-joins, and the join route still checks the school
+   * membership. Consumed once per mount; onInitialCodeConsumed
+   * fires when it is consumed so the parent can clear the code
+   * and never re-open the dialog on a later visit to Tasks.
+   */
+  initialCode?: string | null;
+  onInitialCodeConsumed?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [classes, setClasses] = useState<JoinedClass[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const initialConsumed = useRef(false);
+
+  useEffect(() => {
+    if (initialConsumed.current) return;
+    const normalized = initialCode ? normalizeClassCode(initialCode) : null;
+    if (!normalized) return;
+    initialConsumed.current = true;
+    setCode(normalized);
+    setOpen(true);
+    onInitialCodeConsumed?.();
+  }, [initialCode, onInitialCodeConsumed]);
 
   const loadMine = useCallback(async () => {
     setListError(null);

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSupabase } from "@/lib/supabase";
+import { buildClassJoinUrl } from "@/lib/classCodeQr";
 
 /**
  * ClassCodeGenerator — the school's class codes (Wave 8, Dec 6 2026).
@@ -79,6 +80,15 @@ export default function ClassCodeGenerator({
   const [createError, setCreateError] = useState<string | null>(null);
   const [createMsg, setCreateMsg] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  /** Wave 34 Job E — the class code whose QR is open, and the
+   *  generated QR image (a data URL drawn client-side from the
+   *  join link — no third-party QR service is ever called, same
+   *  pattern as the Battle Arena lobby QR). */
+  const [qrFor, setQrFor] = useState<string | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [qrBusy, setQrBusy] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
   /** The auto-create runs once per mount — the list refresh after
    *  a create must not trigger a second initial code. */
   const autoTried = useRef(false);
@@ -176,6 +186,54 @@ export default function ClassCodeGenerator({
     }
   }
 
+  /** Build (or toggle off) the QR for one class code. The QR
+   *  encodes the join link (/?section=tasks&classCode=…) — a
+   *  student scanning it lands on the Hub with the Join Class
+   *  dialog pre-filled; they still tap Join themselves, and the
+   *  join route still checks their school membership. A failure
+   *  just leaves no QR image, with the reason shown inline. */
+  async function showQr(code: string) {
+    if (qrFor === code) {
+      setQrFor(null);
+      setQrDataUrl(null);
+      setQrError(null);
+      return;
+    }
+    const url = buildClassJoinUrl(window.location.origin, code);
+    if (!url) {
+      setQrFor(code);
+      setQrDataUrl(null);
+      setQrError("Couldn't build the join link for this code.");
+      return;
+    }
+    setQrFor(code);
+    setQrDataUrl(null);
+    setQrError(null);
+    setCopiedLink(false);
+    setQrBusy(true);
+    try {
+      const QRCode = (await import("qrcode")).default;
+      const dataUrl = await QRCode.toDataURL(url, { width: 220, margin: 1 });
+      setQrDataUrl(dataUrl);
+    } catch {
+      setQrError("Couldn't draw the QR code — copy the join link below instead.");
+    } finally {
+      setQrBusy(false);
+    }
+  }
+
+  async function copyJoinLink(code: string) {
+    const url = buildClassJoinUrl(window.location.origin, code);
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setQrError(`Copy didn't work — the join link is ${url}.`);
+    }
+  }
+
   if (loading) {
     return (
       <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
@@ -193,6 +251,8 @@ export default function ClassCodeGenerator({
       <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
         Write a code on the board and students join that class with it. Each code is yours to
         name — one per period or section, e.g. ALGEBRA-P2, BIO-HONORS.
+        Or project the QR: a student scans it with their phone and lands on StudySMART with
+        the Join Class dialog already filled in.
         {isAdminView
           ? " As School Admin you see every teacher's codes for the school."
           : " You see every teacher's codes for the school — the name next to each code is the teacher who made it."}
@@ -247,6 +307,60 @@ export default function ClassCodeGenerator({
               >
                 {copiedCode === c.code ? "Copied!" : "Copy code"}
               </button>
+              <button
+                type="button"
+                onClick={() => void showQr(c.code)}
+                aria-expanded={qrFor === c.code}
+                className="rounded-lg border border-ink-300 px-3 py-1 text-xs font-bold dark:border-ink-600"
+              >
+                {qrFor === c.code ? "Hide QR" : "Show QR"}
+              </button>
+              {qrFor === c.code && (
+                <div className="w-full rounded-xl border border-ink-200 bg-white p-3 dark:border-ink-700 dark:bg-ink-900">
+                  {qrBusy && (
+                    <p className="text-sm text-ink-500 dark:text-ink-400">Drawing the QR code…</p>
+                  )}
+                  {qrError && (
+                    <p role="alert" className="text-sm font-semibold text-red-700 dark:text-red-200">
+                      {qrError}
+                    </p>
+                  )}
+                  {qrDataUrl && (
+                    <div className="flex flex-wrap items-start gap-3">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={qrDataUrl} alt={`QR code to join ${c.name}`} width={160} height={160} className="h-40 w-40 rounded-lg bg-white" />
+                      <div className="min-w-0 flex-1 text-sm">
+                        <p className="font-bold text-ink-900 dark:text-white">
+                          Scan to join {c.name}
+                        </p>
+                        <p className="mt-1 break-all text-xs text-ink-500 dark:text-ink-400">
+                          {buildClassJoinUrl(window.location.origin, c.code) ?? ""}
+                        </p>
+                        <p className="mt-1 text-xs text-ink-500 dark:text-ink-400">
+                          Students sign in with their school account first — the code is
+                          filled in for them, and they tap Join themselves.
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <a
+                            href={qrDataUrl}
+                            download={`studysmart-class-${c.code}.png`}
+                            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                          >
+                            Download PNG
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void copyJoinLink(c.code)}
+                            className="rounded-lg border border-ink-300 px-3 py-1.5 text-xs font-bold dark:border-ink-600"
+                          >
+                            {copiedLink ? "Link copied!" : "Copy join link"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </li>
           ))}
         </ul>
