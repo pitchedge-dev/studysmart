@@ -116,7 +116,10 @@ export function tierForGradeRange(minGrade: number | null, maxGrade: number | nu
  *  as whole words (case-insensitive) so "class" never trips "ass".
  *  The list is deliberately short and unambiguous — it catches
  *  clear-cut profanity and self-harm / hate / adult-theme terms, and
- *  the generation prompts carry the fuller safety instruction. */
+ *  the generation prompts carry the fuller safety instruction.
+ *  Wave 31 Job F: a term that is also standard academic vocabulary
+ *  ("sex" in "sex cells") is exempted ONLY inside the exact phrases
+ *  in ACADEMIC_PHRASES_BY_TERM below — a bare use still flags. */
 const BLOCKED_WORDS = [
   // Profanity
   "fuck", "shit", "bitch", "bastard", "damn", "crap", "hell",
@@ -146,6 +149,55 @@ const SENSITIVE_PATTERNS = SENSITIVE_TOPICS.map(
   (w) => new RegExp(`\\b${w}\\b`, "i")
 );
 
+/**
+ * Wave 31 Job F — standard academic vocabulary that contains a
+ * blocked / sensitive term. A Cell Division guide legitimately
+ * says "sex cells" and "sex chromosomes" (meiosis), "cell death"
+ * (apoptosis), and a genetics guide says "naked DNA" — the
+ * whole-word blocklist below flags the bare word and the whole
+ * guide is refused with "adjust your notes", even though the
+ * student's notes are innocent and the flagged words are the
+ * model's own standard biology vocabulary (Dec 10 combined
+ * re-test: the live /api/generate repeat failed twice on "Cell
+ * Division"). Each entry is the exact phrase the term may appear
+ * in; a use outside such a phrase still flags. The check strips
+ * every academic-phrase occurrence and re-tests the bare pattern
+ * on what is left, so one "sex cells" plus one standalone "sex"
+ * still refuses — the allowlist never launders a real use.
+ */
+const ACADEMIC_PHRASES_BY_TERM: Record<string, string[]> = {
+  sex: [
+    "\\bsex cells?\\b",
+    "\\bsex chromosomes?\\b",
+    "\\bsex determination\\b",
+    "\\bsex-linked\\b",
+  ],
+  death: ["\\bcell death\\b", "\\bprogrammed cell death\\b"],
+  dying: ["\\bdying cells?\\b"],
+  naked: ["\\bnaked dna\\b"],
+};
+
+/** True when `pattern` still matches `text` once every academic
+ *  phrase for `term` has been removed from it. Never throws. */
+function hasNonAcademicMatch(
+  text: string,
+  term: string,
+  pattern: RegExp,
+): boolean {
+  let stripped = text;
+  for (const source of ACADEMIC_PHRASES_BY_TERM[term] ?? []) {
+    try {
+      stripped = stripped.replace(new RegExp(source, "gi"), " ");
+    } catch {
+      // A bad phrase pattern never breaks moderation — the bare
+      // pattern below still runs on the unstripped text.
+      stripped = text;
+      break;
+    }
+  }
+  return pattern.test(stripped);
+}
+
 export type ModerationResult =
   | { ok: true }
   | { ok: false; reason: string; matched: string };
@@ -156,14 +208,19 @@ export type ModerationResult =
 export function moderateText(text: string, tierId: AgeTierId): ModerationResult {
   if (!text) return { ok: true };
   for (let i = 0; i < BLOCKED_PATTERNS.length; i++) {
-    if (BLOCKED_PATTERNS[i].test(text)) {
+    // Wave 31 Job F — a blocked word inside standard academic
+    // vocabulary ("sex cells" in a meiosis guide) is not a
+    // violation; only a use outside an academic phrase flags.
+    if (hasNonAcademicMatch(text, BLOCKED_WORDS[i] ?? "", BLOCKED_PATTERNS[i])) {
       return { ok: false, reason: "blocked-term", matched: BLOCKED_WORDS[i] ?? "" };
     }
   }
   const tier = ageTierById(tierId);
   if (tier.strictChildSafety) {
     for (let i = 0; i < SENSITIVE_PATTERNS.length; i++) {
-      if (SENSITIVE_PATTERNS[i].test(text)) {
+      // Wave 31 Job F — same academic-use rule for sensitive
+      // topics ("cell death" / apoptosis in a Cell Division guide).
+      if (hasNonAcademicMatch(text, SENSITIVE_TOPICS[i] ?? "", SENSITIVE_PATTERNS[i])) {
         return { ok: false, reason: "sensitive-topic", matched: SENSITIVE_TOPICS[i] ?? "" };
       }
     }

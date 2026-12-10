@@ -33,6 +33,7 @@ import {
   createGroup,
   deleteGroup,
   getGroupMembers,
+  groupChatsListState,
   isGroupCreator,
   leaveGroup,
   listGroupMessages,
@@ -81,7 +82,14 @@ export default function GroupChats({
 }) {
   const [summaries, setSummaries] = useState<GroupChatSummary[]>([]);
   const [senderProfiles, setSenderProfiles] = useState<Record<string, Profile>>({});
-  const [loading, setLoading] = useState(false);
+  // Wave 31 Job F — starts TRUE: the first paint is "Loading your
+  // groups…", never the empty state. The old `false` initial value
+  // rendered "No group chats yet" on the very first paint (before
+  // the mount effect's first list load ran) — the Dec 10 combined
+  // re-test's false empty state, twice on first load, for an
+  // account that has groups. The empty state renders only after a
+  // load completes with zero groups (groupChatsListState below).
+  const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Create-group form.
@@ -127,22 +135,30 @@ export default function GroupChats({
 
   async function refreshList() {
     setLoading(true);
-    const list = await listMyGroups(user.id);
-    setSummaries(list);
-    const senderIds = [
-      ...new Set(
-        list
-          .map((s) => s.lastMessage?.sender_id)
-          .filter((id): id is string => Boolean(id))
-      ),
-    ];
-    if (senderIds.length > 0) {
-      const found = await getProfilesByIds(senderIds);
-      const byId: Record<string, Profile> = {};
-      for (const p of found) byId[p.user_id] = p;
-      setSenderProfiles(byId);
+    try {
+      const list = await listMyGroups(user.id);
+      setSummaries(list);
+      const senderIds = [
+        ...new Set(
+          list
+            .map((s) => s.lastMessage?.sender_id)
+            .filter((id): id is string => Boolean(id))
+        ),
+      ];
+      if (senderIds.length > 0) {
+        const found = await getProfilesByIds(senderIds);
+        const byId: Record<string, Profile> = {};
+        for (const p of found) byId[p.user_id] = p;
+        setSenderProfiles(byId);
+      }
+    } finally {
+      // Wave 31 Job F — the load always settles: a throw mid-load
+      // must never strand the list on "Loading…" (or, with the old
+      // initial value, on the false empty state). listMyGroups
+      // itself returns [] on failure, but the profile lookup above
+      // is a second await — the finally covers both.
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   useEffect(() => {
@@ -880,6 +896,10 @@ export default function GroupChats({
   }
 
   // -- Render: group list + create ---------------------------------------
+  // Wave 31 Job F — computed once: loading / empty / list (see the
+  // helper's contract — the empty state is only earned by a
+  // completed load with zero groups).
+  const listState = groupChatsListState(loading, summaries.length);
   return (
     <div>
       <h3 className="flex items-center gap-2 text-base font-extrabold tracking-tight">
@@ -892,11 +912,18 @@ export default function GroupChats({
       </p>
       {notice && <p className="feedback-neutral mt-3">{notice}</p>}
 
-      {loading ? (
+      {/* Wave 31 Job F — the list renders through
+          groupChatsListState: "loading" while the first (or any)
+          load is in flight, "empty" only after a load completed
+          with zero groups, "list" otherwise. The old nested
+          ternary keyed the empty state on `summaries.length === 0`
+          alone, which is also true before the first load has even
+          started. */}
+      {listState === "loading" ? (
         <p className="mt-3 flex items-center gap-2 text-sm text-ink-400">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading your groups…
         </p>
-      ) : summaries.length === 0 ? (
+      ) : listState === "empty" ? (
         <div className="mt-3 rounded-2xl border border-dashed border-brand-300 bg-white/70 p-5 text-center">
           <p className="text-sm font-bold text-ink-900">
             No group chats yet — create one with your friends

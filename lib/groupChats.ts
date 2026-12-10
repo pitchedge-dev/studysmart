@@ -71,6 +71,29 @@ export type GroupChatSummary = {
   lastMessage: GroupChatMessageRow | null;
 };
 
+/**
+ * Wave 31 Job F — which state the group-chats list is in. The
+ *  empty state ("No group chats yet") may render ONLY after a load
+ *  has actually completed with zero groups: while `loading` is
+ *  true the list is still unknown, so it renders "loading" — never
+ *  the empty state. The Dec 10 combined re-test saw the false
+ *  empty state twice on first load: `loading` initialised to
+ *  false, so the first paint (before the mount effect's first
+ *  list load ran) rendered "No group chats yet" for an account
+ *  that has groups. The component initialises `loading` to true
+ *  and renders through this helper, so the first paint is the
+ *  loading line and the empty state is earned, not assumed.
+ */
+export type GroupChatsListState = "loading" | "empty" | "list";
+
+export function groupChatsListState(
+  loading: boolean,
+  groupCount: number,
+): GroupChatsListState {
+  if (loading) return "loading";
+  return groupCount === 0 ? "empty" : "list";
+}
+
 export type GroupWriteResult = {
   ok: boolean;
   /** True when the write failed only because migration 0010 is not

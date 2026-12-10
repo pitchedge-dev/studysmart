@@ -46,6 +46,7 @@ import {
   registerSchool,
   setMembershipRole,
   setMembershipStatus,
+  unansweredSchoolQuestions,
   type SchedulePeriodRow,
   type SchoolMembership,
   type SchoolQuestion,
@@ -166,6 +167,12 @@ export default function SchoolAdminPage() {
   const loadRunIdRef = useRef(0);
   const [section, setSection] = useState<SectionId>("schedule");
   const [notice, setNotice] = useState<string | null>(null);
+  /** Wave 31 Job F — unanswered "Ask My Teacher" questions for
+   *  this school, for the banner above the portal content (see the
+   *  render below and the effect after handleNavigate). */
+  const [unansweredQuestions, setUnansweredQuestions] = useState<
+    SchoolQuestion[]
+  >([]);
   const [signingOut, setSigningOut] = useState(false);
   /** The signed-in Supabase user + profile (nav avatar menu /
    *  account modal). */
@@ -361,6 +368,33 @@ export default function SchoolAdminPage() {
     setSection(next);
     window.history.replaceState(null, "", `/school-admin?tab=${next}`);
   }, []);
+
+  /** Wave 31 Job F — keep the unanswered-questions banner fresh:
+   *  load on school change and poll every 30s, so a question a
+   *  student sends while the portal is already open surfaces
+   *  without a reload (the Tasks section itself only loads on
+   *  mount). The list is newest-first, so the banner previews the
+   *  latest unanswered question. Cleared when there is no school
+   *  (or the school changes) — a stale count must never survive
+   *  into another school's portal. */
+  useEffect(() => {
+    if (!school?.id) {
+      setUnansweredQuestions([]);
+      return;
+    }
+    const schoolId = school.id;
+    let cancelled = false;
+    const loadUnanswered = async () => {
+      const all = await listSchoolQuestions(schoolId);
+      if (!cancelled) setUnansweredQuestions(unansweredSchoolQuestions(all));
+    };
+    void loadUnanswered();
+    const t = setInterval(() => void loadUnanswered(), 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [school?.id]);
 
   /** Period switcher: pick a period and jump to its schedule detail.
    *  "All classes" (null) clears the task filter without moving tabs. */
@@ -665,6 +699,37 @@ export default function SchoolAdminPage() {
           <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
             {notice}
           </p>
+        )}
+
+        {/* Wave 31 Job F — unanswered student questions, visible on
+            EVERY tab: the "Ask My Teacher" list lives inside the
+            Tasks tab (at the bottom of a long page) and the portal
+            defaults to Schedule, so the Dec 10 re-test's first
+            "Message your teacher" send was never directly seen in
+            the portal. The banner names the count and previews the
+            newest unanswered question, and jumps to Tasks to reply. */}
+        {unansweredQuestions.length > 0 && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40">
+            <p className="font-bold text-amber-900 dark:text-amber-100">
+              {unansweredQuestions.length} unanswered student question
+              {unansweredQuestions.length === 1 ? "" : "s"}
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-amber-800/90 dark:text-amber-200/80">
+              &ldquo;
+              {(unansweredQuestions[0]?.question ?? "").slice(0, 160)}
+              {(unansweredQuestions[0]?.question ?? "").length > 160
+                ? "…"
+                : ""}
+              &rdquo;
+            </p>
+            <button
+              type="button"
+              onClick={() => handleNavigate("tasks")}
+              className="mt-3 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-bold text-white"
+            >
+              View in Tasks
+            </button>
+          </div>
         )}
 
         {section === "schedule" && (
@@ -1829,7 +1894,7 @@ function TasksSection({
     }
   };
 
-  const unanswered = questions.filter((q) => !q.answer);
+  const unanswered = unansweredSchoolQuestions(questions);
   const visibleTasks = classFilter
     ? tasks.filter((t) => t.class_name === classFilter)
     : tasks;

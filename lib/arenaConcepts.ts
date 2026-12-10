@@ -342,6 +342,25 @@ export function avoidNamesForRegenerate(
 }
 
 /**
+ * Wave 31 Job F — the set the picker shows after a "New ideas"
+ *  attempt. A fresh set replaces the old one; a FAILED attempt
+ *  (`fresh === null` — the provider was busy, the fetch failed,
+ *  the returned set did not validate) KEEPS the old set. The Dec
+ *  10 combined re-test's click 1 failed with the provider-busy
+ *  error AND wiped the four ideas on screen, because the caller
+ *  cleared the set before the fetch and only a success ever
+ *  replaced it — the student lost the ideas they were choosing
+ *  from and had nothing to retry from. A failed refresh shows its
+ *  error alongside the old ideas, never an empty picker.
+ */
+export function conceptsAfterRefresh(
+  previous: ArenaConcept[] | null,
+  fresh: ArenaConcept[] | null,
+): ArenaConcept[] | null {
+  return fresh ?? previous;
+}
+
+/**
  * The instruction the full-game build gets for a chosen concept —
  * the same shape as the chosen-template instruction in the route:
  * keep this concept's name, mechanic and style, and build the FULL

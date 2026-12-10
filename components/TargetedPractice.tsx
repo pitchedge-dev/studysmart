@@ -8,6 +8,10 @@ import type { AgeTierId } from "@/lib/ageTier";
 import { resolveClientAgeTier } from "@/lib/clientAgeTier";
 import { gradeShortAnswer } from "@/lib/gradeAnswerClient";
 import {
+  practiceGroupsForDisplay,
+  type PracticeGroupDisplay,
+} from "@/lib/targetedPractice";
+import {
   updateGuideProgress,
 } from "@/lib/guideProgress";
 import WhyWrongList, { type WhyWrongEntryLike } from "./WhyWrongList";
@@ -228,9 +232,19 @@ export default function TargetedPractice({
     }
   }
 
-  const groups = modules.flatMap((m, mi) =>
-    m.practice.map((g, gi) => ({ group: g, moduleIdx: mi, groupIdx: gi }))
-  );
+  // Wave 31 Job F — flattened through practiceGroupsForDisplay:
+  // the same groups in the same order, with `showModuleLabel`
+  // flagging the ones whose concept title repeats anywhere in the
+  // guide (the Moon guide's "Orbit and phases" in module 1 and
+  // module 2) so the card can name its module. Nothing is merged
+  // and no index changes — the answer keys below are
+  // `${moduleIdx}-${groupIdx}-${problemIdx}`, and shifting them
+  // would land stored progress on the wrong problems.
+  const groups: (PracticeGroupDisplay & { group: PracticeGroup })[] =
+    practiceGroupsForDisplay(modules).map((g) => ({
+      ...g,
+      group: modules[g.moduleIdx]?.practice[g.groupIdx] as PracticeGroup,
+    }));
 
   function reportTotals(
     next: Record<string, { picked: string; correct: boolean }>
@@ -342,7 +356,8 @@ export default function TargetedPractice({
         </p>
       </div>
 
-      {groups.map(({ group, moduleIdx, groupIdx }) => {
+      {groups.map(
+        ({ group, moduleIdx, groupIdx, moduleNumber, moduleTitle, showModuleLabel }) => {
         const groupKey = `${moduleIdx}-${groupIdx}`;
         const allProblems = [...group.problems, ...(extraProblems[groupKey] ?? [])];
         const correctCount = allProblems.filter((p, pi) => {
@@ -358,7 +373,23 @@ export default function TargetedPractice({
             className="card card-hover p-5 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-semibold">{group.conceptTitle}</h3>
+              <div className="min-w-0">
+                <h3 className="font-semibold">{group.conceptTitle}</h3>
+                {/* Wave 31 Job F — this concept title appears in
+                    more than one module, so the card names its
+                    module: without it the Moon guide showed two
+                    identical "Orbit and phases" headings and the
+                    module-2 problems read as module-1's. Unique
+                    titles render exactly as before (no label). */}
+                {showModuleLabel && (
+                  <p className="mt-0.5 text-xs font-semibold text-ink-400">
+                    Module {moduleNumber}
+                    {moduleTitle && moduleTitle !== group.conceptTitle
+                      ? ` · ${moduleTitle}`
+                      : ""}
+                  </p>
+                )}
+              </div>
               <span className="chip">
                 {correctCount} of {allProblems.length} correct
                 {answeredCount > 0 && answeredCount < allProblems.length

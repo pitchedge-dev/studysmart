@@ -19,11 +19,12 @@ import type { AccountSection } from "@/lib/navGroups";
 import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
   resolveAccountPlanDisplay,
+  resolveDisplaySiteVersion,
   resolveEffectiveToggleUnlocked,
   resolveEnteredCode,
-  resolveKnownSiteVersion,
   resolveModalDisplayVersion,
   routeAfterVersionSwitch,
+  shouldShowTeacherPortalLink,
   SITE_VERSION_DESCRIPTIONS,
   SITE_VERSION_LABELS,
   SITE_VERSIONS,
@@ -152,6 +153,7 @@ export default function AuthModal({
   verifiedTrialCode,
   showUnregisteredSchoolBanner,
   onSignUpSuccess,
+  onboardingSetupOpen,
 }: {
   open: boolean;
   onClose: () => void;
@@ -250,6 +252,20 @@ export default function AuthModal({
    * & billing block below. False / unset hides it.
    */
   showUnregisteredSchoolBanner?: boolean;
+  /**
+   * Wave 31 Job F — whether this account's onboarding setup is
+   * still OPEN (incomplete and not skipped/dismissed). While open
+   * and no per-account version source (stored choice, onboarding
+   * role, membership role) says anything, the modal shows
+   * "Loading your version…" instead of the shared device mirror:
+   * a just-created teacher-to-be has no role recorded yet, and
+   * the mirror's "Student" is the Dec 10 re-test's flash. False
+   * (setup decided — complete or skipped) keeps the mirror /
+   * student default for a genuine individual learner; omitted
+   * (callers that do not track onboarding, e.g. the portal modal)
+   * keeps the old behaviour.
+   */
+  onboardingSetupOpen?: boolean;
   /**
    * Wave 29 Job A — called exactly once when THIS modal session
    * creates an account that is signed in right away (a session
@@ -443,7 +459,7 @@ export default function AuthModal({
       // Site version (Wave 6, shared read path since Wave 7): the
       // profile wins when migration 0035 is applied; otherwise the
       // per-device fallback from the last switch on this device.
-      // resolveKnownSiteVersion / resolveEffectiveToggleUnlocked
+      // resolveDisplaySiteVersion / resolveEffectiveToggleUnlocked
       // (lib/accessCodes.ts) implement that rule once for both
       // surfaces — never read profile-or-storage inline here.
       // Never default a teacher to student silently — the stored
@@ -475,6 +491,13 @@ export default function AuthModal({
       // detection, and resolving then would guess from the
       // mirror. While unsettled the version stays null and the
       // render shows "Loading your version…".
+      // Wave 31 Job F: the sync goes through
+      // resolveDisplaySiteVersion, so an account whose setup is
+      // still open and which has no per-account source stores
+      // null (loading) instead of the shared mirror's "Student"
+      // — the Dec 10 re-test's flash, which the render-time
+      // derivation alone could not fix, because the state it
+      // trusts for this user was itself synced from the mirror.
       if (!user) {
         setCurrentVersion(null);
         setVersionUserId(null);
@@ -485,11 +508,12 @@ export default function AuthModal({
         setVersionUserId(user.id);
       } else {
         setCurrentVersion(
-          resolveKnownSiteVersion(
+          resolveDisplaySiteVersion(
             profile,
             profile?.onboarding_school_role ?? null,
             membershipRole ?? null,
             versionReady ?? profileLoaded ?? profile !== null,
+            onboardingSetupOpen,
           ),
         );
         setVersionUserId(user.id);
@@ -517,7 +541,7 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.email_forward_messages, profile?.onboarding_school_role]);
+  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, onboardingSetupOpen, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.email_forward_messages, profile?.onboarding_school_role]);
 
   // Message-email forward status (Wave 28 Job C): whether the app's
   // mail sender is connected, from GET /api/messages/forward-status
@@ -611,6 +635,7 @@ export default function AuthModal({
     profile,
     profile?.onboarding_school_role ?? null,
     membershipRole ?? null,
+    onboardingSetupOpen,
   );
   const planDisplay: AccountPlanDisplay = !versionSettled
     ? "loading"
@@ -1335,17 +1360,31 @@ export default function AuthModal({
                 Portal link is hidden for student accounts: students
                 are routed to the Custom School Student Version and
                 the portal blocks them, so offering the link on the
-                student site was the way in. Gated on the membership
-                role, not the switchable display version — a teacher
-                previewing the student version keeps the link. The
-                portal's own role gate is the real enforcement; this
-                just stops advertising a door students cannot use. */}
+                student site was the way in. Wave 31 Job F — the gate
+                is shouldShowTeacherPortalLink: the old
+                `membershipRole !== "student"` check was true whenever
+                the role was merely ABSENT (still loading, or no
+                membership at all), so students saw the link flash in
+                the auto-opened modal until detection landed their
+                "student" role, and individual learners saw it
+                permanently. The link shows only once the version is
+                settled AND a per-account source actually says
+                teacher (approved membership, onboarding role, or an
+                explicit Teacher version) — a teacher previewing the
+                student version keeps the link. The portal's own role
+                gate is the real enforcement; this just stops
+                advertising a door students cannot use. */}
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
                 Teacher / Classroom
               </p>
               <div className="mt-1.5 flex flex-wrap gap-2">
-                {membershipRole !== "student" && (
+                {shouldShowTeacherPortalLink({
+                  membershipRole: membershipRole ?? null,
+                  onboardingRole: profile?.onboarding_school_role ?? null,
+                  displayVersion,
+                  versionSettled,
+                }) && (
                   <a
                     href="/school-admin"
                     className="btn-secondary btn-sm"

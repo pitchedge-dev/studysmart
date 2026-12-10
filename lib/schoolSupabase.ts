@@ -579,6 +579,20 @@ export async function listSchoolQuestions(schoolId: string): Promise<SchoolQuest
   return data as SchoolQuestion[];
 }
 
+/**
+ * Wave 31 Job F — the questions still waiting for a teacher's
+ * reply: a question with no answer yet. One definition, used by
+ * the Teacher Portal's Tasks section and by the portal banner
+ * that surfaces new questions on every tab — a question answered
+ * with an empty string still counts as unanswered (it has no
+ * reply), exactly like the inline filter it replaces.
+ */
+export function unansweredSchoolQuestions(
+  questions: SchoolQuestion[],
+): SchoolQuestion[] {
+  return questions.filter((q) => !q.answer);
+}
+
 export async function answerQuestion(
   questionId: string,
   teacherId: string,

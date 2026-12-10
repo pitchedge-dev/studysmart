@@ -362,6 +362,46 @@ export function resolveKnownSiteVersion(
   return readStoredSiteVersion() ?? "student";
 }
 
+/**
+ * Wave 31 Job F — the version a SURFACE may display, with the
+ * device-mirror fallback gated on the account's setup being
+ * DECIDED. resolveKnownSiteVersion above falls back to the shared
+ * device mirror (and the "student" default) once every role source
+ * has settled with no role — but "settled with no role" is also
+ * the exact state of a JUST-CREATED teacher-to-be whose onboarding
+ * is still open: no profile choice, no onboarding role, no
+ * membership yet, detection settled on "waiting-for-choice". The
+ * Dec 10 re-test saw that account's modal flash "You are on the
+ * Student version" from the mirror while it was still loading /
+ * setting up. The mirror is the shared browser's, not this
+ * account's — it must never speak for an account whose setup is
+ * still open. So: a per-account source (stored choice, onboarding
+ * role, membership role) always wins; with none, an open setup
+ * (`onboardingSetupOpen === true`: onboarding incomplete and not
+ * skipped/dismissed) answers null — loading, never a guess; and
+ * only a decided setup (onboarding complete, or skipped — an
+ * individual learner either way) or a legacy caller that passes
+ * nothing (`undefined`, the old behaviour) falls back to the
+ * mirror / student default.
+ */
+export function resolveDisplaySiteVersion(
+  profile: ProfileVersionFields,
+  role?: OnboardingRole | string | null,
+  membershipRole?: OnboardingRole | string | null,
+  roleSourcesSettled?: boolean,
+  onboardingSetupOpen?: boolean,
+): SiteVersion | null {
+  const perAccount = resolveKnownSiteVersion(
+    profile,
+    role,
+    membershipRole,
+    false,
+  );
+  if (perAccount) return perAccount;
+  if (onboardingSetupOpen === true) return null;
+  return resolveKnownSiteVersion(profile, role, membershipRole, roleSourcesSettled);
+}
+
 // ---------------------------------------------------------------------------
 // Account modal display (Wave 29 Job B)
 // ---------------------------------------------------------------------------
@@ -403,7 +443,16 @@ export type ModalVersionState = {
  *  Once settled, the modal's own state wins only when it belongs
  *  to this user (the switcher's optimistic choice, or the open
  *  effect's sync); otherwise the fresh prop derivation wins, so a
- *  stale "student" from a previous account can never flash. */
+ *  stale "student" from a previous account can never flash.
+ *
+ *  Wave 31 Job F — `onboardingSetupOpen`: the fallthrough now
+ *  goes through resolveDisplaySiteVersion, so an account whose
+ *  setup is still open (onboarding incomplete, not skipped) and
+ *  which has NO per-account version source never reads the shared
+ *  device mirror — it renders null ("Loading your version…") until
+ *  its own role lands. `undefined` (legacy callers, e.g. the
+ *  portal modal, which does not track onboarding) keeps the old
+ *  mirror fallback. */
 export function resolveModalDisplayVersion(
   userId: string | null,
   versionSettled: boolean,
@@ -411,12 +460,50 @@ export function resolveModalDisplayVersion(
   profile: ProfileVersionFields,
   role?: OnboardingRole | string | null,
   membershipRole?: OnboardingRole | string | null,
+  onboardingSetupOpen?: boolean,
 ): SiteVersion | null {
   if (userId === null || !versionSettled) return null;
   if (state.userId === userId && state.version !== null) {
     return state.version;
   }
-  return resolveKnownSiteVersion(profile, role, membershipRole, true);
+  return resolveDisplaySiteVersion(
+    profile,
+    role,
+    membershipRole,
+    true,
+    onboardingSetupOpen,
+  );
+}
+
+/**
+ * Wave 31 Job F — whether the Account modal may offer the
+ * "Teacher Portal" link. The old gate (`membershipRole !==
+ * "student"`) was true whenever the membership role was merely
+ * ABSENT — still loading, or no membership at all — so students
+ * saw the link flash in the auto-opened modal until detection
+ * landed their "student" role, and individual learners (no
+ * membership ever) saw it permanently. The link is offered only
+ * once the version is settled AND a per-account source actually
+ * says teacher: the approved membership role, the onboarding role
+ * (a teacher whose membership is still pending), or an explicit
+ * Teacher display version (a version-code switch). A student, an
+ * individual learner, and any account whose role is still
+ * unknown all see no link — the portal's own role gate is still
+ * the real enforcement; this just stops advertising a door the
+ * account cannot use, even for one frame.
+ */
+export function shouldShowTeacherPortalLink(input: {
+  membershipRole?: OnboardingRole | string | null;
+  onboardingRole?: OnboardingRole | string | null;
+  displayVersion?: SiteVersion | null;
+  versionSettled: boolean;
+}): boolean {
+  if (!input.versionSettled) return false;
+  return (
+    siteVersionForRole(input.membershipRole) === "teacher" ||
+    siteVersionForRole(input.onboardingRole) === "teacher" ||
+    input.displayVersion === "teacher"
+  );
 }
 
 /** Which Plan & billing copy the Account modal may show. The

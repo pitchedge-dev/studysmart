@@ -81,6 +81,7 @@ import {
 import {
   avoidNamesForRegenerate,
   conceptWaitMessage,
+  conceptsAfterRefresh,
   modeForPlayerCount,
   PLAYER_COUNT_OPTIONS,
   playerCountLabel,
@@ -1546,7 +1547,15 @@ export default function BattleArena({
     setConceptsElapsedSec(0);
     setGame(null);
     setFinished(false);
-    setConcepts(null);
+    // Wave 31 Job F — the previous set is NOT cleared here. The
+    // Dec 10 combined re-test's "New ideas" click 1 failed with
+    // the provider-busy error and wiped the four ideas on screen:
+    // this cleared the set before the fetch, and only a success
+    // ever replaced it, so a failure left an empty picker with
+    // nothing to retry from. The old set stays visible through
+    // the refresh (the picker renders under it), a success
+    // replaces it via conceptsAfterRefresh below, and a failure
+    // keeps it while the error shows alongside.
     setChosenConcept(null);
     setGameShortfall(null);
     setConceptsSource(source.trim());
@@ -1599,8 +1608,15 @@ export default function BattleArena({
           problems[0] ?? "No game concepts came back — try again."
         );
       }
-      setConcepts(list);
+      setConcepts(conceptsAfterRefresh(concepts, list));
     } catch (e) {
+      // Wave 31 Job F — a failed refresh keeps the old ideas:
+      // conceptsAfterRefresh with a null fresh set returns the
+      // previous set, so the error below renders alongside the
+      // ideas the student was choosing from, and "New ideas" can
+      // be retried. The provider-busy failure itself is a provider
+      // issue, not a code bug — the code bug was wiping the set.
+      setConcepts(conceptsAfterRefresh(concepts, null));
       setConceptsError(e instanceof Error ? e.message : "Something went wrong.");
     } finally {
       setConceptsLoading(false);
@@ -4082,6 +4098,7 @@ export default function BattleArena({
           concepts={concepts}
           gameLength={gameLength}
           building={loading}
+          regenerating={conceptsLoading}
           onPick={(c) => void chooseConcept(c)}
           onRegenerate={(names) =>
             void generateConcepts(conceptsSource, undefined, true, names)
@@ -4093,11 +4110,22 @@ export default function BattleArena({
           }}
         />
       )}
-      {conceptsError && !concepts && (
+      {/* Wave 31 Job F — the error shows whether or not ideas are
+          on screen: on a failed "New ideas" refresh the old ideas
+          stay visible (see generateConcepts) and this error renders
+          under them, with the button ready to retry. The old
+          `!concepts` conjunct hid the error exactly when it was
+          most needed — after a failed refresh. */}
+      {conceptsError && (
         <div className="feedback-wrong mt-3 font-medium">{conceptsError}</div>
       )}
 
-      {conceptsLoading && (
+      {/* Wave 31 Job F — the full-page "Dreaming up game ideas…"
+          loader shows only when there are no ideas yet (a first
+          load). During a "New ideas" refresh the old ideas stay
+          on screen with the picker's own refreshing state, so the
+          big loader no longer flashes over them. */}
+      {conceptsLoading && !concepts && (
         <div className="mt-6 flex flex-col items-center gap-4 py-10 text-center">
           <Brain className="h-12 w-12 text-brand-600" />
           <div>
