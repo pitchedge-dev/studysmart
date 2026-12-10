@@ -147,6 +147,7 @@ export default function AuthModal({
   initialRole,
   verifiedTrialCode,
   showUnregisteredSchoolBanner,
+  onSignUpSuccess,
 }: {
   open: boolean;
   onClose: () => void;
@@ -238,6 +239,21 @@ export default function AuthModal({
    * & billing block below. False / unset hides it.
    */
   showUnregisteredSchoolBanner?: boolean;
+  /**
+   * Wave 29 Job A — called exactly once when THIS modal session
+   * creates an account that is signed in right away (a session
+   * exists). The home page records the id so it can close the
+   * modal as soon as the new account's wizard is pending, without
+   * waiting for school detection — the detection-gated close was
+   * too slow on cold preview deployments and left the modal on
+   * top of the wizard for fresh teacher/individual signups (Dec 9
+   * re-test). Never called for a sign-in, an already-registered
+   * email, or a needs-confirmation signup (no session yet): a
+   * returning user who signs in to look at their account keeps
+   * the Wave 19 behaviour (modal stays until they close it).
+   * Optional: the school-admin pages do not pass it.
+   */
+  onSignUpSuccess?: (userId: string) => void;
 }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
@@ -938,6 +954,13 @@ export default function AuthModal({
       return;
     }
     setBusy(true);
+    // Wave 29 Job A — the user id this modal session just created
+    // (a session exists), if any. Reported to the caller after
+    // onAuthChanged() so the home page can close the modal as soon
+    // as the new account's wizard is pending. Stays null for a
+    // sign-in, an already-registered email, and a
+    // needs-confirmation signup (no session yet).
+    let signedUpUserId: string | null = null;
     try {
       if (mode === "signup") {
         const cleanUsername = username.trim().toLowerCase();
@@ -1011,6 +1034,9 @@ export default function AuthModal({
           setBusy(false);
           return;
         }
+        // Wave 29 Job A — past the early returns, a session exists:
+        // this is a fresh account signed in right away.
+        if (data.session?.user) signedUpUserId = data.session.user.id;
         if (newUser) {
           // The live profiles table has an `id` PK (default
           // gen_random_uuid) with a foreign key to auth.users, which
@@ -1090,6 +1116,12 @@ export default function AuthModal({
         }
       }
       onAuthChanged();
+      // Wave 29 Job A — report the just-created account (if this
+      // was a signup with a session) AFTER the auth refresh, so
+      // the home page's one-shot close can fire on the next render
+      // — as soon as the profile + onboarding load, before school
+      // detection settles. Sign-ins never report anything here.
+      if (signedUpUserId) onSignUpSuccess?.(signedUpUserId);
       // Wave 19 Job C — NO auto-close timer here. The old code
       // closed the modal on a 900ms timer after every sign-in /
       // sign-up, so a returning user who had just signed in to

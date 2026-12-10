@@ -68,6 +68,90 @@ export function shouldShowOnboarding(
   return profile.onboarding_completed !== true;
 }
 
+/**
+ * Wave 29 Job A — the one-shot early close of the Account modal
+ * for a JUST-CREATED account whose onboarding wizard is pending.
+ *
+ * ROOT CAUSE it fixes (Dec 9 re-test: signup48 teacher and
+ * signup50 individual had the modal on top of the wizard;
+ * signup49 student did not): the Wave 27 `wizardPending` effect
+ * gates the close on the admin-route flag
+ * (`!peekAdminRoutePending`), but that flag is set at EVERY
+ * genuine sign-in and is consumed only by the school-detection
+ * round trip — after the /api/school/detect fetch resolves. On
+ * the normal success path the consume and the settle land in the
+ * same React batch, so `wizardPending` becomes true in the exact
+ * same render as `showOnboardingWizard`: the Wave 27 effect never
+ * fires earlier than the Wave 26 effect, and the modal stays open
+ * for the whole detection round trip (seconds warm, up to ~60s on
+ * a cold preview deployment). The student run happened to have a
+ * fast detection (or a fetch-failure fallback, whose awaits DO let
+ * a render through between consume and settle); the teacher and
+ * individual runs did not, so the tester closed the modal by hand.
+ *
+ * This helper deliberately does NOT wait for detection at all:
+ * it closes the modal as soon as the account is known to need the
+ * wizard (profile + onboarding loaded, setup incomplete, not
+ * skipped/dismissed, no admin redirect taken). It is scoped to an
+ * account THIS modal session just created (`signedUpUserId`, set
+ * only by AuthModal's onSignUpSuccess callback) — that scope is
+ * what keeps it from breaking the Wave 19 behaviour: a RETURNING
+ * user who signs in to look at their account never sets
+ * `signedUpUserId`, so their modal is untouched by this rule and
+ * stays open until they close it (the detection-gated Wave 26/27
+ * effects still cover the wizard-mount moment for them). The
+ * caller clears `signedUpUserId` when this fires, so the rule is
+ * one-shot: a modal the user deliberately re-opens later is never
+ * auto-closed by it. An admin pending redirect is harmless here
+ * either way — the redirect navigates away and unmounts the page
+ * — but the `adminRouteTaken` guard keeps the rule conservative.
+ */
+export type NewAccountModalCloseInput = {
+  /** The user id the modal just created, or null when this tab did not just sign up. */
+  signedUpUserId: string | null;
+  /** The currently signed-in user id, or null when signed out. */
+  userId: string | null;
+  /** Whether this user's profile row has loaded. */
+  profileLoaded: boolean;
+  /** onboarding_completed for this user (null = no data / not completed). */
+  onboardingCompleted: boolean | null;
+  /** Whether an approved school membership is already known. */
+  hasSchoolMembership: boolean;
+  /** Whether the admin redirect has fired for this sign-in. */
+  adminRouteTaken: boolean;
+  /** Session dismissal (wizard Skip / Done). */
+  onboardingDismissed: boolean;
+  /** The "Finish setup" nudge re-open (overrides dismissal / skip). */
+  forceShowOnboarding: boolean;
+  /** Per-account persisted "Skip for now". */
+  onboardingSkippedLocally: boolean;
+};
+
+export function shouldCloseAuthModalForNewAccount(
+  input: NewAccountModalCloseInput,
+): boolean {
+  if (input.signedUpUserId === null) return false;
+  if (input.userId === null || input.userId !== input.signedUpUserId)
+    return false;
+  if (!input.profileLoaded) return false;
+  if (
+    !shouldShowOnboarding(
+      { onboarding_completed: input.onboardingCompleted },
+      { hasSchoolMembership: input.hasSchoolMembership },
+    )
+  )
+    return false;
+  if (input.adminRouteTaken) return false;
+  // The wizard gate's own dismissal / skip checks, verbatim: a
+  // dismissed or skipped setup never auto-closes the modal, unless
+  // the "Finish setup" nudge is re-opening it.
+  if (input.onboardingDismissed && !input.forceShowOnboarding)
+    return false;
+  if (input.onboardingSkippedLocally && !input.forceShowOnboarding)
+    return false;
+  return true;
+}
+
 /** Where a role's portal lives — a thin wrapper over roleRoute
  *  (lib/roleCodes.ts). The mapping lives in exactly one place. */
 export function onboardingRouteFor(role: OnboardingRole): string {

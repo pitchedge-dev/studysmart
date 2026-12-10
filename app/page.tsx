@@ -239,6 +239,7 @@ import {
   resolveSchoolDetectionSource,
   saveOnboardingChoice,
   saveTrialRoleLocally,
+  shouldCloseAuthModalForNewAccount,
   shouldShowOnboarding,
   shouldWaitForWizardChoice,
   wasOnboardingSkippedLocally,
@@ -947,6 +948,16 @@ export default function Home() {
     !hasApprovedMembership &&
     wizardSchoolHint === null;
   const [authOpen, setAuthOpen] = useState(false);
+  // Wave 29 Job A — the user id the Account modal just created in
+  // this tab (AuthModal's onSignUpSuccess). The one-shot early-close
+  // effect below consumes it: it is the ONLY signal that separates
+  // a fresh sign-up — whose wizard is the next step, so the modal
+  // must close as soon as the wizard is pending — from a returning
+  // user signing in to look at their account, whose modal must stay
+  // open (Wave 19). Null except between a successful sign-up and
+  // the first close (or sign-out, which clears it in the SIGNED_OUT
+  // branch below).
+  const [signedUpUserId, setSignedUpUserId] = useState<string | null>(null);
   // Wave 12 Fix 4: the role a signed-out /?role=<role> deep link
   // preselected (validated by roleFromQueryParam — only the four
   // real roles ever land here). Shown in the make-an-account modal
@@ -1019,6 +1030,29 @@ export default function Home() {
   // dismissal checks are in here too), so a returning account that
   // chose "Skip for now" keeps the Wave 19 behaviour: the modal
   // stays open until they close it.
+  //
+  // Wave 29 Job A — WHY THIS DID NOT FIX IT (Dec 9 re-test:
+  // signup48 teacher and signup50 individual still had the modal
+  // on top of the wizard; signup49 student did not): the
+  // `!peekAdminRoutePending(user.id)` conjunct below is set at
+  // EVERY genuine sign-in and is consumed only by the detection
+  // round trip, after the /api/school/detect fetch resolves — and
+  // on the normal success path the consume and the settle land in
+  // the same React batch, so wizardPending becomes true in the
+  // exact same render as showOnboardingWizard. This effect then
+  // never fires earlier than the Wave 26 effect: the modal stays
+  // open for the whole detection round trip, and on a cold preview
+  // deployment that is long enough that the tester closes it by
+  // hand. It CAN fire early only when an await lets a render
+  // through between consume and settle (a fetch failure falling
+  // back to client-side detection, or a student route loading an
+  // existing membership) — which is why the student run passed
+  // and the teacher/individual runs did not. The flag gate is
+  // still load-bearing for returning users (dropping it would
+  // close the modal of a returning approved member whose
+  // membership is not known yet), so it stays — and the real
+  // early close is the just-signed-up effect below, which does
+  // not wait for detection at all.
   const wizardPending =
     user !== null &&
     profile !== null &&
@@ -1040,6 +1074,47 @@ export default function Home() {
     if (wizardPending) setAuthOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wizardPending]);
+  // Wave 29 Job A — the REAL early close (see the Wave 27 note
+  // above for why the flag-gated effect cannot fire early on the
+  // normal path). For an account this modal session JUST created
+  // (signedUpUserId, from AuthModal's onSignUpSuccess), close the
+  // modal the moment the wizard is pending — profile + onboarding
+  // loaded, setup incomplete, not skipped/dismissed — WITHOUT
+  // waiting for school detection or for the admin-route flag to
+  // be consumed. refreshAuth lands the profile/onboarding
+  // milliseconds after sign-up, while detection can cold-start
+  // for ~60s, so the modal is gone long before the wizard mounts,
+  // on every role path (teacher / student / individual). One-shot:
+  // signedUpUserId is cleared here, so a modal the user
+  // deliberately re-opens later is never auto-closed by this rule.
+  // Returning users never set signedUpUserId, so the Wave 19
+  // behaviour is untouched for them — including a returning user
+  // who chose "Skip for now" (the skip/dismissal checks are in
+  // the helper). The Wave 26/27 effects stay as backstops for
+  // sign-in paths that never set signedUpUserId (e.g. an
+  // email-confirmation reload, where the sign-up happened in a
+  // previous page load).
+  const closeModalForNewAccount = shouldCloseAuthModalForNewAccount({
+    signedUpUserId,
+    userId: user?.id ?? null,
+    profileLoaded: profile !== null,
+    onboardingCompleted: onboardingState?.completed ?? null,
+    hasSchoolMembership: matchedSchool !== null || hasApprovedMembership,
+    adminRouteTaken,
+    onboardingDismissed,
+    forceShowOnboarding,
+    onboardingSkippedLocally: wasOnboardingSkippedLocally(
+      onboardingLocalStorage(),
+      user?.id,
+    ),
+  });
+  useEffect(() => {
+    if (closeModalForNewAccount) {
+      setAuthOpen(false);
+      setSignedUpUserId(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [closeModalForNewAccount]);
   // Sign out from the You menu (Wave 19 Job C): the SIGNED_OUT
   // listener above clears the previous account's client state and
   // the guest buckets, then refreshAuth sets the user to null.
@@ -2355,6 +2430,9 @@ export default function Home() {
       } else if (event === "SIGNED_OUT") {
         knownUserId = null;
         clearAdminRoutePending(window.sessionStorage);
+        // Wave 29 Job A — a stale just-signed-up id must never
+        // survive into the next account on this device.
+        setSignedUpUserId(null);
         // Wave 13 Fix 4 — clear the previous user's guide and
         // per-user state SYNCHRONOUSLY, in the event itself, before
         // refreshAuth's async session read: the guide must vanish
@@ -7190,6 +7268,10 @@ export default function Home() {
           matchedSchool?.name ?? membershipSchoolName ?? undefined
         }
         onAuthChanged={refreshAuth}
+        // Wave 29 Job A — the account this modal session just
+        // created: the one-shot early close (closeModalForNewAccount
+        // above) fires on it as soon as the wizard is pending.
+        onSignUpSuccess={(id) => setSignedUpUserId(id)}
         style={style}
         onStyleChange={setStyle}
       />
