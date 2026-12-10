@@ -168,7 +168,15 @@ assert.deepEqual(
 assert.equal(parseRoleCode("MENLO-TEACHER-01"), null, "2 digits is not permanent");
 assert.equal(parseRoleCode("FREETRIAL-MENLO-0001"), null, "4 digits is not freetrial");
 assert.equal(parseRoleCode("MENLO-VIP30"), null, "a VIP code is not a role code");
-assert.equal(parseRoleCode("MENLO-PRINCIPAL-1234"), null, "unknown role word rejected");
+// Wave 30 Job B — PRINCIPAL is now a known role word: a principal
+// code parses to role "administration" (a principal is the school's
+// administrator; there is no separate Principal role).
+assert.deepEqual(
+  parseRoleCode("MENLO-PRINCIPAL-1234"),
+  { kind: "shared", role: "administration", prefix: "MENLO", number: "1234" },
+  "a principal code parses to administration",
+);
+assert.equal(parseRoleCode("MENLO-DEAN-1234"), null, "unknown role word rejected");
 assert.equal(parseRoleCode("TEACH-ROCKET-4821"), null, "owner code is not a role code");
 assert.equal(parseRoleCode(""), null, "empty string rejected");
 assert.equal(parseRoleCode("   "), null, "whitespace-only rejected");

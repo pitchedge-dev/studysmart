@@ -26,7 +26,15 @@
  *   shared      {PREFIX}-{ROLE}-{4 random digits}  e.g. MENLO-STUDENT-7392
  *   permanent   {PREFIX}-TEACHER-{3 digits}        e.g. MENLO-TEACHER-014
  *   freetrial   FREETRIAL-{PREFIX}-{3 digits}      e.g. FREETRIAL-MENLO-001
- * ROLE word: STUDENT / TEACHER / ADMIN / TECH. PREFIX comes from
+ * ROLE word: STUDENT / TEACHER / ADMIN / TECH / PRINCIPAL. A
+ * principal is the school's administrator, so there is no separate
+ * Principal role in the codebase: a PRINCIPAL code grants the
+ * Administration role (roleRoute → /school-admin/executive, the
+ * same portal the Admin code uses). It is a distinct WORD, not a
+ * distinct role — the stored row still says role 'administration'
+ * (kind 'principal', migration 0053, so it never collides with the
+ * school's single shared ADMIN row under the partial unique index
+ * on (school_id, role) for kind = 'shared'). PREFIX comes from
  * schoolCodePrefix in lib/school.ts (2–12 alphanumerics).
  *
  * Owner master code TEACH-ROCKET-4821 (lib/accessCodes.ts) bypasses
@@ -77,7 +85,21 @@ const ROLE_WORD_TO_ROLE: Record<string, OnboardingRole> = {
   TEACHER: "teacher",
   ADMIN: "administration",
   TECH: "tech_department",
+  // Wave 30 Job B — Principal: a principal is the school's
+  // administrator, so the PRINCIPAL word maps to the Administration
+  // role (same portal, same membership role "school_admin"). The
+  // verify route and the membership helper both compare the stored
+  // row's role against the requested role, and a principal row is
+  // stored with role 'administration', so a principal code typed
+  // for role "administration" verifies exactly like an ADMIN code.
+  PRINCIPAL: "administration",
 };
+
+/** The ROLE word a principal code carries: {PREFIX}-PRINCIPAL-NNNN
+ *  (Wave 30 Job B). Distinct from ADMIN so a school can hand its
+ *  principal a code that reads as theirs, while granting the same
+ *  Administration role. */
+export const PRINCIPAL_CODE_WORD = "PRINCIPAL";
 
 /** Human label for the code a user is asked to type, per role. */
 export const ROLE_CODE_LABELS: Record<OnboardingRole, string> = {
@@ -117,9 +139,13 @@ export const ROLE_CODE_EXAMPLES: Record<OnboardingRole, string> = {
 /** A shared code is PREFIX-ROLE-4DIGITS; a permanent teacher code
  *  is PREFIX-TEACHER-3DIGITS; a freetrial code is
  *  FREETRIAL-PREFIX-3DIGITS. PREFIX is 2–12 alphanumerics. The
- *  digit counts are what tell the three formats apart. */
+ *  digit counts are what tell the three formats apart. The ROLE
+ *  word includes PRINCIPAL (Wave 30 Job B): a principal code is a
+ *  shared administration code whose word reads PRINCIPAL, so it
+ *  parses to role "administration" — there is no separate
+ *  Principal role. */
 const SHARED_CODE_RE =
-  /^([A-Z0-9]{2,12})-(STUDENT|TEACHER|ADMIN|TECH)-(\d{4})$/;
+  /^([A-Z0-9]{2,12})-(STUDENT|TEACHER|ADMIN|TECH|PRINCIPAL)-(\d{4})$/;
 const PERMANENT_TEACHER_CODE_RE = /^([A-Z0-9]{2,12})-TEACHER-(\d{3})$/;
 const FREETRIAL_CODE_RE = /^FREETRIAL-([A-Z0-9]{2,12})-(\d{3})$/;
 
@@ -177,6 +203,20 @@ export function roleCodeForSchool(
 ): string {
   const cleanPrefix = normalizeRoleCodePrefix(prefix);
   return `${cleanPrefix}-${ROLE_CODE_WORDS[role]}-${randomDigits(4)}`;
+}
+
+/**
+ * The principal code for one school, e.g.
+ * principalCodeForSchool("MENLO") → "MENLO-PRINCIPAL-4821"
+ * (digits random each call). A principal code grants the
+ * Administration role — see PRINCIPAL_CODE_WORD above — so this
+ * is the only generator that produces the PRINCIPAL word; the
+ * administration generator still produces the ADMIN word.
+ * Throws on an unusable prefix.
+ */
+export function principalCodeForSchool(prefix: string): string {
+  const cleanPrefix = normalizeRoleCodePrefix(prefix);
+  return `${cleanPrefix}-${PRINCIPAL_CODE_WORD}-${randomDigits(4)}`;
 }
 
 /**
