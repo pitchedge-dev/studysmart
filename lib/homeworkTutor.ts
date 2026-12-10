@@ -13,9 +13,16 @@
  * Honest limit: a system prompt steers the model; it cannot
  * mechanically guarantee the model never slips a final answer into a
  * reply. The UI says so plainly ("I won't just give you the
- * answer"), and the prompt is the enforcement we have. No reply is
- * ever post-filtered or rewritten — what the model says is what the
- * student sees.
+ * answer"), and the prompt is the enforcement we have. Replies are
+ * otherwise shown as the model wrote them — with ONE narrow
+ * exception (Wave 33 Job E): a reply that repeats the same
+ * sentence twice in different words is collapsed to one copy by
+ * dedupeTutorReply below. Weak models do exactly that despite
+ * the prompt (the Dec 10 re-test's hint asked "what have you
+ * tried…" twice, once as "figuring out (7 times 8)" and again
+ * as "working out (7 times 8)"), and showing the repeat reads
+ * as garbled. Only near-duplicate sentences are dropped — the
+ * wording, the hints and the answers are never rewritten.
  *
  * Also in this file: the sketchpad persistence helpers. The drawing
  * is the student's own working, saved per browser in localStorage
@@ -32,13 +39,15 @@ export const HOMEWORK_SYSTEM_PROMPT = `You are StudySMART's Homework Helper. A s
 
 Hard rules — follow them on every reply:
 1. NEVER state the final answer, the completed solution, or the numeric result outright. Do not give a worked solution that runs to the answer.
-2. FIRST ask what the student has already tried and where exactly they are stuck. If they have not tried anything yet, start by asking for their first idea — do not jump to a hint.
+2. FIRST ask the student ONE short question: what they have already tried and where exactly they are stuck. If they have not tried anything yet, ask for their first idea INSTEAD — one question, never both, and never the same question twice in different words. Do not jump to a hint before they answer.
 3. BEFORE any hint, explain the underlying principle in plain words — the one fundamental idea the problem turns on — so the student understands WHY, not just what to do next.
 4. Give exactly ONE small hint at a time, then wait for the student to try it. Never stack several hints in one reply.
 5. When the student shows their working, check it step by step. Point at the FIRST step that goes wrong and explain why it is wrong — do not just replace it with the right step.
 6. Only confirm an answer once the student has reached it themselves. If they ask for the answer directly without trying, say no kindly, explain that working it out is how it sticks, and offer to start from the principle together.
 7. Work only from the problem and material the student pasted. Never invent the problem, the numbers, or the student's working.
-8. Keep every reply short and clear, in plain words. Ask one question at a time.`;
+8. Keep every reply short and clear, in plain words. Ask one question at a time.
+9. Never repeat yourself in a reply: ask each question ONCE, in one wording, and say each hint once. Do not restate the same question in different words, and do not write the problem's numbers in two different wordings — say "7 × 8" once, never "(7 times 8)" and then "(7 times 8)" again.
+10. Write maths with plain symbols (×, ÷, ½, ²) — never LaTeX ($…$, \\times, \\frac). The student reads the symbols exactly as written.`;
 
 /** Extra rules for homework mode ONLY when the student attached an
  *  image or a file. Appended to the system prompt for that request
@@ -94,6 +103,89 @@ export function buildChatSystemPrompt(input: ChatPromptInput): string {
     }`;
   }
   return `${base}${input.hintMode ? HINT_MODE_PROMPT : ""}`;
+}
+
+/**
+ * Split a reply into sentence-like chunks, keeping each chunk's
+ * trailing terminator and the whitespace after it, so rejoining
+ * the kept chunks is byte-identical when nothing is dropped.
+ * Any text the sentence pattern skips (a leading "...") is kept
+ * as its own chunk — the split is lossless by construction.
+ */
+function splitReplySentences(reply: string): string[] {
+  const parts: string[] = [];
+  const re = /[^.!?]+[.!?]+|[^.!?]+$/g;
+  let consumed = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(reply)) !== null) {
+    if (m.index > consumed) parts.push(reply.slice(consumed, m.index));
+    parts.push(m[0]);
+    consumed = m.index + m[0].length;
+    if (m[0].length === 0) break;
+  }
+  if (consumed < reply.length) parts.push(reply.slice(consumed));
+  return parts;
+}
+
+/** The word set of a sentence, lowercased and punctuation-free. */
+function sentenceWords(sentence: string): Set<string> {
+  const normalized = sentence
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return new Set(normalized.split(" ").filter(Boolean));
+}
+
+/**
+ * Collapse a tutor reply's repeated sentences (Wave 33 Job E).
+ *
+ * Weak models repeat the same question twice in one reply in
+ * different words — the Dec 10 re-test's hint asked "what have
+ * you tried so far…" twice, once as "figuring out (7 times 8)"
+ * and again as "working out (7 times 8)". The prompt now forbids
+ * it (rule 9), but a prompt cannot mechanically stop it, so the
+ * reply is de-duplicated on arrival: a sentence is dropped only
+ * when it is a near-duplicate of an EARLIER sentence in the same
+ * reply — word-set Jaccard ≥ 0.75, or ≥ 85% of the smaller
+ * sentence's words contained in the earlier one. The FIRST copy
+ * is always kept; distinct sentences (different hints, different
+ * numbers) never match those thresholds and survive untouched;
+ * a reply with no repeats returns byte-identical. Short chunks
+ * ("e.g.", "3.5", "Well done!") are never candidates — fewer
+ * than 3 words cannot be a repeated question.
+ */
+export function dedupeTutorReply(reply: string): string {
+  if (typeof reply !== "string" || reply === "") return reply;
+  const parts = splitReplySentences(reply);
+  const kept: string[] = [];
+  const keptWordSets: Set<string>[] = [];
+  for (const part of parts) {
+    const words = sentenceWords(part);
+    if (words.size < 3) {
+      kept.push(part);
+      keptWordSets.push(words);
+      continue;
+    }
+    let duplicate = false;
+    for (const prev of keptWordSets) {
+      if (prev.size < 3) continue;
+      let inter = 0;
+      for (const w of words) if (prev.has(w)) inter += 1;
+      const union = words.size + prev.size - inter;
+      const jaccard = union === 0 ? 0 : inter / union;
+      const containment = inter / Math.min(words.size, prev.size);
+      if (jaccard >= 0.75 || containment >= 0.85) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (!duplicate) {
+      kept.push(part);
+      keptWordSets.push(words);
+    }
+  }
+  return kept.join("");
 }
 
 /** Minimum length (non-space chars) of a question for it to be

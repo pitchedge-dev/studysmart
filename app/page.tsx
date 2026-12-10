@@ -598,7 +598,10 @@ export default function Home() {
         authSettled: authSettledRef.current,
         guideKey,
         promptedGuideKeys: readPromptedGuideKeys(storage),
-        submittedThisSession: hasSubmittedFeedback(storage),
+        submittedThisSession: hasSubmittedFeedback(
+          storage,
+          userIdRef.current
+        ),
         promptOpen: feedbackOpenRef.current,
         promptedToday: hasPromptedToday(
           dayStorage,
@@ -629,7 +632,10 @@ export default function Home() {
             authSettled: authSettledRef.current,
             guideKey,
             promptedGuideKeys: readPromptedGuideKeys(fireStorage),
-            submittedThisSession: hasSubmittedFeedback(fireStorage),
+            submittedThisSession: hasSubmittedFeedback(
+              fireStorage,
+              accountId
+            ),
             promptOpen: feedbackOpenRef.current,
             promptedToday: hasPromptedToday(
               fireDayStorage,
