@@ -3,13 +3,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Calculator as CalculatorIcon, CheckCircle2, Clock, GraduationCap, Loader2, XCircle } from "lucide-react";
+import { ArrowLeft, Calculator as CalculatorIcon, CheckCircle2, ChevronLeft, ChevronRight, Clock, GraduationCap, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { getGuideById, getSupabase, isSupabaseConfigured, type StudyGuideRow } from "@/lib/supabase";
 import { localGuideKey } from "@/lib/errorTracking";
 import { recordFinalTestResult } from "@/lib/guideProgress";
 import Calculator, { type CalculatorPermission } from "@/components/Calculator";
 import {
   FINAL_TEST_LOCAL_PREFIX,
+  MIN_FINAL_TEST_QUESTIONS,
+  countGuideTopics,
+  finalTestTargetCount,
   gradeFinalTest,
   pickFinalTestQuestions,
   readLocalGuideForFinalTest,
@@ -22,14 +25,31 @@ import type { GenerateResult } from "@/app/page";
  * /final-test/[id].
  *
  * Questions are sampled from the guide itself (never invented — see
- * lib/finalTest.ts pickFinalTestQuestions; a guide with few
- * multiple-choice questions gets a shorter test, and the page says
- * so). Timed: 1 minute per question. Each question has an optional
- * "show your work" box; that work is NOT auto-graded (an auto-grader
- * cannot honestly judge working) — it counts as submitted work in
- * the breakdown, and the letter grade comes from the auto-graded
- * questions only. The results screen shows the letter grade, the
- * breakdown, and every question with its explanation.
+ * lib/finalTest.ts pickFinalTestQuestions). Timed: 1 minute per
+ * question. Each question has an optional "show your work" box; that
+ * work is NOT auto-graded (an auto-grader cannot honestly judge
+ * working) — it counts as submitted work in the breakdown, and the
+ * letter grade comes from the auto-graded questions only. The
+ * results screen shows the letter grade, the breakdown, and every
+ * question with its explanation.
+ *
+ * Wave 34 Job D — a test must actually be a test:
+ *  - the question count SCALES with the guide's topics
+ *    (lib/finalTest.ts: 1 topic -> 20, 7 topics -> 56, capped at
+ *    60), never a fixed 20 and never 5;
+ *  - when the guide's auto-gradeable pool is short of the target,
+ *    the page tops the guide up via /api/final-test-topup (fresh
+ *    questions generated from the guide's own concepts, in-session
+ *    only — the saved guide is untouched);
+ *  - when the pool is still below the 20-question minimum after
+ *    the top-up, the page shows an honest error and NEVER starts
+ *    a test — no silent 5-question "test". Short of the target
+ *    but at/above the minimum, the intro screen names the exact
+ *    shortfall before the student chooses to start;
+ *  - the test itself is one question at a time — a focused
+ *    full-page view with a progress bar, an answered count, and a
+ *    question navigator to jump to any question — not a long
+ *    scrolling list of every question at once.
  */
 export default function FinalTestPage() {
   const params = useParams();
@@ -40,7 +60,19 @@ export default function FinalTestPage() {
    *  tab, cleared storage — the page says so instead of the generic
    *  "wasn't found". */
   const [localMissing, setLocalMissing] = useState(false);
+  /** The guide the test draws from: the saved guide, replaced by
+   *  the topped-up guide when /api/final-test-topup adds fresh
+   *  questions. In-session only — the saved guide is never
+   *  rewritten here. */
+  const [testGuide, setTestGuide] = useState<GenerateResult | null>(null);
+  /** Top-up state (Wave 34 Job D): "idle" before the first
+   *  attempt, "topping" while the route runs, "done" when it
+   *  landed (or was never needed), "failed" when the route
+   *  answered with an error or added nothing. */
+  const [topUpState, setTopUpState] = useState<"idle" | "topping" | "done" | "failed">("idle");
+  const topUpTriedRef = useRef<string | null>(null);
   const [started, setStarted] = useState(false);
+  const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [work, setWork] = useState<Record<number, string>>({});
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -86,6 +118,7 @@ export default function FinalTestPage() {
           author_name: "",
           created_at: new Date().toISOString(),
         });
+        setTestGuide(local as unknown as GenerateResult);
         setStatus("ready");
       } else {
         setLocalMissing(true);
@@ -100,15 +133,84 @@ export default function FinalTestPage() {
     getGuideById(id)
       .then((r) => {
         setRow(r);
+        if (r) setTestGuide(r.guide as unknown as GenerateResult);
         setStatus(r ? "ready" : "not-found");
       })
       .catch(() => setStatus("not-found"));
   }, [id]);
 
+  // The target for this guide's topics (Wave 34 Job D): 1 topic
+  // -> 20, 7 topics -> 56, capped at 60.
+  const target = useMemo(
+    () => (testGuide ? finalTestTargetCount(testGuide) : MIN_FINAL_TEST_QUESTIONS),
+    [testGuide]
+  );
+  const topicCount = useMemo(
+    () => (testGuide ? countGuideTopics(testGuide) : 0),
+    [testGuide]
+  );
+
   const questions: FinalTestQuestion[] = useMemo(() => {
-    if (!row) return [];
-    return pickFinalTestQuestions(row.guide as unknown as GenerateResult, 20);
-  }, [row]);
+    if (!testGuide) return [];
+    return pickFinalTestQuestions(testGuide, target);
+  }, [testGuide, target]);
+
+  /** Wave 34 Job D — top the guide up when its pool is short of
+   *  the target. Runs once per guide, before the test starts:
+   *  the route generates fresh multiple-choice questions from the
+   *  guide's own concepts and returns the topped-up guide, which
+   *  replaces the in-session guide above (the saved guide is
+   *  untouched). A failed top-up leaves the original pool and the
+   *  shortfall handling below says so honestly — the page never
+   *  invents questions itself. */
+  const runTopUp = async (guide: GenerateResult, wanted: number) => {
+    setTopUpState("topping");
+    try {
+      const res = await fetch("/api/final-test-topup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guide, target: wanted }),
+      });
+      const data = (await res.json()) as {
+        guide?: GenerateResult;
+        error?: string;
+      };
+      if (!res.ok || !data.guide) {
+        setTopUpState("failed");
+        return;
+      }
+      setTestGuide(data.guide);
+      setTopUpState("done");
+    } catch {
+      setTopUpState("failed");
+    }
+  };
+
+  useEffect(() => {
+    if (!testGuide || !id || started) return;
+    if (topUpState !== "idle") return;
+    if (topUpTriedRef.current === id) return;
+    if (questions.length >= target) {
+      setTopUpState("done");
+      return;
+    }
+    topUpTriedRef.current = id;
+    void runTopUp(testGuide, target);
+    // questions/target are derived from testGuide; re-running on
+    // them would re-enter after the top-up lands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [testGuide, id, started, topUpState, target]);
+
+  // Shortfall, from the real sampled pool (Wave 34 Job D): below
+  // the 20-question minimum the test cannot start at all; short
+  // of the target but at/above the minimum the intro screen names
+  // the gap before the student chooses to start.
+  const meetsMinimum = questions.length >= MIN_FINAL_TEST_QUESTIONS;
+  const meetsTarget = questions.length >= target;
+  const answeredCount = useMemo(
+    () => questions.filter((_, i) => answers[i] !== undefined).length,
+    [questions, answers]
+  );
 
   // 1 minute per question, 10–45 minutes.
   const timeLimitSeconds = useMemo(
@@ -201,6 +303,7 @@ export default function FinalTestPage() {
 
   const mm = Math.floor(secondsLeft / 60);
   const ss = String(secondsLeft % 60).padStart(2, "0");
+  const currentQuestion = questions[current];
 
   if (status === "loading") {
     return (
@@ -231,6 +334,62 @@ export default function FinalTestPage() {
     ((row.guide as Record<string, unknown>).guideTitle as string | undefined) || row.topic || "Study guide";
 
   if (!started) {
+    // Wave 34 Job D — the top-up is still running: say what is
+    // happening instead of showing a test that is about to grow.
+    if (topUpState === "topping") {
+      return (
+        <main className="mx-auto flex max-w-2xl flex-col items-center justify-center gap-2 px-4 py-16 text-center">
+          <Loader2 className="h-5 w-5 animate-spin text-brand-600" />
+          <p className="text-sm font-semibold">Building your full test…</p>
+          <p className="text-sm text-ink-600">
+            Your guide has {questions.length} test questions so far — generating {target - questions.length} more to
+            reach the {target}-question target for its {topicCount} topic{topicCount === 1 ? "" : "s"}.
+          </p>
+        </main>
+      );
+    }
+    // Wave 34 Job D — below the 20-question minimum even after
+    // the top-up: an honest error, and NO test. A 5-question
+    // "test" is never served.
+    if (!meetsMinimum) {
+      return (
+        <main className="mx-auto max-w-2xl px-4 py-10">
+          <Link href={`/guide/${row.id}`} className="text-sm font-semibold text-brand-600 hover:underline">
+            ← Back to {guideTitle}
+          </Link>
+          <h1 className="mt-4 flex items-center gap-2 text-2xl font-bold tracking-tight">
+            <GraduationCap className="h-6 w-6 text-brand-600" /> Graded Final Test
+          </h1>
+          <div className="card mt-4 border-rose-200 bg-rose-50 p-4">
+            <p className="text-sm font-bold text-rose-800">Couldn&apos;t build a full test from this guide</p>
+            <p className="mt-1 text-sm leading-relaxed text-rose-700">
+              This guide has only {questions.length} auto-gradeable question{questions.length === 1 ? "" : "s"} — a
+              real test needs at least {MIN_FINAL_TEST_QUESTIONS}, and a guide on {topicCount} topic
+              {topicCount === 1 ? "" : "s"} should have a {target}-question test. The question generator
+              {topUpState === "failed" ? " didn't answer when we tried to add more" : " couldn't add enough"}.
+              Generate more practice in the guide first, then come back for the test.
+            </p>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {testGuide && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  topUpTriedRef.current = null;
+                  setTopUpState("idle");
+                }}
+              >
+                <RefreshCw className="h-4 w-4" /> Try generating more questions
+              </button>
+            )}
+            <Link href={`/guide/${row.id}`} className="btn-secondary">
+              Back to the guide
+            </Link>
+          </div>
+        </main>
+      );
+    }
     return (
       <main className="mx-auto max-w-2xl px-4 py-10">
         <Link href={`/guide/${row.id}`} className="text-sm font-semibold text-brand-600 hover:underline">
@@ -245,15 +404,30 @@ export default function FinalTestPage() {
           &ldquo;show your work&rdquo; box; that work is shown in your results but not auto-graded — only the
           multiple-choice answers are scored.
         </p>
-        {questions.length < 10 && (
+        {!meetsTarget && (
           <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
-            This guide has only {questions.length} auto-gradeable questions, so the test is shorter than the usual 20.
-            Generate more practice in the guide to get a full-length test.
+            This test is short of its {target}-question target for a {topicCount}-topic guide — the guide only had{" "}
+            {questions.length} auto-gradeable questions{topUpState === "failed" ? ", and the question generator didn't answer when we tried to add more" : ""}. You can
+            start with {questions.length} questions, or go back to the guide and generate more practice first.
           </p>
         )}
-        <button type="button" onClick={() => setStarted(true)} className="btn-primary mt-6" disabled={questions.length === 0}>
-          <Clock className="h-4 w-4" /> Start the test ({Math.round(timeLimitSeconds / 60)} min)
-        </button>
+        <div className="mt-6 flex flex-wrap gap-2">
+          <button type="button" onClick={() => setStarted(true)} className="btn-primary">
+            <Clock className="h-4 w-4" /> Start the test ({Math.round(timeLimitSeconds / 60)} min)
+          </button>
+          {!meetsTarget && testGuide && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                topUpTriedRef.current = null;
+                setTopUpState("idle");
+              }}
+            >
+              <RefreshCw className="h-4 w-4" /> Try topping up again
+            </button>
+          )}
+        </div>
       </main>
     );
   }
@@ -271,6 +445,12 @@ export default function FinalTestPage() {
           <p className="mt-1 text-sm font-semibold text-ink-700">
             {score.passed ? "Passed — nice work." : "Below the 70% pass mark — review the questions below, then retake it."}
           </p>
+          {!meetsTarget && (
+            <p className="mt-1 text-sm text-ink-600">
+              This test had {questions.length} questions, short of the {target}-question target for a {topicCount}
+              -topic guide — generate more practice in the guide for a full-length test next time.
+            </p>
+          )}
           <p className="mt-1 text-sm text-ink-600">
             This counts toward your guide&apos;s Section checkpoints — your readiness meter will include it when you go back.
           </p>
@@ -286,6 +466,7 @@ export default function FinalTestPage() {
                 setSubmitted(false);
                 setAnswers({});
                 setWork({});
+                setCurrent(0);
                 setStarted(true);
               }}
             >
@@ -340,6 +521,10 @@ export default function FinalTestPage() {
     );
   }
 
+  // Wave 34 Job D — the test itself: one question at a time, a
+  // focused full-page view with a progress bar, an answered count,
+  // and a navigator to jump to any question.
+  const unanswered = questions.length - answeredCount;
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
       <div className="flex items-center justify-between gap-2">
@@ -369,50 +554,107 @@ export default function FinalTestPage() {
           <Calculator permission={calculatorPermission} />
         </div>
       )}
-      <p className="mt-3 text-sm text-ink-500">
+      <div className="mt-4">
+        <div className="flex items-center justify-between text-sm font-semibold text-ink-700">
+          <span>
+            Question {current + 1} of {questions.length}
+          </span>
+          <span>
+            {answeredCount} answered · {unanswered} left
+          </span>
+        </div>
+        <div
+          className="mt-1 h-2 overflow-hidden rounded-full bg-ink-100"
+          role="progressbar"
+          aria-valuenow={answeredCount}
+          aria-valuemin={0}
+          aria-valuemax={questions.length}
+          aria-label="Questions answered"
+        >
+          <div
+            className="h-full rounded-full bg-brand-600 transition-all"
+            style={{ width: `${questions.length > 0 ? (answeredCount / questions.length) * 100 : 0}%` }}
+          />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Jump to a question">
+          {questions.map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setCurrent(i)}
+              aria-label={`Question ${i + 1}${answers[i] !== undefined ? " (answered)" : ""}`}
+              aria-current={i === current ? "true" : undefined}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold ${
+                i === current
+                  ? "bg-brand-600 text-white ring-2 ring-brand-600 ring-offset-2"
+                  : answers[i] !== undefined
+                    ? "bg-brand-100 text-brand-800"
+                    : "bg-ink-100 text-ink-700 hover:bg-ink-200"
+              }`}
+            >
+              {i + 1}
+            </button>
+          ))}
+        </div>
+      </div>
+      {currentQuestion && (
+        <div className="card mt-4 p-4">
+          <p className="text-sm font-semibold leading-relaxed">
+            {current + 1}. {currentQuestion.question}
+          </p>
+          <div className="mt-3 grid gap-2">
+            {currentQuestion.options.map((opt) => (
+              <label
+                key={opt}
+                className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium ${
+                  answers[current] === opt ? "border-brand-500 bg-brand-50/50" : "border-ink-200 bg-white"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name={`final-q-${current}`}
+                  checked={answers[current] === opt}
+                  onChange={() => setAnswers((prev) => ({ ...prev, [current]: opt }))}
+                  className="h-4 w-4 accent-indigo-600"
+                />
+                {opt}
+              </label>
+            ))}
+          </div>
+          <label className="mt-3 block text-xs font-semibold text-ink-500">
+            Show your work (optional — shown in your results, not auto-graded)
+            <textarea
+              value={work[current] ?? ""}
+              onChange={(e) => setWork((prev) => ({ ...prev, [current]: e.target.value }))}
+              rows={2}
+              className="input mt-1 w-full"
+              placeholder="Write out your working here…"
+            />
+          </label>
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setCurrent((c) => Math.max(0, c - 1))}
+          disabled={current === 0}
+          className="btn-secondary disabled:opacity-50"
+        >
+          <ChevronLeft className="h-4 w-4" /> Previous
+        </button>
+        {current < questions.length - 1 ? (
+          <button type="button" onClick={() => setCurrent((c) => Math.min(questions.length - 1, c + 1))} className="btn-primary">
+            Next <ChevronRight className="h-4 w-4" />
+          </button>
+        ) : (
+          <button type="button" onClick={submit} className="btn-primary">
+            Submit test{unanswered > 0 ? ` (${unanswered} unanswered)` : ""}
+          </button>
+        )}
+      </div>
+      <p className="mt-3 text-center text-sm text-ink-500">
         {questions.length} questions · {Math.round(timeLimitSeconds / 60)} minutes · auto-submits when time runs out.
       </p>
-      <div className="mt-6 space-y-5">
-        {questions.map((q, i) => (
-          <div key={i} className="card p-4">
-            <p className="text-sm font-semibold leading-relaxed">
-              {i + 1}. {q.question}
-            </p>
-            <div className="mt-3 grid gap-2">
-              {q.options.map((opt) => (
-                <label
-                  key={opt}
-                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium ${
-                    answers[i] === opt ? "border-brand-500 bg-brand-50/50" : "border-ink-200 bg-white"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name={`final-q-${i}`}
-                    checked={answers[i] === opt}
-                    onChange={() => setAnswers((prev) => ({ ...prev, [i]: opt }))}
-                    className="h-4 w-4 accent-indigo-600"
-                  />
-                  {opt}
-                </label>
-              ))}
-            </div>
-            <label className="mt-3 block text-xs font-semibold text-ink-500">
-              Show your work (optional — shown in your results, not auto-graded)
-              <textarea
-                value={work[i] ?? ""}
-                onChange={(e) => setWork((prev) => ({ ...prev, [i]: e.target.value }))}
-                rows={2}
-                className="input mt-1 w-full"
-                placeholder="Write out your working here…"
-              />
-            </label>
-          </div>
-        ))}
-      </div>
-      <button type="button" onClick={submit} className="btn-primary mt-6 w-full justify-center">
-        Submit test
-      </button>
     </main>
   );
 }

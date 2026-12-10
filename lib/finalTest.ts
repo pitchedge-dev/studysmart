@@ -12,10 +12,108 @@
  * repair (lib/worksheet.ts checkWorksheetArithmetic), itself
  * pure — the final test must use the same corrected key as the
  * worksheet (Wave 32 Job C, see pickFinalTestQuestions).
- * Unit tested in lib/batch1.test.ts and lib/w32-job-c.test.ts.
+ * Unit tested in lib/batch1.test.ts, lib/w32-job-c.test.ts and
+ * lib/w34-job-d.test.ts.
  */
 
 import { checkWorksheetArithmetic } from "./worksheet";
+
+// ---------------------------------------------------------------------------
+// Test-length scaling (Wave 34 Job D, Dec 10 2026).
+//
+// The user reported a test must actually be a test: a generated
+// test was coming back with 5 questions. The Graded Final Test
+// sampled from its guide with a FIXED cap of 20 and no regard for
+// how many topics the guide covers — and when the guide held few
+// auto-gradeable questions it served the short test anyway, with
+// only a warning under 10 questions.
+//
+// The scaling rule (pinned in lib/w34-job-d.test.ts):
+//   target = clamp(topics * QUESTIONS_PER_TOPIC, MIN, MAX)
+// with QUESTIONS_PER_TOPIC = 8, MIN = 20, MAX = 60:
+//   1 topic  -> 20 questions (the floor — the same 20-question
+//                floor as the study guide itself)
+//   2 topics -> 20 (16, clamped up to the floor)
+//   3 topics -> 24
+//   5 topics -> 40
+//   7 topics -> 56 (inside the 40–60 band the user asked for)
+//   8+ topics -> 60 (the cap — a test past an hour stops being a
+//                test and starts being an exam)
+// Topics are the guide's modules: each module covers one topic.
+// A guide with no modules counts as 0 topics and still gets the
+// 20-question floor — the floor, never a 5-question test.
+// ---------------------------------------------------------------------------
+
+/** A test is never shorter than this — the same floor as the guide. */
+export const MIN_FINAL_TEST_QUESTIONS = 20;
+/** A test never grows past this, however many topics the guide has. */
+export const MAX_FINAL_TEST_QUESTIONS = 60;
+/** Questions per topic in the scaling rule (7 topics -> 56). */
+export const FINAL_TEST_QUESTIONS_PER_TOPIC = 8;
+
+/**
+ * How many questions a test on `topicCount` topics should have:
+ * topics * 8, clamped to the 20–60 band. A fractional or negative
+ * count is floored to a whole number first; 0 topics still gets
+ * the 20-question floor.
+ */
+export function testQuestionCountForTopics(topicCount: number): number {
+  const topics = Math.max(0, Math.floor(topicCount) || 0);
+  return Math.min(
+    MAX_FINAL_TEST_QUESTIONS,
+    Math.max(MIN_FINAL_TEST_QUESTIONS, topics * FINAL_TEST_QUESTIONS_PER_TOPIC)
+  );
+}
+
+/** How many topics a guide covers: one per module. */
+export function countGuideTopics(
+  guide: { modules?: unknown[] } | null | undefined
+): number {
+  return Array.isArray(guide?.modules) ? guide.modules.length : 0;
+}
+
+/** The target question count for a test drawn from this guide. */
+export function finalTestTargetCount(
+  guide: { modules?: unknown[] } | null | undefined
+): number {
+  return testQuestionCountForTopics(countGuideTopics(guide));
+}
+
+export type FinalTestShortfall = {
+  /** Questions the test should have for this guide's topics. */
+  target: number;
+  /** Auto-gradeable questions the guide can actually supply. */
+  available: number;
+  /** target - available (0 when the guide covers the target). */
+  shortfall: number;
+  /** available >= 20 — below this the page refuses to start a test. */
+  meetsMinimum: boolean;
+  /** available >= target. */
+  meetsTarget: boolean;
+};
+
+/**
+ * Measure a guide against its test target: sample the pool the
+ * test would draw from (up to `target`) and report the gap. The
+ * page uses this to decide: below the 20-question minimum it
+ * shows an honest error and never starts a test; short of the
+ * target but at/above the minimum it names the shortfall on the
+ * intro screen before the student chooses to start. Never a
+ * silent 5-question "test".
+ */
+export function assessFinalTestShortfall(
+  guide: Parameters<typeof pickFinalTestQuestions>[0],
+  target: number = finalTestTargetCount(guide)
+): FinalTestShortfall {
+  const available = pickFinalTestQuestions(guide, target).length;
+  return {
+    target,
+    available,
+    shortfall: Math.max(0, target - available),
+    meetsMinimum: available >= MIN_FINAL_TEST_QUESTIONS,
+    meetsTarget: available >= target,
+  };
+}
 
 /** Letter grade from a percentage. Standard 10-point scale. */
 export function letterGrade(pct: number): string {
@@ -110,9 +208,17 @@ type TestQuestionSource = {
  * Pick the final test's questions from a guide: spread evenly across
  * the modules (so the test covers the whole guide, not just module 1),
  * preferring multiple-choice questions with options, and topping up
- * with the quiz / final review / curveball questions. Caps at
- * `count` (default 20). Returns fewer when the guide has fewer —
- * never invents a question to fill the test.
+ * with the quiz / final review / curveball questions.
+ *
+ * Wave 34 Job D — the count SCALES with the guide's topics: when
+ * `count` is omitted it is the scaled target from
+ * finalTestTargetCount (1 topic -> 20, 7 topics -> 56, capped at
+ * 60), never a fixed 20 and never 5. Returns fewer when the guide
+ * has fewer — never invents a question to fill the test. The
+ * caller (app/final-test/[id]/page.tsx) tops the guide up via
+ * /api/final-test-topup when the pool is short, and refuses to
+ * start a test below the 20-question minimum — see
+ * assessFinalTestShortfall.
  *
  * Wave 32 Job C — the sampled key is the guide's model-written
  * correctAnswer run through the SAME repair the worksheet uses
@@ -137,8 +243,12 @@ export function pickFinalTestQuestions(
     finalReview?: { questions?: TestQuestionSource[] };
     curveballQuestions?: TestQuestionSource[];
   },
-  count: number = 20
+  count?: number
 ): FinalTestQuestion[] {
+  // Wave 34 Job D — no count passed means the scaled target for
+  // this guide's topics (see finalTestTargetCount above), not a
+  // fixed 20: a 7-topic guide's test asks for 56.
+  const wanted = count ?? finalTestTargetCount(guide);
   const pool: FinalTestQuestion[] = [];
   const seen = new Set<string>();
   const push = (q: TestQuestionSource | undefined, source: string) => {
@@ -190,7 +300,7 @@ export function pickFinalTestQuestions(
   for (const q of guide.quiz ?? []) push(q, "Practice quiz");
   for (const q of guide.finalReview?.questions ?? []) push(q, "Final review");
   for (const q of guide.curveballQuestions ?? []) push(q, "Curveball");
-  return pool.slice(0, count);
+  return pool.slice(0, wanted);
 }
 
 /**
