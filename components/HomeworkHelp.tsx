@@ -5,8 +5,11 @@ import {
   Bot,
   Calculator as CalculatorIcon,
   Camera,
+  ChevronDown,
+  ChevronUp,
   Eraser,
   FileUp,
+  Globe,
   ImagePlus,
   Lightbulb,
   Loader2,
@@ -21,6 +24,7 @@ import Sketchpad from "./Sketchpad";
 import Calculator from "./Calculator";
 import HomeworkSubTools, { type HomeworkToolId } from "./HomeworkSubTools";
 import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY } from "@/lib/homeworkTutor";
+import { snippetImportText } from "@/lib/bookmarklet";
 import type { AgeTierId } from "@/lib/ageTier";
 import { clientRetryDelayMs } from "@/lib/chatFallback";
 import { authedFetch } from "@/lib/authedFetch";
@@ -94,6 +98,7 @@ function loadMessages(): Message[] {
  */
 export default function HomeworkHelp({
   studyGuide,
+  importedFrom,
   requestedTool,
   requestedToolNonce,
   hintsBlocked = false,
@@ -102,6 +107,11 @@ export default function HomeworkHelp({
   /** The student's current guide text, when one exists — the helper
    *  uses it as context. Homework works without it too. */
   studyGuide?: string;
+  /** Wave 31 Job E — the /import card this studyGuide came from
+   *  (title + source URL), when it came from an import. Present
+   *  only for the import route — a saved guide's context shows no
+   *  banner. */
+  importedFrom?: { title: string; url: string } | null;
   /** When the nav (or another button) asks for a specific sub-tool,
    *  open the sub-tools panel on it. The nonce changes on every
    *  request so the same tool can be re-requested twice in a row. */
@@ -136,6 +146,9 @@ export default function HomeworkHelp({
    *  builder, scratchpad line-checking, essay roaster, and more. */
   const [showTools, setShowTools] = useState(false);
   const [activeTool, setActiveTool] = useState<HomeworkToolId>("mnemonics");
+  /** Wave 31 Job E — the imported-context banner below starts
+   *  collapsed (a snippet); this expands it to the full text. */
+  const [showFullImport, setShowFullImport] = useState(false);
   /** A nav request for a specific sub-tool (Dec 3 restructure):
    *  open the panel on that tool. The nonce makes re-requests work. */
   useEffect(() => {
@@ -344,6 +357,14 @@ export default function HomeworkHelp({
     setSketchResetKey((k) => k + 1);
   }
 
+  // Wave 31 Job E — the imported-context banner's collapsed
+  // preview, computed once per render (the toggle below reuses
+  // it instead of re-snipping).
+  const importPreview =
+    studyGuide && studyGuide.trim()
+      ? snippetImportText(studyGuide)
+      : null;
+
   return (
     <div className="animate-fade-up">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -394,6 +415,75 @@ export default function HomeworkHelp({
           understand it and can do the next one yourself.
         </p>
       </div>
+
+      {/* Wave 31 Job E — imported-context banner: the helper's
+          studyGuide used to be invisible context (sent to /api/chat
+          only), so the Dec 10 re-test saw an empty question box with
+          no sign the import had arrived — and a hint answer was
+          indistinguishable from general knowledge. When the context
+          came from /import, SHOW it: the article title + source
+          link and the text itself (a snippet, expandable to the
+          full text), so the student can see what the helper is
+          working from before asking anything. A saved guide's
+          context shows no banner (unchanged). */}
+      {studyGuide && studyGuide.trim() && importedFrom && (
+        <div
+          data-imported-context-banner
+          className="mt-4 rounded-2xl border border-brand-200 bg-brand-50/70 p-4 text-sm leading-relaxed text-ink-800 dark:border-brand-900/50 dark:bg-brand-950/40 dark:text-ink-100"
+        >
+          <div className="flex items-start gap-3">
+            <Globe className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
+            <div className="min-w-0 flex-1">
+              <p className="font-bold">
+                Imported from Web
+                {importedFrom.title ? ` — ${importedFrom.title}` : ""}
+              </p>
+              {importedFrom.url ? (
+                <a
+                  href={importedFrom.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-0.5 inline-block max-w-full truncate font-medium text-brand-600 underline decoration-brand-300 underline-offset-2 hover:text-brand-700"
+                >
+                  {importedFrom.url}
+                </a>
+              ) : (
+                <p className="mt-0.5 font-medium text-ink-400">
+                  Pasted text — no source page.
+                </p>
+              )}
+              <p className="mt-1 text-ink-600 dark:text-ink-200">
+                This text is the helper&apos;s context — ask about it
+                and I&apos;ll give hints from it, not just the answer.
+              </p>
+              <p className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl bg-white/70 px-3 py-2 text-ink-700 ring-1 ring-inset ring-brand-100 dark:bg-ink-800 dark:text-ink-100 dark:ring-ink-700">
+                {showFullImport || !importPreview?.truncated
+                  ? studyGuide.trim()
+                  : importPreview.snippet}
+              </p>
+              {importPreview?.truncated && (
+                <button
+                  type="button"
+                  onClick={() => setShowFullImport((v) => !v)}
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:text-brand-700"
+                >
+                  {showFullImport ? (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5" /> Show less
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5" /> Show full
+                      text ({studyGuide.trim().length.toLocaleString()}{" "}
+                      characters)
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         {/* Chat — hint-first helper */}

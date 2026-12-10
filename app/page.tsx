@@ -184,6 +184,7 @@ import {
   importTextKey,
   parseImportDestination,
   readImportedText,
+  shouldResetLandingViewOnSessionLoss,
   updateImportedTextGuide,
   writeImportedText,
 } from "@/lib/bookmarklet";
@@ -1465,6 +1466,7 @@ export default function Home() {
     setInputText(text);
     setVideoImport({ topic: handoff.title, notes: text });
     setImportedHomeworkText(text);
+    setImportedHomeworkMeta({ title: handoff.title, url: handoff.url });
     if (destination === "guide" || destination === "flashcards") {
       // (b) Reuse the guide this text already created, when there
       // is one: the persistent record remembers its row id, and
@@ -1531,6 +1533,9 @@ export default function Home() {
       prev ? prev : { topic: imported.title, notes: imported.text }
     );
     setImportedHomeworkText((prev) => prev ?? imported.text);
+    setImportedHomeworkMeta((prev) =>
+      prev ?? { title: imported.title, url: imported.url }
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1967,6 +1972,17 @@ export default function Home() {
    *  as Homework Help context (used as the helper's studyGuide until
    *  a guide exists), and the topic + notes pre-fill for Video Studio. */
   const [importedHomeworkText, setImportedHomeworkText] = useState<string | null>(null);
+  /** Wave 31 Job E — the /import card the homework text came from
+   *  (title + source URL), kept in lockstep with
+   *  importedHomeworkText so the helper's imported-context banner
+   *  can name the article — the same topic+notes pairing the
+   *  video route already carries in videoImport. Null unless the
+   *  text came from an import (a saved guide's context shows no
+   *  banner). */
+  const [importedHomeworkMeta, setImportedHomeworkMeta] = useState<{
+    title: string;
+    url: string;
+  } | null>(null);
   const [videoImport, setVideoImport] = useState<{ topic: string; notes: string } | null>(null);
   function goToHomeworkTool(tool: HomeworkToolId) {
     setHomeworkToolRequest((prev) => ({
@@ -2358,7 +2374,15 @@ export default function Home() {
     }
     // The generate form's draft is per-user input, not a device
     // preference: the next account starts with an empty topic box.
-    setInputText("");
+    // Wave 31 Job E — gated on a genuine sign-out (see the
+    // landing-view reset below): on a fresh signed-out load the
+    // draft is already empty, and clearing it here would wipe the
+    // /?imported= handoff's prefill when a duplicate refreshAuth
+    // (mount + INITIAL_SESSION echo) or an init-time SIGNED_OUT
+    // echo lands after the handoff effect ran.
+    if (shouldResetLandingViewOnSessionLoss(opts?.hadSignedInUser)) {
+      setInputText("");
+    }
     setUploadedFiles([]);
     setImages([]);
     // The guide itself, and everything that describes it.
@@ -2426,8 +2450,21 @@ export default function Home() {
     setSchoolDetectionSettled(false);
     setAdminRouteTaken(false);
     // Back to the landing view: the generate tab with no guide.
-    setSection("generate");
-    setResultView("guide");
+    // Wave 31 Job E — ONLY on a genuine sign-out (this tab saw a
+    // session user). On a fresh signed-out load there is no
+    // previous user's section to return to — it is already
+    // "generate" — except when the /?imported= handoff effect
+    // already ran: it navigated to the homework / video-studio
+    // section, and an unconditional reset here (from the duplicate
+    // refreshAuth on mount, or an init-time SIGNED_OUT echo)
+    // silently destroys that navigation with no recovery — the
+    // one-shot handoff is already consumed and deleted. The
+    // Dec 10 re-test's homework route lost exactly this race
+    // (guide / flashcards / video won the timing that day).
+    if (shouldResetLandingViewOnSessionLoss(opts?.hadSignedInUser)) {
+      setSection("generate");
+      setResultView("guide");
+    }
   }
 
   useEffect(() => {
@@ -7041,6 +7078,7 @@ export default function Home() {
               importedHomeworkText ??
               (result ? guideContentForGame : undefined)
             }
+            importedFrom={importedHomeworkMeta}
             requestedTool={homeworkToolRequest?.tool ?? null}
             requestedToolNonce={homeworkToolRequest?.nonce ?? 0}
             hintsBlocked={activeStudyMode?.locks.blockHints ?? false}
