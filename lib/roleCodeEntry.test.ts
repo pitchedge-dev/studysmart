@@ -194,17 +194,22 @@ async function main(): Promise<void> {
 
   // 7. Server did not create the row and the client join fails —
   // the code still verified and the role still saved, so the
-  // result is a success WITH the server's exact roster note (the
-  // teacher-seat-cap case lands here too).
+  // result is a success WITH the server's exact roster note.
+  // This is a SOFT roster failure (the roster update failed but
+  // the portal is open). The teacher-seat-cap case does NOT land
+  // here any more (Wave 32 Job B): the cap is a policy refusal
+  // — the portal is not open — so it fails with the cap message
+  // instead; see lib/w32-job-b.test.ts.
   {
-    const capMessage =
-      "Your school's 30-day pilot already has 5 teachers, so this teacher code can't add another seat yet. Ask your school admin about upgrading to the School Plan — your code is verified.";
+    const softMessage =
+      "We couldn't add you to your school's roster just yet — the roster update failed. Your code is verified and your portal is open.";
     const result = await enterSchoolRoleCode(
       deps({
         completeOnboarding: async (): Promise<RoleCodeCompleteResult> => ({
           ok: true,
           membershipCreated: false,
-          membershipError: capMessage,
+          membershipError: softMessage,
+          membershipReason: "membership-error",
         }),
         joinSchool: async () => false,
       }),
@@ -216,7 +221,7 @@ async function main(): Promise<void> {
       schoolName: "Test School",
       ownerBypass: false,
       rosterOk: false,
-      rosterNote: capMessage,
+      rosterNote: softMessage,
     });
   }
 

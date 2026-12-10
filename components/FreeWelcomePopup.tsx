@@ -187,6 +187,15 @@ export default function FreeWelcomePopup({
                 json.membershipError !== ""
                   ? json.membershipError
                   : undefined,
+              // Wave 32 Job B — the machine-readable membership
+              // failure reason: "teacher-seat-cap" is a failed
+              // join (the helper returns ok: false with the cap
+              // message), not a success with a roster note.
+              membershipReason:
+                typeof json?.membershipReason === "string" &&
+                json.membershipReason !== ""
+                  ? json.membershipReason
+                  : undefined,
             };
           },
           joinSchool: async (schoolId, joinUserId, joinRole) => {
@@ -207,6 +216,20 @@ export default function FreeWelcomePopup({
         { code: state.code, role },
       );
       if (!result.ok) {
+        // Wave 32 Job B — a failed join STAYS HERE: the cap
+        // message (or any other failure) shows under this
+        // section's input in red, the popup does not close, is
+        // not marked seen, and does not route. The old shape
+        // returned ok: true with the cap as a roster note, so
+        // this branch never ran for a saturated cap — the success
+        // branch below showed "You're in! … Taking you to your
+        // portal…" for 1.2s, marked the popup seen, and routed
+        // to a portal the user cannot use, which the user saw as
+        // the Join closing with no message at all. A failed join
+        // also leaves the profile (and badge) Free — /complete
+        // restores the previous onboarding role on a cap — so
+        // the popup's gate stays open and the user can retry
+        // here once a seat frees.
         setSection(section.id, {
           busy: false,
           message: { ok: false, text: result.message },

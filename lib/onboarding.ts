@@ -1232,3 +1232,63 @@ export async function saveOnboardingWithProfileRepair(
     reason: "Onboarding couldn't be saved — try again in a moment.",
   };
 }
+
+// ---------------------------------------------------------------------------
+// Restoring a finished onboarding after a refused join (Wave 32
+// Job B) — the teacher-seat-cap fix.
+// ---------------------------------------------------------------------------
+//
+// The /complete route saves the new school role on the profile
+// BEFORE it attempts the membership row. When the pilot cap
+// refuses that row, the profile is left claiming a role the user
+// never joined: the version badge flips to Teacher, the welcome
+// popup's gate (no onboarding school id) closes forever, and the
+// user can never retry from the popup — the Dec 10 re-test's
+// signup63 saw exactly that (popup Join closed with no message,
+// no membership row, badge Teacher anyway). The cap is a POLICY
+// refusal, not a technical failure, so a failed re-join must not
+// rewrite a finished onboarding: the previous columns go back.
+//
+// Only a FINISHED onboarding is restored. A fresh wizard
+// onboarding under a saturated cap keeps today's behaviour —
+// ok:true with the exact cap message on the wizard success
+// screen, and the home retry re-sends when a seat frees —
+// because restoring a fresh onboarding to incomplete would loop
+// the wizard. A null previous (no profile row yet, or the read
+// failed) is also a fresh onboarding: nothing to restore.
+
+/** The onboarding columns as they stood before a /complete call. */
+export type PreviousOnboardingColumns = {
+  /** Whether onboarding was already finished before this call. */
+  completed: boolean;
+  schoolId: string | null;
+  role: OnboardingRole | null;
+};
+
+export type OnboardingRestoreResult = "restored" | "not-needed" | "failed";
+
+/**
+ * Put the pre-call onboarding columns back after a join the
+ * pilot cap refused. "not-needed" when there was no finished
+ * onboarding to protect (fresh wizard user, or no previous row);
+ * "failed" when the restore write itself did not land — the
+ * caller logs that, since the badge may still flip until the
+ * next successful join. Never throws.
+ */
+export async function restoreOnboardingAfterRefusedJoin(
+  store: OnboardingCompleteStore,
+  userId: string,
+  previous: PreviousOnboardingColumns | null,
+): Promise<OnboardingRestoreResult> {
+  if (!previous || !previous.completed) return "not-needed";
+  try {
+    const restored = await store.updateOnboarding(userId, {
+      onboarding_completed: true,
+      onboarding_school_id: previous.schoolId,
+      onboarding_school_role: previous.role,
+    });
+    return restored.status === "updated" ? "restored" : "failed";
+  } catch {
+    return "failed";
+  }
+}

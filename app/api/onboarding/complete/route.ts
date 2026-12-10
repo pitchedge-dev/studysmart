@@ -11,12 +11,15 @@ import {
   createMembershipForVerifiedCode,
   membershipFailureMessage,
   type MembershipDirectStore,
+  type MembershipFailureReason,
   type MembershipRpcCaller,
 } from "@/lib/membershipForVerifiedCode";
 import {
+  restoreOnboardingAfterRefusedJoin,
   saveOnboardingWithProfileRepair,
   type OnboardingCompleteStore,
   type OnboardingProfileValues,
+  type PreviousOnboardingColumns,
 } from "@/lib/onboarding";
 
 /**
@@ -75,6 +78,26 @@ import {
  * first — migration 0044 — so a grant problem on the
  * authenticated-client call no longer strands an admin/tech user
  * with a bare false and no diagnosis).
+ *
+ * Wave 32 Job B — the ONE exception to "a membership failure
+ * never fails onboarding" is the pilot teacher seat cap, and it
+ * is an exception about the PROFILE, not the response: the route
+ * still returns { ok: true, membershipCreated: false,
+ * membershipError } (the wizard depends on that shape — its
+ * success screen shows the exact cap message), but a cap refusal
+ * must not leave the profile claiming a role the user never
+ * joined. The profile save runs before the membership attempt,
+ * so on a cap the pre-call onboarding columns are restored for
+ * an already-finished onboarding (lib/onboarding.ts
+ * restoreOnboardingAfterRefusedJoin): the version badge stays
+ * Free, the welcome popup's gate stays open, and the user can
+ * retry the join from the popup once a seat frees. A fresh
+ * wizard onboarding is NOT restored (restoring it to incomplete
+ * would loop the wizard). The response also carries
+ * membershipReason — the machine-readable failure reason — so
+ * the popup / Account modal (lib/roleCodeEntry.ts) can tell a
+ * cap refusal (failed join: show the message, stay put, do not
+ * route) from a soft roster failure (code verified, portal open).
  *
  * Response: { ok: true } or { ok: false, reason }. Malformed JSON
  * is a 400; a missing/invalid token is a 401; a school that cannot
@@ -285,6 +308,45 @@ function profileStoreFor(client: SupabaseClient): {
   return { store, rlsBlocked: () => blocked };
 }
 
+/**
+ * Wave 32 Job B — the onboarding columns as they stood BEFORE
+ * this /complete call, so a teacher-seat-cap refusal can put
+ * them back (restoreOnboardingAfterRefusedJoin). Null when there
+ * is no profile row yet (a fresh wizard user) or the read fails
+ * — both mean "nothing finished to protect", and the caller
+ * proceeds exactly as before. A narrow select (missing 0037
+ * columns) reads as null the same way; the save below reports
+ * that as missing-columns, before any membership is attempted.
+ */
+async function readPreviousOnboarding(
+  client: SupabaseClient,
+  userId: string,
+): Promise<PreviousOnboardingColumns | null> {
+  const { data, error } = await client
+    .from("profiles")
+    .select(
+      "onboarding_completed, onboarding_school_id, onboarding_school_role",
+    )
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  const row = data as {
+    onboarding_completed?: unknown;
+    onboarding_school_id?: unknown;
+    onboarding_school_role?: unknown;
+  };
+  return {
+    completed: row.onboarding_completed === true,
+    schoolId:
+      typeof row.onboarding_school_id === "string"
+        ? row.onboarding_school_id
+        : null,
+    role: isOnboardingRole(row.onboarding_school_role)
+      ? row.onboarding_school_role
+      : null,
+  };
+}
+
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
   try {
@@ -426,12 +488,22 @@ export async function POST(req: NextRequest) {
     onboarding_school_id: individual || ownerBypass ? null : schoolId,
     onboarding_school_role: individual ? null : (role as OnboardingRole),
   };
+  // Wave 32 Job B — the onboarding columns before this call, so
+  // a teacher-seat-cap refusal below can put a finished
+  // onboarding back the way it was (a failed re-join must not
+  // rewrite it to a role the user never joined).
+  const previousOnboarding = await readPreviousOnboarding(authed, user.id);
   const authedStore = profileStoreFor(authed);
   let result = await saveOnboardingWithProfileRepair(
     authedStore.store,
     user,
     values
   );
+  // The store the save actually landed through — the cap restore
+  // below writes through the same one (an RLS-denied authed
+  // save retried through the service role must restore through
+  // it too, or the restore is denied the same way).
+  let savingStore = authedStore;
   if (!result.ok && authedStore.rlsBlocked()) {
     const service = getSupabaseServiceRole();
     if (!service) {
@@ -450,6 +522,7 @@ export async function POST(req: NextRequest) {
       user,
       values
     );
+    savingStore = serviceStore;
   }
   if (!result.ok) {
     return NextResponse.json({
@@ -487,6 +560,7 @@ export async function POST(req: NextRequest) {
   // still re-verified in-request before any write.
   let membershipCreated: boolean | undefined;
   let membershipError: string | undefined;
+  let membershipReason: MembershipFailureReason | undefined;
   if (!individual && !ownerBypass && schoolId && code) {
     const service = getSupabaseServiceRole();
     const outcome = await createMembershipForVerifiedCode(
@@ -506,16 +580,43 @@ export async function POST(req: NextRequest) {
     membershipCreated = outcome.created;
     if (!outcome.created) {
       membershipError = membershipFailureMessage(outcome.reason);
+      membershipReason = outcome.reason;
       console.error(
         "[onboarding/complete] membership not created:",
         outcome.reason,
         outcome.detail ?? ""
       );
+      // Wave 32 Job B — the cap is a policy refusal, not a
+      // technical failure: the profile save above already wrote
+      // the teacher role, and leaving it there would present a
+      // user who never joined as joined (badge flips to Teacher,
+      // the welcome popup's gate closes, no retry path). Put a
+      // finished onboarding back the way it was; a fresh wizard
+      // onboarding is untouched (the helper returns
+      // "not-needed"), so the wizard still shows the exact cap
+      // message on its success screen and the home retry
+      // re-sends when a seat frees. The response stays
+      // { ok: true, membershipCreated: false, membershipError }
+      // — the wizard depends on that shape.
+      if (outcome.reason === "teacher-seat-cap") {
+        const restore = await restoreOnboardingAfterRefusedJoin(
+          savingStore.store,
+          user.id,
+          previousOnboarding,
+        );
+        if (restore === "failed") {
+          console.error(
+            "[onboarding/complete] could not restore onboarding after teacher-seat-cap for user:",
+            user.id,
+          );
+        }
+      }
     }
   }
   return NextResponse.json({
     ok: true,
     ...(membershipCreated !== undefined ? { membershipCreated } : {}),
     ...(membershipError ? { membershipError } : {}),
+    ...(membershipReason ? { membershipReason } : {}),
   });
 }
