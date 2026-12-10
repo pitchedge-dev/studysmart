@@ -73,7 +73,9 @@ function result(
  * { ok:false, needsServiceRole:true }; a service-role key that is
  * PRESENT but rejected by PostgREST (mistyped, wrong project,
  * expired — the Dec 7 role-code failure was the same key typed by
- * hand) fails the first admin-client call and returns
+ * hand — or the anon key pasted in its place, which fails the
+ * first admin-client call with 42501 instead of a 401) fails the
+ * first admin-client call and returns
  * { ok:false, needsServiceRole:true, serviceRoleInvalid:true } —
  * the two key failures are distinguishable in the response, and a
  * rejected key is never again masked as a bare 404 ("group not
@@ -90,12 +92,19 @@ function result(
  * - 401 → no Bearer token (signed out / session lost).
  * - 404 → genuinely not the sender, not a member, or no such message.
  * - 503 needsServiceRole (no serviceRoleInvalid) → the key is
- *   missing in Vercel Preview, or the anon key was pasted in its
- *   place (RLS refuses the insert either way).
+ *   missing in Vercel Preview: no admin client exists, so the
+ *   outbox insert ran as the caller and RLS refused it.
  * - 503 needsServiceRole + serviceRoleInvalid → the key IS set in
- *   Preview but PostgREST rejects it: mistyped, wrong project, or
- *   expired. Fix the value in Vercel (Preview scope), not the code.
- * - 503 needsMigration → 0052 not applied live yet.
+ *   Preview but is not a service key: a rejected key (401 "Invalid
+ *   API key", PGRST301 expired JWT) OR the anon key pasted in the
+ *   service key's place (42501 "permission denied for table ..." on
+ *   the first admin-client call — a genuine service key bypasses
+ *   RLS and can never get a 42501). Fix the VALUE in Vercel
+ *   (Preview scope), not the code. The Dec 10 live case was this
+ *   shape: the group load failed with 42501 at 07:53–07:56 while
+ *   B's messages sent fine, and the old detector did not recognise
+ *   42501, so the route logged "load group failed" and answered a
+ *   bare 404 instead of this 503.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -196,9 +205,15 @@ export async function POST(req: NextRequest) {
     if (groupError || !group) {
       // A rejected service-role key fails HERE first (the group
       // load is the first admin-client call) — surface it as the
-      // key failure it is, never as a bare 404. The admin gate
-      // matters: without a service key this load ran as the caller,
-      // whose failure really is "not found / not visible".
+      // key failure it is, never as a bare 404. That includes the
+      // 42501 shape: the anon key pasted as the service key runs
+      // as role `anon`, which has no grant on group_chats, so
+      // PostgREST answers "permission denied for table
+      // group_chats" instead of a 401 — and a genuine service key
+      // bypasses RLS, so a 42501 here proves the key in use is
+      // not a service key. The admin gate matters: without a
+      // service key this load ran as the caller, whose failure
+      // really is "not found / not visible".
       if (groupError && admin && isServiceRoleAuthError(groupError)) {
         console.error(
           "[messages/forward] service-role key rejected by PostgREST:",
@@ -349,10 +364,13 @@ export async function POST(req: NextRequest) {
         );
       }
       // A rejected service-role key fails the insert with 401
-      // ("Invalid API key", no code) — same flag as the group-load
+      // ("Invalid API key", no code) — or with 42501 when the key
+      // in use is the anon key (it runs as role `anon`, which has
+      // no grant on the outbox table) — same flag as the group-load
       // site above, so the key failure reads the same wherever it
       // surfaces. Gated on admin: without a service key the insert
-      // ran as the caller, and a 401 there is the caller's token.
+      // ran as the caller, and a 42501 there is the caller's RLS
+      // refusal, not a key problem (the branch below handles it).
       if (admin && isServiceRoleAuthError(insertError)) {
         console.error(
           "[messages/forward] service-role key rejected by PostgREST:",

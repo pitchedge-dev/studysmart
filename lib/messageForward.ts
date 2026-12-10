@@ -296,16 +296,40 @@ export function filterRecipientsByForwardPref(
 
 /**
  * True when a Supabase/PostgREST error means "the service-role key
- * was REJECTED" — as opposed to missing. PostgREST answers a bad
- * key with 401 and a body of just { "message": "Invalid API key" }
- * (no `code` field — postgrest-js defaults it to ""), and an
- * expired JWT with code PGRST301. The route uses this to tell the
- * two key failures apart: a missing key (or the anon key pasted in
- * its place) fails the outbox insert with 42501 / RLS and returns
- * { needsServiceRole: true }; a rejected key fails the FIRST
- * admin-client call and returns { needsServiceRole: true,
- * serviceRoleInvalid: true }. Without this, a mistyped key looked
- * exactly like "group not found" (bare 404) or a generic 502.
+ * in use is NOT a service key" — as opposed to missing. Two
+ * shapes, both from the admin client:
+ *   - REJECTED outright: PostgREST answers a bad key with 401 and
+ *     a body of just { "message": "Invalid API key" } (no `code`
+ *     field — postgrest-js defaults it to ""), and an expired JWT
+ *     with code PGRST301.
+ *   - PRIVILEGE-REFUSED (42501): the key is valid JWT for some
+ *     other role — the anon key pasted in SUPABASE_SERVICE_ROLE_KEY's
+ *     place, the Dec 5 hand-typed value. PostgREST then runs as
+ *     role `anon`, which has no grant on the tables (group_chats is
+ *     granted to `authenticated` only, migration 0014), so the
+ *     first admin-client call fails with 42501 "permission denied
+ *     for table ..." instead of a 401. A genuine service-role key
+ *     bypasses RLS by design and can never get a 42501 on a table
+ *     read/write, so a 42501 from the admin client proves the key
+ *     in use is not a service key. (Dec 10 live case: the forward
+ *     route's group load failed exactly this way at 07:53–07:56
+ *     while B's messages were sending fine — the old detector did
+ *     not recognise 42501, so the route logged "load group failed"
+ *     and answered a bare 404, and the outbox stayed at 0 rows
+ *     with no distinguishable signal.)
+ *
+ * CALLERS MUST gate on the admin client (the route's `admin &&`
+ * check): a 42501 from the CALLER's own client is an ordinary RLS
+ * refusal — "this user may not do that" — not a key problem, and
+ * must never be reported as serviceRoleInvalid. The route uses
+ * this to tell the two key failures apart: a missing key (or the
+ * anon key pasted in its place, when no admin client exists) fails
+ * the outbox insert with 42501 / RLS and returns
+ * { needsServiceRole: true }; a key that IS set but is not a
+ * service key fails the FIRST admin-client call with 42501 and
+ * returns { needsServiceRole: true, serviceRoleInvalid: true }.
+ * Without this, a mistyped key looked exactly like "group not
+ * found" (bare 404) or a generic 502.
  */
 export function isServiceRoleAuthError(error: {
   code?: string;
@@ -313,7 +337,15 @@ export function isServiceRoleAuthError(error: {
 } | null | undefined): boolean {
   if (!error) return false;
   if (error.code === "PGRST301") return true; // JWT expired
+  // 42501 from the admin client: the key in use carries no
+  // service-role privileges (anon key pasted as the service key).
+  // The message match covers PostgREST's two renderings of the
+  // same denial ("permission denied for table ..." on a read,
+  // "new row violates row-level security policy" on a write).
+  if (error.code === "42501") return true;
   const message = error.message ?? "";
+  if (/permission denied for table|row-level security/i.test(message))
+    return true;
   return (
     /invalid (api key|jwt|token)/i.test(message) ||
     /jwt (expired|invalid)/i.test(message) ||
