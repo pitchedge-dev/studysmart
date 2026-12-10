@@ -60,7 +60,14 @@ export default function ArenaConceptPicker({
   building: boolean;
   /** The student picked this concept — build the full realm for it. */
   onPick: (concept: ArenaConcept) => void;
-  onRegenerate: () => void;
+  /** "New ideas": regenerate a fresh set. Receives the names of
+   *  the set currently DISPLAYED — the button and the cards render
+   *  from the same `concepts` prop in the same render, so these
+   *  names are the set on screen by construction (Wave 29 Job D:
+   *  the Dec 9 re-test's second click returned the same four
+   *  names again, because the avoid list came from a state
+   *  snapshot that could name the wrong set). */
+  onRegenerate: (currentNames: string[]) => void;
   onBack: () => void;
 }) {
   return (
@@ -82,7 +89,7 @@ export default function ArenaConceptPicker({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={onRegenerate}
+            onClick={() => onRegenerate(concepts.map((c) => c.name))}
             disabled={building}
             className="btn-secondary"
           >

@@ -225,6 +225,122 @@ export function validateConcepts(data: unknown): {
   return { concepts: clean, problems: [] };
 }
 
+// ---------------------------------------------------------------------------
+// "New ideas" regenerate — the avoid list (Wave 29 Job D).
+//
+// The Dec 9 re-test's second "New ideas" click returned the SAME
+// four names the first click had just produced. The route trusted
+// the client's avoid list alone: the client names the set it is
+// replacing, and the route refuses any returned set containing a
+// rejected name. That holds when the client's list names the set
+// currently on screen — but it is the ONLY copy of that list, and
+// the first click had already overwritten the cached set with the
+// new names, so a stale client list (the ORIGINAL set's names)
+// lets the model hand the just-shown set straight back and the
+// refusal — which can only reject names it was told about — waves
+// it through. Two layers close it:
+//
+//   (a) Client: the picker passes the names it is DISPLAYING on
+//       the click — the button and the cards render from the same
+//       `concepts` prop in the same render, so the names are the
+//       displayed set by construction, not a state snapshot from
+//       an older render (avoidNamesForRegenerate below).
+//   (b) Route: the set the server last wrote under this request's
+//       cache key IS the set on the student's screen for this
+//       topic/options, so its names join the client's list
+//       (mergeAvoidConceptNames + cachedConceptNames). A second
+//       click refreshes even if the client's list is stale: the
+//       cached names are authoritative and are checked first. The
+//       cached set is never SERVED on a regenerate — its names
+//       only join the avoid list and the prompt note.
+// ---------------------------------------------------------------------------
+
+/** Normalize a concept name for comparison: case, spacing and
+ *  punctuation are display noise — "Chloroplast Climb",
+ *  "chloroplast-climb" and "Chloroplast Climb!" are the same
+ *  concept — and so is a leading article ("The Chloroplast
+ *  Climb"). Two names that normalize equal are a repeat. */
+export function normalizeConceptName(name: string): string {
+  const lowered = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return lowered.replace(/^(the|a|an) /, "");
+}
+
+/** True when a generated set contains a name the student already
+ *  rejected (normalized, so a repeat under new punctuation or a
+ *  leading article still counts). An empty rejected list rejects
+ *  nothing — a plain first load has nothing to avoid. */
+export function conceptSetRepeatsRejected(
+  concepts: readonly { name: string }[],
+  rejectedNames: readonly string[]
+): boolean {
+  const rejected = new Set(
+    rejectedNames.map(normalizeConceptName).filter(Boolean)
+  );
+  if (rejected.size === 0) return false;
+  return concepts.some((c) =>
+    rejected.has(normalizeConceptName(c?.name ?? ""))
+  );
+}
+
+/** The names of the concepts in a cached arena-generation record
+ *  (the `{ concepts: [...] }` shape the concepts step writes), or
+ *  [] when the record holds no concept set — a cache miss, a full
+ *  game record, or a stale shape. Never throws on junk input. */
+export function cachedConceptNames(cached: unknown): string[] {
+  const list = (cached as { concepts?: unknown } | null)?.concepts;
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((c) => (c as { name?: unknown } | null)?.name)
+    .filter((n): n is string => typeof n === "string")
+    .map((n) => n.trim())
+    .filter(Boolean);
+}
+
+/** Cap on the merged avoid list: a full set is 4 names, so 8
+ *  covers the client's set plus the cached set exactly, and the
+ *  prompt note stays short. */
+export const MAX_AVOID_CONCEPT_NAMES = 8;
+
+/** Merge the client's avoid list with the names of the set the
+ *  server last wrote under this request's cache key. The cached
+ *  names come FIRST — they are the set currently on the
+ *  student's screen, so when the client's list is stale (the
+ *  previous set, not the current one) the cached names are the
+ *  ones that must not be repeated. Deduped by normalized name,
+ *  capped at MAX_AVOID_CONCEPT_NAMES. */
+export function mergeAvoidConceptNames(
+  clientNames: readonly string[],
+  cachedNames: readonly string[]
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const name of [...cachedNames, ...clientNames]) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    const key = normalizeConceptName(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= MAX_AVOID_CONCEPT_NAMES) break;
+  }
+  return out;
+}
+
+/** The names a "New ideas" click must avoid: the names of the set
+ *  currently displayed. Pure derivation, so the click 1 → click 2
+ *  replay can pin it: after the first refresh the displayed set
+ *  is the NEW set, so the second click avoids the NEW names —
+ *  never the original set's. Blank names are dropped, never sent. */
+export function avoidNamesForRegenerate(
+  displayedNames: readonly string[] | null | undefined
+): string[] {
+  return (displayedNames ?? []).map((n) => n.trim()).filter(Boolean);
+}
+
 /**
  * The instruction the full-game build gets for a chosen concept —
  * the same shape as the chosen-template instruction in the route:

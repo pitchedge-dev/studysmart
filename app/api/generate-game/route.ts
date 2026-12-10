@@ -48,7 +48,10 @@ import { generateObjectSafe } from "@/lib/safeGenerate";
 import {
   ArenaConceptSchema,
   ArenaConceptsSchema,
+  cachedConceptNames,
   conceptGameInstruction,
+  conceptSetRepeatsRejected,
+  mergeAvoidConceptNames,
   validateConcepts,
 } from "@/lib/arenaConcepts";
 // Free-plan enforcement (Dec 5, plans job): server-side usage check
@@ -273,8 +276,12 @@ export async function POST(req: NextRequest) {
 
     // Wave 27 Job D — the avoid list is client-supplied display
     // names, so normalise it defensively: strings only, trimmed,
-    // capped (a junk list must not reach the prompt).
-    const avoidConceptNames = Array.isArray(avoidConcepts)
+    // capped (a junk list must not reach the prompt). Wave 29 Job
+    // D — this is the CLIENT's list only; the effective list the
+    // prompt and the refusal use is merged with the cached set's
+    // names below (after the cache block), so a stale client list
+    // can never let the just-shown set through again.
+    const clientAvoidConceptNames = Array.isArray(avoidConcepts)
       ? avoidConcepts
           .filter((n): n is string => typeof n === "string")
           .map((n) => n.trim())
@@ -474,6 +481,29 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ...servedRecord, cached: true });
       }
     }
+    // Wave 29 Job D — the regenerate's effective avoid list is the
+    // union of the client's list and the names of the set the
+    // server last wrote under this request's cache key. The cached
+    // set IS the set on the student's screen for this
+    // topic/options (the last load or regenerate wrote it here),
+    // so its names are the authoritative "do not repeat" list: a
+    // second "New ideas" click refreshes even if the client's list
+    // still names the ORIGINAL set — the Dec 9 re-test's second
+    // click returned the same four names again, because the route
+    // trusted the client's list alone and the refusal could only
+    // reject names it was told about. The cached set is never
+    // SERVED on a regenerate (cachedGame above stays null); its
+    // names only join the avoid list and the prompt note below. A
+    // cache miss contributes nothing, and a plain (non-regenerate)
+    // load keeps exactly the client's list, as before.
+    const avoidConceptNames = isConceptsRegenerate
+      ? mergeAvoidConceptNames(
+          clientAvoidConceptNames,
+          cachedConceptNames(
+            await getCached("arena-generation", serviceTier, cacheKeyInput)
+          )
+        )
+      : clientAvoidConceptNames;
     slot = await acquireServiceSlot("arena-generation", serviceTier);
 
     // ---- Vision read (Dec 5 fix, hardened in the P1 re-test fix):
@@ -763,14 +793,14 @@ export async function POST(req: NextRequest) {
         // student just rejected is not a fresh set: refuse it and
         // try the next provider, the same way a non-distinct set
         // is refused above. The picker only ever shows a set whose
-        // names are all new.
+        // names are all new. Wave 29 Job D — the comparison is
+        // normalized (case / punctuation / leading article), so a
+        // repeat under new punctuation cannot slip through, and
+        // the rejected list is the merged one (client + cached
+        // set), so the just-shown set is refused even when the
+        // client's list is stale.
         if (isConceptsRegenerate && avoidConceptNames.length > 0) {
-          const repeated = concepts.some((c) =>
-            avoidConceptNames.some(
-              (n) => c.name.trim().toLowerCase() === n.toLowerCase()
-            )
-          );
-          if (repeated) {
+          if (conceptSetRepeatsRejected(concepts, avoidConceptNames)) {
             lastErr = new Error(
               "The generator repeated a rejected game concept."
             );
