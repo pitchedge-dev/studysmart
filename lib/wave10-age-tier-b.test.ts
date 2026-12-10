@@ -179,12 +179,12 @@ assert.ok(
   "/api/generate must interpolate tierGuidance(tier)"
 );
 assert.ok(
-  generateRoute.includes("resolveRequestAgeTierForRequest(ageTier, planGate.ctx)"),
-  "/api/generate must resolve the tier from the profile or the body"
+  generateRoute.includes("resolveRequestAgeTierForRequest(ageTier, planGate.ctx, educationLevel)"),
+  "/api/generate must resolve the tier from the form's level pick, the body or the profile (Wave 33 Job C)"
 );
 assert.ok(
   generateRoute.includes('from "@/lib/requestAgeTier"'),
-  "/api/generate must resolve the tier through lib/requestAgeTier (profile tier wins — Wave 21 Job A)"
+  "/api/generate must resolve the tier through lib/requestAgeTier (level, then body, then profile — Wave 33 Job C)"
 );
 assert.ok(
   generateRoute.includes("ageTier: tier,"),
