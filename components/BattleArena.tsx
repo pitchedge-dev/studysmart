@@ -79,6 +79,7 @@ import {
   validateSpotTheLieRound,
 } from "@/lib/arenaGenerate";
 import {
+  avoidNamesForRegenerate,
   conceptWaitMessage,
   modeForPlayerCount,
   PLAYER_COUNT_OPTIONS,
@@ -163,6 +164,7 @@ import {
 } from "@/lib/supabase";
 import {
   SAVED_GAMES_LOAD_TIMEOUT_MS,
+  loadSavedGamesWithRetry,
   selectSavedArenaGames,
   withLoadTimeout,
 } from "@/lib/arenaSavedGames";
@@ -812,7 +814,19 @@ export default function BattleArena({
     setSavedGamesError(null);
     try {
       const { rows, error } = await withLoadTimeout(
-        (async () => {
+        // Wave 29 Job D — one automatic retry inside the same 15s
+        // race: a transient failure (expired token racing the
+        // client's background refresh, or a network blip on the
+        // single select) used to flash the honest error even
+        // though the very next attempt succeeds — the Dec 9
+        // re-test's second Arena visit showed the error and the
+        // manual Retry recovered the identical 17-game list. The
+        // retry re-runs the whole attempt (fresh session ensure +
+        // read), so a token mid-refresh on the first try is live
+        // on the second. A persistent failure still reports its
+        // error after the retry, and the honest error + manual
+        // Retry below stay as the fallback exactly as before.
+        loadSavedGamesWithRetry(async () => {
           const sb = getSupabase();
           if (sb && !(await ensureSessionForSave(sb.auth, user.id)))
             return {
@@ -820,7 +834,7 @@ export default function BattleArena({
               error: "Couldn't load your saved games.",
             };
           return listMyGuidesDetailed(user.id);
-        })(),
+        }),
         SAVED_GAMES_LOAD_TIMEOUT_MS,
         "Loading your saved games"
       );
@@ -1507,8 +1521,13 @@ export default function BattleArena({
   // its own options even before the form state has caught up.
   // `regenerate` (Wave 27 Job D) is the "New ideas" button: a fresh
   // set, not the cached one — the current set's names ride along so
-  // the route can refuse a repeat.
-  async function generateConcepts(source: string, opts?: ArenaOptions, regenerate = false) {
+  // the route can refuse a repeat. `avoidNames` (Wave 29 Job D) is
+  // those names as the PICKER passes them: the button and the cards
+  // render from the same `concepts` prop in the same render, so the
+  // names are the set actually on screen — not a state snapshot
+  // from an older render. When no names are passed (no other caller
+  // regenerates), the current state's names are the fallback.
+  async function generateConcepts(source: string, opts?: ArenaOptions, regenerate = false, avoidNames?: string[]) {
     if (
       (!source.trim() && arenaImages.length === 0) ||
       conceptsLoading ||
@@ -1560,10 +1579,14 @@ export default function BattleArena({
             // the cache read and name the current set, so the
             // route generates (and only accepts) a fresh one.
             // A plain load sends neither, so first visits still
-            // serve the cache.
+            // serve the cache. Wave 29 Job D — the names come
+            // from the picker (the set on screen), falling back
+            // to the current state when no names were passed.
             regenerate: regenerate || undefined,
             avoidConcepts: regenerate
-              ? (concepts ?? []).map((c) => c.name)
+              ? avoidNamesForRegenerate(
+                  avoidNames ?? (concepts ?? []).map((c) => c.name)
+                )
               : undefined,
           })
         ),
@@ -4060,7 +4083,9 @@ export default function BattleArena({
           gameLength={gameLength}
           building={loading}
           onPick={(c) => void chooseConcept(c)}
-          onRegenerate={() => void generateConcepts(conceptsSource, undefined, true)}
+          onRegenerate={(names) =>
+            void generateConcepts(conceptsSource, undefined, true, names)
+          }
           onBack={() => {
             setConcepts(null);
             setChosenConcept(null);

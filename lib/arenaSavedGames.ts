@@ -93,3 +93,52 @@ export function withLoadTimeout<T>(
     );
   });
 }
+
+/**
+ * One automatic retry for a saved-games load (Wave 29 Job D).
+ *
+ * The Dec 9 re-test's second Arena visit briefly showed the
+ * honest "Couldn't load your saved games. Retry" error, and the
+ * manual Retry recovered the identical 17-game list — the load
+ * had failed exactly once, transiently. The likely cause is the
+ * token race Wave 21 proved on writes: on a later visit the
+ * stored access token is expired (or mid-refresh by the Supabase
+ * client's own background auto-refresh) when the load fires, so
+ * the session ensure trusts a token the read then gets refused
+ * for (RLS 401) — or a one-off network blip drops the single
+ * `select`. By the time a human taps Retry the refresh has
+ * landed and the same read succeeds, which is exactly what the
+ * re-test saw.
+ *
+ * The load therefore tries ONCE more, automatically, before the
+ * section ever shows the error: the second attempt re-runs the
+ * WHOLE attempt (fresh session ensure + read), so a token that
+ * was mid-refresh on the first try is live on the second. The
+ * retry lives INSIDE the caller's withLoadTimeout race, so the
+ * 15s bound still covers both attempts together — a stalled
+ * first attempt never buys a second 15s. A persistent failure
+ * still reports its error after the retry, and the honest error
+ * + manual Retry stay as the fallback exactly as before.
+ *
+ * `attempt` is the whole load (session ensure + read) returning
+ * `{ rows, error }`. A thrown attempt counts as a failed attempt
+ * and is retried the same way; a throw on the second attempt
+ * surfaces as the generic load error. Returns how many attempts
+ * ran, so the caller (and the tests) can tell a first-try success
+ * from a recovered one.
+ */
+export async function loadSavedGamesWithRetry<T>(
+  attempt: () => Promise<{ rows: T[]; error: string | null }>
+): Promise<{ rows: T[]; error: string | null; attempts: number }> {
+  const run = async (): Promise<{ rows: T[]; error: string | null }> => {
+    try {
+      return await attempt();
+    } catch {
+      return { rows: [], error: "Couldn't load your saved games." };
+    }
+  };
+  const first = await run();
+  if (!first.error) return { rows: first.rows, error: null, attempts: 1 };
+  const second = await run();
+  return { rows: second.rows, error: second.error, attempts: 2 };
+}
