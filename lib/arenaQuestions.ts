@@ -65,6 +65,22 @@ export function sameAnswer(a: string, b: string): boolean {
   return na.length > 0 && na === nb;
 }
 
+/**
+ * Wave 31 Job D — canonical form for comparing matching-card text:
+ * normalizeAnswer, then strip a leading article ("a"/"an"/"the"),
+ * so "The thylakoid membrane" and "Thylakoid membrane" compare
+ * equal (Dec 10 re-test, deployment 935c6a0: Thylakoid Rush
+ * matching showed both as separate answer cards, and "Stroma"
+ * vs "The stroma"). The article is stripped from BOTH sides, so
+ * a card whose own name starts with one ("The Great Gatsby")
+ * still matches itself. Deliberately NOT synonym handling —
+ * "The Moon" vs "Luna" are different strings and stay different
+ * cards; same-referent synonyms stay out of scope.
+ */
+export function normalizeCardText(value: string): string {
+  return normalizeAnswer(value).replace(/^(the|a|an)\s+/, "");
+}
+
 /** Distinctive words of a text: normalized, stopwords and short words out. */
 function contentWords(text: string): string[] {
   const words = normalizeAnswer(text).split(" ").filter(Boolean);

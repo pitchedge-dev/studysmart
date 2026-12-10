@@ -18,7 +18,7 @@
  */
 import { z } from "zod";
 import type { CoreMessage } from "ai";
-import { findContradictoryQuestions, normalizeAnswer } from "./arenaQuestions";
+import { findContradictoryQuestions, normalizeAnswer, normalizeCardText } from "./arenaQuestions";
 import type { AgeTierId } from "./ageTier";
 
 /**
@@ -337,6 +337,9 @@ export function mergeGameBatches(
  * answer cards (Wave 25 Job B, Dec 9 re-test: Callisto ×2 and
  * Ganymede ×2 in the Matching view made pairs non-unique — the
  * player could not tell which "Callisto" went with which front).
+ * Wave 31 Job D: the comparison is normalizeCardText, so a leading
+ * article no longer makes a duplicate look different ("The
+ * thylakoid membrane" vs "Thylakoid membrane").
  */
 export function deriveCardsFromQuestions(
   questions: ArenaGameQuestion[],
@@ -349,8 +352,8 @@ export function deriveCardsFromQuestions(
     const front = (q?.question ?? "").trim();
     const back = (q?.correctAnswer ?? "").trim();
     if (!front || !back) continue;
-    const frontKey = normalizeAnswer(front);
-    const backKey = normalizeAnswer(back);
+    const frontKey = normalizeCardText(front);
+    const backKey = normalizeCardText(back);
     if (seenFronts.has(frontKey) || seenBacks.has(backKey)) continue;
     seenFronts.add(frontKey);
     seenBacks.add(backKey);
@@ -366,6 +369,10 @@ export function deriveCardsFromQuestions(
  * uses them as-is), so the same duplicate-back defect reached play
  * from that path too. Keep the first card for each normalized front
  * and each normalized back; drop cards with an empty front or back.
+ * Wave 31 Job D: the comparison is normalizeCardText, so a leading
+ * article no longer makes a duplicate look different ("The
+ * thylakoid membrane" vs "Thylakoid membrane", "Stroma" vs "The
+ * stroma" — Dec 10 re-test, deployment 935c6a0).
  * Pure — the route applies it before caching/serving, and cleanGame
  * applies it to games loaded from anywhere else (saved, browsed).
  */
@@ -379,8 +386,8 @@ export function dedupeArenaCards(
     const front = (c?.front ?? "").trim();
     const back = (c?.back ?? "").trim();
     if (!front || !back) continue;
-    const frontKey = normalizeAnswer(front);
-    const backKey = normalizeAnswer(back);
+    const frontKey = normalizeCardText(front);
+    const backKey = normalizeCardText(back);
     if (seenFronts.has(frontKey) || seenBacks.has(backKey)) continue;
     seenFronts.add(frontKey);
     seenBacks.add(backKey);
@@ -410,7 +417,9 @@ export function isWhichOfTheseQuestion(text: string | null | undefined): boolean
  * filtered out (see isWhichOfTheseQuestion), and each answer
  * appears exactly once (dedupe by normalized back, keep first) —
  * so the right-hand column can never show the same answer twice
- * and every pair is unique. The full card set is untouched:
+ * and every pair is unique. Wave 31 Job D: the back comparison is
+ * normalizeCardText, so "The stroma" and "Stroma" count as the
+ * same answer. The full card set is untouched:
  * flashcards keep every card; only Matching plays from this pool.
  */
 export function matchingPairsFromCards(
@@ -423,7 +432,7 @@ export function matchingPairsFromCards(
     const back = (c?.back ?? "").trim();
     if (!front || !back) continue;
     if (isWhichOfTheseQuestion(front)) continue;
-    const backKey = normalizeAnswer(back);
+    const backKey = normalizeCardText(back);
     if (seenBacks.has(backKey)) continue;
     seenBacks.add(backKey);
     out.push({ front, back });
