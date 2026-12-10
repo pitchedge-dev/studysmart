@@ -7264,8 +7264,16 @@ export default function Home() {
         // be presented as Free in Plan & billing.
         membershipRole={membershipRole ?? undefined}
         versionReady={versionReady}
+        // Wave 29 Job B — tri-state: undefined while school
+        // detection is still in flight (the modal shows "Loading
+        // your plan…" instead of the Free copy), null once
+        // detection has settled with no School Plan behind the
+        // account (the Free copy is then honest), the school name
+        // when a School Plan covers the account.
         schoolPlanName={
-          matchedSchool?.name ?? membershipSchoolName ?? undefined
+          schoolDetectionSettled
+            ? (matchedSchool?.name ?? membershipSchoolName ?? null)
+            : undefined
         }
         onAuthChanged={refreshAuth}
         // Wave 29 Job A — the account this modal session just

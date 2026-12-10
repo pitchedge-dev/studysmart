@@ -362,6 +362,81 @@ export function resolveKnownSiteVersion(
   return readStoredSiteVersion() ?? "student";
 }
 
+// ---------------------------------------------------------------------------
+// Account modal display (Wave 29 Job B)
+// ---------------------------------------------------------------------------
+//
+// The modal used to render its version line from `currentVersion`
+// state, which only an open effect syncs from the props — so the
+// first paint after the modal opened (or after the signed-in user
+// changed while it was open) showed whatever a PREVIOUS open /
+// previous account left behind, and the Plan & billing block
+// rendered its Free copy whenever `schoolPlanName` was merely
+// absent — including while school detection was still in flight.
+// The Dec 9 re-test's School Admin saw exactly that: "You are on
+// the Student version" + Free copy, briefly, before the props
+// settled to Teacher + School Plan.
+//
+// The display is therefore derived at RENDER time from the props
+// for the CURRENT user, never from state alone — the helpers below
+// are the pure, unit-tested seam (lib/w29-job-b.test.ts). The
+// modal's state still exists (the switcher writes it optimistically
+// before the profile refresh lands), but it is trusted only while
+// it belongs to this user; anything else falls through to the
+// fresh prop derivation, and an unsettled version renders null
+// ("Loading your version…"), never a guessed version.
+
+/** The modal's version state, tagged with the user it was resolved
+ *  for — a version resolved for another account must never render
+ *  for this one, even for one paint. */
+export type ModalVersionState = {
+  version: SiteVersion | null;
+  userId: string | null;
+};
+
+/** The version the Account modal may display on this render, or
+ *  null while it is NOT YET KNOWN for this user. `versionSettled`
+ *  is the caller's signal (the home page's `versionReady`, the
+ *  portals' profile + membership load) that every per-account role
+ *  source has reported for this user. While false the answer is
+ *  null no matter what the device mirror or stale state says.
+ *  Once settled, the modal's own state wins only when it belongs
+ *  to this user (the switcher's optimistic choice, or the open
+ *  effect's sync); otherwise the fresh prop derivation wins, so a
+ *  stale "student" from a previous account can never flash. */
+export function resolveModalDisplayVersion(
+  userId: string | null,
+  versionSettled: boolean,
+  state: ModalVersionState,
+  profile: ProfileVersionFields,
+  role?: OnboardingRole | string | null,
+  membershipRole?: OnboardingRole | string | null,
+): SiteVersion | null {
+  if (userId === null || !versionSettled) return null;
+  if (state.userId === userId && state.version !== null) {
+    return state.version;
+  }
+  return resolveKnownSiteVersion(profile, role, membershipRole, true);
+}
+
+/** Which Plan & billing copy the Account modal may show. The
+ *  school-plan name is tri-state: `undefined` means the plan
+ *  source is still loading (school detection in flight — show a
+ *  loading line, never the Free copy), `null` means detection has
+ *  settled with no School Plan behind the account (the Free copy
+ *  is then the honest one), and a name means a School Plan covers
+ *  the account. A blank name is treated like no plan — it must
+ *  never render a "School Plan — " line with nothing after it. */
+export type AccountPlanDisplay = "loading" | "school" | "free";
+
+export function resolveAccountPlanDisplay(
+  schoolPlanName: string | null | undefined,
+): AccountPlanDisplay {
+  if (schoolPlanName === undefined) return "loading";
+  if (schoolPlanName === null || schoolPlanName === "") return "free";
+  return "school";
+}
+
 /** Whether the version switcher is unlocked for this account: the
  *  profile wins; otherwise the unlock stored on this device. */
 export function resolveEffectiveToggleUnlocked(
