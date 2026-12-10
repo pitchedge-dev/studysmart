@@ -247,4 +247,57 @@ function yAt(
   assert.equal(s2.toY(0), 200);
 }
 
+// --- GraphTab render pipeline: sampled points land on the canvas --
+// The canvas loop in components/Calculator.tsx (GraphTab) does
+// exactly this: samplePoints → createScaler → toX/toY per point,
+// skipping nulls (gaps) and points far outside the y range. These
+// checks prove that pipeline puts a real curve inside the canvas
+// instead of drawing nothing or drawing off-screen.
+{
+  const view = { xMin: -10, xMax: 10, yMin: -10, yMax: 10 };
+  const s = createScaler(view, 720, 420);
+  // y = x^2: every sampled point whose y is inside the visible
+  // y range maps inside the 720×420 canvas.
+  const parabola = samplePoints("x^2", -10, 10, 400, "rad");
+  assert.equal(countPlotted(parabola), 401);
+  let minPxY = Infinity;
+  let maxPxY = -Infinity;
+  for (const p of parabola) {
+    if (p.y === null || p.y < -10 || p.y > 10) continue;
+    const px = s.toX(p.x);
+    const py = s.toY(p.y);
+    assert.ok(px >= 0 && px <= 720, `x^2 pixel x ${px} outside canvas`);
+    assert.ok(py >= 0 && py <= 420, `x^2 pixel y ${py} outside canvas`);
+    minPxY = Math.min(minPxY, py);
+    maxPxY = Math.max(maxPxY, py);
+  }
+  // The parabola opens upward in maths, so on screen its vertex
+  // (pixel y = 210, the middle) sits below its visible ends
+  // (pixel y ≈ 0, the top): the curve visibly rises toward both
+  // edges of the view.
+  assert.ok(minPxY < 5, `parabola top pixel should be near 0, got ${minPxY}`);
+  assert.ok(approx(maxPxY, 210, 1), `parabola vertex pixel should be ~210, got ${maxPxY}`);
+  // The vertex pixel is the point nearest x = 0: (360, 210).
+  const vertex = parabola.reduce((best, p) =>
+    Math.abs(p.x) < Math.abs(best.x) ? p : best
+  );
+  assert.ok(vertex.y !== null);
+  if (vertex.y !== null) {
+    assert.ok(approx(s.toX(vertex.x), 360, 1));
+    assert.ok(approx(s.toY(vertex.y), 210, 1));
+  }
+  // y = 1/x: the sampler leaves a null at the discontinuity, so
+  // the canvas loop lifts the pen there instead of drawing a
+  // vertical line across the gap — 400 of 401 points plotted.
+  const hyperbola = samplePoints("1/x", -10, 10, 400, "rad");
+  assert.equal(countPlotted(hyperbola), 400);
+  assert.ok(hyperbola.some((p) => p.y === null));
+  // Points on either side of the gap still land inside the canvas.
+  for (const p of hyperbola) {
+    if (p.y === null || p.y < -10 || p.y > 10) continue;
+    const py = s.toY(p.y);
+    assert.ok(py >= 0 && py <= 420);
+  }
+}
+
 console.log("calculator-graph.test.ts: all graphing tests passed");

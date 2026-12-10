@@ -143,6 +143,10 @@ export default function HomeworkHelp({
   /** Graphing & Scientific Calculator sub-tool (Batch 4, B7.1) —
    *  a full-screen split-view workspace under the helper. */
   const [showCalculator, setShowCalculator] = useState(false);
+  /** Graph inserted from the calculator's Graphing tab ("Insert
+   *  graph into scratchpad / lab report") — shown below the
+   *  calculator so the student can save it into their work. */
+  const [insertedGraph, setInsertedGraph] = useState<string | null>(null);
   /** Homework sub-tools (Batch 4, A5/A6/A8/B2) — mnemonics, citation
    *  builder, scratchpad line-checking, essay roaster, and more. */
   const [showTools, setShowTools] = useState(false);
@@ -768,8 +772,18 @@ export default function HomeworkHelp({
             Graph up to 4 equations, solve quadratics and systems, run stats, or look up a formula — every answer is really computed.
           </p>
           <div className="mt-4">
-            <Calculator />
+            <Calculator onInsertGraph={setInsertedGraph} />
           </div>
+          {insertedGraph && (
+            <div className="mt-4 rounded-2xl border border-ink-200 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-bold">Graph inserted from the calculator</p>
+                <button type="button" onClick={() => setInsertedGraph(null)} className="btn-secondary btn-sm">Remove</button>
+              </div>
+              <img src={insertedGraph} alt="Graph inserted from the calculator" className="mt-2 w-full rounded-xl border border-ink-200" />
+              <p className="mt-2 text-xs text-ink-500">Right-click / long-press the image to save it into your lab report or scratchpad work.</p>
+            </div>
+          )}
         </div>
       )}
     </div>
