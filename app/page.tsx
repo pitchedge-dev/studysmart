@@ -249,8 +249,14 @@ import { strayMembershipIdsForIndividual } from "@/lib/membershipRepair";
 import {
   isOnboardingRole,
   roleFromQueryParam,
+  roleRoute,
   type OnboardingRole,
 } from "@/lib/roleCodes";
+import {
+  hasSeenFreeWelcomePopup,
+  shouldShowFreeWelcomePopup,
+} from "@/lib/freeWelcomePopup";
+import FreeWelcomePopup from "@/components/FreeWelcomePopup";
 import { sectionFromQueryParam, urlWithoutQueryParam } from "@/lib/homeDeepLinks";
 import {
   isIndividualLearner,
@@ -641,6 +647,13 @@ export default function Home() {
     scheduleAutomaticFeedback(null);
   }
   const [welcomeOpen, setWelcomeOpen] = useState(false);
+  // Wave 30 Job B — Free-plan welcome popup: session-only dismissal
+  // for this tab. The durable dismissal is per-account localStorage
+  // (lib/freeWelcomePopup.ts); this flag covers the gap between
+  // closing the popup and the next render, and is cleared on
+  // sign-out so a different account signing in on this tab is not
+  // silenced by the previous account's dismissal.
+  const [freeWelcomeDismissed, setFreeWelcomeDismissed] = useState(false);
   // Row id of the just-generated guide once it is saved to the account —
   // the post-generation Builder Bot banner links to it.
   const [savedGuideId, setSavedGuideId] = useState<string | null>(null);
@@ -948,6 +961,28 @@ export default function Home() {
     !hasApprovedMembership &&
     wizardSchoolHint === null;
   const [authOpen, setAuthOpen] = useState(false);
+  // Wave 30 Job B — Free-plan welcome popup: signed-in Free
+  // individual learners whose onboarding is resolved (finished, or
+  // skipped with "Skip for now"), who have not seen it yet, and
+  // while neither the wizard nor the generic welcome modal is open
+  // — so it appears AFTER onboarding, never on top of the wizard
+  // (Wave 29 modal-over-wizard rule), and never for a school-code
+  // signup (an onboarding school id or a membership hides it) or
+  // a Scholar. The gate itself lives in lib/freeWelcomePopup.ts.
+  const showFreeWelcomePopup = shouldShowFreeWelcomePopup({
+    userId: user?.id ?? null,
+    onboardingResolved:
+      onboardingState?.completed === true ||
+      wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id),
+    onboardingSchoolId: onboardingState?.schoolId ?? null,
+    hasSchoolMembership: matchedSchool !== null || hasApprovedMembership,
+    schoolMatched: matchedSchool !== null,
+    isScholar,
+    wizardOpen: showOnboardingWizard,
+    welcomeOpen,
+    seen: hasSeenFreeWelcomePopup(onboardingLocalStorage(), user?.id),
+    dismissedThisSession: freeWelcomeDismissed,
+  });
   // Wave 29 Job A — the user id the Account modal just created in
   // this tab (AuthModal's onSignUpSuccess). The one-shot early-close
   // effect below consumes it: it is the ONLY signal that separates
@@ -2382,6 +2417,7 @@ export default function Home() {
     // this tab starts clean (a stale dismissal would hide the
     // wizard from a different account).
     setOnboardingDismissed(false);
+    setFreeWelcomeDismissed(false);
     setForceShowOnboarding(false);
     setWizardResumeStep(null);
     setSchoolDetectionSettled(false);
@@ -7222,6 +7258,24 @@ export default function Home() {
       <WelcomeModal
         open={welcomeOpen}
         onClose={() => setWelcomeOpen(false)}
+      />
+
+      {/* Free-plan welcome popup (Wave 30 Job B): Upgrade to
+          Scholar + join-your-school with five code sections.
+          Mounts only when showFreeWelcomePopup holds — a Free
+          individual learner whose onboarding is resolved, while
+          the wizard and the generic welcome are both closed.
+          onCodeJoined refreshes auth and routes to the portal
+          for the just-verified role. */}
+      <FreeWelcomePopup
+        open={showFreeWelcomePopup}
+        userId={user?.id ?? null}
+        onClose={() => setFreeWelcomeDismissed(true)}
+        onCodeJoined={(role) => {
+          setFreeWelcomeDismissed(true);
+          router.push(roleRoute(role));
+          void refreshAuth();
+        }}
       />
 
       <AuthModal
