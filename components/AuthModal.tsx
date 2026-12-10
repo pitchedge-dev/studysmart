@@ -142,6 +142,7 @@ export default function AuthModal({
   profile,
   profileLoaded,
   membershipRole,
+  onboardingRole,
   versionReady,
   schoolPlanName,
   onAuthChanged,
@@ -184,6 +185,20 @@ export default function AuthModal({
    * it outranks the mirror exactly like the onboarding role does.
    */
   membershipRole?: string | null;
+  /**
+   * Wave 33 Job D — the signed-in user's onboarding role, from
+   * the caller's own onboarding read (app/page.tsx
+   * onboardingState.role). The modal used to read the role only
+   * from profile.onboarding_school_role — a different query that
+   * lands at a different time (and degrades separately when the
+   * profile select falls back to an older column set), so the
+   * modal's derivation could see "no role" while the page
+   * already knew "teacher", and then settle to the shared device
+   * mirror's "Student" (Dec 10 re-test (2)). When omitted, the
+   * profile column is the role source, as before (the portal
+   * modals do not track onboarding).
+   */
+  onboardingRole?: OnboardingRole | string | null;
   /**
    * Wave 27 Job C — whether the version is KNOWN for this user
    * (every per-account role source has reported). When the caller
@@ -451,6 +466,13 @@ export default function AuthModal({
   // a wrong "Student"/Free). It never clears a message: the
   // clears live in the open-transition effect above, so a join
   // that changes the profile cannot wipe its own banner.
+  // Wave 33 Job D — the role this sync derives the version from:
+  // the caller's onboarding read first (the same read the page's
+  // knownVersion uses), the profile column second. One shared
+  // role input for this effect and the render-time derivation —
+  // the modal must never derive from a different role than the
+  // page's versionReady signal assumes.
+  const modalRole = onboardingRole ?? profile?.onboarding_school_role ?? null;
   useEffect(() => {
     if (open) {
       setAgeTier(ageTierById(profile?.age_tier).id);
@@ -498,6 +520,21 @@ export default function AuthModal({
       // — the Dec 10 re-test's flash, which the render-time
       // derivation alone could not fix, because the state it
       // trusts for this user was itself synced from the mirror.
+      // Wave 33 Job D: the sync stores ONLY a per-account
+      // version (roleSourcesSettled = false) — a stored choice,
+      // the onboarding role, or the approved membership role —
+      // or null. It NEVER stores the shared device mirror / the
+      // "student" default: that fallback belongs to the
+      // render-time derivation below (which recomputes it from
+      // the CURRENT props once the version is settled), and a
+      // mirror value stored here is trusted by the render for
+      // this user on later paints — the Dec 10 re-test's
+      // transient "You are on the Student version" (with the
+      // Student button pressed) for a teacher whose membership
+      // role had not landed yet when the effect ran. Storing
+      // null instead is display-identical for a genuinely
+      // decided account (the fallthrough recomputes the same
+      // mirror value) and can never flash a wrong version.
       if (!user) {
         setCurrentVersion(null);
         setVersionUserId(null);
@@ -510,9 +547,9 @@ export default function AuthModal({
         setCurrentVersion(
           resolveDisplaySiteVersion(
             profile,
-            profile?.onboarding_school_role ?? null,
+            modalRole,
             membershipRole ?? null,
-            versionReady ?? profileLoaded ?? profile !== null,
+            false,
             onboardingSetupOpen,
           ),
         );
@@ -541,7 +578,7 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, onboardingSetupOpen, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.email_forward_messages, profile?.onboarding_school_role]);
+  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, onboardingRole, onboardingSetupOpen, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.email_forward_messages, profile?.onboarding_school_role]);
 
   // Message-email forward status (Wave 28 Job C): whether the app's
   // mail sender is connected, from GET /api/messages/forward-status
@@ -633,7 +670,11 @@ export default function AuthModal({
     versionSettled,
     modalVersionState,
     profile,
-    profile?.onboarding_school_role ?? null,
+    // Wave 33 Job D — the same aligned role as the sync effect
+    // above (caller's onboarding read first, profile column
+    // second): the render-time derivation must never see a
+    // different role than the state it trusts.
+    modalRole,
     membershipRole ?? null,
     onboardingSetupOpen,
   );
@@ -1392,7 +1433,7 @@ export default function AuthModal({
               <div className="mt-1.5 flex flex-wrap gap-2">
                 {shouldShowTeacherPortalLink({
                   membershipRole: membershipRole ?? null,
-                  onboardingRole: profile?.onboarding_school_role ?? null,
+                  onboardingRole: modalRole,
                   // Wave 32 Job F — the stored per-account choice,
                   // never displayVersion: the resolved version falls
                   // back to the shared device mirror for a decided
