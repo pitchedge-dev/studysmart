@@ -117,6 +117,25 @@ export const CROSS_SCHOOL_FRIEND_MESSAGE =
   "School accounts can only friend people in their own school.";
 
 /**
+ * Wave 29 Job E — the ONE empty state for friend search, shared by
+ * the live (partial) search and the exact Search-button lookup, so
+ * a search that finds nobody always says so in the same plain
+ * words. It deliberately never claims the account does not exist:
+ * a school-scoped search hides outside-school accounts that do
+ * exist, so for a school account it says the search only covers
+ * the caller's school instead.
+ */
+export function friendSearchEmptyMessage(
+  query: string,
+  schoolRestricted: boolean
+): string {
+  const base = `No results found for "${query}". Try a different name or username.`;
+  return schoolRestricted
+    ? `${base} Only people in your school can be found here.`
+    : base;
+}
+
+/**
  * Pure school rule: may these two people become friends?
  * `actorSchoolIds` / `otherSchoolIds` are each person's APPROVED
  * school_memberships school ids (empty = individual account).

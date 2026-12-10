@@ -24,6 +24,7 @@ import {
   CROSS_SCHOOL_FRIEND_MESSAGE,
   filterProfilesToSchoolMembers,
   filterShareableFriends,
+  friendSearchEmptyMessage,
   listSameSchoolUserIds,
   loadOpenedAuthorIds,
   respondToFriendRequestChecked,
@@ -77,6 +78,16 @@ export default function Friends({
     loaded: boolean;
     sameSchoolIds: Set<string> | null;
   }> | null>(null);
+  /**
+   * Wave 29 Job E — generation counter for friend search. The
+   * debounced live search and the exact Search-button lookup run
+   * concurrently (type, then hit Enter inside the 300 ms debounce),
+   * and without this the one that resolves LAST wins: a stale live
+   * search resolving late could wipe the exact search's results and
+   * message, leaving an empty search with no feedback at all. Only
+   * the latest search may write results / message / spinner state.
+   */
+  const searchSeqRef = useRef(0);
 
   async function getSchoolScope(): Promise<{
     loaded: boolean;
@@ -246,18 +257,26 @@ export default function Friends({
       );
       return;
     }
+    const seq = ++searchSeqRef.current;
+    // A new search clears the previous empty-state message at once —
+    // it must not linger under "Searching…" while the new search runs.
+    setSearchMessage(null);
     setSearching(true);
     const scope = await getSchoolScope();
+    if (searchSeqRef.current !== seq) return;
     const found = await searchProfilesByUsername(
       name,
       [],
       8,
       scope.sameSchoolIds ? [...scope.sameSchoolIds] : null
     );
+    if (searchSeqRef.current !== seq) return;
     setSearching(false);
     setResults(found);
     setSearchMessage(
-      found.length === 0 ? `No usernames matching "${name}".` : null
+      found.length === 0
+        ? friendSearchEmptyMessage(name, scope.sameSchoolIds !== null)
+        : null
     );
   }
 
@@ -284,13 +303,19 @@ export default function Friends({
   async function doSearch() {
     const name = search.trim().toLowerCase();
     if (!name) return;
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     setSearchMessage(null);
     setResults([]);
     const found = await getProfileByUsername(name);
+    if (searchSeqRef.current !== seq) return;
     setSearching(false);
     if (!found) {
-      setSearchMessage(`No account found for @${name}.`);
+      const scope = await getSchoolScope();
+      if (searchSeqRef.current !== seq) return;
+      setSearchMessage(
+        friendSearchEmptyMessage(name, scope.sameSchoolIds !== null)
+      );
       return;
     }
     if (found.user_id === user.id) {
@@ -301,6 +326,7 @@ export default function Friends({
     // the school rule here too — a school account may not request
     // someone outside its school, even by exact username.
     const scope = await getSchoolScope();
+    if (searchSeqRef.current !== seq) return;
     if (
       scope.sameSchoolIds !== null &&
       !scope.sameSchoolIds.has(found.user_id)
