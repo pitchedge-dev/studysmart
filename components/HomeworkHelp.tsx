@@ -22,8 +22,9 @@ import {
 } from "lucide-react";
 import Sketchpad from "./Sketchpad";
 import Calculator from "./Calculator";
+import MathText from "./MathText";
 import HomeworkSubTools, { type HomeworkToolId } from "./HomeworkSubTools";
-import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY } from "@/lib/homeworkTutor";
+import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY, dedupeTutorReply } from "@/lib/homeworkTutor";
 import { snippetImportText } from "@/lib/bookmarklet";
 import type { AgeTierId } from "@/lib/ageTier";
 import { clientRetryDelayMs } from "@/lib/chatFallback";
@@ -318,9 +319,17 @@ export default function HomeworkHelp({
     }
     setRetrying(false);
     if (reply !== null) {
+      // Wave 33 Job E — collapse a repeated sentence before the
+      // reply is shown or stored: weak models ask the same
+      // question twice in one reply in different words (Dec 10:
+      // "figuring out (7 times 8)" then "working out (7 times
+      // 8)"), and showing the repeat reads as garbled. Only
+      // near-duplicate sentences are dropped — the wording, hints
+      // and answers are never rewritten (see dedupeTutorReply).
+      const cleanReply = dedupeTutorReply(reply);
       setMessages([
         ...next,
-        { role: "assistant", content: reply, cached: replyCached || undefined },
+        { role: "assistant", content: cleanReply, cached: replyCached || undefined },
       ]);
     } else {
       setError(lastError instanceof Error ? lastError.message : "Something went wrong.");
@@ -541,7 +550,12 @@ export default function HomeworkHelp({
                     ))}
                   </span>
                 )}
-                {m.content}
+                {/* Wave 33 Job E — messages render through MathText:
+                    the models answer in raw LaTeX ("$5 \times 5$",
+                    "\9 \times 6") and the app has no maths renderer,
+                    so a plain {m.content} showed the raw LaTeX. The
+                    maths now reads formatted ("5 × 5", "9 × 6"). */}
+                <MathText text={m.content} />
                 {m.role === "assistant" && m.cached ? (
                   <div className="mt-1 text-[11px] opacity-60">
                     Cached answer — asked before

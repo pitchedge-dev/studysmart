@@ -25,9 +25,11 @@ import {
 import { resolveTapTarget } from "@/lib/arenaWorldTap";
 import {
   hopPosition,
+  nudgeHopY,
   nudgeRoamOffset,
   roamFacingAngle,
   stepRoamOffset,
+  NUDGE_HOP_MS,
   TILE_HOP_MS,
 } from "@/lib/arenaWorldRoam";
 import ArenaQuestionPanel from "./ArenaQuestionPanel";
@@ -422,6 +424,14 @@ export default function ArenaWorld3D({
   const keysRef = useRef<Set<string>>(new Set());
   const yawRef = useRef(0.6);
   const roamRef = useRef<{ x: number; z: number }>({ x: 0, z: 0 });
+  /** Wave 33 Job E — the step-hop: performance.now() when the
+   *  current player's avatar last stepped (a non-repeat key
+   *  press or a pad tap), null when no hop is running. The
+   *  animation loop lifts the avatar by nudgeHopY while it
+   *  runs, so a tap reads as a visible jump as well as a
+   *  sideways step — the Dec 10 re-test saw the tile-advance
+   *  hop and missed the tap, so the tap gets a hop of its own. */
+  const nudgeHopStartRef = useRef<number | null>(null);
   const liveRef = useRef<LiveState>({
     current,
     turn,
@@ -744,7 +754,19 @@ export default function ArenaWorld3D({
       // visibly instead of ~0.2 units. A held key repeats
       // keydown — the continuous roam already covers repeats, so
       // only the first press nudges.
-      if (!e.repeat) roamRef.current = nudgeRoamOffset(roamRef.current, k);
+      // Wave 33 Job E — the press ALSO plays the step-hop
+      // (nudgeHopY): the Dec 10 re-test saw the tile-advance
+      // hop and missed the tap, so a tap jumps as well as
+      // steps. nudgeRoamOffset returns the SAME object for an
+      // unknown key, so the hop only fires when the offset
+      // actually moved — Space / Enter / letters never hop.
+      if (!e.repeat) {
+        const stepped = nudgeRoamOffset(roamRef.current, k);
+        if (stepped !== roamRef.current) {
+          roamRef.current = stepped;
+          nudgeHopStartRef.current = performance.now();
+        }
+      }
       keysRef.current.add(k);
     }
     function onKeyUp(e: KeyboardEvent) {
@@ -860,8 +882,23 @@ export default function ArenaWorld3D({
       // the tile itself, which follows the correct-answer count.
       // The lerp is fast (dt*8, was dt*5) so a tap's nudge lands
       // in ~0.4s instead of trailing behind the press.
+      // Wave 33 Job E — the step-hop: a discrete press / pad tap
+      // lifts the avatar by nudgeHopY for 320ms on top of the
+      // tile-advance hop above (the two compose — the tile hop
+      // moves the base between tiles, this one lifts the avatar
+      // where it stands), so a tap reads as a jump as well as a
+      // sideways step.
       if (avatar) {
         roamRef.current = stepRoamOffset(roamRef.current, keysRef.current, dt);
+        if (nudgeHopStartRef.current !== null) {
+          const hopProgress =
+            (now - nudgeHopStartRef.current) / NUDGE_HOP_MS;
+          if (hopProgress >= 1) {
+            nudgeHopStartRef.current = null;
+          } else {
+            baseY += nudgeHopY(hopProgress);
+          }
+        }
         const target = new THREE.Vector3(
           baseX + roamRef.current.x,
           baseY,
@@ -1066,6 +1103,7 @@ export default function ArenaWorld3D({
   // avatar starts roaming from its own tile.
   useEffect(() => {
     roamRef.current = { x: 0, z: 0 };
+    nudgeHopStartRef.current = null;
   }, [turn]);
 
   useEffect(() => {
@@ -1084,7 +1122,16 @@ export default function ArenaWorld3D({
       // nudgeRoamOffset): holding the pad keeps walking through
       // the animation loop, but a tap alone used to move the
       // avatar ~0.2 units — invisible.
-      roamRef.current = nudgeRoamOffset(roamRef.current, key);
+      // Wave 33 Job E — the tap ALSO plays the step-hop
+      // (nudgeHopY), and the step is now 1.6 units (was 0.9):
+      // the Dec 10 re-test saw the tile-advance hop and missed
+      // the tap, so a tap jumps as well as steps. The hop only
+      // fires when the offset actually moved.
+      const stepped = nudgeRoamOffset(roamRef.current, key);
+      if (stepped !== roamRef.current) {
+        roamRef.current = stepped;
+        nudgeHopStartRef.current = performance.now();
+      }
       keysRef.current.add(key);
     };
   }

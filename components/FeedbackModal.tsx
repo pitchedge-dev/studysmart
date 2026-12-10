@@ -134,8 +134,10 @@ export default function FeedbackModal({
       // The student has spoken: stop automatic prompts for the rest
       // of this session (the menu's "Give feedback" and the board
       // stay available for more). A dismissal never sets this — only
-      // a real submit does.
-      markFeedbackSubmitted(sessionPromptStorage());
+      // a real submit does. Per-account (Wave 33 Job E): the flag
+      // is keyed by this account's id, so one account's submit
+      // never silences another account in the same tab.
+      markFeedbackSubmitted(sessionPromptStorage(), userId ?? null);
       setSubmitState({ kind: "sent" });
       return;
     }

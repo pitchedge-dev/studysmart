@@ -33,6 +33,19 @@
  *     per-account key — feedbackLastPromptDayKey(userId) — so a
  *     different account gets its own prompt. A signed-out guest
  *     keeps the original un-suffixed key, exactly as before.)
+ *     (Wave 33 Job E: the same profile-wide hole lived in the
+ *     "submitted" flag below — one sessionStorage key shared by
+ *     every account in the tab — so when an earlier account in
+ *     the same tab submitted feedback (the manual "Give
+ *     feedback" path sets it), every later account in that tab
+ *     got no automatic prompt for the rest of the session. The
+ *     Dec 10 re-test's fresh signup72 saw no toast after its
+ *     first guide (Photosynthesis) or its second, on a browser
+ *     profile where earlier accounts had already used the
+ *     feedback flow. The flag now lives under a per-account key
+ *     too — feedbackSubmittedKey(userId) — so a submit silences
+ *     only the account that submitted. A guest keeps the
+ *     original un-suffixed key, exactly as before.)
  *     (Wave 23 Job D: the stamp is made the moment the toast
  *     actually OPENS, not when the prompt is scheduled — a
  *     scheduled prompt that never opens (the prompt was already
@@ -53,8 +66,11 @@
  *     the Dec 9 re-test's twice-in-one-day toast for account B.)
  *   - Never twice for the same guide (the per-guide list below).
  *   - Never while the prompt is already open.
- *   - Never again in this session once the student has successfully
- *     submitted feedback — they have spoken.
+ *   - Never again in this session once the student has
+ *     successfully submitted feedback for this account — they
+ *     have spoken. (Wave 33 Job E: the flag is per-account —
+ *     see feedbackSubmittedKey — so one account's submit never
+ *     silences another account in the same tab.)
  *   - The automatic prompt is a small toast pinned to the corner
  *     (FeedbackModal variant="toast"), not the full-screen modal:
  *     it never covers actionable buttons, and any click outside it
@@ -82,6 +98,25 @@
 export const FEEDBACK_PROMPTED_GUIDES_KEY =
   "studysmart-feedback-prompted-guides";
 export const FEEDBACK_SUBMITTED_KEY = "studysmart-feedback-submitted";
+
+/**
+ * The storage key for an account's "submitted feedback" flag
+ * (Wave 33 Job E — the Wave 21 per-account fix, extended). The
+ * flag used to be one session-wide key shared by every account
+ * in the tab, so one account's submit silenced the automatic
+ * prompt for every later account that session (the Dec 10
+ * re-test: fresh signup72, no toast after either guide). A
+ * signed-in account now gets its own key — the base key plus
+ * ":<user id>" — so a submit silences only the account that
+ * submitted. A signed-out guest (null / empty id) uses the base
+ * key, unchanged, exactly like feedbackLastPromptDayKey above.
+ */
+export function feedbackSubmittedKey(
+  userId?: string | null
+): string {
+  const id = typeof userId === "string" ? userId.trim() : "";
+  return id ? `${FEEDBACK_SUBMITTED_KEY}:${id}` : FEEDBACK_SUBMITTED_KEY;
+}
 /** localStorage key for the once-per-day automatic-prompt cap: the
  *  local calendar day (YYYY-MM-DD) the last automatic prompt fired.
  *  This is the GUEST key — a signed-out student has no account id,
@@ -227,25 +262,30 @@ export function markGuidePrompted(
   }
 }
 
-/** True once the student has successfully submitted feedback. */
+/** True once the student has successfully submitted feedback
+ *  (this account — see feedbackSubmittedKey; a guest reads the
+ *  base key, unchanged). */
 export function hasSubmittedFeedback(
-  storage: PromptStorage | null | undefined
+  storage: PromptStorage | null | undefined,
+  userId?: string | null
 ): boolean {
   if (!storage) return false;
   try {
-    return storage.getItem(FEEDBACK_SUBMITTED_KEY) === "1";
+    return storage.getItem(feedbackSubmittedKey(userId)) === "1";
   } catch {
     return false;
   }
 }
 
-/** Record a successful submit — stops further automatic prompts. */
+/** Record a successful submit — stops further automatic prompts
+ *  for this account. */
 export function markFeedbackSubmitted(
-  storage: PromptStorage | null | undefined
+  storage: PromptStorage | null | undefined,
+  userId?: string | null
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(FEEDBACK_SUBMITTED_KEY, "1");
+    storage.setItem(feedbackSubmittedKey(userId), "1");
   } catch {
     // Best-effort only.
   }

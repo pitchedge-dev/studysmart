@@ -65,17 +65,48 @@ export function roamFacingAngle(mx: number, mz: number): number | null {
 }
 
 /** One discrete step for a single key press / pad tap (Wave 23
- *  Job C). Holding a key walks continuously through
- *  stepRoamOffset, but a TAP lasts ~100ms — at speed 5 that moves
- *  the roam target ~0.5 units, and the avatar's lerp closes only
- *  part of the gap before the key is released, so a tap moved the
- *  avatar ~0.2 units (~15px): the Dec 9 re-test's "2× ArrowRight,
- *  2× pad Move right produced NO visible movement". A press now
- *  ALSO steps the offset by NUDGE_STEP at once (0.9 units, clamped
- *  to the roam radius), so one tap visibly moves the avatar
- *  ~70px and holding keeps walking from there. Unknown keys
- *  return the offset unchanged. */
-export const ROAM_NUDGE_STEP = 0.9;
+ *  Job C, enlarged Wave 33 Job E). Holding a key walks
+ *  continuously through stepRoamOffset, but a TAP lasts ~100ms —
+ *  at speed 5 that moves the roam target ~0.5 units, and the
+ *  avatar's lerp closes only part of the gap before the key is
+ *  released, so a tap moved the avatar ~0.2 units (~15px): the
+ *  Dec 9 re-test's "2× ArrowRight, 2× pad Move right produced NO
+ *  visible movement". A press now ALSO steps the offset at once —
+ *  Wave 23 set the step to 0.9 units, but the Dec 10 re-test
+ *  ("Solar System Race": a correct answer visibly moved the
+ *  avatar a tile, pad "Move right" and ArrowRight showed NO
+ *  visible movement) showed 0.9 is still too small to read: at
+ *  the 420px canvas it is ~35px — about one avatar-width — and
+ *  the lerp trails behind the tap, so a tester watching the
+ *  world reads it as nothing moving. The step is now 1.6 units
+ *  (half the roam radius, ~60px on screen, two avatar-widths),
+ *  and every discrete press ALSO plays the step-hop below, so a
+ *  tap is unmistakable even at a glance. Unknown keys return the
+ *  offset unchanged. */
+export const ROAM_NUDGE_STEP = 1.6;
+
+/** The step-hop (Wave 33 Job E): the short vertical hop the
+ *  avatar plays on every discrete press / pad tap, on top of the
+ *  horizontal nudge above. The tile-advance hop (TILE_HOP_MS /
+ *  TILE_HOP_HEIGHT) already proved that a hop reads as movement
+ *  where a slide does not — the Dec 10 re-test saw the tile
+ *  advance and missed the tap, so the tap gets a hop of its own:
+ *  320ms, 0.35 units high, quick enough to feel like a step and
+ *  small enough never to look like a tile jump. The two hops
+ *  compose (the loop adds both heights) and never fight: the
+ *  tile hop moves the base between tiles, the step-hop lifts the
+ *  avatar where it stands. */
+export const NUDGE_HOP_MS = 320;
+export const NUDGE_HOP_HEIGHT = 0.35;
+
+/** Height of the step-hop at `progress` (0–1 across the hop):
+ *  a sine arc — up fast, back down to the ground — 0 outside
+ *  0–1 so a finished or unstarted hop adds nothing. */
+export function nudgeHopY(progress: number): number {
+  const p = Math.min(1, Math.max(0, progress));
+  if (p <= 0 || p >= 1) return 0;
+  return Math.sin(p * Math.PI) * NUDGE_HOP_HEIGHT;
+}
 
 export function nudgeRoamOffset(
   offset: RoamOffset,

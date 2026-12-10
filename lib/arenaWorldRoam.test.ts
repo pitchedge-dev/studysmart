@@ -55,14 +55,18 @@ assert.ok(Math.abs((roamFacingAngle(0, -1) ?? 0) - Math.PI) < 1e-9);
 assert.equal(roamFacingAngle(1, 0), Math.PI / 2);
 
 // --- nudgeRoamOffset: one tap visibly moves the avatar (Wave 23
-//     Job C) -----------------------------------------------------------
+//     Job C, enlarged Wave 33 Job E) -------------------------------
 // The Dec 9 re-test pressed ArrowRight twice and the pad twice and
 // saw nothing: a ~100ms tap moves the continuous-roam target only
 // ~0.5 units and the avatar's lerp closes part of that, so a tap
 // moved the avatar ~0.2 units. A press now steps the offset by
-// ROAM_NUDGE_STEP at once.
+// ROAM_NUDGE_STEP at once — Wave 23 set it to 0.9, but the Dec 10
+// re-test still saw no movement on pad / ArrowRight (0.9 units is
+// ~35px at the 420px canvas, about one avatar-width, and the lerp
+// trails the tap), so Wave 33 raises it to 1.6 and adds the
+// step-hop (nudgeHopY) on every discrete press.
 {
-  // One tap right steps +0.9 in x, nothing in z.
+  // One tap right steps +1.6 in x, nothing in z.
   const one = nudgeRoamOffset({ x: 0, z: 0 }, "d");
   assert.ok(Math.abs(one.x - ROAM_NUDGE_STEP) < 1e-9);
   assert.equal(one.z, 0);
@@ -71,7 +75,8 @@ assert.equal(roamFacingAngle(1, 0), Math.PI / 2);
   assert.ok(Math.abs(arrow.x - ROAM_NUDGE_STEP) < 1e-9);
   const up = nudgeRoamOffset({ x: 0, z: 0 }, "arrowup");
   assert.ok(Math.abs(up.z + ROAM_NUDGE_STEP) < 1e-9);
-  // Two taps add up: two rights = 1.8 units, plainly visible.
+  // Two taps add up: two rights = 3.2 units — the roam radius,
+  // plainly visible.
   const two = nudgeRoamOffset(nudgeRoamOffset({ x: 0, z: 0 }, "d"), "d");
   assert.ok(Math.abs(two.x - 2 * ROAM_NUDGE_STEP) < 1e-9);
   // The step never leaves the roam radius: nudging past the edge
