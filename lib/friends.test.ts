@@ -32,6 +32,7 @@ import {
   canFriend,
   filterProfilesToSchoolMembers,
   filterShareableFriends,
+  friendSearchEmptyMessage,
   isSchoolRestricted,
 } from "./friends";
 import * as friendsModule from "./friends";
@@ -280,6 +281,103 @@ assert.ok(
 assert.ok(
   respondRoute.includes("Row stays pending on purpose"),
   "respond route must leave a blocked accept pending, not delete it"
+);
+
+// --- (5) Wave 29 Job E: an empty friend search says so -------------
+//
+// The Wave 27 re-test: searching for a user who cannot be found
+// (e.g. an outside-school account) returned no result and no Add
+// button, but no "not found" feedback either — the user was left
+// guessing whether the search ran. Both search paths (live partial
+// search while typing, exact Search-button lookup) now share one
+// plain empty state, and a stale search resolving late cannot
+// clobber a newer search's results/message.
+
+assert.match(
+  friendSearchEmptyMessage("outsider", false),
+  /No results found/,
+  "empty search says no results found"
+);
+assert.ok(
+  friendSearchEmptyMessage("outsider", false).includes('"outsider"'),
+  "empty message names the searched username"
+);
+assert.match(
+  friendSearchEmptyMessage("outsider", false),
+  /Try a different name or username/,
+  "empty message hints at trying another name"
+);
+assert.ok(
+  !friendSearchEmptyMessage("outsider", false).includes("school"),
+  "unrestricted search does not mention school"
+);
+assert.match(
+  friendSearchEmptyMessage("outsider", true),
+  /Only people in your school can be found here/,
+  "school-restricted search explains the school scope"
+);
+// The message must not claim the account does not exist: a
+// school-scoped search hides outside-school accounts that do exist.
+for (const restricted of [false, true]) {
+  const msg = friendSearchEmptyMessage("outsider", restricted);
+  assert.ok(
+    !/does not exist|No account found/i.test(msg),
+    "empty message never claims the account does not exist"
+  );
+}
+
+// Wiring: both search paths build the empty state with the one
+// helper — the old two wordings are gone.
+assert.ok(
+  friendsSource.includes("friendSearchEmptyMessage"),
+  "Friends.tsx must use friendSearchEmptyMessage for the empty state"
+);
+assert.ok(
+  !friendsSource.includes("No usernames matching"),
+  "old live-search wording replaced by the shared empty message"
+);
+assert.ok(
+  !friendsSource.includes("No account found for"),
+  "old exact-search wording replaced by the shared empty message"
+);
+const runSearchBody = friendsSource.slice(
+  friendsSource.indexOf("async function runSearch"),
+  friendsSource.indexOf("async function doSearch")
+);
+assert.ok(
+  runSearchBody.includes("friendSearchEmptyMessage"),
+  "live search must use the shared empty message"
+);
+assert.ok(
+  runSearchBody.includes("setSearchMessage(null)"),
+  "live search must clear the old empty message when a new search starts"
+);
+const doSearchBody = friendsSource.slice(
+  friendsSource.indexOf("async function doSearch"),
+  friendsSource.indexOf("return (", friendsSource.indexOf("async function doSearch"))
+);
+assert.ok(
+  doSearchBody.includes("friendSearchEmptyMessage"),
+  "exact search must use the shared empty message"
+);
+// Generation guard: only the latest search may write state, so a
+// stale live search resolving after the exact lookup cannot wipe
+// its results/message and leave an empty search with no feedback.
+assert.ok(
+  friendsSource.includes("searchSeqRef"),
+  "Friends.tsx must guard concurrent searches with a sequence ref"
+);
+assert.ok(
+  friendsSource.includes("searchSeqRef.current !== seq"),
+  "stale searches must bail out instead of writing state"
+);
+assert.ok(
+  runSearchBody.includes("searchSeqRef.current !== seq"),
+  "live search must bail out when a newer search started"
+);
+assert.ok(
+  doSearchBody.includes("searchSeqRef.current !== seq"),
+  "exact search must bail out when a newer search started"
 );
 
 console.log("friends (school-only) tests: all passed.");
