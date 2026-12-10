@@ -123,13 +123,18 @@ export const CROSS_SCHOOL_FRIEND_MESSAGE =
  * words. It deliberately never claims the account does not exist:
  * a school-scoped search hides outside-school accounts that do
  * exist, so for a school account it says the search only covers
- * the caller's school instead.
+ * the caller's school instead. Wave 30 Job D adds `staffRestricted`:
+ * the Staff Lounge search covers staff only, so it says so instead
+ * of claiming the person is not in the school.
  */
 export function friendSearchEmptyMessage(
   query: string,
-  schoolRestricted: boolean
+  schoolRestricted: boolean,
+  staffRestricted = false
 ): string {
   const base = `No results found for "${query}". Try a different name or username.`;
+  if (staffRestricted)
+    return `${base} Only staff in your school can be found here.`;
   return schoolRestricted
     ? `${base} Only people in your school can be found here.`
     : base;

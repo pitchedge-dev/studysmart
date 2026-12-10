@@ -67,10 +67,12 @@ import { generateTeacherInviteCode } from "@/lib/teacherInviteCodes";
 import { parseSchedule } from "@/lib/schoolSchedule";
 import { panelMembershipForRoster } from "@/lib/classCodesServer";
 import { buildGradebookCsv, trackerRowsToGradebookRows } from "@/lib/gradebook";
-import { getSupabase, listMyGuides, getMyProfile, type AppUser, type Profile, type StudyGuideRow } from "@/lib/supabase";
+import { getSupabase, getProfilesByIds, listMyGuides, getMyProfile, type AppUser, type Profile, type StudyGuideRow } from "@/lib/supabase";
 import { withDeadline } from "@/lib/withDeadline";
 import { applyStyle, getStyle, type StyleId } from "@/lib/style";
 import TeacherPortalNav, { type PortalSectionId } from "@/components/TeacherPortalNav";
+import Friends from "@/components/Friends";
+import { buildStaffRoster, staffUserIds, type StaffRosterEntry } from "@/lib/staffLounge";
 import ClassCodeGenerator from "@/components/ClassCodeGenerator";
 import AuthModal from "@/components/AuthModal";
 import SchoolPilotRedeem from "@/components/SchoolPilotRedeem";
@@ -695,7 +697,7 @@ export default function SchoolAdminPage() {
           />
         )}
         {section === "lounge" && (
-          <LoungeSection school={school} userId={userId} token={token} setNotice={setNotice} />
+          <LoungeSection school={school} user={user} userId={userId} token={token} setNotice={setNotice} />
         )}
         {section === "plan" && (
           <PlanSection
@@ -2085,11 +2087,13 @@ function TasksSection({
 
 function LoungeSection({
   school,
+  user,
   userId,
   token,
   setNotice,
 }: {
   school: RegisteredSchool;
+  user: AppUser | null;
   userId: string;
   token: string | null;
   setNotice: (s: string) => void;
@@ -2102,6 +2106,15 @@ function LoungeSection({
   const [body, setBody] = useState("");
   const [tasks, setTasks] = useState<SchoolTask[]>([]);
   const [shareTaskId, setShareTaskId] = useState("");
+  // Wave 30 Job D — Staff Lounge Friends parity: the school's staff
+  // roster (teachers / admins / tech staff, never students) and the
+  // staff-only scope handed to the shared Friends component below.
+  // Loaded once per school; null until loaded so the Friends section
+  // never renders with an unrestricted scope while the roster is
+  // still loading (fail closed — an empty set scopes search to
+  // nobody, it never opens it to everyone).
+  const [roster, setRoster] = useState<StaffRosterEntry[] | null>(null);
+  const [staffIds, setStaffIds] = useState<ReadonlySet<string> | null>(null);
 
   const refreshThreads = useCallback(async () => {
     setThreads(await listStaffThreads(school.id));
@@ -2111,6 +2124,24 @@ function LoungeSection({
   useEffect(() => {
     refreshThreads();
   }, [refreshThreads]);
+
+  useEffect(() => {
+    let alive = true;
+    setRoster(null);
+    setStaffIds(null);
+    void (async () => {
+      const members = await listSchoolMembers(school.id).catch(() => []);
+      if (!alive) return;
+      const ids = staffUserIds(members);
+      const profiles = await getProfilesByIds([...ids]).catch(() => []);
+      if (!alive) return;
+      setRoster(buildStaffRoster(members, profiles));
+      setStaffIds(ids);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [school.id]);
 
   useEffect(() => {
     if (!activeId) {
@@ -2246,6 +2277,27 @@ function LoungeSection({
             </button>
           </div>
         </section>
+      )}
+
+      {/* Wave 30 Job D — Friends parity for the Staff Lounge: the same
+          Friends component the home page uses (staff list, friend
+          requests send/accept/decline, group chats, DMs as 2-person
+          groups, staff search, messages), scoped to this school's
+          staff via staffOnlyIds + the roster above. The department
+          threads above stay as they were — this is in addition, not
+          instead. The lounge has no send-to-friend consumer, so
+          onFriendsChanged is a no-op here. */}
+      {user && staffIds !== null ? (
+        <Friends
+          user={user}
+          onFriendsChanged={() => undefined}
+          staffOnlyIds={staffIds}
+          roster={roster}
+        />
+      ) : (
+        <p className="text-sm text-ink-500 dark:text-ink-400">
+          Loading staff…
+        </p>
       )}
     </div>
   );
