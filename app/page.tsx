@@ -270,6 +270,7 @@ import {
 } from "@/lib/freeWelcomePopup";
 import FreeWelcomePopup from "@/components/FreeWelcomePopup";
 import { sectionFromQueryParam, urlWithoutQueryParam } from "@/lib/homeDeepLinks";
+import { classCodeFromQueryParam } from "@/lib/classCodeQr";
 import {
   isIndividualLearner,
   shouldShowTasksForUser,
@@ -511,6 +512,13 @@ export default function Home() {
   const [limitError, setLimitError] = useState(false);
   const [result, setResult] = useState<GenerateResult | null>(null);
   const [section, setSection] = useState<Section>("generate");
+  // Wave 34 Job E — a class code scanned from a teacher's QR
+  // (`/?section=tasks&classCode=ALGEBRA-P2`): held here until the
+  // school detection has run (Tasks is gated on it — see below),
+  // then My Tasks opens with the Join Class dialog pre-filled.
+  // Cleared the moment JoinClassButton consumes it, so navigating
+  // away from Tasks and back never re-opens the dialog.
+  const [pendingClassCode, setPendingClassCode] = useState<string | null>(null);
   const [resultView, setResultView] = useState<ResultView>("guide");
   const [menuOpen, setMenuOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -949,9 +957,14 @@ export default function Home() {
   // same section.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const linked = sectionFromQueryParam(
-      new URLSearchParams(window.location.search).get("section"),
-    );
+    const params = new URLSearchParams(window.location.search);
+    // Wave 34 Job E — remember a scanned class code even on a
+    // cold load, when the Tasks gate below cannot hold yet. The
+    // deferred effect after this one opens Tasks once detection
+    // has run; an unknown code value is ignored, never pre-filled.
+    const scanned = classCodeFromQueryParam(params.get("classCode"));
+    if (scanned) setPendingClassCode(scanned);
+    const linked = sectionFromQueryParam(params.get("section"));
     if (!linked) return;
     // Tasks respects the same gate as the nav — but the gate can
     // only hold once detection has matched a school, which has not
@@ -962,6 +975,19 @@ export default function Home() {
     setSection(linked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Wave 34 Job E — the deferred half of the scanned-code deep
+  // link: once detection has run and Tasks exists for this user,
+  // open it so the Join Class dialog (pre-filled with the scanned
+  // code) is what the student sees. Runs once per scanned code —
+  // the flag below stops it yanking the student back to Tasks
+  // after they navigate away, and JoinClassButton clears the code
+  // once it has consumed it.
+  const classCodeRedirectDone = useRef(false);
+  useEffect(() => {
+    if (!pendingClassCode || !showTasks || classCodeRedirectDone.current) return;
+    classCodeRedirectDone.current = true;
+    if (section !== "tasks") setSection("tasks");
+  }, [pendingClassCode, showTasks, section]);
   // Navbar Upgrade button: signed-in Free individual learners only
   // (isScholar === false; null while the subscription read is still
   // resolving). School users and Scholars never see it.
@@ -5687,7 +5713,10 @@ export default function Home() {
           {matchedSchool ? (
             <>
               <SchoolBranding school={matchedSchool} />
-              <JoinClassButton />
+              <JoinClassButton
+                initialCode={pendingClassCode}
+                onInitialCodeConsumed={() => setPendingClassCode(null)}
+              />
               {schoolStudentPanel}
             </>
           ) : (
@@ -5702,7 +5731,10 @@ export default function Home() {
                   your teacher gave you.
                 </p>
               </div>
-              <JoinClassButton />
+              <JoinClassButton
+                initialCode={pendingClassCode}
+                onInitialCodeConsumed={() => setPendingClassCode(null)}
+              />
             </>
           )}
         </div>
