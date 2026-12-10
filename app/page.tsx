@@ -4631,11 +4631,14 @@ export default function Home() {
 
   // Wave 31 Job C — the ONE checkpoint composition for the
   // readiness meter (lib/guideProgress.ts checkpointTotals):
-  // module checkpoints + the inline final review (Wave 22) +
-  // the Graded Final Test's best result, recorded by the test
-  // page. The Dec 10 re-test's 5/5 final test awarded 0/15
-  // because the test page recorded its score nowhere. Same
-  // composition as GuideView.
+  // module checkpoints + the inline final review (Wave 22) form
+  // the section ratio; the Graded Final Test's best result,
+  // recorded by the test page, earns its own points ON TOP
+  // (finalTestBonus) instead of being mixed into the ratio.
+  // Wave 32 Job C: mixing it in let a 15/16 final test drag a
+  // perfect 15/15 down to 14 pts and readiness 39% → 38%
+  // (Dec 10 re-test) — adding it on top reads 29/30 pts and
+  // readiness 53%. Same composition as GuideView.
   const checkpoints = checkpointTotals({
     moduleCorrect: checkpointProgress.correct,
     moduleTotal: totalCheckpointQuestions,
@@ -6938,13 +6941,16 @@ export default function Home() {
                 totalQuestions={guideQuestionTotal(result)}
                 // Wave 22 Job B + Wave 31 Job C — the ONE checkpoint
                 // composition (see `checkpoints` above): module
-                // checkpoints + the inline final review + the Graded
-                // Final Test's best result. Counted in BOTH the
-                // passed count and the total, so the part stays
-                // proportional and reaches 15/15 when every
-                // checkpoint is aced. Same composition as GuideView.
+                // checkpoints + the inline final review form the
+                // section ratio; the Graded Final Test's best
+                // result ADDS its points on top (Wave 32 Job C —
+                // mixing it into the ratio let a 15/16 final test
+                // drag a perfect 15/15 down to 14 pts). Same
+                // composition as GuideView.
                 checkpointsPassed={checkpoints.passed}
                 checkpointsTotal={checkpoints.total}
+                checkpointsBonus={checkpoints.finalTestBonus}
+                checkpointsBonusMax={checkpoints.finalTestMax}
                 studyModeLocks={activeStudyMode?.locks}
                 ageTier={effectiveAgeTier}
                 userId={user?.id ?? null}
