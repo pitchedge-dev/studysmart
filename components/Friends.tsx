@@ -55,6 +55,10 @@ export default function Friends({
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Wave 30 Job A — the sent request gets a LARGE, BOLD popup, not a
+   *  small notice: the recipient's profile (avatar + name) so the
+   *  modal can say who the request went to. null = no popup showing. */
+  const [sentPopup, setSentPopup] = useState<Profile | null>(null);
   /** People you may know: { profile, reason } — never built from emails. */
   const [suggestions, setSuggestions] = useState<
     { profile: Profile; reason: string }[]
@@ -234,7 +238,9 @@ export default function Friends({
   async function addFriend(profile: Profile) {
     const res = await sendFriendRequestChecked(user.id, profile.user_id);
     if (res.ok) {
-      setNotice(`Friend request sent to @${profile.username}.`);
+      // Wave 30 Job A — a BIG, BOLD popup, not the small notice: the
+      // request went to this person, with their avatar + name.
+      setSentPopup(profile);
       setSentIds((prev) => new Set(prev).add(profile.user_id));
       setResults((prev) => prev.filter((p) => p.user_id !== profile.user_id));
       setSuggestions((prev) =>
@@ -353,6 +359,94 @@ export default function Friends({
         )}
       </p>
       {notice && <p className="feedback-neutral mt-3">{notice}</p>}
+
+      {/* Wave 30 Job A — an incoming request is IMPOSSIBLE TO MISS:
+          a large, bold card at the top of the Friends page (above the
+          search), with a big avatar, the sender's name in large bold
+          type, and big Accept / Decline buttons. Same respond flow as
+          before — respondToFriendRequestChecked, server-enforced. */}
+      {incoming.length > 0 && (
+        <div className="mt-4 space-y-3" role="alert" aria-label="New friend requests">
+          {incoming.map((row) => {
+            const p = otherProfile(row);
+            return (
+              <div
+                key={row.id}
+                className="rounded-3xl border-2 border-brand-500 bg-brand-50 p-5 shadow-lg"
+              >
+                <p className="flex items-center gap-2 text-xl font-extrabold tracking-tight text-ink-900">
+                  <UserPlus className="h-6 w-6 text-brand-600" /> New friend request!
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-4">
+                  <Avatar
+                    displayName={p?.display_name}
+                    avatarChoice={p?.avatar_choice ?? null}
+                    size={56}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-lg font-extrabold text-ink-900">
+                      {p?.display_name ?? "Someone"}
+                    </p>
+                    {p?.username ? (
+                      <p className="text-base font-bold text-ink-500">
+                        @{p.username}
+                      </p>
+                    ) : null}
+                    <p className="mt-0.5 text-base font-semibold text-ink-700">
+                      wants to be your friend.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        // Accept re-checks the school rule server-side:
+                        // a cross-school request can never become a
+                        // friendship. A blocked accept leaves the row
+                        // pending — the recipient can still decline it.
+                        const res = await respondToFriendRequestChecked(
+                          row.id,
+                          true
+                        );
+                        if (res.ok) {
+                          setNotice("Friend request accepted.");
+                          refresh();
+                        } else {
+                          setNotice(
+                            res.message ?? "Could not accept the request."
+                          );
+                          refresh();
+                        }
+                      }}
+                      className="btn-primary px-5 py-3 text-base font-bold"
+                    >
+                      <Check className="h-5 w-5" /> Accept
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await respondToFriendRequestChecked(
+                          row.id,
+                          false
+                        );
+                        if (!res.ok) {
+                          setNotice(
+                            res.message ?? "Could not decline the request."
+                          );
+                        }
+                        refresh();
+                      }}
+                      className="btn-ghost px-5 py-3 text-base font-bold"
+                    >
+                      <X className="h-5 w-5" /> Decline
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <div className="mt-4 flex flex-wrap gap-2">
         <div className="relative min-w-0 flex-1">
@@ -483,79 +577,6 @@ export default function Friends({
         </div>
       )}
 
-      {incoming.length > 0 && (
-        <div className="mt-5">
-          <h3 className="text-sm font-bold tracking-tight">
-            Friend requests for you
-          </h3>
-          <div className="mt-2 space-y-2">
-            {incoming.map((row) => {
-              const p = otherProfile(row);
-              return (
-                <div
-                  key={row.id}
-                  className="flex flex-wrap items-center gap-3 rounded-2xl border border-ink-100 bg-white p-3 shadow-sm"
-                >
-                  <Avatar
-                  displayName={p?.display_name}
-                  avatarChoice={p?.avatar_choice ?? null}
-                  size={32}
-                />
-                <p className="min-w-0 flex-1 text-sm font-semibold text-ink-900">
-                  {p?.display_name ?? "Someone"}
-                  {p?.username ? ` (@${p.username})` : ""} wants to be
-                  friends.
-                </p>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      // Accept re-checks the school rule server-side:
-                      // a cross-school request can never become a
-                      // friendship. A blocked accept leaves the row
-                      // pending — the recipient can still decline it.
-                      const res = await respondToFriendRequestChecked(
-                        row.id,
-                        true
-                      );
-                      if (res.ok) {
-                        setNotice("Friend request accepted.");
-                        refresh();
-                      } else {
-                        setNotice(
-                          res.message ?? "Could not accept the request."
-                        );
-                        refresh();
-                      }
-                    }}
-                    className="btn-primary px-3 py-2 text-sm"
-                  >
-                    <Check className="h-4 w-4" /> Accept
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await respondToFriendRequestChecked(
-                        row.id,
-                        false
-                      );
-                      if (!res.ok) {
-                        setNotice(
-                          res.message ?? "Could not decline the request."
-                        );
-                      }
-                      refresh();
-                    }}
-                    className="btn-ghost"
-                  >
-                    <X className="h-4 w-4" /> Decline
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {outgoing.length > 0 && (
         <div className="mt-5">
           <h3 className="text-sm font-bold tracking-tight">
@@ -642,6 +663,63 @@ export default function Friends({
           }
         />
       </div>
+
+      {/* Wave 30 Job A — LARGE, BOLD confirmation popup when a friend
+          request is sent: a centered modal over a dimmed backdrop with
+          the recipient's big avatar and name in large bold type, and
+          a clear dismiss button. Dismiss by the button, the X, or
+          tapping the backdrop. The request itself still goes through
+          sendFriendRequestChecked — this is presentation only. */}
+      {sentPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Friend request sent to ${sentPopup.display_name}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/60 p-4"
+          onClick={() => setSentPopup(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border-2 border-brand-500 bg-white p-6 text-center shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setSentPopup(null)}
+              aria-label="Close"
+              className="btn-ghost float-right px-2 py-1"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <div className="flex justify-center">
+              <Avatar
+                displayName={sentPopup.display_name}
+                avatarChoice={sentPopup.avatar_choice ?? null}
+                size={72}
+              />
+            </div>
+            <p className="mt-4 text-2xl font-extrabold tracking-tight text-ink-900">
+              Friend request sent!
+            </p>
+            <p className="mt-2 text-xl font-extrabold text-ink-900">
+              {sentPopup.display_name}
+            </p>
+            <p className="text-base font-bold text-ink-500">
+              @{sentPopup.username}
+            </p>
+            <p className="mt-2 text-base font-semibold text-ink-600">
+              They&apos;ll see it on their Friends page. Once they accept,
+              you can send each other study guides.
+            </p>
+            <button
+              type="button"
+              onClick={() => setSentPopup(null)}
+              className="btn-primary mt-5 w-full px-5 py-3 text-lg font-extrabold"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
