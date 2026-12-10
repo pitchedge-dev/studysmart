@@ -533,6 +533,28 @@ export function clearImportedText(storage: HandoffStorageLike): void {
 }
 
 /**
+ * Wave 31 Job F — drop the whole import session: the persistent
+ * imported-text record AND any unconsumed one-shot handoff. The
+ * record is session-scoped by design (it dies with the tab), but
+ * it survives a SIGN-OUT in the same tab — and the home page
+ * refills the generator textbox from it on the next mount, so the
+ * previous account's imported text (the Dec 10 re-test's Moon
+ * text) leaked into the next account's textbox on this shared
+ * browser. The home page calls this on a genuine sign-out only:
+ * a fresh signed-out load keeps the record (a signed-out visitor
+ * may still be mid-import), and a sign-in keeps it (the import
+ * belongs to the account signing in). Never throws.
+ */
+export function clearImportStorage(storage: HandoffStorageLike): void {
+  clearImportedText(storage);
+  try {
+    storage.removeItem(IMPORT_HANDOFF_KEY);
+  } catch {
+    // Already gone.
+  }
+}
+
+/**
  * The bookmarklet code itself: a `javascript:` URL the student drags
  * to their bookmarks bar. It inlines the same capture and transfer
  * rules as this module (selection → article → body; <= 1,500 chars in

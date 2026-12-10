@@ -58,8 +58,8 @@ import {
   type GuideProgressSnapshot,
 } from "@/lib/guideProgress";
 import {
+  resolveDisplaySiteVersion,
   resolveEffectiveSiteVersion,
-  resolveKnownSiteVersion,
   SITE_VERSION_LABELS,
 } from "@/lib/accessCodes";
 import { isEducationLevel } from "@/lib/videoHub";
@@ -178,6 +178,7 @@ import {
 /** Wave 15 Job 4 — bookmarklet import handoff from /import. */
 import {
   buildImportedTextRecord,
+  clearImportStorage,
   consumeImportHandoff,
   importTextKey,
   parseImportDestination,
@@ -240,6 +241,7 @@ import {
   resolveSchoolDetectionSource,
   saveOnboardingChoice,
   saveTrialRoleLocally,
+  shouldCloseAuthModalForJustCreatedAccount,
   shouldCloseAuthModalForNewAccount,
   shouldShowOnboarding,
   shouldWaitForWizardChoice,
@@ -1130,20 +1132,44 @@ export default function Home() {
   // sign-in paths that never set signedUpUserId (e.g. an
   // email-confirmation reload, where the sign-up happened in a
   // previous page load).
-  const closeModalForNewAccount = shouldCloseAuthModalForNewAccount({
-    signedUpUserId,
-    userId: user?.id ?? null,
-    profileLoaded: profile !== null,
-    onboardingCompleted: onboardingState?.completed ?? null,
-    hasSchoolMembership: matchedSchool !== null || hasApprovedMembership,
-    adminRouteTaken,
-    onboardingDismissed,
-    forceShowOnboarding,
-    onboardingSkippedLocally: wasOnboardingSkippedLocally(
-      onboardingLocalStorage(),
-      user?.id,
-    ),
-  });
+  //
+  // Wave 31 Job F — the Wave 29 rule above STILL was not reliable
+  // enough (Dec 10 combined re-test: signup52 immediate,
+  // signup53/54/57 needed a reload). It waits for `profileLoaded`
+  // and the onboarding read, which land only at the END of a
+  // refreshAuth call — and refreshAuth runs two or three times per
+  // sign-up (the SIGNED_IN echo plus onAuthChanged), each run
+  // re-clearing profile + onboardingState until its own reads
+  // land, so on a cold preview the close can miss its window for
+  // a minute. The first disjunct below is the earlier rule
+  // (lib/onboarding.ts shouldCloseAuthModalForJustCreatedAccount):
+  // close the moment the SESSION user is known to be the account
+  // this modal just created — the session user lands in
+  // refreshAuth BEFORE any profile/onboarding await, and a
+  // just-created account needs the wizard by construction (new
+  // profiles default onboarding_completed=false; no membership row
+  // and no per-account skip key can exist yet for a brand-new id).
+  // The Wave 29 rule stays as the second disjunct (backstop).
+  const closeModalForNewAccount =
+    shouldCloseAuthModalForJustCreatedAccount({
+      signedUpUserId,
+      userId: user?.id ?? null,
+      adminRouteTaken,
+    }) ||
+    shouldCloseAuthModalForNewAccount({
+      signedUpUserId,
+      userId: user?.id ?? null,
+      profileLoaded: profile !== null,
+      onboardingCompleted: onboardingState?.completed ?? null,
+      hasSchoolMembership: matchedSchool !== null || hasApprovedMembership,
+      adminRouteTaken,
+      onboardingDismissed,
+      forceShowOnboarding,
+      onboardingSkippedLocally: wasOnboardingSkippedLocally(
+        onboardingLocalStorage(),
+        user?.id,
+      ),
+    });
   useEffect(() => {
     if (closeModalForNewAccount) {
       setAuthOpen(false);
@@ -1186,13 +1212,51 @@ export default function Home() {
   // in flight; once every source has reported, a role-less account
   // is a genuine individual learner and the mirror / student
   // default is the true version, not a guess.
+  // Wave 31 Job F — one refinement to that last sentence: "every
+  // source reported, no role" is ALSO the state of a just-created
+  // teacher-to-be whose setup is still open (detection settled on
+  // "waiting-for-choice"), and for that account the mirror's
+  // "Student" is a guess — the Dec 10 re-test's flash. So
+  // knownVersion below goes through resolveDisplaySiteVersion
+  // with onboardingSetupOpen: an open setup with no per-account
+  // source stays null (loading) until its own role lands.
+  // Wave 31 Job F — whether this account's onboarding setup is
+  // still OPEN (incomplete, not skipped/dismissed, no approved
+  // membership standing in for it): the same gate as
+  // showOnboardingWizard above, minus the detection-settled and
+  // admin-route-flag conjuncts (those are timing, not setup
+  // state). The Account modal and the header badge use it to
+  // decide whether the shared device mirror may speak for this
+  // account: while setup is open and no per-account version source
+  // has reported, the version is unknown (loading), never the
+  // mirror's "Student" — the Dec 10 re-test's flash for a fresh
+  // teacher-to-be. A decided setup (complete, or skipped — an
+  // individual learner either way) lets the mirror apply, so a
+  // skipped individual learner still reads Student instead of
+  // loading forever.
+  const onboardingSetupOpen =
+    user !== null &&
+    profile !== null &&
+    shouldShowOnboarding(
+      {
+        onboarding_completed: onboardingState?.completed ?? null,
+      },
+      {
+        hasSchoolMembership:
+          matchedSchool !== null || hasApprovedMembership,
+      },
+    ) &&
+    (!onboardingDismissed || forceShowOnboarding) &&
+    (!wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id) ||
+      forceShowOnboarding);
   const knownVersion =
     user !== null && profileUserId === user.id
-      ? resolveKnownSiteVersion(
+      ? resolveDisplaySiteVersion(
           profile,
           onboardingState?.role ?? profile?.onboarding_school_role ?? null,
           membershipRole,
           schoolDetectionSettled,
+          onboardingSetupOpen,
         )
       : null;
   const versionReady = knownVersion !== null;
@@ -2351,6 +2415,28 @@ export default function Home() {
           opts?.hadSignedInUser === true
         );
       }
+      // Wave 31 Job F — the same genuine-sign-out guard for the
+      // IMPORT session (sessionStorage, not localStorage): the
+      // persistent imported-text record and any unconsumed handoff
+      // belong to the account that imported them — the record even
+      // remembers that account's saved guide id for dedupe. The
+      // sign-out above already clears the generator textbox in
+      // React state, but the stored record survived, and the next
+      // account's mount-once prefill read it back into the textbox
+      // — the Dec 10 re-test's Moon text leaking across accounts
+      // on this shared browser. A fresh signed-out load keeps the
+      // record (a signed-out visitor may still be mid-import, and
+      // a sign-in keeps it: the import belongs to the account
+      // signing in); only a genuine sign-out drops it.
+      if (opts?.hadSignedInUser === true) {
+        try {
+          if (typeof window !== "undefined" && window.sessionStorage) {
+            clearImportStorage(window.sessionStorage);
+          }
+        } catch {
+          // Storage unavailable — the React resets below still apply.
+        }
+      }
     } catch {
       // Storage unavailable — the React resets below still apply.
     }
@@ -2359,6 +2445,13 @@ export default function Home() {
     setInputText("");
     setUploadedFiles([]);
     setImages([]);
+    // Wave 31 Job F — the import's other destinations are the same
+    // per-user draft: the video studio's imported topic/notes and
+    // the homework helper's imported text came from the same record
+    // above, so they reset with it instead of leaking into the
+    // next account's video/homework views.
+    setVideoImport(null);
+    setImportedHomeworkText(null);
     // The guide itself, and everything that describes it.
     setResult(null);
     setSavedGuideId(null);
@@ -3093,8 +3186,35 @@ export default function Home() {
     // Wave 11: the effect re-runs when the onboarding choice loads
     // or changes (undefined → null/object) — the choice decides
     // the detection source, so the effect must see it.
+    // Wave 31 Job F — VALUE deps, not object deps: refreshAuth
+    // lands a FRESH onboardingState object (and a fresh user
+    // object from getSession) on EVERY call, and sign-up runs
+    // refreshAuth two or three times (the SIGNED_IN echo plus
+    // onAuthChanged). With `[user, onboardingState]` each landing
+    // restarted detection — resetting schoolDetectionSettled and
+    // cancelling the in-flight /api/school/detect fetch — so the
+    // wizard waited for the LAST run's cold fetch instead of the
+    // first, which is why signup53/54/57 needed a reload for the
+    // wizard to appear (Dec 10 combined re-test). The effect body
+    // only reads the user id + email and the onboarding values
+    // (completed / schoolId / role), so those values are the deps:
+    // identical values never restart a run, a real change still
+    // does. The two boolean deps are the tri-state itself:
+    // `onboardingState?.completed` is undefined for BOTH the
+    // not-loaded (undefined) and the loaded-but-empty (null)
+    // states, so without them an undefined → null transition (a
+    // failed or empty onboarding read) would never re-run
+    // detection and the wizard would never mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, onboardingState]);
+  }, [
+    user?.id,
+    user?.email,
+    onboardingState === undefined,
+    onboardingState === null,
+    onboardingState?.completed,
+    onboardingState?.schoolId,
+    onboardingState?.role,
+  ]);
 
   // Re-load the student's school tasks whenever the My Tasks
   // section is opened (Dec 5 fix): tasks are first loaded at
@@ -7333,6 +7453,13 @@ export default function Home() {
         // be presented as Free in Plan & billing.
         membershipRole={membershipRole ?? undefined}
         versionReady={versionReady}
+        // Wave 31 Job F — whether this account's setup is still
+        // open (see onboardingSetupOpen above): while open, the
+        // modal never renders the shared device mirror's version
+        // for an account with no per-account source — it shows
+        // "Loading your version…" until the account's own role
+        // lands (the Dec 10 re-test's Student flash).
+        onboardingSetupOpen={onboardingSetupOpen}
         // Wave 29 Job B — tri-state: undefined while school
         // detection is still in flight (the modal shows "Loading
         // your plan…" instead of the Free copy), null once

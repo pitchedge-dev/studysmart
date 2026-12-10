@@ -48,6 +48,7 @@ export default function ArenaConceptPicker({
   concepts,
   gameLength,
   building,
+  regenerating = false,
   onPick,
   onRegenerate,
   onBack,
@@ -58,6 +59,12 @@ export default function ArenaConceptPicker({
   gameLength: number;
   /** A full game is building from the picked concept. */
   building: boolean;
+  /** Wave 31 Job F — a "New ideas" refresh is in flight: the old
+   *  ideas stay on screen while the fresh set loads, so the button
+   *  is disabled (the caller already guards re-entry) and says so
+   *  instead of looking idle. A failed refresh leaves the old
+   *  ideas up with the error under them, ready to retry. */
+  regenerating?: boolean;
   /** The student picked this concept — build the full realm for it. */
   onPick: (concept: ArenaConcept) => void;
   /** "New ideas": regenerate a fresh set. Receives the names of
@@ -90,10 +97,11 @@ export default function ArenaConceptPicker({
           <button
             type="button"
             onClick={() => onRegenerate(concepts.map((c) => c.name))}
-            disabled={building}
+            disabled={building || regenerating}
             className="btn-secondary"
           >
-            <RefreshCw className="h-4 w-4" /> New ideas
+            <RefreshCw className="h-4 w-4" />{" "}
+            {regenerating ? "Getting fresh ideas…" : "New ideas"}
           </button>
           <button type="button" onClick={onBack} className="btn-secondary">
             <ArrowLeft className="h-4 w-4" /> Change topic

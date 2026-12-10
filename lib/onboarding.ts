@@ -152,6 +152,53 @@ export function shouldCloseAuthModalForNewAccount(
   return true;
 }
 
+/**
+ * Wave 31 Job F — the EARLIER close for a JUST-CREATED account:
+ * close the modal the moment the session user is known to be the
+ * account this modal session just created, WITHOUT waiting for the
+ * profile / onboarding reads.
+ *
+ * ROOT CAUSE it fixes (Dec 10 combined re-test, deployment
+ * 935c6a0: signup52's wizard appeared at once, signup53/54/57
+ * needed a reload): shouldCloseAuthModalForNewAccount above waits
+ * for `profileLoaded` and the onboarding read, and both land only
+ * at the END of a refreshAuth call — while refreshAuth itself runs
+ * two or three times per sign-up (the SIGNED_IN echo plus
+ * AuthModal's onAuthChanged), each run re-clearing profile +
+ * onboardingState (undefined) until its own reads land, and each
+ * fresh onboardingState object restarting the school-detection
+ * effect. On a cold preview deployment those reads + restarts
+ * stretch for a minute, and the modal sits on top of the page the
+ * whole time — the tester reloads before the close ever fires.
+ * The profile/onboarding wait buys nothing for a JUST-CREATED
+ * account: a new profile defaults onboarding_completed=false
+ * (migration 0037), no membership row and no per-account "Skip for
+ * now" key can exist yet for a brand-new user id, so the wizard is
+ * pending for this account BY CONSTRUCTION the moment the session
+ * user matches the id onSignUpSuccess reported. The session user
+ * lands in refreshAuth BEFORE any profile/onboarding await, so
+ * this fires on the first render after sign-up, on every role
+ * path. The scope is the same one-shot id as the Wave 29 rule —
+ * a returning user never sets signedUpUserId, so Wave 19 behaviour
+ * is untouched for them — and the caller still clears the id when
+ * it fires. An admin redirect taken already is the only guard:
+ * the page is navigating away anyway, and the modal unmounts.
+ */
+export function shouldCloseAuthModalForJustCreatedAccount(input: {
+  /** The user id the modal just created, or null when this tab did not just sign up. */
+  signedUpUserId: string | null;
+  /** The currently signed-in user id, or null when signed out. */
+  userId: string | null;
+  /** Whether the admin redirect has fired for this sign-in. */
+  adminRouteTaken: boolean;
+}): boolean {
+  if (input.signedUpUserId === null) return false;
+  if (input.userId === null || input.userId !== input.signedUpUserId)
+    return false;
+  if (input.adminRouteTaken) return false;
+  return true;
+}
+
 /** Where a role's portal lives — a thin wrapper over roleRoute
  *  (lib/roleCodes.ts). The mapping lives in exactly one place. */
 export function onboardingRouteFor(role: OnboardingRole): string {

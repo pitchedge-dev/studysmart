@@ -1217,10 +1217,29 @@ export async function POST(req: NextRequest) {
     // already handles for generation failures).
     const moderation = moderateText(JSON.stringify(doneGuide), tier);
     if (!moderation.ok) {
+      // Wave 31 Job F — log the refusal server-side: the Dec 10
+      // re-test's "Cell Division" repeat failed twice with the
+      // flag error and the Vercel logs showed no cleanedTautologies
+      // line and nothing else — a flagged guide is never cached,
+      // so a repeat never reaches a cache-hit log, and this branch
+      // logged nothing at all. The reason + matched term (never
+      // guide content) is what the next re-test needs to tell a
+      // real violation from a filter false positive at a glance.
+      // The cleanedTautologies line itself is emitted in code on
+      // the cache-hit paths (above) — its absence here means the
+      // request never hit the cache, not that the log line is
+      // missing; that is a Vercel log-retention/filter question
+      // for a hit that did happen, not a code bug.
+      console.error("[/api/generate] guide refused by content check:", {
+        reason: moderation.reason,
+        matched: moderation.matched,
+        tier,
+        topic: topicFromTitle(doneGuide.guideTitle ?? ""),
+      });
       progress.emit({
         type: "error",
         message:
-          "This guide couldn't be created as written — it was flagged for content that isn't allowed. Please adjust your notes and try again.",
+          "This guide couldn't be built — StudySMART's content check flagged something in it. Please try again, or try different wording.",
       });
       progress.close();
       return;
