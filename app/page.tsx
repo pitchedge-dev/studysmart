@@ -2731,8 +2731,30 @@ export default function Home() {
     // the homework helper's imported text came from the same record
     // above, so they reset with it instead of leaking into the
     // next account's video/homework views.
-    setVideoImport(null);
-    setImportedHomeworkText(null);
+    // Wave 34 Job C — these three resets are gated on a genuine
+    // sign-out, exactly like setInputText / setSection above
+    // (shouldResetLandingViewOnSessionLoss): clearSignedInClientState
+    // runs on EVERY no-session auth settle, and the home page mounts
+    // with TWO concurrent refreshAuth runs (mount effect + the auth
+    // listener's INITIAL_SESSION echo). The /?imported= handoff
+    // effect runs after the FIRST settle — it prefills videoImport /
+    // importedHomeworkText and navigates to the section — and a
+    // second clear landing AFTER it wiped that prefill with no
+    // recovery (the one-shot handoff is already consumed and
+    // deleted, the mount-once prefill effect already ran). The
+    // section itself survived (gated since Wave 31 Job E), so the
+    // student landed on an EMPTY Video Studio / Homework Help —
+    // the video/homework half of the Dec 10 "bookmark isn't
+    // working at all" report. The guide destination never hit
+    // this because setInputText was already gated. On a fresh
+    // signed-out load these values are already null, so skipping
+    // the reset changes nothing there; on a genuine sign-out they
+    // still clear, so nothing leaks into the next account.
+    if (shouldResetLandingViewOnSessionLoss(opts?.hadSignedInUser)) {
+      setVideoImport(null);
+      setImportedHomeworkText(null);
+      setImportedHomeworkMeta(null);
+    }
     // The guide itself, and everything that describes it.
     setResult(null);
     setSavedGuideId(null);
