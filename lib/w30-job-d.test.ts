@@ -206,14 +206,14 @@ assert.ok(
   "Friends sends requests through sendFriendRequestChecked (server-enforced)"
 );
 assert.ok(
-  friendsSource.includes(
-    "const res = await respondToFriendRequestChecked(\n                        row.id,\n                        true\n                      );"
+  /const res = await respondToFriendRequestChecked\(\s*row\.id,\s*true\s*\);/.test(
+    friendsSource
   ),
   "Friends accepts through respondToFriendRequestChecked"
 );
 assert.ok(
-  friendsSource.includes(
-    "const res = await respondToFriendRequestChecked(\n                        row.id,\n                        false\n                      );"
+  /const res = await respondToFriendRequestChecked\(\s*row\.id,\s*false\s*\);/.test(
+    friendsSource
   ),
   "Friends declines through respondToFriendRequestChecked"
 );
