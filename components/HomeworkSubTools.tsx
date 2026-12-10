@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   Bug,
@@ -24,6 +24,14 @@ import Calculator from "./Calculator";
 import { formatCitation, CITATION_STYLES, type CitationSource, type CitationStyle } from "@/lib/citationBuilder";
 import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
 import { formatNumber, lineOfBestFit } from "@/lib/calculator";
+import {
+  computeLabGraphLayout,
+  LAB_GRAPH_HEIGHT,
+  LAB_GRAPH_WIDTH,
+  labGraphBarRects,
+  labGraphFitEndpoints,
+  parseDataTable,
+} from "@/lib/labGraph";
 import type { AgeTierId } from "@/lib/ageTier";
 
 /** POST to /api/guide-extra and return the parsed JSON. */
@@ -477,53 +485,58 @@ function LabGraphTool({ ageTier }: { ageTier?: AgeTierId }) {
   const call = useExtraCall(ageTier);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const points = dataInput.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
-    const [x, y] = l.split(/[,\s]+/).map(Number);
-    return { x, y };
-  }).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+  const points = parseDataTable(dataInput);
+  // All data → pixel maths lives in lib/labGraph.ts (same pattern as
+  // the graphing calculator's lib/calculator-graph.ts) so the exact
+  // mapping the canvas draws with is unit-tested.
+  const layout = computeLabGraphLayout(points, LAB_GRAPH_WIDTH, LAB_GRAPH_HEIGHT);
   const fit = points.length >= 2 ? lineOfBestFit(points) : null;
 
-  function draw() {
+  // Wave 34, Job B — draw on mount and whenever the data or chart
+  // kind changes, not only when "Draw graph" is clicked: the tool
+  // ships with pre-filled data, so before this the canvas sat blank
+  // white on open (and stayed stale after switching Scatter/Bar/
+  // Line) and looked like plotting was broken. The button stays as
+  // a manual redraw.
+  const draw = useCallback(() => {
     const canvas = canvasRef.current;
-    if (!canvas || points.length === 0) return;
+    if (!canvas || !layout) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const W = canvas.width;
     const H = canvas.height;
+    const { toX: px, toY: py, axisY, xMin, xMax, yMin, yMax } = layout;
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, W, H);
-    const xs = points.map((p) => p.x);
-    const ys = points.map((p) => p.y);
-    const xMin = Math.min(...xs);
-    const xMax = Math.max(...xs);
-    const yMin = Math.min(0, ...ys);
-    const yMax = Math.max(...ys);
-    const px = (x: number) => 40 + ((x - xMin) / Math.max(1e-9, xMax - xMin)) * (W - 60);
-    const py = (y: number) => H - 30 - ((y - yMin) / Math.max(1e-9, yMax - yMin)) * (H - 50);
     ctx.strokeStyle = "#374151";
     ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(40, 10); ctx.lineTo(40, H - 30); ctx.lineTo(W - 10, H - 30); ctx.stroke();
+    // Axes: the vertical axis spans the plot area; the horizontal
+    // axis is drawn where y = 0 actually is (layout.axisY), so with
+    // negative data the negative points plot below it instead of
+    // sitting on the bottom edge with zero-height bars.
+    ctx.beginPath(); ctx.moveTo(40, 10); ctx.lineTo(40, H - 30); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(40, axisY); ctx.lineTo(W - 10, axisY); ctx.stroke();
     ctx.fillStyle = "#6b7280";
     ctx.font = "11px sans-serif";
     ctx.fillText(`x: ${formatNumber(xMin)} – ${formatNumber(xMax)}`, 44, H - 12);
     ctx.fillText(`y: ${formatNumber(yMin)} – ${formatNumber(yMax)}`, 4, 16);
-    if (fit && kind !== "bar") {
+    const fitEnds = kind !== "bar" ? labGraphFitEndpoints(points, layout) : null;
+    if (fitEnds) {
       ctx.strokeStyle = "#dc2626";
       ctx.lineWidth = 1.5;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.moveTo(px(xMin), py(fit.slope * xMin + fit.intercept));
-      ctx.lineTo(px(xMax), py(fit.slope * xMax + fit.intercept));
+      ctx.moveTo(fitEnds.x1, fitEnds.y1);
+      ctx.lineTo(fitEnds.x2, fitEnds.y2);
       ctx.stroke();
       ctx.setLineDash([]);
     }
     if (kind === "bar") {
-      const bw = Math.min(40, (W - 60) / points.length / 2);
-      points.forEach((p) => {
+      for (const r of labGraphBarRects(points, layout)) {
         ctx.fillStyle = "#2563eb";
-        ctx.fillRect(px(p.x) - bw / 2, py(p.y), bw, H - 30 - py(p.y));
-      });
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+      }
     } else {
       if (kind === "line") {
         ctx.strokeStyle = "#2563eb";
@@ -539,7 +552,11 @@ function LabGraphTool({ ageTier }: { ageTier?: AgeTierId }) {
         ctx.fill();
       });
     }
-  }
+  }, [layout, kind]);
+
+  useEffect(() => {
+    draw();
+  }, [draw]);
 
   return (
     <ToolShell title="Lab Report & Science Fair Graph Builder" blurb="Paste a raw data table (one x, y pair per line) and get a labelled graph with a line of best fit — plus an AI check of whether your conclusion actually matches the data.">
@@ -572,7 +589,7 @@ function LabGraphTool({ ageTier }: { ageTier?: AgeTierId }) {
           )}
         </div>
         <div>
-          <canvas ref={canvasRef} width={560} height={360} className="h-auto w-full rounded-xl border border-ink-200" />
+          <canvas ref={canvasRef} width={LAB_GRAPH_WIDTH} height={LAB_GRAPH_HEIGHT} className="h-auto w-full rounded-xl border border-ink-200" />
           <p className="mt-1 text-xs text-ink-500">{points.length} points plotted · red dashed line is the line of best fit (least squares, computed from your data).</p>
         </div>
       </div>
@@ -654,14 +671,18 @@ function UnitConversionTool() {
 /** Graphing & Scientific Calculator sub-tool (Dec 5 fix) — the same
  *  full calculator (graphing, scientific, solvers, cheat sheet)
  *  as the Homework Help page button and the floating pill, as a
- *  selectable sub-tool tab so the nav dropdown can open it. */
-function CalculatorTool() {
+ *  selectable sub-tool tab so the nav dropdown can open it.
+ *  Wave 34, Job B — onInsertGraph is wired through (it used to be
+ *  accepted by the calculator but passed by no caller, so the
+ *  "Insert graph into scratchpad / lab report" button never
+ *  appeared anywhere): the inserted graph is shown below the panel. */
+function CalculatorTool({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void }) {
   return (
     <ToolShell
       title="Graphing & Scientific Calculator"
       blurb="Graph up to 4 equations, solve quadratics and systems, run stats, or look up a formula — every answer is really computed."
     >
-      <Calculator />
+      <Calculator onInsertGraph={onInsertGraph} />
     </ToolShell>
   );
 }
@@ -707,6 +728,11 @@ export default function HomeworkSubTools({
   ageTier?: AgeTierId;
 }) {
   const [tool, setTool] = useState<HomeworkToolId>(initialTool);
+  /** Graph inserted from the calculator's Graphing tab ("Insert
+   *  graph into scratchpad / lab report") — shown below the panel
+   *  so it survives switching tabs; the student can paste it into
+   *  their lab report or scratchpad work from there. */
+  const [insertedGraph, setInsertedGraph] = useState<string | null>(null);
   /** Dec 5 fix — a nav-dropdown request for a different tool while
    *  the panel is already open used to be ignored (useState only
    *  reads initialTool on mount), so picking "Graphing &
@@ -743,7 +769,17 @@ export default function HomeworkSubTools({
       {tool === "lab-graph" && <LabGraphTool ageTier={ageTier} />}
       {tool === "source-decode" && <SourceDecoderTool ageTier={ageTier} />}
       {tool === "unit-conversion" && <UnitConversionTool />}
-      {tool === "calculator" && <CalculatorTool />}
+      {tool === "calculator" && <CalculatorTool onInsertGraph={setInsertedGraph} />}
+      {insertedGraph && (
+        <div className="mt-4 rounded-2xl border border-ink-200 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-bold">Graph inserted from the calculator</p>
+            <button type="button" onClick={() => setInsertedGraph(null)} className="btn-secondary btn-sm">Remove</button>
+          </div>
+          <img src={insertedGraph} alt="Graph inserted from the calculator" className="mt-2 w-full rounded-xl border border-ink-200" />
+          <p className="mt-2 text-xs text-ink-500">Right-click / long-press the image to save it into your lab report or scratchpad work.</p>
+        </div>
+      )}
     </div>
   );
 }
