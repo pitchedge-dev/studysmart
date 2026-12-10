@@ -56,6 +56,7 @@ import {
   topUpGuideToFloor,
 } from "@/lib/questionTopUpClient";
 import Avatar from "@/components/Avatar";
+import MessageTeacherCard from "@/components/MessageTeacherCard";
 import TargetedPractice, { type StudyModule } from "./TargetedPractice";
 import PersonalizedPractice from "./PersonalizedPractice";
 import {
@@ -177,6 +178,10 @@ export default function GuideView({
    *  use the student's level. Absent on the /guide/[id] page: the
    *  GuideExtras default (Middle) applies there. */
   ageTier,
+  /** Wave 30 Job C — the signed-in student's school, for the
+   *  "Message your teacher" card under the title. Absent (null) for
+   *  non-school accounts: the card then renders nothing. */
+  schoolId = null,
 }: {
   result: GenerateResult;
   meta?: {
@@ -203,6 +208,7 @@ export default function GuideView({
   onTurnIntoArena?: (source: ArenaExportSource) => void;
   studyModeLocks?: import("@/lib/studyMode").StudyModeLocks;
   ageTier?: import("@/lib/ageTier").AgeTierId;
+  schoolId?: string | null;
 }) {
   const modules: StudyModule[] = result.modules ?? [];
   const quiz: QuizQuestion[] = result.quiz ?? [];
@@ -1323,6 +1329,18 @@ export default function GuideView({
           >
             <Wrench className="h-4 w-4" /> Edit with Builder Bot
           </button>
+        </div>
+      )}
+      {/* Wave 30 Job C — "Message your teacher" in the guide view,
+          right under the title: a question about this guide reaches
+          the teacher in one tap. Only for signed-in school students. */}
+      {schoolId && userId && (
+        <div className="mt-5">
+          <MessageTeacherCard
+            schoolId={schoolId}
+            studentId={userId}
+            about={result.guideTitle ?? null}
+          />
         </div>
       )}
       {arenaReady && (

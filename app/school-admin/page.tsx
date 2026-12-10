@@ -8,6 +8,7 @@ import {
   SCHOOL_PRICE_YEARLY_USD,
   SCHOOL_STANDARD_NEXT_YEAR_MONTHLY_USD,
   bulkVipCodes,
+  canAccessTeacherPortal,
   displayNameWhileLoading,
   formatUsd,
   isPilotActive,
@@ -545,6 +546,37 @@ export default function SchoolAdminPage() {
           StudySMART app, or ask your school&apos;s admin about it — a fresh teacher invite
           code from them would also get you in.
         </p>
+      </main>
+    );
+  }
+
+  // Wave 30 Job C — the role gate: a student membership must never
+  // see the Educator Portal. Before this, the page only checked
+  // pending/rejected and then rendered the full portal for ANY
+  // approved role — a signed-in student opening /school-admin (the
+  // Account modal linked it for every account) saw rosters, the
+  // tracker, tasks and the Staff Lounge. Same honest-blocked-page
+  // pattern as the Executive / Tech portals (never a redirect loop):
+  // the student gets a clear "not for students" message and a link
+  // back to the student home. Tech keeps its existing access (see
+  // canAccessTeacherPortal in lib/school.ts).
+  if (!canAccessTeacherPortal(membership.role)) {
+    return (
+      <main className="mx-auto max-w-5xl space-y-4 p-4">
+        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">
+          {school.name} — Educator Portal
+        </h1>
+        <p className="mt-2 text-ink-600 dark:text-ink-300">
+          This portal is for teachers and school staff — it is not for students. You&apos;re
+          signed in as {membership.role.replace("_", " ")} at {school.name}, so your school
+          home is the student version instead.
+        </p>
+        <a
+          href="/"
+          className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+        >
+          ← Back to the student home
+        </a>
       </main>
     );
   }

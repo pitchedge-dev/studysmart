@@ -1283,18 +1283,28 @@ export default function AuthModal({
                 the same account can switch between the Teacher Portal
                 (live classroom controls, assignments, Study Mode) and
                 the Classroom / Schools page (join a school, see the
-                national school list). */}
+                national school list). Wave 30 Job C — the Teacher
+                Portal link is hidden for student accounts: students
+                are routed to the Custom School Student Version and
+                the portal blocks them, so offering the link on the
+                student site was the way in. Gated on the membership
+                role, not the switchable display version — a teacher
+                previewing the student version keeps the link. The
+                portal's own role gate is the real enforcement; this
+                just stops advertising a door students cannot use. */}
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
                 Teacher / Classroom
               </p>
               <div className="mt-1.5 flex flex-wrap gap-2">
-                <a
-                  href="/school-admin"
-                  className="btn-secondary btn-sm"
-                >
-                  <ShieldCheck className="h-4 w-4" /> Teacher Portal
-                </a>
+                {membershipRole !== "student" && (
+                  <a
+                    href="/school-admin"
+                    className="btn-secondary btn-sm"
+                  >
+                    <ShieldCheck className="h-4 w-4" /> Teacher Portal
+                  </a>
+                )}
                 <a href="/admin/outreach" className="btn-secondary btn-sm">
                   <Mail className="h-4 w-4" /> Founder Outreach
                 </a>

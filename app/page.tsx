@@ -124,6 +124,7 @@ import Flashcards from "@/components/Flashcards";
 import PricingTiers from "@/components/PricingTiers";
 import SchoolBranding from "@/components/SchoolBranding";
 import SchoolStudentPanel from "@/components/SchoolStudentPanel";
+import MessageTeacherCard from "@/components/MessageTeacherCard";
 import ExitTicketStudent from "@/components/ExitTicketStudent";
 import StudyModeStudent, { type ActiveStudyMode } from "@/components/StudyModeStudent";
 import {
@@ -4565,6 +4566,10 @@ export default function Home() {
       progressByTask={schoolProgressByTask}
       feedbackByTask={schoolFeedbackByTask}
       squads={schoolSquads}
+      // Wave 30 Job C — the "Message your teacher" card resolves the
+      // student's teacher(s) from this school.
+      schoolId={matchedSchool?.id ?? null}
+      studentId={user?.id ?? null}
       onSetProgress={(taskId, status) => {
         if (!user) return;
         void setTaskProgress(taskId, user.id, status, false).then((ok) => {
@@ -5817,6 +5822,16 @@ export default function Home() {
                   <span className="chip capitalize">{result.topicType}</span>
                 </p>
               )}
+
+              {/* Wave 30 Job C — "Message your teacher" in the guide
+                  view, right under the title: a question about this
+                  guide reaches the teacher in one tap. Renders
+                  nothing for non-school accounts. */}
+              <MessageTeacherCard
+                schoolId={matchedSchool?.id ?? null}
+                studentId={user?.id ?? null}
+                about={result.guideTitle ?? null}
+              />
 
               {saveNote && (
                 <p className="text-sm font-semibold text-emerald-700">

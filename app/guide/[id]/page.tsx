@@ -13,6 +13,7 @@ import {
   type Profile,
   type StudyGuideRow,
 } from "@/lib/supabase";
+import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import type { GenerateResult } from "@/app/page";
 
 /**
@@ -30,6 +31,10 @@ export default function GuidePage() {
   // The signed-in user, if any — error tracking on this guide copy is
   // private to them (their own weak spots only, never anyone else's).
   const [userId, setUserId] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  // Wave 30 Job C — the signed-in student's school, for the "Message
+  // your teacher" card in the guide view. Null for non-school users.
+  const [schoolId, setSchoolId] = useState<string | null>(null);
   // Age & grade tier (Batch 4, B8) — from the signed-in user's
   // profile, so GuideExtras' AI extras use their level here too.
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -52,16 +57,35 @@ export default function GuidePage() {
     sb.auth.getSession().then(({ data }) => {
       const id = data.session?.user?.id ?? null;
       setUserId(id);
+      setUserEmail(data.session?.user?.email ?? null);
       if (id) getMyProfile(id).then(setProfile);
     });
     const { data: listener } = sb.auth.onAuthStateChange((_event, session) => {
       const id = session?.user?.id ?? null;
       setUserId(id);
+      setUserEmail(session?.user?.email ?? null);
       if (id) getMyProfile(id).then(setProfile);
       else setProfile(null);
     });
     return () => listener.subscription.unsubscribe();
   }, []);
+
+  // Wave 30 Job C — resolve the school from the signed-in email so
+  // the guide view can offer "Message your teacher". A non-school
+  // email resolves to no school; the card then renders nothing.
+  useEffect(() => {
+    if (!userEmail) {
+      setSchoolId(null);
+      return;
+    }
+    let cancelled = false;
+    findSchoolByEmail(userEmail).then((found) => {
+      if (!cancelled) setSchoolId(found?.id ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userEmail]);
 
   useEffect(() => {
     if (!id) {
@@ -188,6 +212,7 @@ export default function GuidePage() {
         guideKey={`guide:${row.id}`}
         userId={userId}
         guideId={row.id}
+        schoolId={schoolId}
         ageTier={profile?.age_tier ?? undefined}
         isOwner={userId !== null && row.user_id === userId}
         builderBotOpen={botOpen}

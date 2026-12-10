@@ -347,6 +347,26 @@ export function canAccessSchoolAdmin(role: SchoolRole | null | undefined): boole
   return role === "school_admin" || role === "teacher";
 }
 
+/**
+ * Wave 30 Job C — the Educator Portal (/school-admin) gate. Students
+ * are routed to the Custom School Student Version and must never see
+ * the teacher portal — the page used to render it for ANY approved
+ * membership (it checked pending/rejected only), so a signed-in
+ * student who opened /school-admin (e.g. from the Account modal's
+ * "Teacher Portal" link) saw rosters, the tracker, tasks and the
+ * Staff Lounge. school_admin + teacher are the portal's roles;
+ * tech_department keeps its existing access here (its dedicated
+ * portal is /school-admin/tech, but tech staff also use this
+ * portal's nav today — this gate only closes the student hole, it
+ * does not change tech). Null/unknown fails closed. The Executive
+ * and Tech portals already gate themselves (hasSchoolPermission
+ * "viewExecutivePortal" / "viewTechPortal"); this is the main
+ * portal's missing equivalent.
+ */
+export function canAccessTeacherPortal(role: SchoolRole | null | undefined): boolean {
+  return role === "school_admin" || role === "teacher" || role === "tech_department";
+}
+
 // ---------------------------------------------------------------------------
 // VIP pilot codes — format SCHOOLCODE-VIP30, derived from the school's
 // real name/domain. Never invented: a code only exists for a registered
