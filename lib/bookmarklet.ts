@@ -533,6 +533,71 @@ export function clearImportedText(storage: HandoffStorageLike): void {
 }
 
 /**
+ * Wave 31 Job E — whether a session-loss clear may reset the
+ * landing view (the generate section + the generator draft).
+ *
+ * ROOT CAUSE of the Dec 10 re-test's /import → Homework Helper
+ * failure: `clearSignedInClientState` (app/page.tsx) reset the
+ * section to "generate" and cleared the input unconditionally —
+ * and it does NOT run only on a genuine sign-out. The home page
+ * mounts with TWO concurrent refreshAuth runs (the mount effect
+ * calls it directly, and the auth listener's INITIAL_SESSION echo
+ * calls it again), plus a possible init-time SIGNED_OUT echo for
+ * a stale stored session — and every one of those no-session
+ * paths calls the clear. The /?imported= handoff effect runs
+ * after the FIRST auth settle (consuming the one-shot handoff,
+ * navigating to the homework section, prefilling the generator);
+ * a second clear landing AFTER it silently destroys that work
+ * with no recovery — the handoff is already deleted, the
+ * no-`?imported=` prefill effect already ran on mount — so the
+ * page sits on the plain home with an empty generator. The
+ * guide / flashcards / video routes hit the same race but won
+ * the timing that day; homework lost it. (Even when the handoff
+ * survived, the helper never SHOWED the text — see
+ * HomeworkHelp's imported-context banner.)
+ *
+ * On a fresh load there is no previous user's React state to
+ * clear — every value is already initial — so the reset is a
+ * no-op there EXCEPT when it lands after the handoff effect.
+ * Only a genuine sign-out (this tab actually saw a session
+ * user, `hadSignedInUser === true`) resets the landing view:
+ * the handoff belonged to the old session then. The rest of the
+ * clear (storage keys, per-user React state) stays
+ * unconditional — on a fresh mount that state is initial anyway,
+ * and the storage cleanup is the cross-account leak protection.
+ */
+export function shouldResetLandingViewOnSessionLoss(
+  hadSignedInUser: boolean | undefined,
+): boolean {
+  return hadSignedInUser === true;
+}
+
+/** Collapsed preview length for the Homework Help imported-context
+ *  banner (Wave 31 Job E) — long enough to identify the article,
+ *  short enough to keep the helper usable. */
+export const IMPORT_CONTEXT_SNIPPET_CHARS = 300;
+
+/**
+ * Wave 31 Job E — the collapsed preview of imported text for the
+ * Homework Help banner: the first `maxChars` characters, cut at a
+ * word boundary when one is near, with an ellipsis when anything
+ * was cut. Short text comes back whole with truncated: false, so
+ * the banner shows it as-is with no toggle.
+ */
+export function snippetImportText(
+  text: string,
+  maxChars: number = IMPORT_CONTEXT_SNIPPET_CHARS,
+): { snippet: string; truncated: boolean } {
+  const body = (text ?? "").trim();
+  if (body.length <= maxChars) return { snippet: body, truncated: false };
+  const cut = body.slice(0, maxChars);
+  const lastSpace = cut.lastIndexOf(" ");
+  const head =
+    lastSpace > maxChars / 2 ? cut.slice(0, lastSpace) : cut;
+  return { snippet: `${head.trimEnd()}…`, truncated: true };
+}
+
+/**
  * The bookmarklet code itself: a `javascript:` URL the student drags
  * to their bookmarks bar. It inlines the same capture and transfer
  * rules as this module (selection → article → body; <= 1,500 chars in

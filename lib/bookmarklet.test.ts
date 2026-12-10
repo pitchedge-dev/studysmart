@@ -30,6 +30,9 @@ import {
   importTextKey,
   readImportedText,
   saveImportedText,
+  shouldResetLandingViewOnSessionLoss,
+  snippetImportText,
+  IMPORT_CONTEXT_SNIPPET_CHARS,
   updateImportedTextGuide,
   writeImportedText,
   type BookmarkletDocumentLike,
@@ -388,6 +391,93 @@ assert.equal(parseImportDestination(undefined), null);
   assert.equal(saveImportedText(storage, { ...payload, text: "   " }), null);
   assert.equal(readImportedText(storage), null);
   assert.ok(!(IMPORT_TEXT_KEY in storage.store));
+}
+
+// --- Handoff: the homework destination rides the same path -------
+// Wave 31 Job E — the Dec 10 re-test's homework route dropped the
+// text while guide / flashcards / video carried it, so pin the
+// homework handoff end to end: the /import page writes it the
+// same way for every destination, and the home page consumes it
+// once with the destination and text intact. (The live failure
+// was downstream — the home page's session-loss clear wiping the
+// handoff's navigation after it ran — not this write/consume
+// path; see shouldResetLandingViewOnSessionLoss below.)
+{
+  const storage = fakeStorage();
+  const handoff = buildImportHandoff(
+    {
+      title: "The Moon's phases",
+      url: "https://example.org/moon",
+      text: "The Moon's phases are caused by sunlight hitting the Moon at different angles.",
+      source: "article",
+    },
+    "homework",
+  );
+  writeImportHandoff(storage, handoff);
+  const got = consumeImportHandoff(storage);
+  assert.ok(got);
+  assert.equal(got.destination, "homework");
+  assert.equal(got.title, "The Moon's phases");
+  assert.equal(got.url, "https://example.org/moon");
+  assert.equal(
+    got.text,
+    "The Moon's phases are caused by sunlight hitting the Moon at different angles.",
+  );
+  // Consumed once — a reload does not re-navigate.
+  assert.equal(consumeImportHandoff(storage), null);
+}
+
+// --- Landing-view reset: genuine sign-out only -----------------------
+// Wave 31 Job E — the home page's clearSignedInClientState runs
+// on every no-session auth settle (mount refreshAuth + the
+// INITIAL_SESSION echo + a possible init-time SIGNED_OUT echo),
+// not just on a genuine sign-out. Resetting the section + the
+// generator draft there wipes a just-consumed /?imported=
+// handoff's navigation and prefill with no recovery, so the
+// reset runs only when this tab actually saw a session user.
+{
+  assert.equal(shouldResetLandingViewOnSessionLoss(true), true);
+  assert.equal(shouldResetLandingViewOnSessionLoss(false), false);
+  assert.equal(shouldResetLandingViewOnSessionLoss(undefined), false);
+}
+
+// --- Imported-context snippet: Wave 31 Job E ------------------------
+// The Homework Help banner shows a collapsed preview of the
+// imported text (expandable to the full text).
+{
+  assert.equal(IMPORT_CONTEXT_SNIPPET_CHARS, 300);
+  // Short text comes back whole, no toggle.
+  assert.deepEqual(snippetImportText("short text"), {
+    snippet: "short text",
+    truncated: false,
+  });
+  assert.deepEqual(snippetImportText(""), { snippet: "", truncated: false });
+  assert.deepEqual(snippetImportText("   "), {
+    snippet: "",
+    truncated: false,
+  });
+  // Exactly at the limit is not truncated.
+  const atLimit = "x".repeat(IMPORT_CONTEXT_SNIPPET_CHARS);
+  assert.deepEqual(snippetImportText(atLimit), {
+    snippet: atLimit,
+    truncated: false,
+  });
+  // Long text cuts at a word boundary with an ellipsis.
+  const long = `${"word ".repeat(80)}tail`;
+  const cut = snippetImportText(long);
+  assert.equal(cut.truncated, true);
+  assert.ok(cut.snippet.endsWith("…"));
+  assert.ok(cut.snippet.length <= IMPORT_CONTEXT_SNIPPET_CHARS + 1);
+  assert.ok(!cut.snippet.endsWith(" …"));
+  // No word boundary nearby: a hard cut, still with an ellipsis.
+  const solid = "x".repeat(500);
+  const solidCut = snippetImportText(solid);
+  assert.equal(solidCut.truncated, true);
+  assert.equal(solidCut.snippet, `${"x".repeat(IMPORT_CONTEXT_SNIPPET_CHARS)}…`);
+  // A custom limit is honoured.
+  const custom = snippetImportText("one two three four five", 9);
+  assert.equal(custom.truncated, true);
+  assert.equal(custom.snippet, "one two…");
 }
 
 console.log("bookmarklet: all tests passed");
