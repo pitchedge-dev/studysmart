@@ -1055,6 +1055,16 @@ export type OnboardingSaveResult =
        *  (Wave 13 Fix 1) — the wizard shows it verbatim instead
        *  of the generic roster note. */
       membershipError?: string;
+      /** Wave 33 Job B — the machine-readable membership failure
+       *  reason (/complete sends it whenever a membership was
+       *  attempted): "teacher-seat-cap" when the pilot cap
+       *  refused the seat. The wizard needs it to tell a cap
+       *  refusal (stay on the code step, show the message, do
+       *  not claim the role) from a soft roster failure (code
+       *  verified, portal open). Absent on older responses and
+       *  on the individual path, where no membership is
+       *  attempted. */
+      membershipReason?: string;
     }
   | { saved: "device"; reason: string };
 
@@ -1076,6 +1086,7 @@ export async function saveOnboardingChoice(
     reason?: string;
     membershipCreated?: boolean;
     membershipError?: string;
+    membershipReason?: string;
   }>,
   storage: OnboardingChoiceStorage | null,
   choice: OnboardingCompleteBody
@@ -1105,6 +1116,10 @@ export async function saveOnboardingChoice(
         ...(typeof res.membershipError === "string" && res.membershipError !== ""
           ? { membershipError: res.membershipError }
           : {}),
+        ...(typeof res.membershipReason === "string" &&
+        res.membershipReason !== ""
+          ? { membershipReason: res.membershipReason }
+          : {}),
       };
     }
     saveOnboardingChoiceLocally(storage, local);
@@ -1128,7 +1143,12 @@ export async function saveOnboardingChoice(
 // ---------------------------------------------------------------------------
 
 export type OnboardingProfileValues = {
-  onboarding_completed: true;
+  /** True when the save completes onboarding; false when the
+   *  restore puts a refused join's pre-call columns back (Wave
+   *  33 Job B — a fresh wizard onboarding under a saturated cap
+   *  goes back to incomplete, so no teacher role is left
+   *  saved). */
+  onboarding_completed: boolean;
   onboarding_school_id: string | null;
   onboarding_school_role: OnboardingRole | null;
 };
@@ -1289,7 +1309,8 @@ export async function saveOnboardingWithProfileRepair(
 
 // ---------------------------------------------------------------------------
 // Restoring a finished onboarding after a refused join (Wave 32
-// Job B) — the teacher-seat-cap fix.
+// Job B) — the teacher-seat-cap fix, extended in Wave 33 Job B
+// to a FRESH wizard onboarding.
 // ---------------------------------------------------------------------------
 //
 // The /complete route saves the new school role on the profile
@@ -1303,13 +1324,29 @@ export async function saveOnboardingWithProfileRepair(
 // refusal, not a technical failure, so a failed re-join must not
 // rewrite a finished onboarding: the previous columns go back.
 //
-// Only a FINISHED onboarding is restored. A fresh wizard
-// onboarding under a saturated cap keeps today's behaviour —
-// ok:true with the exact cap message on the wizard success
-// screen, and the home retry re-sends when a seat frees —
-// because restoring a fresh onboarding to incomplete would loop
-// the wizard. A null previous (no profile row yet, or the read
-// failed) is also a fresh onboarding: nothing to restore.
+// Wave 32 restored ONLY a finished onboarding. A fresh wizard
+// onboarding was deliberately left alone ("restoring it to
+// incomplete would loop the wizard") — and the Dec 10 re-test's
+// signup71 showed what that costs on the wizard path: the
+// profile kept onboarding_school_role = teacher with no
+// membership row, the badge flipped to Teacher, the popup gate
+// closed, and the wizard closed silently with no cap message.
+// Wave 33 removes the special case: a fresh onboarding's
+// pre-call columns ARE incomplete with no school and no role, so
+// restoring them is the same operation, not a different one.
+//
+// Why this does NOT loop the wizard: the loop fear was a wizard
+// that re-submits by itself. Nothing here re-submits — the
+// wizard stays mounted on its code step in-session (Wave 33:
+// a cap never reaches setStep("success"), never clears the
+// /?role= handoff, never calls onDone), and the device mirror
+// was already cleared by the ok:true save, so the home retry in
+// refreshAuth has nothing to re-send. On a later load the wizard
+// simply opens again, as any incomplete onboarding does — the
+// role re-applies from the surviving handoff and the user
+// re-taps "Check my code". The popup stays available once the
+// wizard is resolved (skip / individual), because no school id
+// was ever left saved.
 
 /** The onboarding columns as they stood before a /complete call. */
 export type PreviousOnboardingColumns = {
@@ -1319,28 +1356,47 @@ export type PreviousOnboardingColumns = {
   role: OnboardingRole | null;
 };
 
-export type OnboardingRestoreResult = "restored" | "not-needed" | "failed";
+export type OnboardingRestoreResult = "restored" | "failed";
 
 /**
  * Put the pre-call onboarding columns back after a join the
- * pilot cap refused. "not-needed" when there was no finished
- * onboarding to protect (fresh wizard user, or no previous row);
- * "failed" when the restore write itself did not land — the
- * caller logs that, since the badge may still flip until the
- * next successful join. Never throws.
+ * pilot cap refused. A finished onboarding goes back to its
+ * exact pre-call columns; a fresh wizard onboarding (no previous
+ * row, or onboarding incomplete) goes back to incomplete with no
+ * school and no role — the user never joined, so the profile
+ * must not claim teacher. (Wave 32 returned "not-needed" for a
+ * fresh onboarding and wrote nothing; Wave 33 removes that
+ * special case — the route skips the call entirely when it
+ * could not establish the pre-call columns, see
+ * app/api/onboarding/complete/route.ts.) "failed" when the
+ * restore write itself did not land — the caller logs that,
+ * since the badge may still flip until the next successful join.
+ * Never throws.
  */
 export async function restoreOnboardingAfterRefusedJoin(
   store: OnboardingCompleteStore,
   userId: string,
   previous: PreviousOnboardingColumns | null,
 ): Promise<OnboardingRestoreResult> {
-  if (!previous || !previous.completed) return "not-needed";
+  // Wave 33 Job B — no more "not-needed" for a fresh onboarding:
+  // its pre-call columns are incomplete / null / null, and
+  // writing those back is what keeps the badge Free and the
+  // popup gate open. (Wave 32 returned "not-needed" here, which
+  // left the teacher role saved — the signup71 wizard failure.)
+  const target: OnboardingProfileValues =
+    previous && previous.completed
+      ? {
+          onboarding_completed: true,
+          onboarding_school_id: previous.schoolId,
+          onboarding_school_role: previous.role,
+        }
+      : {
+          onboarding_completed: false,
+          onboarding_school_id: null,
+          onboarding_school_role: null,
+        };
   try {
-    const restored = await store.updateOnboarding(userId, {
-      onboarding_completed: true,
-      onboarding_school_id: previous.schoolId,
-      onboarding_school_role: previous.role,
-    });
+    const restored = await store.updateOnboarding(userId, target);
     return restored.status === "updated" ? "restored" : "failed";
   } catch {
     return "failed";

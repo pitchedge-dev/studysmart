@@ -42,7 +42,12 @@
  *     carries membershipReason so clients can tell the cap from
  *     a soft failure. The response stays { ok: true,
  *     membershipCreated: false, membershipError } — the wizard
- *     depends on that shape for its success screen.
+ *     depends on that shape for its success screen. A fresh
+ *     wizard onboarding was deliberately NOT restored here
+ *     ("would loop the wizard") — Wave 33 Job B removes that
+ *     special case (see lib/w33-job-b.test.ts case 2): the
+ *     wizard now stays on its code step on a cap, so restoring
+ *     a fresh onboarding to incomplete cannot loop it.
  *   - The popup's !ok branch (unchanged logic) now runs for a
  *     cap: the message shows in red under the section's input,
  *     the popup stays open, is not marked seen, and does not
@@ -293,10 +298,16 @@ async function main(): Promise<void> {
     ]);
   }
 
-  // 8. No finished onboarding to protect — a fresh wizard user
-  // (no previous row, or onboarding incomplete) — nothing is
-  // written back: the wizard keeps today's behaviour (cap
-  // message on its success screen, home retry re-sends).
+  // 8. Wave 33 Job B — the fresh-onboarding case changed: a
+  // fresh wizard user (no previous row, or onboarding
+  // incomplete) is now restored to INCOMPLETE with no school
+  // and no role, so no teacher role is left saved when no
+  // membership row was created. (Wave 32 returned "not-needed"
+  // and wrote nothing here — the signup71 wizard failure kept
+  // the teacher role, flipped the badge, and closed the popup
+  // gate. The loop fear behind the old skip is answered by the
+  // wizard staying on its code step on a cap — see
+  // lib/w33-job-b.test.ts case 2.)
   {
     const written: unknown[] = [];
     const store = fakeStore(async (_userId, values) => {
@@ -305,7 +316,7 @@ async function main(): Promise<void> {
     });
     assert.equal(
       await restoreOnboardingAfterRefusedJoin(store, "user-1", null),
-      "not-needed",
+      "restored",
     );
     assert.equal(
       await restoreOnboardingAfterRefusedJoin(store, "user-1", {
@@ -313,9 +324,20 @@ async function main(): Promise<void> {
         schoolId: null,
         role: null,
       }),
-      "not-needed",
+      "restored",
     );
-    assert.equal(written.length, 0, "no restore write for a fresh onboarding");
+    assert.deepEqual(written, [
+      {
+        onboarding_completed: false,
+        onboarding_school_id: null,
+        onboarding_school_role: null,
+      },
+      {
+        onboarding_completed: false,
+        onboarding_school_id: null,
+        onboarding_school_role: null,
+      },
+    ]);
   }
 
   // 9. A restore write that does not land reports "failed" (the
