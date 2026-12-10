@@ -308,15 +308,33 @@ export function filterRecipientsByForwardPref(
  *     role `anon`, which has no grant on the tables (group_chats is
  *     granted to `authenticated` only, migration 0014), so the
  *     first admin-client call fails with 42501 "permission denied
- *     for table ..." instead of a 401. A genuine service-role key
- *     bypasses RLS by design and can never get a 42501 on a table
- *     read/write, so a 42501 from the admin client proves the key
- *     in use is not a service key. (Dec 10 live case: the forward
- *     route's group load failed exactly this way at 07:53–07:56
- *     while B's messages were sending fine — the old detector did
- *     not recognise 42501, so the route logged "load group failed"
- *     and answered a bare 404, and the outbox stayed at 0 rows
- *     with no distinguishable signal.)
+ *     for table ..." instead of a 401.
+ *
+ * Wave 33 Job A — CORRECTION to the paragraph this replaces: a
+ * 42501 from the admin client does NOT by itself prove the key in
+ * use is not a service key. A genuine service key gets the SAME
+ * 42501 when the table has no GRANT for service_role — and in
+ * this project it has none on group_chats / group_chat_members /
+ * profiles / message_email_forwards: Supabase stopped auto-granting
+ * new public tables (new projects since May 30 2026, all existing
+ * projects Oct 30 2026; this project was created after May 30, so
+ * nothing here was ever auto-granted), and migration 0014 granted
+ * the group-chat tables to `authenticated` only while 0052 granted
+ * the outbox to nobody. Only the decoded role claim (see
+ * getServiceRoleKeyRole in lib/supabase.ts) tells the two 42501
+ * causes apart: role "anon" = wrong key value; role
+ * "service_role" = right key, missing grant (migration 0054).
+ * The route uses this detector to recognise the auth-shaped
+ * failure, then the role to say WHICH cause it is — the two key
+ * failures are distinguishable in the response, and a missing
+ * grant is never again misreported as a bad key (or a bad key as
+ * a missing grant). (Dec 10 live case: the forward route's group
+ * load failed exactly this way at 07:53–07:56 and again at
+ * 13:38:50 / 13:39:16 on the 6e27faf deployment, while B's
+ * messages were sending fine — the old detector did not
+ * recognise 42501, so the route logged "load group failed" and
+ * answered a bare 404, and the outbox stayed at 0 rows with no
+ * distinguishable signal.)
  *
  * CALLERS MUST gate on the admin client (the route's `admin &&`
  * check): a 42501 from the CALLER's own client is an ordinary RLS
@@ -327,9 +345,11 @@ export function filterRecipientsByForwardPref(
  * the outbox insert with 42501 / RLS and returns
  * { needsServiceRole: true }; a key that IS set but is not a
  * service key fails the FIRST admin-client call with 42501 and
- * returns { needsServiceRole: true, serviceRoleInvalid: true }.
- * Without this, a mistyped key looked exactly like "group not
- * found" (bare 404) or a generic 502.
+ * returns { needsServiceRole: true, serviceRoleInvalid: true };
+ * a genuine service key failing with 42501 returns
+ * { needsServiceRole: true, needsGrant: true }. Without this, a
+ * mistyped key looked exactly like "group not found" (bare 404)
+ * or a generic 502.
  */
 export function isServiceRoleAuthError(error: {
   code?: string;

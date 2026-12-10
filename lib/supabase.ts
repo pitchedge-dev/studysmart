@@ -103,16 +103,129 @@ export function getSupabaseWithToken(
  * the SECURITY DEFINER rpc functions (migration 0027), which are the
  * audited fallback write path. The key itself is set by the parent
  * in Vercel (Production + Preview), never by this code.
+ *
+ * Wave 33 Job A — the key's ROLE is logged once per serverless
+ * instance (see below): the Dec 10 live failure was a 42501
+ * "permission denied for table group_chats" from the FIRST
+ * admin-client call, and that error cannot tell "the Vercel value
+ * is the anon key" apart from "the table has no GRANT for
+ * service_role" — both fail identically. The decoded role claim
+ * can: "service_role" means the key is right and a grant is
+ * missing; "anon" means the Vercel value is still the anon key.
+ * The log line carries ONLY the role string — never the key value
+ * or any part of it.
  */
+let serviceRoleKeyRoleLogged = false;
+
+/** Test seam (lib/w33-job-a.test.ts only): reset the
+ *  once-per-instance role log so a test can observe it again.
+ *  Production never calls it. */
+export function resetServiceRoleKeyRoleLogForTests(): void {
+  serviceRoleKeyRoleLogged = false;
+}
+
 export function getSupabaseServiceRole(): SupabaseClient | null {
   if (serviceRoleClientOverride !== undefined)
     return serviceRoleClientOverride;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceRoleKeyRoleLogged) {
+    serviceRoleKeyRoleLogged = true;
+    // Diagnostic (Wave 33 Job A): log ONLY the role claim of the
+    // configured key — never the key value, never any part of it.
+    // A re-test reads this one line in the Vercel runtime logs:
+    // "service_role" = the deployed key is a service key;
+    // "anon" = the Vercel value is still the anon key (re-do the
+    // env update); "(not configured)" = the key is absent;
+    // "(invalid key format)" = the stored value is truncated or
+    // corrupted, not a JWT at all.
+    const role = decodeSupabaseKeyRole(serviceKey);
+    const label = !serviceKey
+      ? "(not configured)"
+      : (role ?? "(invalid key format)");
+    console.log("[supabase] service-role key role:", label);
+  }
   if (!url || !serviceKey) return null;
   return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+}
+
+/**
+ * Wave 33 Job A — decode the `role` claim of a Supabase API key
+ * (a JWT: header.payload.signature, payload is base64url JSON)
+ * and return ONLY that role string — "service_role", "anon", ... —
+ * or null when the key is absent, not a JWT, or carries no string
+ * role. The key itself is never returned, logged, or included in
+ * the result in any form: the return value is exactly the role
+ * string, nothing else. Pure (no network, no env reads) so
+ * lib/w33-job-a.test.ts can prove it against fake JWTs.
+ *
+ * The decoder is hand-rolled (no Buffer / atob): this module is
+ * also bundled for the browser, where neither is guaranteed. The
+ * payload is JSON and ASCII in practice (Supabase JWTs carry
+ * iss / ref / role / iat / exp); TextDecoder handles any
+ * non-ASCII defensively.
+ */
+export function decodeSupabaseKeyRole(
+  key: string | null | undefined
+): string | null {
+  if (!key) return null;
+  const parts = key.trim().split(".");
+  if (parts.length !== 3) return null;
+  const bytes = decodeBase64UrlBytes(parts[1]);
+  if (!bytes) return null;
+  let payloadJson: string;
+  try {
+    payloadJson = new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(payloadJson);
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== "object") return null;
+  const role = (payload as Record<string, unknown>).role;
+  return typeof role === "string" && role.length > 0 ? role : null;
+}
+
+/** Decode a base64url string to bytes, or null when it is not
+ *  valid base64url. Hand-rolled alphabet lookup — no Buffer, no
+ *  atob — so it works in Node and in the browser bundle alike. */
+function decodeBase64UrlBytes(input: string): Uint8Array | null {
+  const base64 = input.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(padded)) return null;
+  const alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const bytes: number[] = [];
+  let bits = 0;
+  let bitCount = 0;
+  for (const ch of padded) {
+    if (ch === "=") break;
+    const value = alphabet.indexOf(ch);
+    if (value < 0) return null;
+    bits = (bits << 6) | value;
+    bitCount += 6;
+    if (bitCount >= 8) {
+      bitCount -= 8;
+      bytes.push((bits >> bitCount) & 0xff);
+    }
+  }
+  return new Uint8Array(bytes);
+}
+
+/** The role claim of the configured SUPABASE_SERVICE_ROLE_KEY, or
+ *  null when no key is set or it is not a decodable JWT. Reads the
+ *  env var directly (never the client) — the forward route uses
+ *  this to tell a wrong key (role "anon") apart from a missing
+ *  table grant (role "service_role" + 42501). Returns ONLY the
+ *  role string; no part of the key is ever returned or logged. */
+export function getServiceRoleKeyRole(): string | null {
+  return decodeSupabaseKeyRole(process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
 
 // ---------------------------------------------------------------------------
