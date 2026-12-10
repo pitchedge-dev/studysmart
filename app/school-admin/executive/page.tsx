@@ -158,7 +158,13 @@ export default function ExecutivePortalPage() {
     const found = await findSchoolByEmail(session.user.email, session.access_token);
     setSchool(found);
     if (found) {
-      setMembership(await getMySchoolMembership(found.id, session.user.id));
+      // Wave 31 Job A: pass the token — getMySchoolMembership's
+      // own doc says the read silently returns nothing without
+      // it, and the token-less call left the Executive portal
+      // blocking with "You don't have a membership at this school
+      // yet." for a user whose row exists (the Teacher portal
+      // already passes it — see app/school-admin/page.tsx).
+      setMembership(await getMySchoolMembership(found.id, session.user.id, session.access_token));
       setPeriods(await listSchedulePeriods(found.id));
     }
     setLoading(false);

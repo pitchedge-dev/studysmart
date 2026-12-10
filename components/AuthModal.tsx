@@ -370,28 +370,76 @@ export default function AuthModal({
   const aiHealthRef = useRef<HTMLDetailsElement | null>(null);
   const gradeBlockRef = useRef<HTMLDivElement | null>(null);
 
-  // Every open starts on the tab the caller asked for, and clears any
-  // leftover message from a previous open.
+  // Wave 31 Job A — open-transition tracking for the reset
+  // effect below: the "clear leftover messages" effect must run
+  // only when the modal OPENS (or the account / tab request
+  // changes), never when the profile settles — a successful
+  // school-code join changes profile.onboarding_school_role via
+  // onAuthChanged(), and the old effect re-ran on that dep and
+  // wiped the "You're in!" banner the moment it appeared (the
+  // Tech join's form resetting with no visible success banner,
+  // Dec 10 re-test).
+  const prevAuthModalOpenRef = useRef(false);
+  const prevAuthModalUserIdRef = useRef<string | null | undefined>(undefined);
+  const prevAuthModalModeRef = useRef(initialMode);
+  const prevAuthModalSectionRef = useRef(initialAccountSection);
+
+  // Wave 31 Job A — open-transition reset. Every open starts on
+  // the tab the caller asked for, and clears any leftover message
+  // from a previous open — but ONLY on a genuine open (or a
+  // different account / tab request), never when the profile
+  // settles. The old single effect re-ran on profile deps, so a
+  // successful school-code join — which changes
+  // profile.onboarding_school_role via onAuthChanged() — wiped
+  // the "You're in!" banner the moment it appeared: the Tech
+  // join's form resetting with no visible success banner
+  // (Dec 10 re-test). The profile sync below keeps its own
+  // effect with the profile deps; this one is guarded by refs.
+  useEffect(() => {
+    const justOpened = open && !prevAuthModalOpenRef.current;
+    const userChanged = open && user?.id !== prevAuthModalUserIdRef.current;
+    const modeChanged = open && initialMode !== prevAuthModalModeRef.current;
+    const sectionChanged =
+      open && initialAccountSection !== prevAuthModalSectionRef.current;
+    prevAuthModalOpenRef.current = open;
+    prevAuthModalUserIdRef.current = user?.id;
+    prevAuthModalModeRef.current = initialMode;
+    prevAuthModalSectionRef.current = initialAccountSection;
+    if (!open) return;
+    if (!justOpened && !userChanged && !modeChanged && !sectionChanged) {
+      return;
+    }
+    setMode(initialMode);
+    setMessage(null);
+    setOAuthMessage(null);
+    setOAuthBusy(null);
+    setTierMessage(null);
+    setAvatarMessage(null);
+    setVersionCode("");
+    setVersionCodeMessage(null);
+    setVersionMessage(null);
+    setScholarCode("");
+    setScholarCodeMessage(null);
+    setRoleCodeRole("");
+    setRoleCode("");
+    setRoleCodeMessage(null);
+    setEmailForwardMessage(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialMode, initialAccountSection, user?.id]);
+
+  // Profile sync (was the second half of the open effect above):
+  // the signed-in account's version, age tier, avatar and
+  // email-forward settings follow the profile as it loads and
+  // settles — this MUST re-run on the profile deps (Wave 22/23/
+  // 27: resolving the version before the profile settles flashes
+  // a wrong "Student"/Free). It never clears a message: the
+  // clears live in the open-transition effect above, so a join
+  // that changes the profile cannot wipe its own banner.
   useEffect(() => {
     if (open) {
-      setMode(initialMode);
-      setMessage(null);
-      setOAuthMessage(null);
-      setOAuthBusy(null);
-      setTierMessage(null);
-      setAvatarMessage(null);
-      setVersionCode("");
-      setVersionCodeMessage(null);
-      setVersionMessage(null);
-      setScholarCode("");
-      setScholarCodeMessage(null);
-      setRoleCodeRole("");
-      setRoleCode("");
-      setRoleCodeMessage(null);
       setAgeTier(ageTierById(profile?.age_tier).id);
       setAvatarChoice(profile?.avatar_choice ?? null);
       setEmailForward(getProfileEmailForward(profile));
-      setEmailForwardMessage(null);
       // Site version (Wave 6, shared read path since Wave 7): the
       // profile wins when migration 0035 is applied; otherwise the
       // per-device fallback from the last switch on this device.
@@ -469,7 +517,7 @@ export default function AuthModal({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialMode, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.email_forward_messages, profile?.onboarding_school_role]);
+  }, [open, initialAccountSection, user?.id, profileLoaded, versionReady, membershipRole, profile?.age_tier, profile?.avatar_choice, profile?.site_version, profile?.version_toggle_unlocked, profile?.email_forward_messages, profile?.onboarding_school_role]);
 
   // Message-email forward status (Wave 28 Job C): whether the app's
   // mail sender is connected, from GET /api/messages/forward-status
