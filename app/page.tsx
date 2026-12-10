@@ -234,7 +234,9 @@ import {
   clearVerifiedTrialCodeLocally,
   clearVerifiedTrialCodeOnSessionLoss,
   earlyAdminRouteForPendingSignIn,
+  earlyPanelSchoolId,
   effectiveSchoolRole,
+  isJustCreatedAccount,
   isRejectedNonStudentMembership,
   localChoiceToCompleteBody,
   markOnboardingSkippedLocally,
@@ -919,6 +921,36 @@ export default function Home() {
       return false;
     }
   }
+  // Wave 29 Job A — the user id the Account modal just created in
+  // this tab (AuthModal's onSignUpSuccess). It is the ONLY signal
+  // that separates a fresh sign-up — whose wizard is the next step,
+  // so the modal must close as soon as the wizard is pending — from
+  // a returning user signing in to look at their account, whose
+  // modal must stay open (Wave 19). Declared here, above the wizard
+  // gate, because the gate reads it (Wave 32 Job F bypass below).
+  //
+  // Wave 32 Job F — LIFECYCLE: the id is cleared when the wizard
+  // RESOLVES (onDone / onSkip in the wizard render below) or on
+  // sign-out (the SIGNED_OUT branch) — NOT when the modal closes.
+  // The Wave 31 close fires the moment the session user lands,
+  // which is BEFORE the profile read lands, and the wizard gate's
+  // just-created bypass below needs the id until that profile read
+  // lands; clearing it in the close effect (the old lifecycle)
+  // would strand the wizard behind the detection gate again on
+  // every sign-up. While the id survives, the close rules keep the
+  // modal shut whenever setup is still pending — which is the
+  // design (the wizard is the setup flow the user is in the middle
+  // of) — and a user who skipped or finished setup clears it, so a
+  // later manual modal open is never auto-closed by it.
+  const [signedUpUserId, setSignedUpUserId] = useState<string | null>(null);
+  // Wave 32 Job F — whether the signed-in account is the one this
+  // tab's modal session just created (lib/onboarding.ts
+  // isJustCreatedAccount). The wizard gate below bypasses the
+  // detection-settled and admin-flag waits for exactly this case.
+  const justCreatedAccount = isJustCreatedAccount(
+    signedUpUserId,
+    user?.id ?? null,
+  );
   // The wizard mounts only when every condition holds: signed in
   // with a loaded profile, onboarding not completed, school
   // detection settled for this user, no admin redirect pending or
@@ -935,6 +967,27 @@ export default function Home() {
   // per-account (studysmart:onboarding-skipped:<userId>), never
   // completion, and the "Finish setup" nudge re-opens the wizard
   // through forceShowOnboarding.
+  //
+  // Wave 32 Job F — the just-created bypass: a JUST-CREATED
+  // account does not wait for school detection to settle (or for
+  // the once-per-sign-in admin flag to be consumed) before the
+  // wizard mounts. The Dec 10 re-test's signup59–67 never saw
+  // the wizard after creation — only on a later reload: the gate
+  // waited for the /api/school/detect round trip, which
+  // cold-starts for up to ~60s on the preview deployment, and the
+  // tester reloaded before it landed (the reload only looked like
+  // the fix — the fetch was warm by then). The wait buys nothing
+  // for a brand-new account: no membership row can exist yet for
+  // it (memberships are created only by the wizard's own
+  // /complete or an explicit join, both after the wizard runs),
+  // so the Wave 12 Fix 7 suppression cannot apply; and no admin
+  // redirect can fire before the wizard completes either —
+  // detection has no membership and no onboarding role to route
+  // on for a fresh account (the detect route returns "standard"),
+  // and the redirect fires on the detection re-run after the
+  // wizard saves the role. The wizard therefore mounts as soon
+  // as the profile loads — one Supabase read after the modal
+  // closes — on every role path, with no reload.
   const showOnboardingWizard =
     user !== null &&
     profile !== null &&
@@ -947,12 +1000,12 @@ export default function Home() {
           matchedSchool !== null || hasApprovedMembership,
       },
     ) &&
-    schoolDetectionSettled &&
+    (schoolDetectionSettled || justCreatedAccount) &&
     !adminRouteTaken &&
     (!onboardingDismissed || forceShowOnboarding) &&
     (!wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id) ||
       forceShowOnboarding) &&
-    !peekAdminRoutePending(user.id);
+    (!peekAdminRoutePending(user.id) || justCreatedAccount);
   // Wave 15 Job 1 — the unregistered-school banner (AuthModal,
   // Plan & billing): the signed-in user's email is school-style
   // but detection settled with no active School Plan behind it —
@@ -989,16 +1042,6 @@ export default function Home() {
     seen: hasSeenFreeWelcomePopup(onboardingLocalStorage(), user?.id),
     dismissedThisSession: freeWelcomeDismissed,
   });
-  // Wave 29 Job A — the user id the Account modal just created in
-  // this tab (AuthModal's onSignUpSuccess). The one-shot early-close
-  // effect below consumes it: it is the ONLY signal that separates
-  // a fresh sign-up — whose wizard is the next step, so the modal
-  // must close as soon as the wizard is pending — from a returning
-  // user signing in to look at their account, whose modal must stay
-  // open (Wave 19). Null except between a successful sign-up and
-  // the first close (or sign-out, which clears it in the SIGNED_OUT
-  // branch below).
-  const [signedUpUserId, setSignedUpUserId] = useState<string | null>(null);
   // Wave 12 Fix 4: the role a signed-out /?role=<role> deep link
   // preselected (validated by roleFromQueryParam — only the four
   // real roles ever land here). Shown in the make-an-account modal
@@ -1053,71 +1096,36 @@ export default function Home() {
     if (showOnboardingWizard) setAuthOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showOnboardingWizard]);
-  // Wave 27 Job C — the Wave 26 effect above fires only when the
-  // wizard MOUNTS, and the wizard mounts only after school
-  // detection settles — a network round-trip that cold-starts for
-  // seconds. The Dec 9 re-test's modal was still open from sign-up
-  // through those seconds (it "self-dismissed after a few seconds"
-  // for signups 45/46, and signup 47 had to close it by hand):
-  // the modal was on top of the page the whole time, and on top
-  // of the wizard the moment it appeared. Close it as soon as the
-  // wizard is PENDING instead — profile + onboarding loaded, setup
-  // incomplete, not skipped or dismissed, no admin redirect
-  // pending — i.e. showOnboardingWizard minus the detection gate.
-  // The wizard then appears over a clean page seconds later. The
-  // Wave 26 effect stays as the backstop for a wizard that mounts
-  // without this firing (e.g. a detection re-run remount). A user
-  // who skipped setup is untouched (the wizard gate's skip /
-  // dismissal checks are in here too), so a returning account that
-  // chose "Skip for now" keeps the Wave 19 behaviour: the modal
-  // stays open until they close it.
-  //
-  // Wave 29 Job A — WHY THIS DID NOT FIX IT (Dec 9 re-test:
-  // signup48 teacher and signup50 individual still had the modal
-  // on top of the wizard; signup49 student did not): the
-  // `!peekAdminRoutePending(user.id)` conjunct below is set at
-  // EVERY genuine sign-in and is consumed only by the detection
-  // round trip, after the /api/school/detect fetch resolves — and
-  // on the normal success path the consume and the settle land in
-  // the same React batch, so wizardPending becomes true in the
-  // exact same render as showOnboardingWizard. This effect then
-  // never fires earlier than the Wave 26 effect: the modal stays
-  // open for the whole detection round trip, and on a cold preview
-  // deployment that is long enough that the tester closes it by
-  // hand. It CAN fire early only when an await lets a render
-  // through between consume and settle (a fetch failure falling
-  // back to client-side detection, or a student route loading an
-  // existing membership) — which is why the student run passed
-  // and the teacher/individual runs did not. The flag gate is
-  // still load-bearing for returning users (dropping it would
-  // close the modal of a returning approved member whose
-  // membership is not known yet), so it stays — and the real
-  // early close is the just-signed-up effect below, which does
-  // not wait for detection at all.
-  const wizardPending =
-    user !== null &&
-    profile !== null &&
-    shouldShowOnboarding(
-      {
-        onboarding_completed: onboardingState?.completed ?? null,
-      },
-      {
-        hasSchoolMembership:
-          matchedSchool !== null || hasApprovedMembership,
-      },
-    ) &&
-    !adminRouteTaken &&
-    (!onboardingDismissed || forceShowOnboarding) &&
-    (!wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id) ||
-      forceShowOnboarding) &&
-    !peekAdminRoutePending(user.id);
-  useEffect(() => {
-    if (wizardPending) setAuthOpen(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wizardPending]);
-  // Wave 29 Job A — the REAL early close (see the Wave 27 note
-  // above for why the flag-gated effect cannot fire early on the
-  // normal path). For an account this modal session JUST created
+  // Wave 32 Job F — the Wave 27 wizardPending effect that lived
+  // here is REMOVED. It closed the modal as soon as the wizard
+  // was PENDING (profile + onboarding loaded, setup incomplete,
+  // no admin flag) — WITHOUT waiting for detection — and that
+  // fires spuriously for a RETURNING member: a legacy / pre-wizard
+  // member (e.g. B) has onboarding_completed=false, and until
+  // detection settles the membership is not known yet, so the
+  // gate reads "setup incomplete" and closes their modal — then
+  // detection lands the membership, the wizard gate goes false,
+  // and no wizard ever follows: the modal closed by itself while
+  // still showing "Loading your version…" (Dec 10 re-test: B's
+  // sign-in did not keep the modal open; signup66's modal closed
+  // by itself). The window is real: the admin flag is consumed
+  // right after the /api/school/detect fetch resolves, while the
+  // membership (matchedSchool) lands only after loadStudentSchool's
+  // sequential reads — seconds on a cold preview — so the flag
+  // conjunct stops protecting the member exactly when the
+  // membership is still unknown. The effect's only legitimate
+  // case — a just-created account — is covered EARLIER by the
+  // just-created rule below (session user, no profile wait), and
+  // the wizard-mount case by the Wave 26 effect above, so
+  // removing it loses no real coverage: a returning user with
+  // incomplete onboarding and no membership still gets the modal
+  // closed by the Wave 26 effect when the wizard mounts, and a
+  // returning member keeps the Wave 19 behaviour (modal stays
+  // open until they close it).
+  // Wave 29 Job A — the REAL early close (the Wave 27 note above
+  // explains why a flag-gated pending-wizard effect cannot fire
+  // early on the normal path — and why it was removed in Wave 32
+  // Job F). For an account this modal session JUST created
   // (signedUpUserId, from AuthModal's onSignUpSuccess), close the
   // modal the moment the wizard is pending — profile + onboarding
   // loaded, setup incomplete, not skipped/dismissed — WITHOUT
@@ -1125,16 +1133,22 @@ export default function Home() {
   // be consumed. refreshAuth lands the profile/onboarding
   // milliseconds after sign-up, while detection can cold-start
   // for ~60s, so the modal is gone long before the wizard mounts,
-  // on every role path (teacher / student / individual). One-shot:
-  // signedUpUserId is cleared here, so a modal the user
-  // deliberately re-opens later is never auto-closed by this rule.
+  // on every role path (teacher / student / individual).
   // Returning users never set signedUpUserId, so the Wave 19
   // behaviour is untouched for them — including a returning user
   // who chose "Skip for now" (the skip/dismissal checks are in
-  // the helper). The Wave 26/27 effects stay as backstops for
+  // the helper). The Wave 26 effect stays as the backstop for
   // sign-in paths that never set signedUpUserId (e.g. an
   // email-confirmation reload, where the sign-up happened in a
   // previous page load).
+  //
+  // Wave 32 Job F — the id is NOT cleared here any more (see the
+  // declaration above): the wizard gate's just-created bypass
+  // needs it until the profile read lands, and clearing it in
+  // this effect would strand the wizard behind detection again.
+  // It clears when the wizard resolves (onDone / onSkip) or on
+  // sign-out. While it survives, these rules keep the modal shut
+  // whenever setup is still pending — the design, not a leak.
   //
   // Wave 31 Job F — the Wave 29 rule above STILL was not reliable
   // enough (Dec 10 combined re-test: signup52 immediate,
@@ -1176,7 +1190,6 @@ export default function Home() {
   useEffect(() => {
     if (closeModalForNewAccount) {
       setAuthOpen(false);
-      setSignedUpUserId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closeModalForNewAccount]);
@@ -2185,6 +2198,34 @@ export default function Home() {
       setProfileUserId(null);
       setProfile(null);
       setOnboardingState(undefined);
+      // Wave 32 Job F — the same "different account" reset for
+      // the detection-derived school state (F2 root cause): the
+      // detection effect re-derives all of this at its start, but
+      // it runs AFTER the render where the new user lands, and
+      // the version computation in that render reads
+      // matchedSchool / hasApprovedMembership / membershipRole.
+      // A stale matchedSchool from the previous account makes a
+      // just-created student look like a member, so
+      // shouldShowOnboarding goes false, onboardingSetupOpen goes
+      // false, and the version resolves from the shared device
+      // mirror instead of loading — a "teacher" mirror left by
+      // an earlier teacher on this device then shows the Teacher
+      // Portal link to a student for one frame, while the version
+      // line still says "Loading your version…". Clearing here —
+      // in the same batch as setUser above — means no render ever
+      // sees the previous account's school. A same-user refresh
+      // (token refresh, plan change) keeps the loaded values, so
+      // the school panel never flickers off for it.
+      setMatchedSchool(null);
+      setSchoolTasks([]);
+      setSchoolProgressByTask({});
+      setSchoolFeedbackByTask({});
+      setSchoolSquads([]);
+      setHasApprovedMembership(false);
+      setMembershipRole(null);
+      setMembershipSchoolName(null);
+      setWizardSchoolHint(null);
+      setAdminRouteTaken(false);
     }
     // A signed-in user with no profile row is invisible to friend
     // search (see lib/profileRepair.ts) — the sign-up insert is the
@@ -2947,6 +2988,42 @@ export default function Home() {
       const sb = getSupabase();
       const session = sb ? (await sb.auth.getSession()).data.session : null;
       const token = session?.access_token ?? null;
+      // Wave 32 Job F — early school panel (F4): a student whose
+      // onboarding already recorded a school does not wait for the
+      // /api/school/detect round trip to see the school panel —
+      // the panel ("StudySMART × Test School — School Plan
+      // Active") was missing on home loads where the detect fetch
+      // cold-started, and only appeared after a reload (warm
+      // fetch). The school is already known from the onboarding
+      // columns, so load it by id NOW, in parallel with the detect
+      // fetch below: one direct read, and the panel renders as
+      // soon as it lands. The same access rule as the normal path
+      // applies (plan must be active — an expired plan loads
+      // nothing), and the gate is the pure earlyPanelSchoolId
+      // helper (completed school onboarding, student role or none
+      // recorded): non-student roles never get the student panel,
+      // and an incomplete onboarding never loads a school before
+      // the wizard's choice. The detect fetch below still runs
+      // for routing / flags, and its loadStudentSchool still
+      // fills in the tasks — this only moves the panel's school
+      // earlier, and it loads the same school the settled path
+      // would, so it can never show a school the settled path
+      // would not. Fire-and-forget with the run's cancelled flag:
+      // a superseded run never sets state.
+      const panelSchoolId = earlyPanelSchoolId(onboardingState);
+      if (panelSchoolId) {
+        void findSchoolById(panelSchoolId, token)
+          .then((school) => {
+            if (cancelled || !school) return;
+            if (!isSchoolPlanActive(school)) return;
+            setMatchedSchool(school);
+          })
+          .catch(() => {
+            // The detect fetch below is the fallback — a failed
+            // early load never blocks the panel, it just arrives
+            // with the settled path instead.
+          });
+      }
       // Wave 13 Fix 6 — fast path: a user whose onboarding already
       // recorded a school + non-student role has their portal route
       // determined already (the detect route itself falls back to
@@ -7614,6 +7691,11 @@ export default function Home() {
             // Job C: the verified-code handoff clears here too.
             clearTrialRoleLocally(onboardingLocalStorage());
             clearVerifiedTrialCodeLocally(onboardingLocalStorage());
+            // Wave 32 Job F — the just-created id clears here:
+            // setup resolved, so the modal close rules and the
+            // wizard gate's bypass stand down — a later manual
+            // modal open is never auto-closed by them.
+            setSignedUpUserId(null);
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
             setWizardResumeStep(null);
@@ -7636,6 +7718,10 @@ export default function Home() {
             // handoff clears here too.
             clearTrialRoleLocally(onboardingLocalStorage());
             clearVerifiedTrialCodeLocally(onboardingLocalStorage());
+            // Wave 32 Job F — the just-created id clears here
+            // too: a skipped setup must not keep auto-closing a
+            // modal the user deliberately re-opens (Wave 19).
+            setSignedUpUserId(null);
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
             setWizardResumeStep(null);

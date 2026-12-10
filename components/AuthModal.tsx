@@ -1382,7 +1382,13 @@ export default function AuthModal({
                 {shouldShowTeacherPortalLink({
                   membershipRole: membershipRole ?? null,
                   onboardingRole: profile?.onboarding_school_role ?? null,
-                  displayVersion,
+                  // Wave 32 Job F — the stored per-account choice,
+                  // never displayVersion: the resolved version falls
+                  // back to the shared device mirror for a decided
+                  // account with no per-account source, and a
+                  // "teacher" mirror left by an earlier teacher on
+                  // this device would offer the link to a student.
+                  storedSiteVersion: profile?.site_version ?? null,
                   versionSettled,
                 }) && (
                   <a

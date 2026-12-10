@@ -486,23 +486,47 @@ export function resolveModalDisplayVersion(
  * once the version is settled AND a per-account source actually
  * says teacher: the approved membership role, the onboarding role
  * (a teacher whose membership is still pending), or an explicit
- * Teacher display version (a version-code switch). A student, an
- * individual learner, and any account whose role is still
- * unknown all see no link — the portal's own role gate is still
- * the real enforcement; this just stops advertising a door the
- * account cannot use, even for one frame.
+ * Teacher choice stored ON THIS ACCOUNT (profile.site_version —
+ * a version-code switch). A student, an individual learner, and
+ * any account whose role is still unknown all see no link — the
+ * portal's own role gate is still the real enforcement; this just
+ * stops advertising a door the account cannot use, even for one
+ * frame.
+ *
+ * Wave 32 Job F — the third source is deliberately the STORED
+ * per-account choice, never the resolved display version: the
+ * resolved version falls back to the shared device mirror
+ * (studysmart_site_version) for a decided account with no
+ * per-account source, and that mirror is the whole browser's,
+ * not this account's — a teacher switching versions on this
+ * device writes "teacher" there, and the next account (a student
+ * or an individual learner) would inherit it and see the link.
+ * Callers must pass profile.site_version, never displayVersion.
  */
 export function shouldShowTeacherPortalLink(input: {
   membershipRole?: OnboardingRole | string | null;
   onboardingRole?: OnboardingRole | string | null;
-  displayVersion?: SiteVersion | null;
+  /** The account's own stored version choice (profile.site_version).
+   *  Never the resolved display version — that can come from the
+   *  shared device mirror. */
+  storedSiteVersion?: SiteVersion | null;
   versionSettled: boolean;
 }): boolean {
   if (!input.versionSettled) return false;
+  // Wave 32 Job F — the approved membership role VETOES the link:
+  // a student member whose stored choice says Teacher (a version
+  // switch, or a stale mirror-era choice) is still a student, and
+  // the portal blocks students — offering the link advertises a
+  // door they cannot use. The veto is the membership only, never
+  // the onboarding role: a teacher whose onboarding columns still
+  // say "student" (completed onboarding as a student, then
+  // verified a teacher code) keeps the link — the membership is
+  // the approved record, the columns are stale.
+  if (siteVersionForRole(input.membershipRole) === "student") return false;
   return (
     siteVersionForRole(input.membershipRole) === "teacher" ||
     siteVersionForRole(input.onboardingRole) === "teacher" ||
-    input.displayVersion === "teacher"
+    input.storedSiteVersion === "teacher"
   );
 }
 
