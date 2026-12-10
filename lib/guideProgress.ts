@@ -43,6 +43,19 @@
  *     version or a wrong-typed field all read as "no stored
  *     progress", never a crash and never a half-restored state.
  *
+ * Wave 31 Job C — the Graded Final Test's best result
+ * (`finalTestBest`) lives here too. The standalone test page
+ * (/final-test/[id]) used to compute its score in-page only and
+ * record it nowhere, so a 5/5 final test awarded 0/15 "Section
+ * checkpoints" and 0 readiness — the Dec 10 re-test's standing
+ * regression. The test page now records its best result into
+ * this snapshot (recordFinalTestResult) and both guide views
+ * fold it into the checkpoint totals (checkpointTotals). Only
+ * the test page writes this slice — the guide views read it, so
+ * a stale open guide tab can never clobber a just-recorded
+ * result. Best-attempt semantics, like bestScores: retaking and
+ * doing worse never lowers the meter.
+ *
  * Deliberately NOT stored here: TargetedPractice's generated
  * extra problems (they are session-only AI extras, not part of
  * the guide) and typed drafts (unsubmitted text). On reload, an
@@ -61,6 +74,23 @@
 
 export type PracticeAnswer = { picked: string; correct: boolean };
 
+/**
+ * Best Graded Final Test result for this guide copy (Wave 31
+ * Job C). The standalone test page records it; both guide views
+ * read it into the readiness meter's "Section checkpoints" part.
+ * `passed` is the 70% bar from lib/finalTest.ts gradeFinalTest.
+ */
+export type FinalTestResult = {
+  /** Auto-graded questions answered correctly. */
+  correct: number;
+  /** Auto-graded questions on the test. */
+  total: number;
+  /** True when the score met the 70% pass mark. */
+  passed: boolean;
+  /** ISO timestamp of the attempt that set this best. */
+  takenAt: string;
+};
+
 export type GuideProgressSnapshot = {
   version: 1;
   /** Standalone practice-quiz picks, by question index. */
@@ -73,6 +103,9 @@ export type GuideProgressSnapshot = {
   curveballAttempted: Record<number, boolean>;
   /** Best checkpoint score per module, by module number. */
   bestScores: Record<number, number>;
+  /** Best Graded Final Test result for this guide copy, or null
+   *  when the test has never been taken. */
+  finalTestBest: FinalTestResult | null;
   /** Aggregates, as reported by the children via onProgress. */
   practiceProgress: { answered: number; correct: number };
   checkpointProgress: Record<string, { answered: number; correct: number }>;
@@ -87,6 +120,7 @@ export function emptyGuideProgress(): GuideProgressSnapshot {
     checkpointAnswers: {},
     curveballAttempted: {},
     bestScores: {},
+    finalTestBest: null,
     practiceProgress: { answered: 0, correct: 0 },
     checkpointProgress: {},
     finalReviewProgress: { answered: 0, correct: 0 },
@@ -167,6 +201,22 @@ function asCheckpointAnswers(value: unknown): Record<string, Record<number, stri
   return out;
 }
 
+function asFinalTestResult(value: unknown): FinalTestResult | null {
+  if (!isRecord(value)) return null;
+  const { total, correct, passed, takenAt } = value;
+  if (typeof total !== "number" || !Number.isFinite(total) || total <= 0) return null;
+  if (typeof correct !== "number" || !Number.isFinite(correct)) return null;
+  if (typeof passed !== "boolean") return null;
+  if (typeof takenAt !== "string" || !takenAt) return null;
+  const wholeTotal = Math.floor(total);
+  return {
+    correct: Math.max(0, Math.min(wholeTotal, Math.floor(correct))),
+    total: wholeTotal,
+    passed,
+    takenAt,
+  };
+}
+
 function asProgressPair(value: unknown): { answered: number; correct: number } {
   if (isRecord(value)) {
     const answered = typeof value.answered === "number" ? value.answered : 0;
@@ -196,6 +246,7 @@ export function coerceGuideProgress(value: unknown): GuideProgressSnapshot | nul
     checkpointAnswers: asCheckpointAnswers(value.checkpointAnswers),
     curveballAttempted: asBooleanRecord(value.curveballAttempted),
     bestScores: asNumberRecord(value.bestScores),
+    finalTestBest: asFinalTestResult(value.finalTestBest),
     practiceProgress: asProgressPair(value.practiceProgress),
     checkpointProgress: asCheckpointProgress(value.checkpointProgress),
     finalReviewProgress: asProgressPair(value.finalReviewProgress),
@@ -254,4 +305,81 @@ export function clearGuideProgress(userId: string | null, guideKey: string): voi
   } catch {
     // Ignore storage errors.
   }
+}
+
+/**
+ * Best of two Graded Final Test results (Wave 31 Job C). The
+ * higher percentage wins; on a tie the longer test wins (more
+ * evidence); on a full tie the newer attempt wins. Pure, so the
+ * tie-breaking is unit-testable without storage.
+ */
+export function bestFinalTestResult(
+  prev: FinalTestResult | null,
+  next: FinalTestResult
+): FinalTestResult {
+  if (!prev) return next;
+  const prevPct = prev.total > 0 ? prev.correct / prev.total : 0;
+  const nextPct = next.total > 0 ? next.correct / next.total : 0;
+  if (nextPct !== prevPct) return nextPct > prevPct ? next : prev;
+  if (next.total !== prev.total) return next.total > prev.total ? next : prev;
+  return next.takenAt >= prev.takenAt ? next : prev;
+}
+
+/**
+ * Record one Graded Final Test attempt for a guide copy (Wave 31
+ * Job C) — the write half of the Dec 10 re-test fix. The test
+ * page calls this on submit; only the best attempt is kept, so a
+ * retake that goes worse never lowers the readiness meter. A
+ * test with no auto-graded questions has no score to record and
+ * is ignored (returns null). Best-effort by design: storage
+ * errors are swallowed inside load/save, never thrown.
+ */
+export function recordFinalTestResult(
+  userId: string | null,
+  guideKey: string,
+  attempt: { correct: number; total: number; passed: boolean }
+): FinalTestResult | null {
+  if (!Number.isFinite(attempt.total) || attempt.total <= 0) return null;
+  const total = Math.floor(attempt.total);
+  const next: FinalTestResult = {
+    correct: Math.max(0, Math.min(total, Math.floor(attempt.correct))),
+    total,
+    passed: attempt.passed === true,
+    takenAt: new Date().toISOString(),
+  };
+  const current = loadGuideProgress(userId, guideKey) ?? emptyGuideProgress();
+  const best = bestFinalTestResult(current.finalTestBest ?? null, next);
+  updateGuideProgress(userId, guideKey, { finalTestBest: best });
+  return best;
+}
+
+/**
+ * The ONE checkpoint composition both guide views pass to the
+ * readiness meter (Wave 31 Job C). Module checkpoints + the
+ * inline final review (Wave 22) + the Graded Final Test's best
+ * result — counted in BOTH the passed count and the total, so
+ * the "Section checkpoints" part stays proportional and reaches
+ * 15/15 when every checkpoint (module + final review + final
+ * test) is aced. The final test's questions are sampled from
+ * the guide's own questions, so they belong ONLY here — never
+ * in "Your progress" totals, whose denominator
+ * (guideQuestionTotal) does not include them.
+ */
+export function checkpointTotals(args: {
+  moduleCorrect: number;
+  moduleTotal: number;
+  finalReviewCorrect: number;
+  finalReviewTotal: number;
+  finalTestBest: FinalTestResult | null;
+}): { passed: number; total: number } {
+  return {
+    passed:
+      args.moduleCorrect +
+      args.finalReviewCorrect +
+      (args.finalTestBest?.correct ?? 0),
+    total:
+      args.moduleTotal +
+      args.finalReviewTotal +
+      (args.finalTestBest?.total ?? 0),
+  };
 }
