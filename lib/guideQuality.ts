@@ -902,6 +902,30 @@ export type CachedGuideDecision =
  * the reasoning example, and countTautologicalItems counts them),
  * so the count here now reflects what was actually removed from
  * the cards as well.
+ *
+ * Wave 29 Job C — the Wave 27 re-test (deployment 1e9e5b7) logged
+ * cleanedTautologies: 3, not the 14 Wave 27 predicted ("previous
+ * 10 + 4 card/intro items"). The 3 is CORRECT and the 14 was a
+ * double-count. The 10 question tautologies were already gone:
+ * the Wave 26 re-test's first repeat removed them and the route
+ * wrote the cleaned, topped-up guide back under both cache keys
+ * (see the setCached calls at the end of /api/generate), so the
+ * second Wave 26 repeat already logged 0 — the cached copy the
+ * Wave 27 re-test read could only ever carry what Wave 26's
+ * code did not cover: the card/intro meta sentences. And the
+ * "4" was the Wave 27 test fixture's synthetic worst case (the
+ * sentence stacked into intro + Term 1 definition + Term 1
+ * explanation + Term 2 definition to exercise every scrub path),
+ * not a measurement of the live guide — the live guide was only
+ * ever observed with the sentence in the Term 1 card's
+ * definition. Live it carried 3 such sentences, the count
+ * counted all 3, the scrub removed all 3, and the served guide
+ * was clean everywhere. Pinned in lib/w29-job-c.test.ts: a
+ * question-clean cached guide with 3 card/intro meta sentences
+ * counts exactly 3, serves clean at 20, and counts 0 on the
+ * re-served copy; adding the sentence to a fourth location
+ * raises the count to 4, proving the counter sees that location
+ * and the live 3 means the sentence simply was not there.
  */
 export function decideCachedGuide<T extends GuideJson>(
   cached: T
