@@ -10,6 +10,7 @@ import type { OnboardingRole } from "@/lib/roleCodes";
 import {
   createMembershipForVerifiedCode,
   membershipFailureMessage,
+  type MembershipDirectStore,
   type MembershipRpcCaller,
 } from "@/lib/membershipForVerifiedCode";
 import {
@@ -173,6 +174,59 @@ function rpcCallerFor(client: SupabaseClient): MembershipRpcCaller {
     rpc: async (fn, args) => {
       const { data, error } = await client.rpc(fn, args);
       return { data, error };
+    },
+  };
+}
+
+/**
+ * Wave 31 Job A — adapt the service-role client to the direct
+ * membership-write surface (lib/membershipForVerifiedCode.ts
+ * MembershipDirectStore): the third rung of the membership
+ * ladder, used only when both RPC attempts failed. Plain table
+ * reads/writes through the service role (which bypasses RLS),
+ * so this rung does not depend on the
+ * create_school_membership_for_onboarding function existing,
+ * being granted, or succeeding — the Dec 10 re-test showed the
+ * RPC returning membershipCreated: false for admin/principal/
+ * tech joins while the profile save succeeded, and no row was
+ * ever written for those roles. The helper calls this only
+ * after re-verifying the code in-request, so it can only write
+ * the row the verified code entitles the user to.
+ */
+function directStoreFor(client: SupabaseClient): MembershipDirectStore {
+  return {
+    insertMembership: async (row) => {
+      const { error } = await client.from("school_memberships").insert({
+        school_id: row.schoolId,
+        user_id: row.userId,
+        role: row.role,
+        status: row.status,
+      });
+      if (!error) return { ok: true };
+      return { ok: false, code: error.code, message: error.message };
+    },
+    readMembership: async (userId, schoolId) => {
+      const { data, error } = await client
+        .from("school_memberships")
+        .select("role,status")
+        .eq("school_id", schoolId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (error || !data) return null;
+      const row = data as { role?: unknown; status?: unknown };
+      if (typeof row.role !== "string" || typeof row.status !== "string") {
+        return null;
+      }
+      return { role: row.role, status: row.status };
+    },
+    updateMembership: async (userId, schoolId, patch) => {
+      const { error } = await client
+        .from("school_memberships")
+        .update({ role: patch.role, status: patch.status })
+        .eq("school_id", schoolId)
+        .eq("user_id", userId);
+      if (!error) return { ok: true };
+      return { ok: false, message: error.message };
     },
   };
 }
@@ -418,6 +472,19 @@ export async function POST(req: NextRequest) {
   // the Dec 7 admin with no diagnosis. The reason rides back as
   // membershipError so the wizard can show it verbatim; the
   // underlying detail is logged server-side only.
+  //
+  // Wave 31 Job A: the helper now has a third rung — when both
+  // RPC attempts fail, the service-role client inserts the
+  // membership row directly (directStoreFor above), so a broken
+  // RPC function can no longer strand an administration /
+  // tech_department user with no row. The Dec 10 re-test showed
+  // the popup/modal joins for those roles returning
+  // membershipCreated: false while the profile save succeeded;
+  // student/teacher were saved only by their client-side
+  // joinSchool fallback. The direct write uses the same per-role
+  // status rule (teacher 'pending', every other role 'approved')
+  // and the same 0050 in-place upgrade rule, and the code is
+  // still re-verified in-request before any write.
   let membershipCreated: boolean | undefined;
   let membershipError: string | undefined;
   if (!individual && !ownerBypass && schoolId && code) {
@@ -428,7 +495,13 @@ export async function POST(req: NextRequest) {
       user.id,
       schoolId,
       role as OnboardingRole,
-      code
+      code,
+      // Wave 31 Job A — the direct service-role write (third
+      // rung): when both RPC attempts fail, the helper inserts
+      // the row directly instead of stranding an admin/tech user
+      // with no membership row. Null when no service key is
+      // configured — the RPC reason then stands, honestly.
+      service ? directStoreFor(service) : null,
     );
     membershipCreated = outcome.created;
     if (!outcome.created) {
