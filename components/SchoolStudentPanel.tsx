@@ -5,6 +5,7 @@ import { Flag, HelpCircle, Lightbulb, MessageSquareText, Users } from "lucide-re
 import type { SchoolFeedback, SchoolTask, StudySquad, TaskProgress } from "@/lib/schoolSupabase";
 import { decodeAssignmentDescription } from "@/lib/assignmentBuilder";
 import AssignmentStudentView from "@/components/AssignmentStudentView";
+import MessageTeacherCard from "@/components/MessageTeacherCard";
 
 /**
  * "From Your Teachers" — the Custom School Student Version's assigned
@@ -27,6 +28,11 @@ export default function SchoolStudentPanel({
   onSetProgress,
   onFlagTask,
   onAskTeacher,
+  /** Wave 30 Job C — the student's school + id, so the prominent
+   *  "Message your teacher" card can resolve their teacher(s).
+   *  Null for non-school renders: the card then renders nothing. */
+  schoolId = null,
+  studentId = null,
 }: {
   tasks: SchoolTask[];
   progressByTask: Record<string, TaskProgress | undefined>;
@@ -35,6 +41,8 @@ export default function SchoolStudentPanel({
   onSetProgress: (taskId: string, status: TaskProgress["status"]) => void;
   onFlagTask: (taskId: string) => void;
   onAskTeacher: (taskId: string, question: string) => void;
+  schoolId?: string | null;
+  studentId?: string | null;
 }) {
   const [askingFor, setAskingFor] = useState<string | null>(null);
   const [questionText, setQuestionText] = useState("");
@@ -45,6 +53,13 @@ export default function SchoolStudentPanel({
 
   return (
     <div className="space-y-4">
+      {/* Wave 30 Job C — "Message your teacher", always visible at the
+          top of the student home (above the task feed): the composer
+          is open, no per-task button to hunt for. The per-task
+          "Flag for my teacher" / "Ask my teacher" buttons below stay
+          as they are — this card is the one-tap way to reach a
+          teacher about anything, not just one task. */}
+      <MessageTeacherCard schoolId={schoolId} studentId={studentId} />
       <div className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-700 dark:bg-ink-800">
         <h3 className="font-bold text-ink-900 dark:text-white">From Your Teachers</h3>
         {tasks.length === 0 ? (

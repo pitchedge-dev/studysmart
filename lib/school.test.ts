@@ -9,6 +9,7 @@ import assert from "node:assert";
 import {
   ADMIN_ROUTE_PENDING_KEY,
   canAccessSchoolAdmin,
+  canAccessTeacherPortal,
   clearAdminRoutePending,
   consumeAdminRoutePending,
   detectSchoolAccess,
@@ -206,6 +207,18 @@ check("canAccessSchoolAdmin", () => {
   assert.strictEqual(canAccessSchoolAdmin("school_admin"), true);
   assert.strictEqual(canAccessSchoolAdmin("teacher"), true);
   assert.strictEqual(canAccessSchoolAdmin("student"), false);
+});
+
+// Wave 30 Job C — the Educator Portal gate: a student membership
+// must never see /school-admin (the page used to render it for any
+// approved role). Tech keeps its existing access; unknown fails closed.
+check("canAccessTeacherPortal denies students, allows staff", () => {
+  assert.strictEqual(canAccessTeacherPortal("school_admin"), true);
+  assert.strictEqual(canAccessTeacherPortal("teacher"), true);
+  assert.strictEqual(canAccessTeacherPortal("tech_department"), true);
+  assert.strictEqual(canAccessTeacherPortal("student"), false);
+  assert.strictEqual(canAccessTeacherPortal(null), false);
+  assert.strictEqual(canAccessTeacherPortal(undefined), false);
 });
 
 check("VIP code derives from real school name", () => {
