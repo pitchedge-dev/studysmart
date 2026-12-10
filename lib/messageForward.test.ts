@@ -287,10 +287,84 @@ async function main(): Promise<void> {
     const throwingFetch = (async () => {
       throw new Error("network down");
     }) as unknown as typeof fetch;
-    await notifyMessageSent(
+    const thrown = await notifyMessageSent(
       { groupId: "group-1", messageId: "msg-1" },
       throwingFetch
     );
+    assert.equal(thrown.ok, false);
+
+    // --- Wave 31 Job B: the route's answer is no longer swallowed -------
+    // Capture console.warn: a failed forward must be VISIBLE, with
+    // the route's flags, so a re-test can see WHY the outbox is empty.
+    const warnings: unknown[][] = [];
+    const realWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args);
+    };
+    try {
+      // Success: ok + status, no warning.
+      const okRes = await notifyMessageSent(
+        { groupId: "group-1", messageId: "msg-1" },
+        stubFetch
+      );
+      assert.deepEqual(okRes, { ok: true, status: 200 });
+      assert.equal(warnings.length, 0);
+
+      // 503 needsServiceRole (the Dec 10 re-test state): the flags
+      // come back on the result AND in a warning.
+      const noKeyFetch = (async () =>
+        new Response(
+          JSON.stringify({ ok: false, forwarded: 0, pending: 0, skipped: 0, needsServiceRole: true }),
+          { status: 503 }
+        )) as unknown as typeof fetch;
+      const noKeyRes = await notifyMessageSent(
+        { groupId: "group-1", messageId: "msg-1" },
+        noKeyFetch
+      );
+      assert.equal(noKeyRes.ok, false);
+      assert.equal(noKeyRes.status, 503);
+      assert.equal(noKeyRes.needsServiceRole, true);
+      assert.equal(noKeyRes.serviceRoleInvalid, undefined);
+      assert.equal(warnings.length, 1);
+      assert.ok(
+        JSON.stringify(warnings[0]).includes("needsServiceRole"),
+        "warning must carry the route's flag"
+      );
+
+      // Mistyped key: serviceRoleInvalid passes through too.
+      const badKeyFetch = (async () =>
+        new Response(
+          JSON.stringify({ ok: false, forwarded: 0, pending: 0, skipped: 0, needsServiceRole: true, serviceRoleInvalid: true }),
+          { status: 503 }
+        )) as unknown as typeof fetch;
+      const badKeyRes = await notifyMessageSent(
+        { groupId: "group-1", messageId: "msg-1" },
+        badKeyFetch
+      );
+      assert.equal(badKeyRes.ok, false);
+      assert.equal(badKeyRes.needsServiceRole, true);
+      assert.equal(badKeyRes.serviceRoleInvalid, true);
+      assert.equal(warnings.length, 2);
+      assert.ok(
+        JSON.stringify(warnings[1]).includes("serviceRoleInvalid"),
+        "warning must carry the mistyped-key flag"
+      );
+
+      // A throwing fetch warns (never throws) and reports ok:false.
+      const beforeThrow = warnings.length;
+      const throwRes = await notifyMessageSent(
+        { groupId: "group-1", messageId: "msg-1" },
+        throwingFetch
+      );
+      assert.equal(throwRes.ok, false);
+      assert.equal(warnings.length, beforeThrow + 1);
+      assert.ok(
+        JSON.stringify(warnings[beforeThrow]).includes("network down"),
+        "warning must name the trigger failure"
+      );
+    } finally {
+      console.warn = realWarn;
+    }
   } finally {
     delete (globalThis as Record<string, unknown>).window;
   }

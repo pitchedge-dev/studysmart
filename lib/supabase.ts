@@ -26,6 +26,29 @@ export function setSupabaseClientForTests(
   testClientOverride = override;
 }
 
+/**
+ * Test seams (lib/messageForwardRoute.test.ts only): force
+ * getSupabaseWithToken() / getSupabaseServiceRole() to return these
+ * clients (or null = unconfigured / no service key) instead of the
+ * real ones. Same pattern as setSupabaseClientForTests above — the
+ * forward route's DB work can then be tested with a mocked
+ * Supabase client and no network. Pass undefined to clear the
+ * override. Production never sets them.
+ */
+let tokenClientOverride: SupabaseClient | null | undefined = undefined;
+export function setSupabaseWithTokenClientForTests(
+  override: SupabaseClient | null | undefined
+): void {
+  tokenClientOverride = override;
+}
+
+let serviceRoleClientOverride: SupabaseClient | null | undefined = undefined;
+export function setSupabaseServiceRoleClientForTests(
+  override: SupabaseClient | null | undefined
+): void {
+  serviceRoleClientOverride = override;
+}
+
 export function isSupabaseConfigured(): boolean {
   return Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&
@@ -60,6 +83,7 @@ export function getSupabase(): SupabaseClient | null {
 export function getSupabaseWithToken(
   accessToken?: string | null
 ): SupabaseClient | null {
+  if (tokenClientOverride !== undefined) return tokenClientOverride;
   if (!isSupabaseConfigured()) return null;
   if (!accessToken) return getSupabase();
   return createClient(
@@ -81,6 +105,8 @@ export function getSupabaseWithToken(
  * in Vercel (Production + Preview), never by this code.
  */
 export function getSupabaseServiceRole(): SupabaseClient | null {
+  if (serviceRoleClientOverride !== undefined)
+    return serviceRoleClientOverride;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !serviceKey) return null;

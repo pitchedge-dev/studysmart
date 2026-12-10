@@ -11,6 +11,7 @@ import {
   dedupeForwardJobs,
   filterRecipientsByForwardPref,
   forwardJobsForMessage,
+  isServiceRoleAuthError,
   sendResultToForwardStatus,
   validateForwardMessage,
   type ForwardJob,
@@ -69,10 +70,32 @@ function result(
  * Degradation: 0052 not applied → { ok:false, needsMigration:true }
  * (42P01 on the outbox insert); no service role → the outbox
  * insert is refused by RLS and the route returns
- * { ok:false, needsServiceRole:true }; mail unconfigured → rows
- * stay 'pending' with the sender's reason. The in-app message
- * itself was already sent before this trigger runs, so a failed
- * forward never takes the message down with it.
+ * { ok:false, needsServiceRole:true }; a service-role key that is
+ * PRESENT but rejected by PostgREST (mistyped, wrong project,
+ * expired — the Dec 7 role-code failure was the same key typed by
+ * hand) fails the first admin-client call and returns
+ * { ok:false, needsServiceRole:true, serviceRoleInvalid:true } —
+ * the two key failures are distinguishable in the response, and a
+ * rejected key is never again masked as a bare 404 ("group not
+ * found") or a generic 502. The client trigger (notifyMessageSent)
+ * logs any non-OK answer with these flags, so a re-test can see
+ * WHICH failure happened from the browser console alone. Mail
+ * unconfigured → rows stay 'pending' with the sender's reason.
+ * The in-app message itself was already sent before this trigger
+ * runs, so a failed forward never takes the message down with it.
+ *
+ * Diagnostic matrix (what the re-test sees, Dec 10: 0 outbox rows):
+ * - no POST in the network tab → the client trigger never fired
+ *   (or the fetch threw — both are now console.warned).
+ * - 401 → no Bearer token (signed out / session lost).
+ * - 404 → genuinely not the sender, not a member, or no such message.
+ * - 503 needsServiceRole (no serviceRoleInvalid) → the key is
+ *   missing in Vercel Preview, or the anon key was pasted in its
+ *   place (RLS refuses the insert either way).
+ * - 503 needsServiceRole + serviceRoleInvalid → the key IS set in
+ *   Preview but PostgREST rejects it: mistyped, wrong project, or
+ *   expired. Fix the value in Vercel (Preview scope), not the code.
+ * - 503 needsMigration → 0052 not applied live yet.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -171,6 +194,23 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
     const group = groupRow as { id: string; name: string } | null;
     if (groupError || !group) {
+      // A rejected service-role key fails HERE first (the group
+      // load is the first admin-client call) — surface it as the
+      // key failure it is, never as a bare 404. The admin gate
+      // matters: without a service key this load ran as the caller,
+      // whose failure really is "not found / not visible".
+      if (groupError && admin && isServiceRoleAuthError(groupError)) {
+        console.error(
+          "[messages/forward] service-role key rejected by PostgREST:",
+          groupError.message
+        );
+        return result(
+          false,
+          { forwarded: 0, pending: 0, skipped: 0 },
+          { needsServiceRole: true, serviceRoleInvalid: true },
+          503
+        );
+      }
       if (groupError) {
         console.error("[messages/forward] load group failed:", groupError.message);
       }
@@ -181,6 +221,18 @@ export async function POST(req: NextRequest) {
       .select("user_id")
       .eq("group_id", groupId);
     if (membersError) {
+      if (admin && isServiceRoleAuthError(membersError)) {
+        console.error(
+          "[messages/forward] service-role key rejected by PostgREST:",
+          membersError.message
+        );
+        return result(
+          false,
+          { forwarded: 0, pending: 0, skipped: 0 },
+          { needsServiceRole: true, serviceRoleInvalid: true },
+          503
+        );
+      }
       console.error("[messages/forward] load members failed:", membersError.message);
       return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 502);
     }
@@ -293,6 +345,23 @@ export async function POST(req: NextRequest) {
           false,
           { forwarded: 0, pending: 0, skipped: 0 },
           { needsMigration: true },
+          503
+        );
+      }
+      // A rejected service-role key fails the insert with 401
+      // ("Invalid API key", no code) — same flag as the group-load
+      // site above, so the key failure reads the same wherever it
+      // surfaces. Gated on admin: without a service key the insert
+      // ran as the caller, and a 401 there is the caller's token.
+      if (admin && isServiceRoleAuthError(insertError)) {
+        console.error(
+          "[messages/forward] service-role key rejected by PostgREST:",
+          insertError.message
+        );
+        return result(
+          false,
+          { forwarded: 0, pending: 0, skipped: 0 },
+          { needsServiceRole: true, serviceRoleInvalid: true },
           503
         );
       }

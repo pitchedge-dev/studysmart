@@ -531,6 +531,24 @@ export async function createGroup(args: {
   return { ok: true, groupId: group.id };
 }
 
+/** What the fire-and-forget forward trigger observed — returned so
+ *  callers and tests can tell the failure modes apart; the send
+ *  itself never depends on it. `ok` is the ROUTE's ok (the outbox
+ *  write + send attempt), not the HTTP status: a 503 with
+ *  needsServiceRole means the message was sent in-app but NO outbox
+ *  row exists. */
+export type NotifyMessageSentResult = {
+  ok: boolean;
+  /** HTTP status of the POST when one came back. */
+  status?: number;
+  /** True when there was no browser window to send from (tests). */
+  skipped?: boolean;
+  /** The route's honest flags, passed through verbatim when set. */
+  needsServiceRole?: boolean;
+  serviceRoleInvalid?: boolean;
+  needsMigration?: boolean;
+};
+
 /**
  * Best-effort email-forward trigger (Wave 28 Job A). After a
  * message is stored, the browser POSTs { groupId, messageId } to
@@ -544,12 +562,22 @@ export async function createGroup(args: {
  * in lib/supabase.ts). A failed forward changes nothing: the
  * message is already stored, and the route records the failure
  * honestly on its side.
+ *
+ * Wave 31 Job B: the answer is NO LONGER swallowed. The original
+ * version awaited the fetch and discarded the response, so the
+ * Dec 10 re-test saw an empty outbox with no reason attached —
+ * the route had answered { ok:false, needsServiceRole:true } and
+ * nobody could see it. A non-OK answer is now console.warned
+ * with the route's flags (needsServiceRole / serviceRoleInvalid /
+ * needsMigration), and a network failure is warned too, so the
+ * cause is visible in the browser console during a re-test.
+ * The result is also returned (callers still `void` it).
  */
 export async function notifyMessageSent(
   args: { groupId: string; messageId: string },
   fetchImpl?: typeof fetch
-): Promise<void> {
-  if (typeof window === "undefined") return;
+): Promise<NotifyMessageSentResult> {
+  if (typeof window === "undefined") return { ok: false, skipped: true };
   try {
     const doFetch = fetchImpl ?? fetch;
     const token = await getAccessToken();
@@ -557,13 +585,42 @@ export async function notifyMessageSent(
       "Content-Type": "application/json",
     };
     if (token) headers.Authorization = `Bearer ${token}`;
-    await doFetch("/api/messages/forward", {
+    const res = await doFetch("/api/messages/forward", {
       method: "POST",
       headers,
       body: JSON.stringify({ groupId: args.groupId, messageId: args.messageId }),
     });
-  } catch {
+    const status = res.status;
+    if (res.ok) return { ok: true, status };
+    let detail: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await res.json();
+      if (parsed && typeof parsed === "object") detail = parsed as Record<string, unknown>;
+    } catch {
+      // Non-JSON error body — the status below is all there is.
+    }
+    const outcome: NotifyMessageSentResult = {
+      ok: false,
+      status,
+      needsServiceRole: detail.needsServiceRole === true ? true : undefined,
+      serviceRoleInvalid:
+        detail.serviceRoleInvalid === true ? true : undefined,
+      needsMigration: detail.needsMigration === true ? true : undefined,
+    };
+    console.warn(
+      "[groupChats] message forward failed — the message was sent in-app but no email forward was recorded:",
+      JSON.stringify({ status, ...detail })
+    );
+    return outcome;
+  } catch (err) {
     // Best-effort only: a failed forward must never fail the send.
+    // But it must not fail SILENTLY either (Wave 31 Job B) — the
+    // re-test needs to see that the trigger itself never completed.
+    console.warn(
+      "[groupChats] message forward request failed — the message was sent in-app but the forward trigger never completed:",
+      err instanceof Error ? err.message : "unknown error"
+    );
+    return { ok: false };
   }
 }
 
