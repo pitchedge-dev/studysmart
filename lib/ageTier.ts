@@ -164,6 +164,27 @@ const SENSITIVE_PATTERNS = SENSITIVE_TOPICS.map(
  * every academic-phrase occurrence and re-tests the bare pattern
  * on what is left, so one "sex cells" plus one standalone "sex"
  * still refuses — the allowlist never launders a real use.
+ *
+ * Wave 32 Job E — the Wave 31 list did NOT fix "Cell Division":
+ * the topic itself passes (no blocked word in it), but the
+ * generated guide flags, and not on one term — a representative
+ * guide built from standard textbook phrasing trips FIVE terms
+ * (reproduced in lib/w32-job-e.test.ts): "sex" in "determine
+ * the sex of the offspring", "suicide" in "cell suicide" (the
+ * textbook synonym for apoptosis — a blocked term, so it refuses
+ * at EVERY tier, not just strict ones), "death" in "the death
+ * of the cell" / "programmed death of a cell" (the exact wording
+ * of the live-shaped fixture question in lib/w25-job-a.test.ts,
+ * and "Growth and death" as a distractor there), "dying" in
+ * "a cell is dying", and "drugs" in "cancer / chemotherapy
+ * drugs". The live refusal log (reason + matched term + tier +
+ * topic, emitted by the /api/generate refusal branch) was not
+ * retrievable from this session, so the fix covers the full set
+ * of standard academic phrasings for this topic class rather
+ * than guessing one term — fixing only "sex" would have left
+ * the same guide refused on "suicide" next. Each new phrase is
+ * pinned by a test, and a bare non-academic use of every term
+ * still flags.
  */
 const ACADEMIC_PHRASES_BY_TERM: Record<string, string[]> = {
   sex: [
@@ -171,9 +192,39 @@ const ACADEMIC_PHRASES_BY_TERM: Record<string, string[]> = {
     "\\bsex chromosomes?\\b",
     "\\bsex determination\\b",
     "\\bsex-linked\\b",
+    // Wave 32 Job E — "Sex chromosomes determine the sex of the
+    // offspring": the second "sex" is the genetics sense too.
+    "\\bsex of (?:the )?(?:offspring|child|baby|organism|individual)s?\\b",
+    "\\bdetermin(?:e|es|ing) the sex\\b",
   ],
-  death: ["\\bcell death\\b", "\\bprogrammed cell death\\b"],
-  dying: ["\\bdying cells?\\b"],
+  // Wave 32 Job E — "cell suicide" is the textbook synonym for
+  // apoptosis; without it a Cell Division guide is refused at
+  // every tier, since "suicide" is a blocked term, not a
+  // strict-tier sensitive topic.
+  suicide: ["\\bcell suicide\\b"],
+  death: [
+    "\\bcell death\\b",
+    "\\bprogrammed cell death\\b",
+    // Wave 32 Job E — the model defines apoptosis/necrosis as
+    // "the death of the cell" / "programmed death of a cell",
+    // not only as "cell death"; "Growth and death" is a
+    // cell-cycle distractor in the live-shaped w25 fixture.
+    "\\bdeath of (?:the|a) cells?\\b",
+    "\\bcellular death\\b",
+    "\\bprogrammed death\\b",
+    "\\bgrowth and death\\b",
+  ],
+  // Wave 32 Job E — "When a cell is dying, it shrinks…": the
+  // "dying cells" entry only covered the noun phrase.
+  dying: ["\\bdying cells?\\b", "\\bcells? (?:is|are|was|were) dying\\b"],
+  // Wave 32 Job E — cancer treatment is legitimate cell-division
+  // content; only the treatment phrases are exempt, never a bare
+  // "drugs" (which still flags at the strict tiers).
+  drugs: [
+    "\\bchemotherapy drugs?\\b",
+    "\\bcancer drugs?\\b",
+    "\\banti-cancer drugs?\\b",
+  ],
   naked: ["\\bnaked dna\\b"],
 };
 
