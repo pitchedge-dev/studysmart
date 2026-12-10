@@ -65,10 +65,12 @@ import {
 import {
   FINAL_REVIEW_CHECKPOINT_KEY,
   checkpointKeyForModule,
+  checkpointTotals,
   clearGuideProgress,
   emptyGuideProgress,
   loadGuideProgress,
   updateGuideProgress,
+  type FinalTestResult,
   type GuideProgressSnapshot,
 } from "@/lib/guideProgress";
 import { recordActivityNow } from "@/lib/activity";
@@ -344,6 +346,13 @@ export default function GuideView({
   // the old `final` key inside checkpointByModule, so the module
   // checkpoint totals the readiness meter reads stay module-only.
   const [finalReviewProgress, setFinalReviewProgress] = useState({ answered: 0, correct: 0 });
+  // Wave 31 Job C — the Graded Final Test's best result, recorded
+  // by the test page into the snapshot (lib/guideProgress.ts
+  // recordFinalTestResult). Read-only here: the test page owns
+  // this slice, so it is deliberately NOT in the save effect
+  // below — a stale open guide tab must never write a null over
+  // a just-recorded result.
+  const [finalTestBest, setFinalTestBest] = useState<FinalTestResult | null>(null);
   // Curveballs attempted: revealing a curveball's answer counts as
   // attempting it (they are never scored — see
   // lib/questionCount.ts scoredQuestionTotal).
@@ -374,6 +383,7 @@ export default function GuideView({
     setPracticeProgress(snapshot.practiceProgress);
     setCheckpointByModule(snapshot.checkpointProgress);
     setFinalReviewProgress(snapshot.finalReviewProgress);
+    setFinalTestBest(snapshot.finalTestBest);
     setCurveballAttempted(snapshot.curveballAttempted);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guideKey, userId]);
@@ -867,10 +877,21 @@ export default function GuideView({
   // module-only totals — the honest accounting counts it in BOTH
   // the passed count and the total, so the part stays proportional
   // and reaches 15/15 when every checkpoint (module + final) is
-  // aced. Both views use this same composition.
+  // aced. Wave 31 Job C adds the Graded Final Test's best result
+  // the same way: the Dec 10 re-test's 5/5 final test awarded
+  // 0/15 because the test page recorded its score nowhere. The
+  // ONE composition lives in lib/guideProgress.ts
+  // checkpointTotals; both views use it. The final test's
+  // questions are sampled from the guide's own questions, so
+  // they belong ONLY here — never in "Your progress" totals.
   const finalReviewQuestionCount = result.finalReview?.questions.length ?? 0;
-  const checkpointsPassedTotal = checkpointProgress.correct + finalReviewProgress.correct;
-  const checkpointsTotalCount = totalCheckpointQuestions + finalReviewQuestionCount;
+  const { passed: checkpointsPassedTotal, total: checkpointsTotalCount } = checkpointTotals({
+    moduleCorrect: checkpointProgress.correct,
+    moduleTotal: totalCheckpointQuestions,
+    finalReviewCorrect: finalReviewProgress.correct,
+    finalReviewTotal: finalReviewQuestionCount,
+    finalTestBest,
+  });
   const answeredTotal =
     practiceProgress.answered +
     checkpointProgress.answered +

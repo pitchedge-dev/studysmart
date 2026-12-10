@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Calculator as CalculatorIcon, CheckCircle2, Clock, GraduationCap, Loader2, XCircle } from "lucide-react";
-import { getGuideById, isSupabaseConfigured, type StudyGuideRow } from "@/lib/supabase";
+import { getGuideById, getSupabase, isSupabaseConfigured, type StudyGuideRow } from "@/lib/supabase";
+import { localGuideKey } from "@/lib/errorTracking";
+import { recordFinalTestResult } from "@/lib/guideProgress";
 import Calculator, { type CalculatorPermission } from "@/components/Calculator";
 import {
   FINAL_TEST_LOCAL_PREFIX,
@@ -153,6 +155,50 @@ export default function FinalTestPage() {
     });
   }, [submitted, questions, answers, work]);
 
+  /** Wave 31 Job C — record the submitted score into the guide's
+   *  progress snapshot, so the readiness meter's "Section
+   *  checkpoints" part counts it when the student goes back to
+   *  the guide. Before this the score lived only on this page: a
+   *  5/5 final test awarded 0/15 checkpoints and 0 readiness
+   *  (Dec 10 re-test). The record uses the same (account, guide
+   *  copy) identity the guide views use — `guide:<id>` for a
+   *  saved guide, localGuideKey(title, studyGuide) for an
+   *  unsaved one — and the current session's user (guest when
+   *  signed out). The signature guard records each distinct
+   *  result once, so a re-render never double-records and a
+   *  retake with a different score records again (the snapshot
+   *  keeps the best attempt). Best-effort: a failed record never
+   *  breaks the results screen. */
+  const recordedResultRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!submitted || !score || !row || !id) return;
+    const signature = `${row.id}:${score.mcqCorrect}/${score.mcqTotal}`;
+    if (recordedResultRef.current === signature) return;
+    recordedResultRef.current = signature;
+    void (async () => {
+      try {
+        const sb = getSupabase();
+        const session = sb ? (await sb.auth.getSession()).data.session : null;
+        const userId = session?.user?.id ?? null;
+        const guide = row.guide as Record<string, unknown>;
+        const guideKey = id.startsWith(FINAL_TEST_LOCAL_PREFIX)
+          ? localGuideKey(
+              (guide.guideTitle as string | undefined) || row.topic || "Study guide",
+              typeof guide.studyGuide === "string" ? guide.studyGuide : ""
+            )
+          : `guide:${id}`;
+        recordFinalTestResult(userId, guideKey, {
+          correct: score.mcqCorrect,
+          total: score.mcqTotal,
+          passed: score.passed,
+        });
+      } catch {
+        // The results screen stands on its own — a failed record
+        // only means the meter won't count this attempt yet.
+      }
+    })();
+  }, [submitted, score, row, id]);
+
   const mm = Math.floor(secondsLeft / 60);
   const ss = String(secondsLeft % 60).padStart(2, "0");
 
@@ -224,6 +270,9 @@ export default function FinalTestPage() {
           <p className="mt-2 text-sm leading-relaxed text-ink-600">{score.summary}</p>
           <p className="mt-1 text-sm font-semibold text-ink-700">
             {score.passed ? "Passed — nice work." : "Below the 70% pass mark — review the questions below, then retake it."}
+          </p>
+          <p className="mt-1 text-sm text-ink-600">
+            This counts toward your guide&apos;s Section checkpoints — your readiness meter will include it when you go back.
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <Link href={`/guide/${row.id}`} className="btn-secondary">

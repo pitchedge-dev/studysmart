@@ -64,6 +64,7 @@ function fullSnapshot(): GuideProgressSnapshot {
     },
     curveballAttempted: { 0: true, 1: true },
     bestScores: { 1: 5 },
+    finalTestBest: { correct: 5, total: 5, passed: true, takenAt: "2026-12-10T09:00:00.000Z" },
     practiceProgress: { answered: 14, correct: 12 },
     checkpointProgress: {
       "module-1": { answered: 2, correct: 2 },
@@ -157,6 +158,7 @@ check("wrong-typed fields coerce to empty instead of crashing", () => {
     checkpointAnswers: { "module-1": { 0: "A", nope: 7 } },
     curveballAttempted: { 0: "yes" },
     bestScores: { 1: "five" },
+    finalTestBest: { correct: "five", total: 5, passed: true, takenAt: "2026-12-10T09:00:00.000Z" },
     practiceProgress: { answered: "14", correct: -3 },
     checkpointProgress: null,
     finalReviewProgress: undefined,
@@ -167,9 +169,21 @@ check("wrong-typed fields coerce to empty instead of crashing", () => {
   assert.deepEqual(coerced?.checkpointAnswers, { "module-1": { 0: "A" } });
   assert.deepEqual(coerced?.curveballAttempted, {});
   assert.deepEqual(coerced?.bestScores, {});
+  assert.equal(coerced?.finalTestBest, null);
   assert.deepEqual(coerced?.practiceProgress, { answered: 0, correct: 0 });
   assert.deepEqual(coerced?.checkpointProgress, {});
   assert.deepEqual(coerced?.finalReviewProgress, { answered: 0, correct: 0 });
+});
+
+check("a valid final-test best survives coercion", () => {
+  const coerced = coerceGuideProgress({
+    version: 1,
+    finalTestBest: { correct: 4, total: 5, passed: true, takenAt: "2026-12-10T09:00:00.000Z" },
+  });
+  assert.deepEqual(coerced?.finalTestBest, { correct: 4, total: 5, passed: true, takenAt: "2026-12-10T09:00:00.000Z" });
+  // Pre-Wave-31 snapshots have no finalTestBest field at all —
+  // they read as "test never taken", never as a crash.
+  assert.equal(coerceGuideProgress({ version: 1 })?.finalTestBest, null);
 });
 
 check("a non-object value reads as no progress", () => {
@@ -186,6 +200,7 @@ check("empty snapshot has every slice empty", () => {
   assert.deepEqual(empty.checkpointAnswers, {});
   assert.deepEqual(empty.curveballAttempted, {});
   assert.deepEqual(empty.bestScores, {});
+  assert.equal(empty.finalTestBest, null);
   assert.deepEqual(empty.practiceProgress, { answered: 0, correct: 0 });
   assert.deepEqual(empty.checkpointProgress, {});
   assert.deepEqual(empty.finalReviewProgress, { answered: 0, correct: 0 });

@@ -52,9 +52,11 @@ import { clearGuestActivity, useActivity } from "@/lib/activity";
 import {
   FINAL_REVIEW_CHECKPOINT_KEY,
   checkpointKeyForModule,
+  checkpointTotals,
   emptyGuideProgress,
   loadGuideProgress,
   updateGuideProgress,
+  type FinalTestResult,
   type GuideProgressSnapshot,
 } from "@/lib/guideProgress";
 import {
@@ -4367,6 +4369,13 @@ export default function Home() {
     answered: 0,
     correct: 0,
   });
+  // Wave 31 Job C — the Graded Final Test's best result, recorded
+  // by the test page into the snapshot (lib/guideProgress.ts
+  // recordFinalTestResult). Read-only here: the test page owns
+  // this slice, so it is deliberately NOT in the save effect
+  // below — a stale open guide tab must never write a null over
+  // a just-recorded result.
+  const [finalTestBest, setFinalTestBest] = useState<FinalTestResult | null>(null);
   const [curveballAttempted, setCurveballAttempted] = useState<
     Record<number, boolean>
   >({});
@@ -4403,6 +4412,7 @@ export default function Home() {
     setPracticeProgress(snapshot.practiceProgress);
     setCheckpointByModule(snapshot.checkpointProgress);
     setFinalReviewProgress(snapshot.finalReviewProgress);
+    setFinalTestBest(snapshot.finalTestBest);
     setCurveballAttempted(snapshot.curveballAttempted);
     setBestScores(snapshot.bestScores);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4461,6 +4471,21 @@ export default function Home() {
     checkpointProgress.correct +
     finalReviewProgress.correct +
     correctCount;
+
+  // Wave 31 Job C — the ONE checkpoint composition for the
+  // readiness meter (lib/guideProgress.ts checkpointTotals):
+  // module checkpoints + the inline final review (Wave 22) +
+  // the Graded Final Test's best result, recorded by the test
+  // page. The Dec 10 re-test's 5/5 final test awarded 0/15
+  // because the test page recorded its score nowhere. Same
+  // composition as GuideView.
+  const checkpoints = checkpointTotals({
+    moduleCorrect: checkpointProgress.correct,
+    moduleTotal: totalCheckpointQuestions,
+    finalReviewCorrect: finalReviewProgress.correct,
+    finalReviewTotal: result?.finalReview?.questions.length ?? 0,
+    finalTestBest,
+  });
 
   /** Panic Mode facts (Batch 3, item 11): the guide's concepts,
    *  weighted by module order — earlier modules are the core
@@ -6754,18 +6779,15 @@ export default function Home() {
                 // count agrees with "Topics to master" above. The
                 // old sum left the final review and curveballs out.
                 totalQuestions={guideQuestionTotal(result)}
-                // Wave 22 Job B — the final review IS a section
-                // checkpoint (same component, same results screen),
-                // so it counts in the readiness meter's "Section
-                // checkpoints" part: the Dec 9 re-test's 5/5 final
-                // review awarded 0/15 because only module
-                // checkpoints fed the part. Counted in BOTH the
+                // Wave 22 Job B + Wave 31 Job C — the ONE checkpoint
+                // composition (see `checkpoints` above): module
+                // checkpoints + the inline final review + the Graded
+                // Final Test's best result. Counted in BOTH the
                 // passed count and the total, so the part stays
                 // proportional and reaches 15/15 when every
-                // checkpoint (module + final) is aced. Same
-                // composition as GuideView.
-                checkpointsPassed={checkpointProgress.correct + finalReviewProgress.correct}
-                checkpointsTotal={totalCheckpointQuestions + (result.finalReview?.questions.length ?? 0)}
+                // checkpoint is aced. Same composition as GuideView.
+                checkpointsPassed={checkpoints.passed}
+                checkpointsTotal={checkpoints.total}
                 studyModeLocks={activeStudyMode?.locks}
                 ageTier={effectiveAgeTier}
                 userId={user?.id ?? null}
