@@ -1018,6 +1018,17 @@ export default function AuthModal({
                 json.membershipError !== ""
                   ? json.membershipError
                   : undefined,
+              // Wave 32 Job B — the machine-readable membership
+              // failure reason, mirroring the welcome popup:
+              // "teacher-seat-cap" is a failed join (the helper
+              // returns ok: false with the cap message), so the
+              // modal shows it as an error instead of a green
+              // "You're in!" with a roster note.
+              membershipReason:
+                typeof json?.membershipReason === "string" &&
+                json.membershipReason !== ""
+                  ? json.membershipReason
+                  : undefined,
             };
           },
           joinSchool: async (schoolId, userId, joinRole) => {

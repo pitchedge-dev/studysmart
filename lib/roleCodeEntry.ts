@@ -33,6 +33,14 @@
  *      the same joinSchool the wizard attempts. Administration
  *      and tech_department have no client-side join (RLS forbids
  *      self-insert); for them the server answer is final.
+ *      EXCEPTION (Wave 32 Job B): a pilot teacher seat cap is NOT
+ *      a soft roster failure — the membership was refused as
+ *      policy, the portal is not open, and the join FAILS with
+ *      the cap message (ok: false), before any client-side join
+ *      is attempted. Every other roster failure keeps the old
+ *      shape: ok: true with rosterOk: false and the server's
+ *      roster note, because the code verified and the portal is
+ *      open.
  *
  * A failed /complete is an honest error here, NOT a device-mirror
  * save the way the wizard does it: the wizard's mirror exists so
@@ -54,6 +62,7 @@
  */
 
 import { schoolJoinForVerifiedRole } from "./onboarding";
+import { membershipFailureMessage } from "./membershipForVerifiedCode";
 import type { OnboardingRole } from "./roleCodes";
 
 /** The verify-route answer, as the wizard reads it
@@ -74,6 +83,15 @@ export type RoleCodeCompleteResult = {
   reason?: string;
   membershipCreated?: boolean;
   membershipError?: string;
+  /** Wave 32 Job B — the machine-readable membership failure
+   *  reason (/complete sends it whenever a membership was
+   *  attempted): "teacher-seat-cap" when the pilot cap refused
+   *  the seat. The helper needs it to tell a policy refusal
+   *  (the join failed — the portal is NOT open) from a soft
+   *  roster failure (the code verified and the portal IS open).
+   *  Absent on older responses, where the exact cap sentence
+   *  (membershipFailureMessage) is the same signal. */
+  membershipReason?: string;
 };
 
 export type EnterRoleCodeDeps = {
@@ -120,6 +138,24 @@ export type EnterRoleCodeResult =
  *  with no more specific reason from the server. */
 export const ROLE_CODE_ROSTER_FAILED_NOTE =
   "We couldn't add you to your school's roster just yet — your code is verified and your portal is open.";
+
+/** Wave 32 Job B — true when the membership failure is the
+ *  pilot teacher seat cap: the 30-day pilot already has 5
+ *  teachers, so this teacher code cannot add another seat. The
+ *  machine-readable reason is the signal; the exact canonical
+ *  cap sentence covers responses that carry no reason. Every
+ *  other membership failure is a soft roster failure — the code
+ *  verified and the portal is open — so only the cap is a failed
+ *  join. */
+export function isTeacherSeatCapFailure(
+  complete: RoleCodeCompleteResult,
+): boolean {
+  if (complete.membershipReason === "teacher-seat-cap") return true;
+  return (
+    complete.membershipError ===
+    membershipFailureMessage("teacher-seat-cap")
+  );
+}
 
 /** The wizard's exact network-failure message. */
 export const ROLE_CODE_NETWORK_MESSAGE =
@@ -170,6 +206,30 @@ export async function enterSchoolRoleCode(
       ok: false,
       message:
         complete.reason || "Couldn't save that — try again in a moment.",
+    };
+  }
+
+  // Wave 32 Job B — the pilot teacher seat cap is a POLICY
+  // refusal, not a soft roster failure: the portal is NOT open
+  // for this teacher (membershipFailureMessage says so, unlike
+  // every other reason, which keeps the "portal is open" line).
+  // A cap refusal is therefore a FAILED join, not a success with
+  // a note: the caller shows the cap message as an error and
+  // stays put. The welcome popup must not close, mark itself
+  // seen, or route to a portal the user cannot use — the Dec 10
+  // re-test's first attempt did exactly that (the success branch
+  // showed "You're in! … Taking you to your portal…" for 1.2s
+  // and routed away, so the user saw no message at all). The
+  // client-side join is never attempted for a cap either: the
+  // 0048 trigger backstop would refuse that write too. The
+  // server also restores the previous onboarding role on a cap
+  // (/complete), so the badge stays Free.
+  if (isTeacherSeatCapFailure(complete)) {
+    return {
+      ok: false,
+      message:
+        complete.membershipError ??
+        membershipFailureMessage("teacher-seat-cap"),
     };
   }
 
