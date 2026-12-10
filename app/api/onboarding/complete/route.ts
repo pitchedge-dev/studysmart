@@ -87,17 +87,23 @@ import {
  * success screen shows the exact cap message), but a cap refusal
  * must not leave the profile claiming a role the user never
  * joined. The profile save runs before the membership attempt,
- * so on a cap the pre-call onboarding columns are restored for
- * an already-finished onboarding (lib/onboarding.ts
- * restoreOnboardingAfterRefusedJoin): the version badge stays
- * Free, the welcome popup's gate stays open, and the user can
- * retry the join from the popup once a seat frees. A fresh
- * wizard onboarding is NOT restored (restoring it to incomplete
- * would loop the wizard). The response also carries
+ * so on a cap the pre-call onboarding columns are restored
+ * (lib/onboarding.ts restoreOnboardingAfterRefusedJoin): a
+ * finished onboarding goes back to its exact pre-call columns,
+ * so the version badge stays Free, the welcome popup's gate
+ * stays open, and the user can retry the join from the popup
+ * once a seat frees. Wave 33 Job B extends the same restore to
+ * a FRESH wizard onboarding — its pre-call columns are
+ * incomplete with no school and no role, so restoring them keeps
+ * the badge Free and the popup gate open there too; the wizard
+ * itself stays on its code step with the cap message (it never
+ * reaches its success screen on a cap), so restoring to
+ * incomplete does not loop it. The response also carries
  * membershipReason — the machine-readable failure reason — so
- * the popup / Account modal (lib/roleCodeEntry.ts) can tell a
- * cap refusal (failed join: show the message, stay put, do not
- * route) from a soft roster failure (code verified, portal open).
+ * the popup / Account modal (lib/roleCodeEntry.ts) and the
+ * wizard can tell a cap refusal (failed join: show the message,
+ * stay put, do not route) from a soft roster failure (code
+ * verified, portal open).
  *
  * Response: { ok: true } or { ok: false, reason }. Malformed JSON
  * is a 400; a missing/invalid token is a 401; a school that cannot
@@ -312,16 +318,23 @@ function profileStoreFor(client: SupabaseClient): {
  * Wave 32 Job B — the onboarding columns as they stood BEFORE
  * this /complete call, so a teacher-seat-cap refusal can put
  * them back (restoreOnboardingAfterRefusedJoin). Null when there
- * is no profile row yet (a fresh wizard user) or the read fails
- * — both mean "nothing finished to protect", and the caller
- * proceeds exactly as before. A narrow select (missing 0037
- * columns) reads as null the same way; the save below reports
- * that as missing-columns, before any membership is attempted.
+ * is no profile row yet (a fresh wizard user) — the restore then
+ * writes the fresh pre-call columns (incomplete, no school, no
+ * role; Wave 33 Job B). "unknown" when the read itself failed:
+ * the pre-call columns cannot be established, so the caller
+ * skips the restore rather than risk clobbering a finished
+ * onboarding it cannot see — the read and the save below run
+ * seconds apart on the same client, so a read that fails while
+ * the save succeeds is vanishingly unlikely, and the wizard
+ * still shows the cap message and stays on the code step. A
+ * narrow select (missing 0037 columns) reads as "unknown" the
+ * same way; the save below reports that as missing-columns,
+ * before any membership is attempted.
  */
 async function readPreviousOnboarding(
   client: SupabaseClient,
   userId: string,
-): Promise<PreviousOnboardingColumns | null> {
+): Promise<PreviousOnboardingColumns | "unknown" | null> {
   const { data, error } = await client
     .from("profiles")
     .select(
@@ -329,7 +342,8 @@ async function readPreviousOnboarding(
     )
     .eq("user_id", userId)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) return "unknown";
+  if (!data) return null;
   const row = data as {
     onboarding_completed?: unknown;
     onboarding_school_id?: unknown;
@@ -590,23 +604,39 @@ export async function POST(req: NextRequest) {
       // technical failure: the profile save above already wrote
       // the teacher role, and leaving it there would present a
       // user who never joined as joined (badge flips to Teacher,
-      // the welcome popup's gate closes, no retry path). Put a
-      // finished onboarding back the way it was; a fresh wizard
-      // onboarding is untouched (the helper returns
-      // "not-needed"), so the wizard still shows the exact cap
-      // message on its success screen and the home retry
-      // re-sends when a seat frees. The response stays
-      // { ok: true, membershipCreated: false, membershipError }
-      // — the wizard depends on that shape.
+      // the welcome popup's gate closes, no retry path). Put the
+      // pre-call columns back — a finished onboarding to its
+      // exact pre-call columns, a fresh wizard onboarding to
+      // incomplete with no school and no role (Wave 33 Job B:
+      // the fresh case is the same restore now, not a
+      // special-cased skip — the Dec 10 re-test's signup71 kept
+      // the teacher role and closed the wizard silently because
+      // it was skipped). The wizard stays on its code step
+      // in-session and shows the cap message, so restoring to
+      // incomplete does not loop it — nothing re-submits, the
+      // device mirror was already cleared by the ok:true save,
+      // and on a later load the wizard simply opens again as
+      // any incomplete onboarding does. Skipped only when the
+      // pre-call read failed ("unknown"): the columns cannot be
+      // established, so no restore is safer than a blind one.
+      // The response stays { ok: true, membershipCreated: false,
+      // membershipError } — the wizard depends on that shape.
       if (outcome.reason === "teacher-seat-cap") {
-        const restore = await restoreOnboardingAfterRefusedJoin(
-          savingStore.store,
-          user.id,
-          previousOnboarding,
-        );
-        if (restore === "failed") {
+        if (previousOnboarding !== "unknown") {
+          const restore = await restoreOnboardingAfterRefusedJoin(
+            savingStore.store,
+            user.id,
+            previousOnboarding,
+          );
+          if (restore === "failed") {
+            console.error(
+              "[onboarding/complete] could not restore onboarding after teacher-seat-cap for user:",
+              user.id,
+            );
+          }
+        } else {
           console.error(
-            "[onboarding/complete] could not restore onboarding after teacher-seat-cap for user:",
+            "[onboarding/complete] could not read previous onboarding before teacher-seat-cap restore for user:",
             user.id,
           );
         }

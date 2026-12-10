@@ -10,6 +10,8 @@ import {
   shouldShowUnregisteredSchoolBanner,
 } from "@/lib/googleSchoolAccess";
 import { joinSchool } from "@/lib/schoolSupabase";
+import { membershipFailureMessage } from "@/lib/membershipForVerifiedCode";
+import { isTeacherSeatCapFailure } from "@/lib/roleCodeEntry";
 import {
   clearTrialRoleLocally,
   clearVerifiedTrialCodeLocally,
@@ -107,6 +109,25 @@ import {
  * carries a compact Scholar-code entry, for a code typed after
  * choosing Free, and its "Upgrade to Scholar" line links to
  * /scholar.
+ *
+ * Wave 33 Job B (Dec 10 2026): the pilot teacher seat cap on the
+ * WIZARD path. Wave 32 fixed the popup / Account-modal path
+ * (lib/roleCodeEntry.ts: a cap refusal is a failed join), but the
+ * wizard never saw membershipReason — its postComplete dropped
+ * it, and its teacher branch fell through to the client-side
+ * join and the success screen, so a saturated cap showed
+ * "You're in! You're set up as Teacher" with the generic
+ * "your portal is open" note instead of the cap message, and the
+ * profile kept onboarding_school_role = teacher with no
+ * membership row (badge Teacher, popup gate closed). A cap now
+ * stops in handleVerifyCode right after the save: the cap
+ * message shows in red on the code step, the client join is
+ * never attempted, the /?role= handoff is kept for a retry, and
+ * the wizard never reaches its success screen. The server has
+ * already restored the profile to its pre-call columns
+ * (/complete), so the badge stays Free and the popup gate stays
+ * open. No loop: nothing here re-submits, and the device mirror
+ * was already cleared by the ok:true save.
  */
 
 type Step =
@@ -296,6 +317,12 @@ export default function OnboardingWizard({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // Wave 33 Job B — true when `message` is an error (the pilot
+  // teacher seat cap), rendered red (feedback-wrong) on the code
+  // step instead of the neutral note every other message gets.
+  // Reset everywhere the message is cleared, so a stale flag can
+  // never turn a later neutral message red.
+  const [messageIsError, setMessageIsError] = useState(false);
   const [schoolName, setSchoolName] = useState<string | null>(null);
   const [ownerBypass, setOwnerBypass] = useState(false);
   // True when the choice was saved on this device only (the server
@@ -404,6 +431,7 @@ export default function OnboardingWizard({
       // stays empty.
       setCode(codeForRole(linked) ?? "");
       setMessage(null);
+      setMessageIsError(false);
       setStep("code");
     };
     // Wave 26 Job C — resuming the individual screen after a
@@ -492,7 +520,11 @@ export default function OnboardingWizard({
    *  server created the membership row for the verified code.
    *  membershipError rides through too (Wave 13 Fix 1): the exact
    *  reason the row was not created, shown verbatim on the success
-   *  screen instead of the generic roster note. */
+   *  screen instead of the generic roster note. membershipReason
+   *  rides through as well (Wave 33 Job B): the machine-readable
+   *  reason, so the wizard can tell the pilot teacher seat cap
+   *  (a failed join — stay on the code step) from a soft roster
+   *  failure (code verified, portal open). */
   async function postComplete(
     body: OnboardingCompleteBody
   ): Promise<{
@@ -500,6 +532,7 @@ export default function OnboardingWizard({
     reason?: string;
     membershipCreated?: boolean;
     membershipError?: string;
+    membershipReason?: string;
   }> {
     const res = await postJson("/api/onboarding/complete", body, true);
     return {
@@ -512,6 +545,11 @@ export default function OnboardingWizard({
       membershipError:
         typeof res.membershipError === "string" && res.membershipError !== ""
           ? res.membershipError
+          : undefined,
+      membershipReason:
+        typeof res.membershipReason === "string" &&
+        res.membershipReason !== ""
+          ? res.membershipReason
           : undefined,
     };
   }
@@ -528,6 +566,7 @@ export default function OnboardingWizard({
     if (busy) return;
     setBusy(true);
     setMessage(null);
+    setMessageIsError(false);
     setSavedLocallyOnly(false);
     try {
       const result = await saveOnboardingChoice(
@@ -564,6 +603,7 @@ export default function OnboardingWizard({
     }
     setBusy(true);
     setMessage(null);
+    setMessageIsError(false);
     setSavedLocallyOnly(false);
     setJoinFailed(false);
     setJoinReason(null);
@@ -629,6 +669,49 @@ export default function OnboardingWizard({
           code: code.trim(),
         }
       );
+      // Wave 33 Job B — the pilot teacher seat cap is a POLICY
+      // refusal, not a soft roster failure, and the wizard path
+      // is where Wave 32 did not reach it: the Dec 10 re-test's
+      // signup71 (cap saturated again after signup70 filled the
+      // free seat) fell through to the join fallback and the
+      // success screen — "You're in! You're set up as Teacher",
+      // the generic "your portal is open" note instead of the
+      // cap message, "Enter your portal", and a profile left
+      // claiming teacher with no membership row (badge Teacher,
+      // popup gate closed, no retry). A cap now stops HERE, on
+      // the code step, exactly like the popup/modal path
+      // (lib/roleCodeEntry.ts isTeacherSeatCapFailure — the
+      // machine-readable membershipReason, with the exact cap
+      // sentence as the fallback): the cap message shows in red,
+      // the client-side join is never attempted (the 0048
+      // trigger backstop would refuse that write too), the
+      // /?role= handoff is NOT cleared (a reload re-applies the
+      // role and the code can be retried), and the wizard never
+      // reaches its success screen, onDone, or onStepChange —
+      // so it cannot close silently and cannot loop. The server
+      // has already restored the profile to its pre-call columns
+      // (/complete), so the badge stays Free and the popup gate
+      // stays open. The user retries here once a seat frees, or
+      // picks a different role below. A device-mirror save has
+      // no server answer yet, so no cap can be detected there —
+      // the home retry re-sends the code and this same check
+      // runs on its answer.
+      if (
+        complete.saved === "server" &&
+        isTeacherSeatCapFailure({
+          ok: true,
+          membershipCreated: complete.membershipCreated,
+          membershipError: complete.membershipError,
+          membershipReason: complete.membershipReason,
+        })
+      ) {
+        setMessage(
+          complete.membershipError ??
+            membershipFailureMessage("teacher-seat-cap"),
+        );
+        setMessageIsError(true);
+        return;
+      }
       // Wave 12 Fix 1: the verified code is what creates the
       // membership — join the school now, with the user's own
       // session, AFTER code verification (never before, never by
@@ -839,6 +922,7 @@ export default function OnboardingWizard({
                 type="button"
                 onClick={() => {
                   setMessage(null);
+                  setMessageIsError(false);
                   setStep("roles");
                 }}
                 className="btn-primary justify-center py-3 text-base"
@@ -1007,6 +1091,7 @@ export default function OnboardingWizard({
                       }
                       setRole(r.id);
                       setMessage(null);
+                      setMessageIsError(false);
                       // The handoff resolves: the user picked a
                       // role themselves — a later remount must
                       // never re-apply the stored link over it.
@@ -1108,7 +1193,20 @@ export default function OnboardingWizard({
                 Codes are case-insensitive — your school gives you the code.
               </p>
             </div>
-            {message && <p className="feedback-neutral">{message}</p>}
+            {/* Wave 33 Job B — a cap refusal shows here, in red
+                (feedback-wrong), and the wizard stays on this
+                step: the user re-taps "Check my code" to retry
+                once a seat frees, or picks a different role
+                below. Every other message stays neutral. */}
+            {message && (
+              <p
+                className={
+                  messageIsError ? "feedback-wrong" : "feedback-neutral"
+                }
+              >
+                {message}
+              </p>
+            )}
             <button
               type="button"
               onClick={handleVerifyCode}
@@ -1123,6 +1221,7 @@ export default function OnboardingWizard({
               onClick={() => {
                 setCode("");
                 setMessage(null);
+                setMessageIsError(false);
                 setStep("roles");
               }}
               className="text-xs font-semibold text-ink-500 underline"
