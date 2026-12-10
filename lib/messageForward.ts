@@ -295,6 +295,33 @@ export function filterRecipientsByForwardPref(
 }
 
 /**
+ * True when a Supabase/PostgREST error means "the service-role key
+ * was REJECTED" — as opposed to missing. PostgREST answers a bad
+ * key with 401 and a body of just { "message": "Invalid API key" }
+ * (no `code` field — postgrest-js defaults it to ""), and an
+ * expired JWT with code PGRST301. The route uses this to tell the
+ * two key failures apart: a missing key (or the anon key pasted in
+ * its place) fails the outbox insert with 42501 / RLS and returns
+ * { needsServiceRole: true }; a rejected key fails the FIRST
+ * admin-client call and returns { needsServiceRole: true,
+ * serviceRoleInvalid: true }. Without this, a mistyped key looked
+ * exactly like "group not found" (bare 404) or a generic 502.
+ */
+export function isServiceRoleAuthError(error: {
+  code?: string;
+  message?: string;
+} | null | undefined): boolean {
+  if (!error) return false;
+  if (error.code === "PGRST301") return true; // JWT expired
+  const message = error.message ?? "";
+  return (
+    /invalid (api key|jwt|token)/i.test(message) ||
+    /jwt (expired|invalid)/i.test(message) ||
+    /unauthorized/i.test(message)
+  );
+}
+
+/**
  * Empty/whitespace content is rejected — the same validation the
  * route relies on before it builds a forward. Guide messages
  * carry empty content by design (the snapshot is the message),
