@@ -157,7 +157,7 @@ function saveLocal(state: ActivityState, key: string): void {
   }
 }
 
-function isStudyDay(day: ActivityDay | undefined): boolean {
+export function isStudyDay(day: ActivityDay | undefined): boolean {
   if (!day) return false;
   return (
     day.questionsAnswered > 0 ||

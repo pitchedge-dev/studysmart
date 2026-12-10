@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Egg, Moon, Shield, Sparkles } from "lucide-react";
+import { Egg, Moon, Shield, Skull, Sparkles } from "lucide-react";
 import {
   isMascotSleepy,
   mascotTierForXp,
@@ -10,46 +10,86 @@ import {
   xpToNextTier,
 } from "@/lib/mascot";
 import {
+  addShieldToEgg,
+  attachAccessory,
+  isPetEggDead,
+  mascotDisplayName,
+  nameEgg,
+  namePet,
+  type PetEggState,
+} from "@/lib/petEgg";
+import {
   buyItem,
   buyShield,
   effectiveXp,
   equipItem,
   loadShop,
+  spendXp,
   useShield,
   type ShopState,
 } from "@/lib/shopStore";
 
 /**
  * Evolving Mascot (Batch 3, item 1) — Study Hub widget.
+ * Wave 34 Job A: the egg is now a real per-account entity (lib/petEgg.ts).
  *
  * Egg → Rookie → Scholar → Sage → Grandmaster by total earned XP.
  * Accessories / themes unlock with XP and are bought with earned XP
- * only (shared ledger with the Theme Shop — see lib/shopStore.ts).
- * Sleepy after a missed day, with a Wake Up button that spends one
- * Streak Shield (50 XP each). Tier-up shows a celebration animation.
+ * only (shared ledger with the Theme Shop — see lib/shopStore.ts),
+ * and attach to the SAME egg (its id never changes). The egg hatches
+ * into the pet after a ONE-DAY streak. A Streak Shield (freeze) is
+ * spent AUTOMATICALLY by the streak walk itself when a day is missed
+ * (see computeProtectedStreak in lib/petEgg.ts) — the old Wake Up
+ * button only decremented a counter while the streak still reset,
+ * so it is gone: shields owned are shown, and shielded dates are
+ * listed, so the freeze is visible doing its job. After 3 days of
+ * inactivity the egg and the pet die (terminal — no replacement egg
+ * is ever issued); a dead pet's owner is emailed via the Wave 28
+ * send path (lib/petDeathEmail.ts). The egg and the pet can be named;
+ * the chosen name is shown everywhere the mascot appears.
  * Every number comes from the parent's real activity (xp / streak /
  * last study day); a new student sees an Egg at 0 XP.
+ *
+ * When `egg` is not provided (legacy callers), the widget falls back
+ * to the old shop-owned shield behaviour — the egg-aware path needs
+ * the parent to own the egg state (app/page.tsx).
  */
 export default function MascotWidget({
   xp,
   streak,
   lastStudyDate,
   todayKey,
+  egg,
+  onEggChange,
+  displayStreak,
 }: {
   xp: number;
   streak: number;
   lastStudyDate: string | null;
   todayKey: string;
+  /** The account's one egg (Wave 34). Omit for the legacy shop path. */
+  egg?: PetEggState | null;
+  onEggChange?: (next: PetEggState) => void;
+  /** Shield-aware streak (computeProtectedStreak). Falls back to `streak`. */
+  displayStreak?: number;
 }) {
   const [shop, setShop] = useState<ShopState>(() => loadShop());
   const [celebrating, setCelebrating] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [eggNameInput, setEggNameInput] = useState(egg?.eggName ?? "");
+  const [petNameInput, setPetNameInput] = useState(egg?.petName ?? "");
+
+  const eggActive = egg != null && onEggChange != null;
+  const dead = eggActive && egg ? isPetEggDead(egg) : false;
 
   const balance = effectiveXp(xp, shop);
   const tier = mascotTierForXp(balance);
   const { next, remaining } = xpToNextTier(balance);
   const sleepy = isMascotSleepy(lastStudyDate, todayKey);
   const equipped = MASCOT_ACCESSORIES.find((a) => a.id === shop.equippedId) ?? null;
+  const shownStreak = displayStreak ?? streak;
+  // Egg-aware path: the freeze lives on the egg; legacy path: the shop.
+  const shieldsOwned = eggActive && egg ? egg.shieldsOwned : shop.shieldsOwned;
 
   // Celebration animation when the tier changes upward.
   const tierName = tier.tier;
@@ -60,6 +100,14 @@ export default function MascotWidget({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tierName]);
 
+  // Keep the name inputs in sync when the egg is renamed elsewhere.
+  useEffect(() => {
+    setEggNameInput(egg?.eggName ?? "");
+  }, [egg?.eggName]);
+  useEffect(() => {
+    setPetNameInput(egg?.petName ?? "");
+  }, [egg?.petName]);
+
   function onBuy(id: string, cost: number) {
     const nextShop = buyItem(shop, id, cost, xp);
     if (!nextShop) {
@@ -67,10 +115,34 @@ export default function MascotWidget({
       return;
     }
     setShop(nextShop);
+    // The accessory attaches to the SAME egg — it is never re-issued
+    // on a fresh egg, because there is no fresh egg.
+    if (eggActive && egg && onEggChange) {
+      const nextEgg = attachAccessory(egg, id);
+      if (nextEgg) onEggChange(nextEgg);
+    }
     setNote("Unlocked! It is yours — XP only, no real money.");
   }
 
   function onBuyShield() {
+    if (eggActive && egg && onEggChange) {
+      const nextShop = spendXp(shop, STREAK_SHIELD_COST_XP, xp);
+      if (!nextShop) {
+        setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} XP — keep studying to earn it.`);
+        return;
+      }
+      const nextEgg = addShieldToEgg(egg);
+      if (!nextEgg) {
+        setNote("Your egg has died — a shield cannot help it now.");
+        return;
+      }
+      setShop(nextShop);
+      onEggChange(nextEgg);
+      setNote(
+        "Streak Shield bought! If you miss a day, it is used automatically to protect your streak — no button to remember."
+      );
+      return;
+    }
     const nextShop = buyShield(shop, xp, STREAK_SHIELD_COST_XP);
     if (!nextShop) {
       setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} XP — keep studying to earn it.`);
@@ -90,39 +162,94 @@ export default function MascotWidget({
     setNote("Mascot woken up! Your streak is protected for today — study today to keep it going.");
   }
 
+  function onSaveEggName() {
+    if (!egg || !onEggChange) return;
+    const nextEgg = nameEgg(egg, eggNameInput);
+    if (!nextEgg) {
+      setNote("That name does not work — use 1–30 characters.");
+      return;
+    }
+    onEggChange(nextEgg);
+    setNote(`Your egg is now called ${nextEgg.eggName}.`);
+  }
+
+  function onSavePetName() {
+    if (!egg || !onEggChange) return;
+    const nextEgg = namePet(egg, petNameInput);
+    if (!nextEgg) {
+      setNote("That name does not work — use 1–30 characters.");
+      return;
+    }
+    onEggChange(nextEgg);
+    setNote(`Your pet is now called ${nextEgg.petName}.`);
+  }
+
+  const displayName = eggActive && egg ? mascotDisplayName(egg) : tier.tier;
+
   return (
     <div className="card p-4 sm:p-5">
       <div className="flex items-start gap-4">
         <div
           className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-brand-50 text-5xl ring-2 ring-brand-100 transition-transform ${
             celebrating ? "animate-bounce" : ""
-          } ${sleepy ? "opacity-60 grayscale" : ""}`}
+          } ${sleepy && !dead ? "opacity-60 grayscale" : ""} ${dead ? "opacity-60 grayscale" : ""}`}
           role="img"
-          aria-label={`Your mascot, a ${tier.tier}`}
+          aria-label={
+            dead
+              ? "Your mascot has died"
+              : `Your mascot, ${displayName}, a ${tier.tier}`
+          }
         >
-          {tier.emoji}
+          {dead ? "💀" : tier.emoji}
         </div>
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2 text-base font-extrabold tracking-tight text-ink-900">
             {equipped ? `${equipped.emoji} ` : ""}
-            {tier.tier}
-            {sleepy && (
+            {dead ? (
+              <span className="inline-flex items-center gap-1">
+                <Skull className="h-4 w-4" /> {displayName} has died
+              </span>
+            ) : (
+              displayName
+            )}
+            {eggActive && !dead && (
+              <span className="text-xs font-bold text-ink-400">{tier.tier}</span>
+            )}
+            {sleepy && !dead && (
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
                 <Moon className="h-3 w-3" /> Sleepy — missed a day
               </span>
             )}
-            {celebrating && (
+            {celebrating && !dead && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">
                 <Sparkles className="h-3 w-3" /> Evolved!
               </span>
             )}
           </p>
-          <p className="mt-0.5 text-sm font-medium text-ink-500">{tier.blurb}</p>
+          {dead && egg ? (
+            <p className="mt-0.5 text-sm font-medium text-ink-500">
+              {egg.hatched
+                ? `Your pet died on ${egg.petDiedAt ?? egg.diedAt} after 3 days without studying. There is no way to bring a pet back — your account keeps its one egg's history.`
+                : `Your egg died on ${egg.diedAt} after 3 days without studying. It never hatched, and no replacement egg is ever given.`}
+            </p>
+          ) : (
+            <p className="mt-0.5 text-sm font-medium text-ink-500">{tier.blurb}</p>
+          )}
           <p className="mt-1 text-xs font-semibold text-ink-400">
-            {balance.toLocaleString()} XP · {streak}-day streak
-            {next ? ` · ${remaining} XP to ${next.tier}` : " · Top tier reached!"}
+            {balance.toLocaleString()} XP · {shownStreak}-day streak
+            {next && !dead ? ` · ${remaining} XP to ${next.tier}` : dead ? "" : " · Top tier reached!"}
           </p>
-          {next && (
+          {eggActive && egg && egg.hatched && !dead && (
+            <p className="mt-1 text-xs font-semibold text-ink-400">
+              Hatched {egg.hatchedAt} after a 1-day streak — same egg since {egg.createdAt}.
+            </p>
+          )}
+          {eggActive && egg && !egg.hatched && !dead && (
+            <p className="mt-1 text-xs font-semibold text-ink-400">
+              Your one egg since {egg.createdAt} — study one day to hatch it.
+            </p>
+          )}
+          {next && !dead && (
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-ink-100" aria-hidden>
               <div
                 className="h-full rounded-full bg-gradient-to-r from-brand-500 to-accent-400"
@@ -133,16 +260,65 @@ export default function MascotWidget({
         </div>
       </div>
 
+      {eggActive && egg && !dead && (
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+          {!egg.hatched ? (
+            <label className="flex flex-1 items-center gap-2 text-xs font-bold text-ink-900">
+              Name your egg
+              <input
+                type="text"
+                value={eggNameInput}
+                maxLength={30}
+                onChange={(e) => setEggNameInput(e.target.value)}
+                placeholder="Your egg"
+                aria-label="Name your egg"
+                className="min-w-0 flex-1 rounded-full border border-ink-200 px-3 py-1.5 text-xs font-medium text-ink-900"
+              />
+              <button type="button" onClick={onSaveEggName} className="btn-secondary shrink-0 text-xs">
+                Save
+              </button>
+            </label>
+          ) : (
+            <label className="flex flex-1 items-center gap-2 text-xs font-bold text-ink-900">
+              Name your pet
+              <input
+                type="text"
+                value={petNameInput}
+                maxLength={30}
+                onChange={(e) => setPetNameInput(e.target.value)}
+                placeholder="Your pet"
+                aria-label="Name your pet"
+                className="min-w-0 flex-1 rounded-full border border-ink-200 px-3 py-1.5 text-xs font-medium text-ink-900"
+              />
+              <button type="button" onClick={onSavePetName} className="btn-secondary shrink-0 text-xs">
+                Save
+              </button>
+            </label>
+          )}
+        </div>
+      )}
+
       <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" onClick={onBuyShield} className="btn-secondary text-xs">
-          <Shield className="h-4 w-4" /> Buy Streak Shield ({STREAK_SHIELD_COST_XP} XP) — {shop.shieldsOwned} owned
-        </button>
-        {sleepy && (
+        {!dead && (
+          <button type="button" onClick={onBuyShield} className="btn-secondary text-xs">
+            <Shield className="h-4 w-4" /> Buy Streak Shield ({STREAK_SHIELD_COST_XP} XP) — {shieldsOwned} owned
+          </button>
+        )}
+        {sleepy && !eggActive && (
           <button type="button" onClick={onWakeUp} className="btn-primary text-xs">
             <Egg className="h-4 w-4" /> Wake Up (use 1 shield)
           </button>
         )}
       </div>
+      {eggActive && egg && !dead && (
+        <p className="mt-2 text-xs font-medium text-ink-500">
+          {shieldsOwned > 0
+            ? `${shieldsOwned} shield${shieldsOwned === 1 ? "" : "s"} ready — used automatically if you miss a day, so your streak (and your pet) survive a break.`
+            : "No shields — a missed day breaks your streak. Buy one with XP to freeze it."}
+          {egg.shieldedDates.length > 0 &&
+            ` Shielded days: ${[...egg.shieldedDates].sort().join(", ")}.`}
+        </p>
+      )}
       {note && <p className="mt-2 text-xs font-medium text-ink-500">{note}</p>}
 
       <details className="mt-4">
@@ -169,7 +345,7 @@ export default function MascotWidget({
                 ) : (
                   <button
                     type="button"
-                    disabled={!affordable}
+                    disabled={!affordable || dead}
                     onClick={() => onBuy(a.id, a.xpCost)}
                     className="mt-2 rounded-full bg-ink-900 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-40"
                   >
