@@ -569,6 +569,10 @@ export type NotifyMessageSentResult = {
   /** The route's honest flags, passed through verbatim when set. */
   needsServiceRole?: boolean;
   serviceRoleInvalid?: boolean;
+  /** Wave 33 Job A: the key is a genuine service key but the table
+   *  has no GRANT for service_role (migration 0054) — re-typing
+   *  the key cannot fix it, applying the grant can. */
+  needsGrant?: boolean;
   needsMigration?: boolean;
 };
 
@@ -628,6 +632,7 @@ export async function notifyMessageSent(
       needsServiceRole: detail.needsServiceRole === true ? true : undefined,
       serviceRoleInvalid:
         detail.serviceRoleInvalid === true ? true : undefined,
+      needsGrant: detail.needsGrant === true ? true : undefined,
       needsMigration: detail.needsMigration === true ? true : undefined,
     };
     console.warn(

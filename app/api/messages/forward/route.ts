@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabaseWithToken, getSupabaseServiceRole, isSupabaseConfigured } from "@/lib/supabase";
+import { getSupabaseWithToken, getSupabaseServiceRole, getServiceRoleKeyRole, isSupabaseConfigured } from "@/lib/supabase";
 import { isMissingRelation } from "@/lib/groupChats";
 import { mailConfigured } from "@/lib/outreachMail";
 import {
@@ -33,6 +33,38 @@ function result(
   status = 200
 ) {
   return NextResponse.json({ ok, ...counts, ...extra }, { status });
+}
+
+/**
+ * Wave 33 Job A — map an admin-client auth-shaped failure to its
+ * honest 503. The decoded key role (a role string only — never
+ * key material) is what tells the two 42501 causes apart:
+ *   - role "anon" (or undecodable / absent): the Vercel value is
+ *     NOT a service key → serviceRoleInvalid. Fix the VALUE in
+ *     Vercel (Preview scope), not the code.
+ *   - role "service_role": the key IS a service key, so the 42501
+ *     is a missing table GRANT for service_role (migration 0054
+ *     — group_chats / group_chat_members / profiles /
+ *     message_email_forwards have no service_role grant in the
+ *     repo, and Supabase no longer auto-grants new tables) →
+ *     needsGrant. Re-typing the key cannot fix this; applying the
+ *     grant migration can. serviceRoleInvalid is deliberately NOT
+ *     set here — reporting a genuine key as invalid sent the Dec
+ *     10 investigation after the wrong fix.
+ */
+function serviceRoleFailure(
+  serviceKeyRole: string | null,
+  counts: ForwardCounts = { forwarded: 0, pending: 0, skipped: 0 }
+) {
+  if (serviceKeyRole === "service_role") {
+    return result(false, counts, { needsServiceRole: true, needsGrant: true }, 503);
+  }
+  return result(
+    false,
+    counts,
+    { needsServiceRole: true, serviceRoleInvalid: true },
+    503
+  );
 }
 
 /**
@@ -98,13 +130,34 @@ function result(
  *   Preview but is not a service key: a rejected key (401 "Invalid
  *   API key", PGRST301 expired JWT) OR the anon key pasted in the
  *   service key's place (42501 "permission denied for table ..." on
- *   the first admin-client call — a genuine service key bypasses
- *   RLS and can never get a 42501). Fix the VALUE in Vercel
+ *   the first admin-client call). Fix the VALUE in Vercel
  *   (Preview scope), not the code. The Dec 10 live case was this
  *   shape: the group load failed with 42501 at 07:53–07:56 while
  *   B's messages sent fine, and the old detector did not recognise
  *   42501, so the route logged "load group failed" and answered a
  *   bare 404 instead of this 503.
+ * - 503 needsServiceRole + needsGrant (Wave 33 Job A) → the key
+ *   IS a genuine service key (the Vercel runtime log reads
+ *   "[supabase] service-role key role: service_role") and the
+ *   42501 is a missing table GRANT for service_role instead:
+ *   group_chats / group_chat_members / profiles /
+ *   message_email_forwards have no service_role grant anywhere in
+ *   the repo, and Supabase no longer auto-grants new public
+ *   tables (new projects since May 30 2026, all existing projects
+ *   Oct 30 2026). A genuine service key bypasses RLS but still
+ *   needs a table GRANT — the old claim that a 42501 "proves the
+ *   key is not a service key" was true only under the old
+ *   auto-grant default and is false now. Fix: apply migration
+ *   0054 live; re-typing the key cannot fix this one. The decoded
+ *   role is what separates this case from the one above — never
+ *   guess from the 42501 alone.
+ * - The same missing-grant cause, on a DIFFERENT table, is behind
+ *   the recurring "[/api/silent-help] list failed: permission
+ *   denied for table silent_help_alerts" (every ~30s): that route
+ *   reads with the ANON client and migration 0017 granted the
+ *   table to nobody at all. Migration 0054 grants it to anon +
+ *   authenticated per its policies; it has nothing to do with the
+ *   service key.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -195,6 +248,13 @@ export async function POST(req: NextRequest) {
     // allows these reads). The outbox write below still needs the
     // service role — RLS has no policies for anon/authenticated.
     const admin = getSupabaseServiceRole();
+    // Wave 33 Job A — the decoded role of the configured key
+    // (role string only, never key material): what separates a
+    // wrong key (role "anon" → serviceRoleInvalid) from a missing
+    // table grant (role "service_role" → needsGrant) when an
+    // admin-client call fails with 42501. Also logged once per
+    // instance by getSupabaseServiceRole itself.
+    const serviceKeyRole = getServiceRoleKeyRole();
     const db = admin ?? sb;
     const { data: groupRow, error: groupError } = await db
       .from("group_chats")
@@ -209,22 +269,21 @@ export async function POST(req: NextRequest) {
       // 42501 shape: the anon key pasted as the service key runs
       // as role `anon`, which has no grant on group_chats, so
       // PostgREST answers "permission denied for table
-      // group_chats" instead of a 401 — and a genuine service key
-      // bypasses RLS, so a 42501 here proves the key in use is
-      // not a service key. The admin gate matters: without a
-      // service key this load ran as the caller, whose failure
-      // really is "not found / not visible".
+      // group_chats" instead of a 401. Wave 33 Job A: a genuine
+      // service key fails the SAME way when the table has no
+      // GRANT for service_role (migration 0014 granted
+      // group_chats to `authenticated` only, and Supabase no
+      // longer auto-grants) — the decoded role in the log line
+      // is what tells the two apart, and the response flag
+      // follows it (serviceRoleInvalid = wrong key value,
+      // needsGrant = right key, missing grant).
       if (groupError && admin && isServiceRoleAuthError(groupError)) {
         console.error(
           "[messages/forward] service-role key rejected by PostgREST:",
-          groupError.message
+          groupError.message,
+          `(key role: ${serviceKeyRole ?? "unknown"})`
         );
-        return result(
-          false,
-          { forwarded: 0, pending: 0, skipped: 0 },
-          { needsServiceRole: true, serviceRoleInvalid: true },
-          503
-        );
+        return serviceRoleFailure(serviceKeyRole);
       }
       if (groupError) {
         console.error("[messages/forward] load group failed:", groupError.message);
@@ -239,14 +298,10 @@ export async function POST(req: NextRequest) {
       if (admin && isServiceRoleAuthError(membersError)) {
         console.error(
           "[messages/forward] service-role key rejected by PostgREST:",
-          membersError.message
+          membersError.message,
+          `(key role: ${serviceKeyRole ?? "unknown"})`
         );
-        return result(
-          false,
-          { forwarded: 0, pending: 0, skipped: 0 },
-          { needsServiceRole: true, serviceRoleInvalid: true },
-          503
-        );
+        return serviceRoleFailure(serviceKeyRole);
       }
       console.error("[messages/forward] load members failed:", membersError.message);
       return result(false, { forwarded: 0, pending: 0, skipped: 0 }, undefined, 502);
@@ -368,20 +423,20 @@ export async function POST(req: NextRequest) {
       // in use is the anon key (it runs as role `anon`, which has
       // no grant on the outbox table) — same flag as the group-load
       // site above, so the key failure reads the same wherever it
-      // surfaces. Gated on admin: without a service key the insert
+      // surfaces. Wave 33 Job A: a genuine service key fails the
+      // insert with the SAME 42501 — migration 0052 granted the
+      // outbox to nobody — so the decoded role decides the flag
+      // (serviceRoleInvalid = wrong key, needsGrant = missing
+      // grant). Gated on admin: without a service key the insert
       // ran as the caller, and a 42501 there is the caller's RLS
       // refusal, not a key problem (the branch below handles it).
       if (admin && isServiceRoleAuthError(insertError)) {
         console.error(
           "[messages/forward] service-role key rejected by PostgREST:",
-          insertError.message
+          insertError.message,
+          `(key role: ${serviceKeyRole ?? "unknown"})`
         );
-        return result(
-          false,
-          { forwarded: 0, pending: 0, skipped: 0 },
-          { needsServiceRole: true, serviceRoleInvalid: true },
-          503
-        );
+        return serviceRoleFailure(serviceKeyRole);
       }
       if (
         insertError.code === "42501" ||
