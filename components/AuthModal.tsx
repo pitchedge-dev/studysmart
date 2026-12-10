@@ -18,15 +18,19 @@ import {
 import type { AccountSection } from "@/lib/navGroups";
 import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
+  resolveAccountPlanDisplay,
   resolveEffectiveToggleUnlocked,
   resolveEnteredCode,
   resolveKnownSiteVersion,
+  resolveModalDisplayVersion,
   routeAfterVersionSwitch,
   SITE_VERSION_DESCRIPTIONS,
   SITE_VERSION_LABELS,
   SITE_VERSIONS,
   storeSiteVersionLocally,
   storeToggleUnlockedLocally,
+  type AccountPlanDisplay,
+  type ModalVersionState,
   type SiteVersion,
 } from "@/lib/accessCodes";
 import {
@@ -195,6 +199,13 @@ export default function AuthModal({
    * billing names the School Plan instead of presenting the
    * account as Free — the Dec 9 re-test's School Admin saw Free
    * copy despite holding an approved School Admin membership.
+   * Wave 29 Job B — tri-state: `undefined` means the plan source
+   * is still loading (school detection in flight — the modal
+   * shows "Loading your plan…" instead of the Free copy), `null`
+   * means detection has settled with no School Plan behind the
+   * account (the Free copy is then the honest one). Callers must
+   * pass the settled `null`, never leave it `undefined` once
+   * detection has decided.
    */
   schoolPlanName?: string | null;
   onAuthChanged: () => void;
@@ -285,6 +296,14 @@ export default function AuthModal({
   const [currentVersion, setCurrentVersion] = useState<SiteVersion | null>(
     null
   );
+  // Wave 29 Job B — the user `currentVersion` was resolved for.
+  // The version is displayed from the props at render time
+  // (resolveModalDisplayVersion below), and this state is trusted
+  // only while it belongs to the current user: without the tag, a
+  // "student" left behind by a previous open / previous account
+  // rendered for one paint on the next open, before the effect
+  // re-ran — the Dec 9 re-test's Student flash.
+  const [versionUserId, setVersionUserId] = useState<string | null>(null);
   const [toggleUnlocked, setToggleUnlocked] = useState(false);
   const [versionCode, setVersionCode] = useState("");
   const [versionCodeBusy, setVersionCodeBusy] = useState(false);
@@ -394,10 +413,12 @@ export default function AuthModal({
       // render shows "Loading your version…".
       if (!user) {
         setCurrentVersion(null);
+        setVersionUserId(null);
       } else if (
         (versionReady ?? profileLoaded ?? profile !== null) === false
       ) {
         setCurrentVersion(null);
+        setVersionUserId(user.id);
       } else {
         setCurrentVersion(
           resolveKnownSiteVersion(
@@ -407,6 +428,7 @@ export default function AuthModal({
             versionReady ?? profileLoaded ?? profile !== null,
           ),
         );
+        setVersionUserId(user.id);
       }
       setToggleUnlocked(resolveEffectiveToggleUnlocked(profile));
       // Account deep-link (signed-in view only): scroll the asked
@@ -499,6 +521,36 @@ export default function AuthModal({
 
   const configured = isSupabaseConfigured();
   const sb = getSupabase();
+
+  // Wave 29 Job B — what the modal may DISPLAY, derived at RENDER
+  // time from the props for the CURRENT user (see
+  // resolveModalDisplayVersion / resolveAccountPlanDisplay in
+  // lib/accessCodes.ts). The old code rendered the version line
+  // from `currentVersion` state, which only the open effect syncs
+  // — after paint — so the first paint after opening (or after
+  // the user changed while open) showed a stale version from a
+  // previous account, and Plan & billing rendered its Free copy
+  // whenever `schoolPlanName` was merely absent, including while
+  // detection was still in flight. Both now resolve here, on
+  // every render: null while unsettled renders the loading lines,
+  // never a guessed version or a Free claim.
+  const versionSettled =
+    user !== null && (versionReady ?? profileLoaded ?? profile !== null);
+  const modalVersionState: ModalVersionState = {
+    version: currentVersion,
+    userId: versionUserId,
+  };
+  const displayVersion = resolveModalDisplayVersion(
+    user?.id ?? null,
+    versionSettled,
+    modalVersionState,
+    profile,
+    profile?.onboarding_school_role ?? null,
+    membershipRole ?? null,
+  );
+  const planDisplay: AccountPlanDisplay = !versionSettled
+    ? "loading"
+    : resolveAccountPlanDisplay(schoolPlanName);
 
   async function handleSignOut() {
     if (!sb) return;
@@ -609,7 +661,7 @@ export default function AuthModal({
   }
 
   async function handleSwitchVersion(version: SiteVersion) {
-    if (!user || versionSaving || version === currentVersion) return;
+    if (!user || versionSaving || version === displayVersion) return;
     setVersionSaving(true);
     setVersionMessage(null);
     const result = await persistSiteVersion(version, toggleUnlocked);
@@ -621,6 +673,7 @@ export default function AuthModal({
       return;
     }
     setCurrentVersion(version);
+    setVersionUserId(user.id);
     onAuthChanged();
     if (result === "device-only") {
       setVersionMessage(
@@ -653,14 +706,14 @@ export default function AuthModal({
     if (entered.kind === "unlock") {
       // Wave 22 Job C — the version is still unknown (profile
       // loading): there is nothing to persist yet.
-      if (!currentVersion) {
+      if (!displayVersion) {
         setVersionCodeBusy(false);
         setVersionCodeMessage(
           "Your account is still loading — try again in a moment.",
         );
         return;
       }
-      const result = await persistSiteVersion(currentVersion, true);
+      const result = await persistSiteVersion(displayVersion, true);
       setVersionCodeBusy(false);
       if (result === "failed") {
         setVersionCodeMessage(
@@ -688,6 +741,7 @@ export default function AuthModal({
     }
     setToggleUnlocked(true);
     setCurrentVersion(entered.version);
+    setVersionUserId(user.id);
     setVersionCode("");
     setVersionCodeMessage(
       result === "device-only"
@@ -1230,19 +1284,23 @@ export default function AuthModal({
                 Site version
               </p>
               {/* Wave 22 Job C — while the version is unknown
-                  (currentVersion null: the profile/role is still
+                  (displayVersion null: the profile/role is still
                   loading), show a neutral loading line, never a
-                  guessed version. */}
-              {currentVersion === null ? (
+                  guessed version. Wave 29 Job B — the line reads
+                  the render-time derivation, not `currentVersion`
+                  state: state from a previous open / previous
+                  account rendered for one paint before the open
+                  effect re-ran, and that was the Student flash. */}
+              {displayVersion === null ? (
                 <p className="mt-1 text-xs leading-relaxed text-ink-500">
                   Loading your version…
                 </p>
               ) : (
                 <p className="mt-1 text-xs leading-relaxed text-ink-500">
                   You are on the{" "}
-                  <strong>{SITE_VERSION_LABELS[currentVersion]}</strong>{" "}
+                  <strong>{SITE_VERSION_LABELS[displayVersion]}</strong>{" "}
                   version.{" "}
-                  {SITE_VERSION_DESCRIPTIONS[currentVersion]}
+                  {SITE_VERSION_DESCRIPTIONS[displayVersion]}
                 </p>
               )}
               {toggleUnlocked ? (
@@ -1255,12 +1313,12 @@ export default function AuthModal({
                         onClick={() => void handleSwitchVersion(v)}
                         disabled={
                           versionSaving ||
-                          currentVersion === null ||
-                          v === currentVersion
+                          displayVersion === null ||
+                          v === displayVersion
                         }
-                        aria-pressed={v === currentVersion}
+                        aria-pressed={v === displayVersion}
                         className={
-                          v === currentVersion
+                          v === displayVersion
                             ? "btn-primary btn-sm"
                             : "btn-secondary btn-sm"
                         }
@@ -1386,8 +1444,18 @@ export default function AuthModal({
                   The School Plan line names the school; Scholar
                   stays offered below as a separate individual
                   upgrade. When no school covers the account the
-                  Free copy is the honest one. */}
-              {schoolPlanName ? (
+                  Free copy is the honest one. Wave 29 Job B —
+                  the Free copy is gated on the plan source having
+                  settled (planDisplay): `schoolPlanName` being
+                  merely absent also meant detection was still in
+                  flight, so the Free copy flashed before the
+                  School Plan line landed. While loading, a
+                  loading line — never a Free claim. */}
+              {planDisplay === "loading" ? (
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  Loading your plan…
+                </p>
+              ) : planDisplay === "school" ? (
                 <p className="mt-1 text-xs leading-relaxed text-ink-500">
                   School Plan — {schoolPlanName}: your school covers
                   StudySMART, so school features are included.

@@ -279,6 +279,10 @@ export default function ExecutivePortalPage() {
         profile={profile}
         profileLoaded={profile !== null && membership !== null}
         membershipRole={membership.role}
+        // Wave 29 Job B — the version-ready signal, same value as
+        // profileLoaded (profile + membership both landed): the
+        // modal's primary gate must never be left to its fallback.
+        versionReady={profile !== null && membership !== null}
         schoolPlanName={school.name}
         onAuthChanged={() => {
           load();
