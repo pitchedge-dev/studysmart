@@ -23,6 +23,10 @@ import {
   topUpPrompt,
   TopUpQuestionsSchema,
 } from "@/lib/questionTopUp";
+import {
+  countAutoGradeableQuestions,
+  missingGuideQuestionsForTest,
+} from "@/lib/finalTest";
 
 export const maxDuration = 60;
 
@@ -128,12 +132,21 @@ export async function POST(req: NextRequest) {
       if (!guide || typeof guide !== "object" || !Array.isArray((guide as { modules?: unknown }).modules)) {
         return NextResponse.json({ error: "Provide the guide to top up." }, { status: 400 });
       }
-      const missing = missingQuestionCount(guide);
+      // Wave 35 Job A — top up until the guide holds 20 TOTAL
+      // questions AND 20 auto-gradeable MCQs, so its final test
+      // can actually reach 20 (the total alone let 11-MCQ guides
+      // pass as "complete").
+      const missing = missingGuideQuestionsForTest(
+        guide as Parameters<typeof missingGuideQuestionsForTest>[0]
+      );
       if (missing === 0) {
         return NextResponse.json({
           guide,
           added: 0,
           total: countGuideQuestions(guide).total,
+          autoGradeable: countAutoGradeableQuestions(
+            guide as Parameters<typeof countAutoGradeableQuestions>[0]
+          ),
           reachedFloor: true,
         });
       }
@@ -163,10 +176,14 @@ export async function POST(req: NextRequest) {
       let toppedGuide = guide;
       let addedTotal = 0;
       let lastErr: unknown = null;
-      for (const batchSize of topUpBatchSizes(missing)) {
-        if (missingQuestionCount(toppedGuide) === 0) break;
+      const maxRounds = topUpBatchSizes(missing).length + 2;
+      for (let round = 0; round < maxRounds; round++) {
+        const stillMissing = missingGuideQuestionsForTest(
+          toppedGuide as Parameters<typeof missingGuideQuestionsForTest>[0]
+        );
+        if (stillMissing === 0) break;
         if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS) break;
-        const needed = Math.min(batchSize, missingQuestionCount(toppedGuide));
+        const needed = Math.min(6, stillMissing);
         let placedInBatch = 0;
         for (const model of candidates.slice(0, 2)) {
           try {
@@ -213,6 +230,9 @@ export async function POST(req: NextRequest) {
         if (placedInBatch === 0) break;
       }
       const total = countGuideQuestions(toppedGuide).total;
+      const autoGradeable = countAutoGradeableQuestions(
+        toppedGuide as Parameters<typeof countAutoGradeableQuestions>[0]
+      );
       if (addedTotal === 0) {
         console.error("[/api/more-practice top-up] all attempts failed:", lastErr);
         return NextResponse.json(
@@ -224,7 +244,11 @@ export async function POST(req: NextRequest) {
         guide: toppedGuide,
         added: addedTotal,
         total,
-        reachedFloor: total >= 20,
+        autoGradeable,
+        reachedFloor:
+          missingGuideQuestionsForTest(
+            toppedGuide as Parameters<typeof missingGuideQuestionsForTest>[0]
+          ) === 0,
       });
     }
 

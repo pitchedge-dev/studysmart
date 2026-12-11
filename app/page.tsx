@@ -119,7 +119,7 @@ import {
   MIN_GUIDE_QUESTIONS,
   questionFloorNote,
 } from "@/lib/questionCount";
-import { topUpGuideToFloor } from "@/lib/questionTopUpClient";
+import { topUpGuideToFloor, topUpMissing } from "@/lib/questionTopUpClient";
 import {
   applyStyle,
   getStyle,
@@ -4243,7 +4243,9 @@ export default function Home() {
     announceGrowth?: boolean;
   }): Promise<GenerateResult | null> {
     if (enrichmentTokenRef.current !== args.generation) return null;
-    if (countGuideQuestions(args.base).total >= MIN_GUIDE_QUESTIONS) {
+    // Wave 35 Job A: 20 total with <20 auto-gradeable MCQs still
+    // needs topping up, or the final test cannot reach 20.
+    if (topUpMissing(args.base) === 0) {
       setTopUpStatus(null);
       return args.base;
     }
@@ -4319,7 +4321,7 @@ export default function Home() {
   async function runTopUpNow() {
     const current = resultRef.current;
     if (!current || topUpStatus?.state === "running") return;
-    if (countGuideQuestions(current).total >= MIN_GUIDE_QUESTIONS) return;
+    if (topUpMissing(current) === 0) return;
     setTopUpStatus({
       state: "running",
       total: countGuideQuestions(current).total,

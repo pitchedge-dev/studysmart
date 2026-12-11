@@ -1,9 +1,10 @@
-import {
-  countGuideQuestions,
-  MIN_GUIDE_QUESTIONS,
-  missingQuestionCount,
-} from "./questionCount";
+import { countGuideQuestions, MIN_GUIDE_QUESTIONS } from "./questionCount";
 import { authedFetch } from "./authedFetch";
+// Wave 35 Job A — floor = 20 total AND 20 auto-gradeable MCQs.
+import {
+  countAutoGradeableQuestions,
+  missingGuideQuestionsForTest,
+} from "./finalTest";
 import type { AgeTierId } from "./ageTier";
 import { resolveClientAgeTier } from "./clientAgeTier";
 
@@ -45,6 +46,8 @@ export type TopUpClientResult<T> = {
   added: number;
   /** Live question total after the loop. */
   total: number;
+  /** Auto-gradeable MCQs after the loop (final-test pool). */
+  autoGradeable: number;
   /** True when the guide now meets the 20-question floor. */
   reachedFloor: boolean;
   /** How many server calls were made. */
@@ -75,7 +78,12 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
     const total = countGuideQuestions(
       guide as unknown as Parameters<typeof countGuideQuestions>[0]
     ).total;
-    if (total >= MIN_GUIDE_QUESTIONS) break;
+    if (
+      missingGuideQuestionsForTest(
+        guide as unknown as Parameters<typeof missingGuideQuestionsForTest>[0]
+      ) === 0
+    )
+      break;
     args.onProgress?.(total, MIN_GUIDE_QUESTIONS);
     attempts += 1;
     try {
@@ -101,7 +109,12 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
         guide as unknown as Parameters<typeof countGuideQuestions>[0]
       ).total;
       args.onProgress?.(newTotal, MIN_GUIDE_QUESTIONS);
-      if (newTotal >= MIN_GUIDE_QUESTIONS) break;
+      if (
+        missingGuideQuestionsForTest(
+          guide as unknown as Parameters<typeof missingGuideQuestionsForTest>[0]
+        ) === 0
+      )
+        break;
     } catch (err) {
       console.warn("[top-up] attempt failed:", err);
       continue;
@@ -114,15 +127,21 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
     guide,
     added,
     total,
-    reachedFloor: total >= MIN_GUIDE_QUESTIONS,
+    autoGradeable: countAutoGradeableQuestions(
+      guide as unknown as Parameters<typeof countAutoGradeableQuestions>[0]
+    ),
+    reachedFloor:
+      missingGuideQuestionsForTest(
+        guide as unknown as Parameters<typeof missingGuideQuestionsForTest>[0]
+      ) === 0,
     attempts,
   };
 }
 
 /** How many questions a guide still needs (0 when it meets the floor). */
 export function topUpMissing(guide: unknown): number {
-  return missingQuestionCount(
-    guide as Parameters<typeof missingQuestionCount>[0]
+  return missingGuideQuestionsForTest(
+    guide as Parameters<typeof missingGuideQuestionsForTest>[0]
   );
 }
 
@@ -139,6 +158,10 @@ export function topUpMissing(guide: unknown): number {
  */
 export function shouldAutoTopUpOnOpen(input: {
   total: number;
+  /** Auto-gradeable MCQ count, when the caller measured it
+   *  (Wave 35 Job A): a guide at 20 total but under 20 MCQs
+   *  still needs the top-up or its final test cannot start. */
+  autoGradeable?: number;
   isOwner: boolean;
   guideId: string | null;
   alreadyAttemptedFor: string | null;
@@ -146,5 +169,9 @@ export function shouldAutoTopUpOnOpen(input: {
   if (!input.isOwner) return false;
   if (!input.guideId) return false;
   if (input.alreadyAttemptedFor === input.guideId) return false;
-  return input.total < MIN_GUIDE_QUESTIONS;
+  if (input.total < MIN_GUIDE_QUESTIONS) return true;
+  return (
+    typeof input.autoGradeable === "number" &&
+    input.autoGradeable < MIN_GUIDE_QUESTIONS
+  );
 }

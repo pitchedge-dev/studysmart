@@ -17,6 +17,7 @@
  */
 
 import { checkWorksheetArithmetic } from "./worksheet";
+import { countGuideQuestions, MIN_GUIDE_QUESTIONS } from "./questionCount";
 
 // ---------------------------------------------------------------------------
 // Test-length scaling (Wave 34 Job D, Dec 10 2026).
@@ -237,6 +238,7 @@ export function pickFinalTestQuestions(
     modules?: Array<{
       title?: string;
       practice?: Array<{ problems?: TestQuestionSource[] }>;
+      checkpoint?: { questions?: TestQuestionSource[] };
       quiz?: { questions?: TestQuestionSource[] };
     }>;
     quiz?: TestQuestionSource[];
@@ -286,21 +288,232 @@ export function pickFinalTestQuestions(
   };
   // Spread across modules first: one pass over every module in order.
   const modules = guide.modules ?? [];
-  const maxRounds = Math.max(1, ...modules.map((m) => (m.practice ?? []).reduce((n, g) => n + (g.problems?.length ?? 0), 0)));
+  // Wave 35 Job A — checkpoint questions are part of the pool.
+  // They are the module mastery MCQs (CheckpointSchema, 5-10 per
+  // module) and countGuideQuestions has always counted them, but
+  // this sampler read only the legacy `quiz` field, so a guide
+  // could hold 20+ counted questions yet offer the final test
+  // only 11-19 auto-gradeable ones (Dec 10-11 re-test: three
+  // guides refused). Interleave one checkpoint/legacy-quiz
+  // question per module per round, like practice, so coverage
+  // stays spread across modules instead of front-loading module 1.
+  const modulePools = modules.map((mod) => ({
+    label: mod.title ? `Module: ${mod.title}` : "Module practice",
+    problems: (mod.practice ?? []).flatMap((g) => g.problems ?? []),
+    checks: [...(mod.checkpoint?.questions ?? []), ...(mod.quiz?.questions ?? [])],
+  }));
+  const maxRounds = Math.max(
+    1,
+    ...modulePools.map((m) => Math.max(m.problems.length, m.checks.length))
+  );
   for (let round = 0; round < maxRounds; round++) {
-    for (const mod of modules) {
-      const label = mod.title ? `Module: ${mod.title}` : "Module practice";
-      const problems = (mod.practice ?? []).flatMap((g) => g.problems ?? []);
-      push(problems[round], label);
-      if (round === 0) {
-        for (const q of mod.quiz?.questions ?? []) push(q, label);
-      }
+    for (const mod of modulePools) {
+      push(mod.problems[round], mod.label);
+      push(mod.checks[round], mod.label);
     }
   }
   for (const q of guide.quiz ?? []) push(q, "Practice quiz");
   for (const q of guide.finalReview?.questions ?? []) push(q, "Final review");
   for (const q of guide.curveballQuestions ?? []) push(q, "Curveball");
   return pool.slice(0, wanted);
+}
+
+
+// ---------------------------------------------------------------------------
+// Auto-gradeable pool accounting (Wave 35 Job A, Dec 11 2026).
+//
+// ROOT CAUSE of "no guide could produce a 20-question test": every
+// top-up path measured the guide's TOTAL question count
+// (countGuideQuestions — short-answer practice, curveballs and
+// final-review all count) and stopped at 20 total, while the final
+// test can only use auto-gradeable MCQs (options + matching key).
+// A 22-question guide with 11 MCQs therefore "met the floor", the
+// final-test top-up route returned it unchanged with
+// reachedTarget: true, and the "Try generating more questions"
+// button looked like a no-op. The helpers below measure the pool
+// the test actually draws from, so generation, the client top-up,
+// /api/more-practice and /api/final-test-topup all enforce the
+// SAME floor: at least 20 auto-gradeable questions (and at least
+// 20 total), topping up with fresh MCQs until both hold.
+// ---------------------------------------------------------------------------
+
+export type GuideForFinalTest = Parameters<typeof pickFinalTestQuestions>[0];
+
+/** Every auto-gradeable question the guide can supply (uncapped). */
+export function countAutoGradeableQuestions(
+  guide: GuideForFinalTest | null | undefined
+): number {
+  if (!guide) return 0;
+  return pickFinalTestQuestions(guide, Number.MAX_SAFE_INTEGER).length;
+}
+
+/** How many fresh MCQs the guide needs to reach `target`
+ *  auto-gradeable questions (default: the 20-question test floor). */
+export function missingAutoGradeableQuestions(
+  guide: GuideForFinalTest | null | undefined,
+  target: number = MIN_FINAL_TEST_QUESTIONS
+): number {
+  return Math.max(0, Math.floor(target) - countAutoGradeableQuestions(guide));
+}
+
+/**
+ * How many fresh MCQ top-up questions a guide needs before it is
+ * complete: enough to reach BOTH the 20-question guide floor
+ * (total) and the 20 auto-gradeable questions a single-topic
+ * final test needs. Top-up questions are always MCQs, so each one
+ * raises both counts — the shortfall is the larger of the two
+ * gaps, never their sum. 0 means the guide can already produce a
+ * full 20-question test.
+ */
+export function missingGuideQuestionsForTest(
+  guide: (GuideForFinalTest & Parameters<typeof countGuideQuestions>[0]) | null | undefined
+): number {
+  if (!guide) return MIN_GUIDE_QUESTIONS;
+  const totalGap = Math.max(0, MIN_GUIDE_QUESTIONS - countGuideQuestions(guide).total);
+  return Math.max(totalGap, missingAutoGradeableQuestions(guide));
+}
+
+// ---------------------------------------------------------------------------
+// Cumulative (Mega-Merge) final test (Wave 35 Job A).
+//
+// The old Mega-Merge pooled question STRINGS guide-by-guide and
+// stopped at 50, so a 7-guide merge served Q1-18 from guide 1,
+// Q19-36 from guide 2, Q37-50 from guide 3 and nothing from the
+// other four — as an unanswerable inline list. A cumulative test
+// now draws auto-gradeable questions ROUND-ROBIN across every
+// selected guide (one per guide per round, de-duplicated), sized
+// by the same scaling rule as a single-guide test (topics =
+// guides: 2 -> 20, 7 -> 56, capped at 60), and opens on the
+// dedicated /final-test page like any other test.
+// ---------------------------------------------------------------------------
+
+export type CumulativeGuideInput = {
+  title: string;
+  guide: GuideForFinalTest;
+};
+
+/**
+ * Pick a cumulative test's questions round-robin across guides:
+ * round 1 takes each guide's first unused question in pick order,
+ * round 2 the second, and so on, so every guide is represented
+ * before any guide contributes twice (guides with thin pools drop
+ * out of later rounds; the others keep filling). Each question's
+ * source is its guide's title. Returns fewer than the target only
+ * when the guides genuinely hold fewer auto-gradeable questions —
+ * never invents one.
+ */
+export function pickCumulativeFinalTestQuestions(
+  guides: CumulativeGuideInput[],
+  count?: number
+): FinalTestQuestion[] {
+  const wanted = count ?? testQuestionCountForTopics(guides.length);
+  const pools = guides.map((g) =>
+    pickFinalTestQuestions(g.guide, Number.MAX_SAFE_INTEGER).map((q) => ({
+      ...q,
+      source: g.title,
+    }))
+  );
+  const out: FinalTestQuestion[] = [];
+  const seen = new Set<string>();
+  const maxRounds = Math.max(0, ...pools.map((pool) => pool.length));
+  for (let round = 0; round < maxRounds && out.length < wanted; round++) {
+    for (const pool of pools) {
+      if (out.length >= wanted) break;
+      const q = pool[round];
+      if (!q) continue;
+      const key = q.question.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(q);
+    }
+  }
+  return out;
+}
+
+export type CumulativeTestPayload = {
+  title: string;
+  /** The merged guides' titles, in pick order. */
+  topics: string[];
+  /** Scaled target for this many topics (topics * 8, 20-60). */
+  target: number;
+  questions: FinalTestQuestion[];
+};
+
+/** Build the payload the /final-test page loads for a Mega-Merge. */
+export function buildCumulativeTest(guides: CumulativeGuideInput[]): CumulativeTestPayload {
+  const topics = guides.map((g) => g.title);
+  return {
+    title: `Cumulative final — ${topics.join(" · ")}`,
+    topics,
+    target: testQuestionCountForTopics(guides.length),
+    questions: pickCumulativeFinalTestQuestions(guides),
+  };
+}
+
+export const FINAL_TEST_CUMULATIVE_PREFIX = "cumulative-";
+
+function cumulativeTestKey(id: string): string {
+  return `studysmart-final-test:${id}`;
+}
+
+/** Stash a cumulative test for the /final-test page (same-tab
+ *  sessionStorage, like the unsaved-guide handoff below). Returns
+ *  the id to navigate to, or null when storage is unavailable. */
+export function saveCumulativeTestForFinalTest(
+  payload: CumulativeTestPayload
+): string | null {
+  try {
+    const input = `${payload.title}\n${payload.questions.map((q) => q.question).join("\n").slice(0, 4000)}`;
+    let hash = 5381;
+    for (let i = 0; i < input.length; i++) {
+      hash = ((hash << 5) + hash + input.charCodeAt(i)) >>> 0;
+    }
+    const id = `${FINAL_TEST_CUMULATIVE_PREFIX}${hash.toString(36)}`;
+    window.sessionStorage.setItem(cumulativeTestKey(id), JSON.stringify(payload));
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+/** Read back a stashed cumulative test, validating every question
+ *  is still auto-gradeable (options + key among them). Null when
+ *  there is none (new tab, cleared storage, bad id). */
+export function readCumulativeTestForFinalTest(
+  id: string
+): CumulativeTestPayload | null {
+  try {
+    const raw = window.sessionStorage.getItem(cumulativeTestKey(id));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CumulativeTestPayload>;
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.questions)) {
+      return null;
+    }
+    const questions = parsed.questions.filter(
+      (q): q is FinalTestQuestion =>
+        !!q &&
+        typeof q.question === "string" &&
+        q.question.trim().length > 0 &&
+        Array.isArray(q.options) &&
+        q.options.length >= 2 &&
+        typeof q.correctAnswer === "string" &&
+        q.options.includes(q.correctAnswer)
+    );
+    const topics = Array.isArray(parsed.topics)
+      ? parsed.topics.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+      : [];
+    return {
+      title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title : "Cumulative final",
+      topics,
+      target:
+        typeof parsed.target === "number" && parsed.target > 0
+          ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(MIN_FINAL_TEST_QUESTIONS, Math.floor(parsed.target)))
+          : testQuestionCountForTopics(topics.length),
+      questions,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

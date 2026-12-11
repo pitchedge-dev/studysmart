@@ -54,7 +54,9 @@ import {
 import {
   shouldAutoTopUpOnOpen,
   topUpGuideToFloor,
+  topUpMissing,
 } from "@/lib/questionTopUpClient";
+import { countAutoGradeableQuestions } from "@/lib/finalTest";
 import Avatar from "@/components/Avatar";
 import MessageTeacherCard from "@/components/MessageTeacherCard";
 import TargetedPractice, { type StudyModule } from "./TargetedPractice";
@@ -246,7 +248,9 @@ export default function GuideView({
   } | null>(null);
   async function runTopUpNow() {
     if (topUpStatus?.state === "running") return;
-    if (countGuideQuestions(result).total >= MIN_GUIDE_QUESTIONS) return;
+    // Wave 35 Job A: also run when total >= 20 but auto-gradeable
+    // MCQs < 20, or the final test can never start.
+    if (topUpMissing(result) === 0) return;
     setTopUpStatus({
       state: "running",
       total: countGuideQuestions(result).total,
@@ -505,6 +509,7 @@ export default function GuideView({
     if (
       !shouldAutoTopUpOnOpen({
         total: countGuideQuestions(result).total,
+        autoGradeable: countAutoGradeableQuestions(result),
         isOwner: !!isOwner,
         guideId: guideId ?? null,
         alreadyAttemptedFor: autoTopUpGuideRef.current,

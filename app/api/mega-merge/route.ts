@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { mergeGuides, weakestGuides, type MergeGuideInput } from "@/lib/panic";
+import { testQuestionCountForTopics } from "@/lib/finalTest";
 
 /**
  * POST /api/mega-merge — Semester/Finals Mega-Merge (Batch 3, item 20).
@@ -16,7 +17,10 @@ export async function POST(req: NextRequest) {
     if (guides.length < 2) {
       return NextResponse.json({ error: "Mega-Merge needs at least 2 past guides." }, { status: 400 });
     }
-    const questions = mergeGuides(guides);
+    // Wave 35 Job A: round-robin across ALL guides (lib/panic.ts),
+    // sized by the topics scaling rule (7 guides -> 56), not a
+    // front-loaded 50 from the first guides.
+    const questions = mergeGuides(guides, testQuestionCountForTopics(guides.length));
     const weakest = weakestGuides(guides).map((g) => ({ title: g.title, accuracy: g.accuracy }));
     return NextResponse.json({ questions, questionCount: questions.length, weakest });
   } catch {

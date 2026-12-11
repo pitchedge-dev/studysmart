@@ -9,13 +9,16 @@ import { localGuideKey } from "@/lib/errorTracking";
 import { recordFinalTestResult } from "@/lib/guideProgress";
 import Calculator, { type CalculatorPermission } from "@/components/Calculator";
 import {
+  FINAL_TEST_CUMULATIVE_PREFIX,
   FINAL_TEST_LOCAL_PREFIX,
   MIN_FINAL_TEST_QUESTIONS,
   countGuideTopics,
   finalTestTargetCount,
   gradeFinalTest,
   pickFinalTestQuestions,
+  readCumulativeTestForFinalTest,
   readLocalGuideForFinalTest,
+  type CumulativeTestPayload,
   type FinalTestQuestion,
 } from "@/lib/finalTest";
 import type { GenerateResult } from "@/app/page";
@@ -70,6 +73,15 @@ export default function FinalTestPage() {
    *  landed (or was never needed), "failed" when the route
    *  answered with an error or added nothing. */
   const [topUpState, setTopUpState] = useState<"idle" | "topping" | "done" | "failed">("idle");
+  /** Honest detail from the last top-up attempt (Wave 35 Job A):
+   *  the route's error, or how many questions it actually added —
+   *  shown on the shortfall screen so a retry never looks like a
+   *  silent no-op. */
+  const [topUpMessage, setTopUpMessage] = useState<string | null>(null);
+  /** Mega-Merge cumulative test payload (Wave 35 Job A), when the
+   *  id is cumulative-*: questions already drawn round-robin
+   *  across every merged guide by lib/finalTest.ts. */
+  const [cumulative, setCumulative] = useState<CumulativeTestPayload | null>(null);
   const topUpTriedRef = useRef<string | null>(null);
   const [started, setStarted] = useState(false);
   const [current, setCurrent] = useState(0);
@@ -101,6 +113,28 @@ export default function FinalTestPage() {
     // test" button — read it back instead of Supabase. A missing
     // stash (new tab, cleared storage) is a plain not-found with an
     // honest hint, never a broken test.
+    if (id.startsWith(FINAL_TEST_CUMULATIVE_PREFIX)) {
+      const payload = readCumulativeTestForFinalTest(id);
+      if (payload) {
+        setCumulative(payload);
+        setRow({
+          id,
+          user_id: "",
+          topic: payload.title,
+          guide: { guideTitle: payload.title },
+          kind: "guide",
+          is_public: false,
+          author_name: "",
+          created_at: new Date().toISOString(),
+        });
+        setTopUpState("done");
+        setStatus("ready");
+      } else {
+        setLocalMissing(true);
+        setStatus("not-found");
+      }
+      return;
+    }
     if (id.startsWith(FINAL_TEST_LOCAL_PREFIX)) {
       const local = readLocalGuideForFinalTest(id);
       if (local) {
@@ -142,18 +176,24 @@ export default function FinalTestPage() {
   // The target for this guide's topics (Wave 34 Job D): 1 topic
   // -> 20, 7 topics -> 56, capped at 60.
   const target = useMemo(
-    () => (testGuide ? finalTestTargetCount(testGuide) : MIN_FINAL_TEST_QUESTIONS),
-    [testGuide]
+    () =>
+      cumulative
+        ? cumulative.target
+        : testGuide
+          ? finalTestTargetCount(testGuide)
+          : MIN_FINAL_TEST_QUESTIONS,
+    [cumulative, testGuide]
   );
   const topicCount = useMemo(
-    () => (testGuide ? countGuideTopics(testGuide) : 0),
-    [testGuide]
+    () => (cumulative ? cumulative.topics.length : testGuide ? countGuideTopics(testGuide) : 0),
+    [cumulative, testGuide]
   );
 
   const questions: FinalTestQuestion[] = useMemo(() => {
+    if (cumulative) return cumulative.questions;
     if (!testGuide) return [];
     return pickFinalTestQuestions(testGuide, target);
-  }, [testGuide, target]);
+  }, [cumulative, testGuide, target]);
 
   /** Wave 34 Job D — top the guide up when its pool is short of
    *  the target. Runs once per guide, before the test starts:
@@ -164,7 +204,14 @@ export default function FinalTestPage() {
    *  shortfall handling below says so honestly — the page never
    *  invents questions itself. */
   const runTopUp = async (guide: GenerateResult, wanted: number) => {
+    // Wave 35 Job A — the retry button calls this DIRECTLY (the
+    // old button only reset state and relied on the effect below
+    // re-firing; combined with the route returning the guide
+    // unchanged, it looked like a no-op). Loading shows via
+    // topUpState === "topping"; the outcome is named in
+    // topUpMessage either way.
     setTopUpState("topping");
+    setTopUpMessage(null);
     try {
       const res = await fetch("/api/final-test-topup", {
         method: "POST",
@@ -173,21 +220,32 @@ export default function FinalTestPage() {
       });
       const data = (await res.json()) as {
         guide?: GenerateResult;
+        added?: number;
+        autoGradeable?: number;
         error?: string;
       };
       if (!res.ok || !data.guide) {
         setTopUpState("failed");
+        setTopUpMessage(
+          data.error ?? "The question generator didn't answer — try again in a moment."
+        );
         return;
       }
       setTestGuide(data.guide);
       setTopUpState("done");
+      setTopUpMessage(
+        typeof data.added === "number" && data.added > 0
+          ? `Added ${data.added} new question${data.added === 1 ? "" : "s"} — this guide now has ${data.autoGradeable ?? "?"} auto-gradeable questions.`
+          : "The generator couldn't add any new questions this time."
+      );
     } catch {
       setTopUpState("failed");
+      setTopUpMessage("Couldn't reach the question generator — check your connection and try again.");
     }
   };
 
   useEffect(() => {
-    if (!testGuide || !id || started) return;
+    if (!testGuide || !id || started || cumulative) return;
     if (topUpState !== "idle") return;
     if (topUpTriedRef.current === id) return;
     if (questions.length >= target) {
@@ -273,7 +331,7 @@ export default function FinalTestPage() {
    *  breaks the results screen. */
   const recordedResultRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!submitted || !score || !row || !id) return;
+    if (!submitted || !score || !row || !id || cumulative) return;
     const signature = `${row.id}:${score.mcqCorrect}/${score.mcqTotal}`;
     if (recordedResultRef.current === signature) return;
     recordedResultRef.current = signature;
@@ -331,11 +389,17 @@ export default function FinalTestPage() {
   }
 
   const guideTitle =
+    cumulative?.title ||
     ((row.guide as Record<string, unknown>).guideTitle as string | undefined) || row.topic || "Study guide";
+  const backHref = cumulative ? "/" : `/guide/${row.id}`;
+  const backLabel = cumulative ? "Back to Study Hub" : `Back to ${guideTitle}`;
 
   if (!started) {
     // Wave 34 Job D — the top-up is still running: say what is
     // happening instead of showing a test that is about to grow.
+    // Wave 35 Job A: this screen IS the retry button's loading
+    // state — tapping "Try generating more questions" calls the
+    // top-up directly and lands here until it answers.
     if (topUpState === "topping") {
       return (
         <main className="mx-auto flex max-w-2xl flex-col items-center justify-center gap-2 px-4 py-16 text-center">
@@ -354,8 +418,8 @@ export default function FinalTestPage() {
     if (!meetsMinimum) {
       return (
         <main className="mx-auto max-w-2xl px-4 py-10">
-          <Link href={`/guide/${row.id}`} className="text-sm font-semibold text-brand-600 hover:underline">
-            ← Back to {guideTitle}
+          <Link href={backHref} className="text-sm font-semibold text-brand-600 hover:underline">
+            ← {backLabel}
           </Link>
           <h1 className="mt-4 flex items-center gap-2 text-2xl font-bold tracking-tight">
             <GraduationCap className="h-6 w-6 text-brand-600" /> Graded Final Test
@@ -369,22 +433,20 @@ export default function FinalTestPage() {
               {topUpState === "failed" ? " didn't answer when we tried to add more" : " couldn't add enough"}.
               Generate more practice in the guide first, then come back for the test.
             </p>
+            {topUpMessage && <p className="mt-2 text-sm font-semibold text-rose-800">{topUpMessage}</p>}
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            {testGuide && (
+            {testGuide && !cumulative && (
               <button
                 type="button"
                 className="btn-primary"
-                onClick={() => {
-                  topUpTriedRef.current = null;
-                  setTopUpState("idle");
-                }}
+                onClick={() => void runTopUp(testGuide, target)}
               >
                 <RefreshCw className="h-4 w-4" /> Try generating more questions
               </button>
             )}
-            <Link href={`/guide/${row.id}`} className="btn-secondary">
-              Back to the guide
+            <Link href={backHref} className="btn-secondary">
+              {cumulative ? "Back to Study Hub" : "Back to the guide"}
             </Link>
           </div>
         </main>
@@ -392,8 +454,8 @@ export default function FinalTestPage() {
     }
     return (
       <main className="mx-auto max-w-2xl px-4 py-10">
-        <Link href={`/guide/${row.id}`} className="text-sm font-semibold text-brand-600 hover:underline">
-          ← Back to {guideTitle}
+        <Link href={backHref} className="text-sm font-semibold text-brand-600 hover:underline">
+          ← {backLabel}
         </Link>
         <h1 className="mt-4 flex items-center gap-2 text-2xl font-bold tracking-tight">
           <GraduationCap className="h-6 w-6 text-brand-600" /> Graded Final Test
@@ -415,14 +477,11 @@ export default function FinalTestPage() {
           <button type="button" onClick={() => setStarted(true)} className="btn-primary">
             <Clock className="h-4 w-4" /> Start the test ({Math.round(timeLimitSeconds / 60)} min)
           </button>
-          {!meetsTarget && testGuide && (
+          {!meetsTarget && testGuide && !cumulative && (
             <button
               type="button"
               className="btn-secondary"
-              onClick={() => {
-                topUpTriedRef.current = null;
-                setTopUpState("idle");
-              }}
+              onClick={() => void runTopUp(testGuide, target)}
             >
               <RefreshCw className="h-4 w-4" /> Try topping up again
             </button>
@@ -451,12 +510,14 @@ export default function FinalTestPage() {
               -topic guide — generate more practice in the guide for a full-length test next time.
             </p>
           )}
-          <p className="mt-1 text-sm text-ink-600">
-            This counts toward your guide&apos;s Section checkpoints — your readiness meter will include it when you go back.
-          </p>
+          {!cumulative && (
+            <p className="mt-1 text-sm text-ink-600">
+              This counts toward your guide&apos;s Section checkpoints — your readiness meter will include it when you go back.
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <Link href={`/guide/${row.id}`} className="btn-secondary">
-              Back to the guide
+            <Link href={backHref} className="btn-secondary">
+              {cumulative ? "Back to Study Hub" : "Back to the guide"}
             </Link>
             <button
               type="button"
@@ -599,7 +660,8 @@ export default function FinalTestPage() {
       </div>
       {currentQuestion && (
         <div className="card mt-4 p-4">
-          <p className="text-sm font-semibold leading-relaxed">
+          <p className="text-xs font-bold uppercase tracking-wide text-ink-400">{currentQuestion.source}</p>
+          <p className="mt-1 text-sm font-semibold leading-relaxed">
             {current + 1}. {currentQuestion.question}
           </p>
           <div className="mt-3 grid gap-2">

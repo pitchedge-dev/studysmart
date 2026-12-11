@@ -77,6 +77,12 @@ import {
   TopUpQuestionsSchema,
 } from "@/lib/questionTopUp";
 import { isPollinationsModel } from "@/lib/strictSchema";
+// Wave 35 Job A — the guide floor is 20 total AND 20 auto-gradeable
+// MCQs, so a single-topic final test can reach 20 questions.
+import {
+  countAutoGradeableQuestions,
+  missingGuideQuestionsForTest,
+} from "@/lib/finalTest";
 import { selectRepairModel } from "@/lib/repairModel";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { getCached, setCached, supabaseCacheStatus } from "@/lib/ai/cache";
@@ -310,6 +316,15 @@ function missingParts(
   if (missingQuestions > 0) {
     missing.push(
       `only ${questionBreakdown.total} question(s) in total, need at least 20`
+    );
+  }
+  // Wave 35 Job A — 20 total is not enough when most are
+  // short-answer: the Graded Final Test needs 20 auto-gradeable
+  // MCQs. Flag it so repair/top-up aim at the real floor.
+  const autoGradeable = countAutoGradeableQuestions(core);
+  if (autoGradeable < 20) {
+    missing.push(
+      `only ${autoGradeable} auto-gradeable multiple-choice question(s), need at least 20`
     );
   }
   if (!hasCurveballs(core.curveballQuestions)) {
@@ -1085,7 +1100,7 @@ export async function POST(req: NextRequest) {
     // When the pass cannot add enough, the guide still ships with
     // its honest questionNote below — never a fake count.
     if (
-      missingQuestionCount(core) > 0 &&
+      missingGuideQuestionsForTest(core) > 0 &&
       remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) >= TOP_UP_MIN_REMAINING_MS
     ) {
       // Non-null local for the loop: assigning back to `core` inside
@@ -1103,13 +1118,16 @@ export async function POST(req: NextRequest) {
       // places nothing stops the loop instead of retrying
       // identically, and the client-side top-up after generation
       // fills whatever the wall clock did not allow here.
-      for (const batchSize of topUpBatchSizes(missingQuestionCount(topUpGuide))) {
-        if (missingQuestionCount(topUpGuide) === 0) break;
+      const maxTopUpRounds =
+        topUpBatchSizes(missingGuideQuestionsForTest(topUpGuide)).length + 2;
+      for (let round = 0; round < maxTopUpRounds; round++) {
+        const stillMissing = missingGuideQuestionsForTest(topUpGuide);
+        if (stillMissing === 0) break;
         if (
           remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
         )
           break;
-        const needed = Math.min(batchSize, missingQuestionCount(topUpGuide));
+        const needed = Math.min(6, stillMissing);
         let placedInBatch = 0;
         for (const topUpModel of topUpCandidates.slice(0, 2)) {
           if (
@@ -1237,7 +1255,7 @@ export async function POST(req: NextRequest) {
     // to the guide instead of presenting it as complete. It is
     // attached AFTER sanitizeGuide (it is UI metadata, not guide
     // content) and travels on the same `done` event as the guide.
-    const questionNote = questionFloorNote(response);
+    const questionNote = questionFloorNote(response, countAutoGradeableQuestions(response));
     const doneGuide = questionNote ? { ...response, questionNote } : response;
     // Batch 4, B8 — moderation gate: check the finished guide before
     // it reaches the student. A flagged guide is refused honestly

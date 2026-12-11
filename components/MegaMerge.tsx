@@ -1,27 +1,40 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { GitMerge, Loader2 } from "lucide-react";
 import { listMyGuides, type StudyGuideRow } from "@/lib/supabase";
+import {
+  MIN_FINAL_TEST_QUESTIONS,
+  buildCumulativeTest,
+  saveCumulativeTestForFinalTest,
+  type GuideForFinalTest,
+} from "@/lib/finalTest";
 
 /**
- * Semester/Finals Mega-Merge (Batch 3, item 20).
+ * Semester/Finals Mega-Merge (Batch 3, item 20; Wave 35 Job A).
  *
  * Pick 2–10 of your own past guides and merge them into one
- * cumulative final exam: a de-duplicated question pool plus a
- * weak-spot review kit (weakest guides first, from measured
- * accuracy the caller supplied — here: accuracy is left blank
- * unless the guide row carries it, so weak spots are listed in
- * pick order and never from invented scores). The merge itself runs
- * in /api/mega-merge from the guides' real questions.
+ * cumulative final exam. Wave 35 fix: the old merge pooled
+ * question STRINGS guide-by-guide up to a 50 cap — a 7-guide
+ * merge served questions from only the first 3 guides, as an
+ * unanswerable inline list on the homepage. Now the merge draws
+ * auto-gradeable questions ROUND-ROBIN across every selected
+ * guide (lib/finalTest.ts buildCumulativeTest, sized by the
+ * topics scaling rule: 7 guides -> 56 questions) and opens the
+ * dedicated /final-test page — one question at a time, timed,
+ * with progress, navigator and graded results. Below the
+ * 20-question minimum it says so honestly instead of opening a
+ * fake test. Weak-spot kit: guides are listed in pick order —
+ * no invented accuracy scores.
  */
 export default function MegaMerge({ userId }: { userId: string | null }) {
+  const router = useRouter();
   const [guides, setGuides] = useState<StudyGuideRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [merging, setMerging] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ questions: string[]; questionCount: number; weakest: Array<{ title: string; accuracy: number | null }> } | null>(null);
 
   useEffect(() => {
     if (!userId) return;
@@ -41,7 +54,7 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
     });
   }
 
-  async function merge() {
+  function merge() {
     const chosen = guides.filter((g) => selected.has(g.id));
     if (chosen.length < 2) {
       setError("Pick at least 2 guides to merge.");
@@ -49,31 +62,28 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
     }
     setMerging(true);
     setError(null);
-    setResult(null);
     try {
-      const payload = chosen.map((g) => {
-        const guide = (g.guide ?? {}) as Record<string, unknown>;
-        const questions: string[] = [];
-        const quiz = (guide.quiz ?? []) as Array<{ question?: string }>;
-        for (const q of quiz) if (q.question) questions.push(q.question);
-        const modules = (guide.modules ?? []) as Array<{ practice?: Array<{ problems?: Array<{ question?: string }> }> }>;
-        for (const m of modules) {
-          for (const p of m.practice ?? []) {
-            for (const prob of p.problems ?? []) if (prob.question) questions.push(prob.question);
-          }
-        }
-        return { title: (guide.guideTitle as string) || g.topic || "Guide", accuracy: null, questions };
-      });
-      const res = await fetch("/api/mega-merge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ guides: payload }),
-      });
-      const data = (await res.json()) as { questions?: string[]; questionCount?: number; weakest?: Array<{ title: string; accuracy: number | null }>; error?: string };
-      if (!res.ok) throw new Error(data.error ?? "Couldn't merge those guides.");
-      setResult({ questions: data.questions ?? [], questionCount: data.questionCount ?? 0, weakest: data.weakest ?? [] });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't merge those guides.");
+      const payload = buildCumulativeTest(
+        chosen.map((g) => {
+          const guide = (g.guide ?? {}) as Record<string, unknown>;
+          return {
+            title: (guide.guideTitle as string) || g.topic || "Guide",
+            guide: guide as GuideForFinalTest,
+          };
+        })
+      );
+      if (payload.questions.length < MIN_FINAL_TEST_QUESTIONS) {
+        setError(
+          `Those ${chosen.length} guides only hold ${payload.questions.length} auto-gradeable questions between them — a real cumulative test needs at least ${MIN_FINAL_TEST_QUESTIONS}. Pick more guides, or generate more practice in them first.`
+        );
+        return;
+      }
+      const id = saveCumulativeTestForFinalTest(payload);
+      if (!id) {
+        setError("Couldn't open the cumulative test in this tab — try again.");
+        return;
+      }
+      router.push(`/final-test/${id}`);
     } finally {
       setMerging(false);
     }
@@ -93,8 +103,8 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
         <GitMerge className="h-5 w-5 text-brand-600" /> Semester Mega-Merge
       </p>
       <p className="mt-1 text-sm font-medium text-ink-500">
-        Pick 2–10 past guides to merge into one cumulative final exam + weak-spot review kit. ({selected.size}{" "}
-        selected)
+        Pick 2–10 past guides to merge into one cumulative final exam — questions drawn evenly from
+        every guide you pick, opened as a full timed test. ({selected.size} selected)
       </p>
       {loading && <p className="mt-2 text-sm font-medium text-ink-500">Loading your guides…</p>}
       {guides.length === 0 && !loading && (
@@ -117,23 +127,6 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
         Merge into a cumulative final exam
       </button>
       {error && <p className="mt-2 text-sm font-medium text-red-600">{error}</p>}
-      {result && (
-        <div className="mt-4">
-          <p className="text-sm font-extrabold text-ink-900">
-            Cumulative final: {result.questionCount} questions from {selected.size} guides.
-          </p>
-          <p className="mt-1 text-xs font-medium text-ink-400">
-            Weak-spot review kit — study these guides first: {result.weakest.map((w) => w.title).join(" · ")}
-          </p>
-          <ol className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1">
-            {result.questions.map((q, i) => (
-              <li key={i} className="rounded-xl bg-ink-50 px-3 py-2 text-sm font-medium text-ink-700">
-                {i + 1}. {q}
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
     </div>
   );
 }
