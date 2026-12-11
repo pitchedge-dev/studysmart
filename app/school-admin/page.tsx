@@ -779,7 +779,7 @@ export default function SchoolAdminPage() {
             growth badges, accommodations, confessions poll. Growth
             badges, accommodations and the poll are fed from the live
             tracker data (see TeachingToolsSection) — never empty props. */}
-        {section === "teaching" && <TeachingToolsSection school={school} />}
+        {section === "teaching" && <TeachingToolsSection school={school} userId={userId} />}
         {section === "alerts" && <SilentHelpAlerts schoolId={school.id} />}
         {/* Class Tools (Batch 4, B5): reading-level splitter, nudges,
             study groups, exit ticket, standards tagger, retake tickets. */}
@@ -1562,7 +1562,13 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
 // of rendering with empty data.
 // ---------------------------------------------------------------------------
 
-function TeachingToolsSection({ school }: { school: RegisteredSchool }) {
+function TeachingToolsSection({
+  school,
+  userId,
+}: {
+  school: RegisteredSchool;
+  userId: string | null;
+}) {
   const [entries, setEntries] = useState<
     Array<{ name: string; startScore: number | null; endScore: number | null; pomodoroMinutes: number }>
   >([]);
@@ -1662,7 +1668,7 @@ function TeachingToolsSection({ school }: { school: RegisteredSchool }) {
               vote on. It appears here once the tracker has real topics from wrong answers.
             </p>
           ) : (
-            <ConfessionsPoll period={periodLabel} topics={topics} />
+            <ConfessionsPoll period={periodLabel} topics={topics} userId={userId} />
           )}
         </>
       )}
