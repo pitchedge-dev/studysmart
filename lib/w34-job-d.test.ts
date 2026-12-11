@@ -11,11 +11,12 @@
  * per-topic scaling.
  *
  * The fix, pinned here:
- *  - the target SCALES with topics: 10 * topics - 5 with the
- *    20-question floor for a single guide (1 topic -> 20,
- *    3 -> 25, 7 -> 65, 10+ -> 95; user correction Dec 11,
- *    Wave 36 Job A — the cumulative 2-topic case is 15);
- *  - pickFinalTestQuestions defaults to that scaled target;
+ *  - the target SCALES with topics (guides): 10 * topics - 5
+ *    for a cumulative test (2 -> 15, 3 -> 25, 7 -> 65,
+ *    10+ -> 95; user correction Dec 11, Wave 36 Job A), while
+ *    a single guide is a single topic at exactly 20 whatever
+ *    its module count (Wave 37 Job A);
+ *  - pickFinalTestQuestions defaults to that single-topic 20;
  *  - assessFinalTestShortfall measures the guide against its
  *    target, and the page refuses to start a test below the
  *    20-question minimum — never a silent 5-question "test".
@@ -72,12 +73,12 @@ check("scaling constants: 10 per topic minus 5, floor 20, cap 10 topics / 95", (
   assert.strictEqual(MAX_FINAL_TEST_QUESTIONS, 95);
 });
 
-check("testQuestionCountForTopics: 10 * topics - 5, single-guide floor 20", () => {
+check("testQuestionCountForTopics: 1 topic 20, then 10 * topics - 5", () => {
   assert.strictEqual(testQuestionCountForTopics(0), 20);
   assert.strictEqual(testQuestionCountForTopics(1), 20);
-  // A single guide never drops below 20; the 15 for 2 topics is
-  // the CUMULATIVE formula (cumulativeTestQuestionCount).
-  assert.strictEqual(testQuestionCountForTopics(2), 20);
+  // Topics are guides: 2 topics is the cumulative 15 exactly
+  // (Wave 37 Job A removed the old 20 floor here).
+  assert.strictEqual(testQuestionCountForTopics(2), 15);
   assert.strictEqual(cumulativeTestQuestionCount(2), 15);
   assert.strictEqual(testQuestionCountForTopics(3), 25);
   assert.strictEqual(testQuestionCountForTopics(5), 45);
@@ -88,7 +89,7 @@ check("testQuestionCountForTopics: 10 * topics - 5, single-guide floor 20", () =
   assert.strictEqual(testQuestionCountForTopics(-3), 20);
 });
 
-check("countGuideTopics counts one topic per module", () => {
+check("countGuideTopics counts modules (not topics for sizing)", () => {
   assert.strictEqual(countGuideTopics(makeGuide(7, 1)), 7);
   assert.strictEqual(countGuideTopics(makeGuide(1, 1)), 1);
   assert.strictEqual(countGuideTopics({ modules: [] }), 0);
@@ -96,16 +97,17 @@ check("countGuideTopics counts one topic per module", () => {
   assert.strictEqual(countGuideTopics(undefined), 0);
 });
 
-check("finalTestTargetCount: 1 topic -> 20, 3 -> 25, 7 -> 65, 10 -> 95", () => {
+check("finalTestTargetCount: one guide is exactly 20, any module count", () => {
   assert.strictEqual(finalTestTargetCount(makeGuide(1, 1)), 20);
-  assert.strictEqual(finalTestTargetCount(makeGuide(3, 1)), 25);
-  assert.strictEqual(finalTestTargetCount(makeGuide(7, 1)), 65);
-  assert.strictEqual(finalTestTargetCount(makeGuide(10, 1)), 95);
+  assert.strictEqual(finalTestTargetCount(makeGuide(3, 1)), 20);
+  assert.strictEqual(finalTestTargetCount(makeGuide(7, 1)), 20);
+  assert.strictEqual(finalTestTargetCount(makeGuide(10, 1)), 20);
 });
 
-check("pickFinalTestQuestions defaults to the scaled target", () => {
-  // 7 modules x 10 questions: the default is 65, not the old fixed 20.
-  assert.strictEqual(pickFinalTestQuestions(makeGuide(7, 10)).length, 65);
+check("pickFinalTestQuestions defaults to the single-topic 20", () => {
+  // 7 modules x 10 questions: one guide, one topic, exactly 20
+  // (Wave 37 Job A — modules do not resize the test).
+  assert.strictEqual(pickFinalTestQuestions(makeGuide(7, 10)).length, 20);
   // 1 module x 30: the floor holds at 20.
   assert.strictEqual(pickFinalTestQuestions(makeGuide(1, 30)).length, 20);
   // An explicit count still wins (existing callers, e.g. batch1).
@@ -113,17 +115,17 @@ check("pickFinalTestQuestions defaults to the scaled target", () => {
   assert.strictEqual(pickFinalTestQuestions(makeGuide(7, 10), 5).length, 5);
 });
 
-check("pickFinalTestQuestions spreads across modules for a 7-topic test", () => {
+check("pickFinalTestQuestions spreads its 20 across modules", () => {
   const picked = pickFinalTestQuestions(makeGuide(7, 10));
   const sources = new Set(picked.map((q) => q.source));
-  assert.strictEqual(picked.length, 65);
+  assert.strictEqual(picked.length, 20);
   assert.strictEqual(sources.size, 7);
 });
 
-check("assessFinalTestShortfall: a full 7-topic guide meets its target", () => {
+check("assessFinalTestShortfall: a full guide meets its 20 target", () => {
   const s = assessFinalTestShortfall(makeGuide(7, 10));
-  assert.strictEqual(s.target, 65);
-  assert.strictEqual(s.available, 65);
+  assert.strictEqual(s.target, 20);
+  assert.strictEqual(s.available, 20);
   assert.strictEqual(s.shortfall, 0);
   assert.strictEqual(s.meetsTarget, true);
   assert.strictEqual(s.meetsMinimum, true);
@@ -141,11 +143,10 @@ check("assessFinalTestShortfall: a thin guide is below the minimum, never a 5-qu
   assert.strictEqual(s.meetsTarget, false);
 });
 
-check("assessFinalTestShortfall: short of target but at/above the minimum", () => {
-  // 7 topics, 5 questions each = 35 available of the 65 target:
-  // short, but a real test (above the floor) — the page names the
-  // shortfall on the intro screen instead of hiding it.
-  const s = assessFinalTestShortfall(makeGuide(7, 5));
+check("assessFinalTestShortfall: explicit cumulative-style target", () => {
+  // An explicit 65 target against 35 available: short of target
+  // but above the 20 minimum, named exactly.
+  const s = assessFinalTestShortfall(makeGuide(7, 5), 65);
   assert.strictEqual(s.target, 65);
   assert.strictEqual(s.available, 35);
   assert.strictEqual(s.shortfall, 30);

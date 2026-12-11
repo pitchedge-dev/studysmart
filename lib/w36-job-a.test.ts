@@ -120,16 +120,13 @@ check("single-topic test stays 20, never 5", () => {
   assert.strictEqual(pickFinalTestQuestions(topicGuide("Solo", 30).guide).length, 20);
 });
 
-check("single guide follows 10 * topics - 5 above the 20 floor", () => {
+check("single guide is exactly 20 whatever its module count (Wave 37)", () => {
   const guideWithModules = (modules: number) => ({
-    modules: Array.from({ length: modules }, (_, m) => ({ title: `Topic ${m + 1}` })),
+    modules: Array.from({ length: modules }, (_, m) => ({ title: `Module ${m + 1}` })),
   });
-  assert.strictEqual(finalTestTargetCount(guideWithModules(2)), 20);
-  assert.strictEqual(finalTestTargetCount(guideWithModules(3)), 25);
-  assert.strictEqual(finalTestTargetCount(guideWithModules(4)), 35);
-  assert.strictEqual(finalTestTargetCount(guideWithModules(7)), 65);
-  assert.strictEqual(finalTestTargetCount(guideWithModules(10)), 95);
-  assert.strictEqual(finalTestTargetCount(guideWithModules(14)), 95);
+  for (const modules of [0, 1, 2, 3, 4, 7, 10, 14]) {
+    assert.strictEqual(finalTestTargetCount(guideWithModules(modules)), 20);
+  }
 });
 
 check("2 topics -> 15 questions, round-robin 8 + 7 with source labels", () => {
@@ -260,8 +257,9 @@ check("MegaMerge UI promises the formula count and states the 10 limit", () => {
   assert.ok(megaMergeSource.includes("cumulativeTestQuestionCount(selected.size)"));
   assert.ok(megaMergeSource.includes("2 guides"));
   assert.ok(megaMergeSource.includes("make a 15-question test, 3 make 25"));
-  assert.ok(megaMergeSource.includes("disabled={atLimit}"), "11th guide cannot be picked");
-  assert.ok(megaMergeSource.includes("limited to ${MAX_CUMULATIVE_TOPICS} guides"));
+  assert.ok(!megaMergeSource.includes("disabled={atLimit}"), "11th guide click reaches toggle (Wave 37)");
+  assert.ok(megaMergeSource.includes("-guide limit:"), "limit message shown on attempt");
+  assert.ok(megaMergeSource.includes("takes at most ${MAX_CUMULATIVE_TOPICS} guides"));
   assert.ok(!megaMergeSource.includes("56 questions"), "no old 56 count promised");
   assert.ok(!megaMergeSource.includes("-> 56"), "no old 56 sizing rule");
 });
@@ -287,9 +285,9 @@ check("/final-test page: cumulative minimum is its exact target", () => {
   assert.ok(!finalTestPage.includes("7 topics -> 56"));
 });
 
-check("top-up route clamp reaches the 95 cap; card promises the target", () => {
+check("top-up route honours explicit targets to the 95 cap; card promises 20", () => {
   assert.ok(topUpRoute.includes("Math.min(MAX_FINAL_TEST_QUESTIONS"));
-  assert.ok(topUpRoute.includes("20–95 band"));
+  assert.ok(topUpRoute.includes("clamped to 1–95"));
   assert.ok(finalTestCard.includes("finalTestTargetCount(result)"));
   assert.ok(finalTestCard.includes("{questionCount}-question final test"));
 });

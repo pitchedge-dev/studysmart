@@ -43,17 +43,15 @@ import { countGuideQuestions, MIN_GUIDE_QUESTIONS } from "./questionCount";
 // plainly, and the builders below take at most the first 10
 // guides rather than silently sizing a different test.
 //
-// A SINGLE-topic Graded Final Test stays 20 questions — never the
-// 5 the raw formula would give for 1 topic, and never below the
-// 20-question floor. A single guide covering several topics
-// (modules) follows the same 10 * topics - 5 growth with that
-// 20 floor applied: 1-2 modules -> 20, 3 -> 25, 7 -> 65,
-// 10+ -> 95. The cumulative 2-topic test is the one case below
-// the floor, at exactly the 15 the user specified.
-// Topics are the guide's modules: each module covers one topic.
-// A guide with no modules counts as 0 topics and still gets the
-// 20-question floor — the floor, never a 5-question test.
-// Pinned in lib/w36-job-a.test.ts.
+// A topic is a GUIDE. A single guide is a single topic and its
+// Graded Final Test is exactly 20 questions — never the 5 the
+// raw formula would give for 1 topic, and never more because
+// the guide happens to have several modules (Wave 37 Job A:
+// a 3-module Volcanoes guide was promised as a "25-question"
+// test while 20 were served; modules are subtopics that spread
+// coverage, they do not resize a single-topic test). Only a
+// cumulative test over several guides grows by the formula.
+// Pinned in lib/w36-job-a.test.ts and lib/w37-job-a.test.ts.
 // ---------------------------------------------------------------------------
 
 /** A single-guide test is never shorter than this — the same
@@ -87,36 +85,51 @@ export function cumulativeTestQuestionCount(topicCount: number): number {
 }
 
 /**
- * How many questions a single guide's Graded Final Test should
- * have when the guide covers `topicCount` topics (modules):
- * the same 10 * topics - 5 growth, with the 20-question floor
- * (0-2 topics -> 20, 3 -> 25, 7 -> 65, 10+ -> 95). Unlike a
- * 2-topic cumulative test (15), a guide's own final test never
- * drops below 20.
+ * How many questions a test over `topicCount` topics (guides)
+ * should have. This is the cumulative formula itself: a single
+ * topic is exactly 20, 2 topics are exactly 15, then
+ * 10 * topics - 5 up to the 10-topic / 95 cap. (Wave 37 Job A:
+ * this used to floor the 2-topic case at 20 and call a guide's
+ * MODULES its topics, so a 3-module single-topic guide was
+ * promised 25 questions; modules never resize a test.)
  */
 export function testQuestionCountForTopics(topicCount: number): number {
-  return Math.max(
-    MIN_FINAL_TEST_QUESTIONS,
-    cumulativeTestQuestionCount(topicCount)
-  );
+  return cumulativeTestQuestionCount(topicCount);
 }
 
-/** How many topics a guide covers: one per module. */
-export function countGuideTopics(
+/** How many modules a guide has. Modules spread a single-topic
+ *  test's coverage; they are NOT topics and never size a test. */
+export function countGuideModules(
   guide: { modules?: unknown[] } | null | undefined
 ): number {
   return Array.isArray(guide?.modules) ? guide.modules.length : 0;
 }
 
-/** The target question count for a test drawn from this guide. */
-export function finalTestTargetCount(
+/** @deprecated Modules are not topics (Wave 37 Job A) — this
+ *  counts modules; use countGuideModules, and never size a test
+ *  from it. Kept only so older imports keep compiling. */
+export function countGuideTopics(
   guide: { modules?: unknown[] } | null | undefined
 ): number {
-  return testQuestionCountForTopics(countGuideTopics(guide));
+  return countGuideModules(guide);
+}
+
+/**
+ * The target question count for a test drawn from this ONE
+ * guide: exactly 20, whatever its module count. Every surface
+ * that promises a single-topic count (FinalTestCard, the
+ * /final-test page, the top-up route's default) reads this, so
+ * they all promise the same 20 the page serves.
+ */
+export function finalTestTargetCount(
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  guide?: { modules?: unknown[] } | null | undefined
+): number {
+  return MIN_FINAL_TEST_QUESTIONS;
 }
 
 export type FinalTestShortfall = {
-  /** Questions the test should have for this guide's topics. */
+  /** Questions the test should have (20 for one guide). */
   target: number;
   /** Auto-gradeable questions the guide can actually supply. */
   available: number;
@@ -129,13 +142,12 @@ export type FinalTestShortfall = {
 };
 
 /**
- * Measure a guide against its test target: sample the pool the
- * test would draw from (up to `target`) and report the gap. The
- * page uses this to decide: below the 20-question minimum it
- * shows an honest error and never starts a test; short of the
- * target but at/above the minimum it names the shortfall on the
- * intro screen before the student chooses to start. Never a
- * silent 5-question "test".
+ * Measure a guide against its test target (exactly 20 for one
+ * guide): sample the pool the test would draw from (up to
+ * `target`) and report the gap. The page uses this to decide:
+ * below the 20-question minimum it shows an honest error and
+ * never starts a test. Never a silent 5-question "test", and
+ * never a silently shorter one either.
  */
 export function assessFinalTestShortfall(
   guide: Parameters<typeof pickFinalTestQuestions>[0],
@@ -246,10 +258,9 @@ type TestQuestionSource = {
  * preferring multiple-choice questions with options, and topping up
  * with the quiz / final review / curveball questions.
  *
- * Wave 34 Job D — the count SCALES with the guide's topics: when
- * `count` is omitted it is the scaled target from
- * finalTestTargetCount (1 topic -> 20, 3 topics -> 25,
- * 7 topics -> 65, capped at 95), never a fixed 20 and never 5. Returns fewer when the guide
+ * When `count` is omitted it is the single-topic target from
+ * finalTestTargetCount: exactly 20 for one guide, however many
+ * modules it has (Wave 37 Job A), and never 5. Returns fewer when the guide
  * has fewer — never invents a question to fill the test. The
  * caller (app/final-test/[id]/page.tsx) tops the guide up via
  * /api/final-test-topup when the pool is short, and refuses to
@@ -282,9 +293,9 @@ export function pickFinalTestQuestions(
   },
   count?: number
 ): FinalTestQuestion[] {
-  // Wave 34 Job D — no count passed means the scaled target for
-  // this guide's topics (see finalTestTargetCount above), not a
-  // fixed 20: a 7-topic guide's test asks for 65.
+  // No count passed means the single-topic target (exactly 20;
+  // see finalTestTargetCount above). Cumulative callers pass
+  // their formula count explicitly via the cumulative picker.
   const wanted = count ?? finalTestTargetCount(guide);
   const pool: FinalTestQuestion[] = [];
   const seen = new Set<string>();
@@ -487,12 +498,97 @@ export type CumulativeTestPayload = {
 export function buildCumulativeTest(guides: CumulativeGuideInput[]): CumulativeTestPayload {
   const capped = guides.slice(0, MAX_CUMULATIVE_TOPICS);
   const topics = capped.map((g) => g.title);
+  const target = cumulativeTestQuestionCount(capped.length);
   return {
     title: `Cumulative final — ${topics.join(" · ")}`,
     topics,
-    target: cumulativeTestQuestionCount(capped.length),
-    questions: pickCumulativeFinalTestQuestions(capped),
+    target,
+    questions: exactCumulativeQuestions(
+      pickCumulativeFinalTestQuestions(capped),
+      target
+    ),
   };
+}
+
+/**
+ * The exact questions a cumulative test may serve: de-duplicated
+ * by normalised text and cut to the formula target. Wave 37
+ * Job A root cause of "2 guides produced 20, not 15": a payload
+ * stashed under the old sizing (2 topics -> 20) had its TARGET
+ * recomputed to 15 on read, but its 20 questions were served
+ * untouched. Every stash/read/serve path now runs through here,
+ * so the served count can never exceed the promised count.
+ */
+export function exactCumulativeQuestions(
+  questions: FinalTestQuestion[],
+  target: number
+): FinalTestQuestion[] {
+  const seen = new Set<string>();
+  const out: FinalTestQuestion[] = [];
+  for (const q of questions) {
+    if (out.length >= target) break;
+    const key = q.question.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(q);
+  }
+  return out;
+}
+
+/** Most fresh questions one guide is asked to generate in one
+ *  cumulative top-up pass. Small asks land reliably (the route
+ *  batches at 6); the caller re-plans between passes. */
+export const CUMULATIVE_TOPUP_PER_GUIDE_PER_PASS = 3;
+/** Bounded cumulative top-up passes before an honest refusal. */
+export const CUMULATIVE_TOPUP_MAX_PASSES = 5;
+
+/**
+ * Plan one cumulative top-up pass (Wave 37 Job A).
+ *
+ * `poolCounts[i]` is guide i's auto-gradeable pool,
+ * `uniqueAvailable` is how many UNIQUE questions the merged
+ * draw can actually supply right now, and `target` is the
+ * formula count. Returns, per guide, how many FRESH questions
+ * to generate for it this pass.
+ *
+ * The old Mega-Merge only topped up guides below the 20 floor,
+ * once, to 20: a 7-guide merge whose pools were each >= 20 but
+ * overlapped (56 unique of the 65 needed) generated nothing at
+ * all and refused, and a guide whose one call added only some
+ * questions was never retried. This planner instead sizes the
+ * ask from the real unique shortfall — thin guides first, at
+ * most CUMULATIVE_TOPUP_PER_GUIDE_PER_PASS each, guides in
+ * `excluded` (their last call added nothing) skipped so a
+ * failing guide cannot block the pass — and the caller loops
+ * bounded passes, re-planning from the new shortfall each
+ * time, until the draw is exact or generation genuinely fails.
+ * The planned total never exceeds the shortfall, so top-up
+ * cannot overshoot the target either.
+ */
+export function planCumulativeTopUp(
+  poolCounts: number[],
+  uniqueAvailable: number,
+  target: number,
+  excluded: ReadonlySet<number> = new Set()
+): number[] {
+  const increments = poolCounts.map(() => 0);
+  let missing = Math.max(0, Math.floor(target) - Math.floor(uniqueAvailable));
+  if (missing === 0 || poolCounts.length === 0) return increments;
+  const order = poolCounts
+    .map((pool, i) => ({ pool: Math.max(0, Math.floor(pool) || 0), i }))
+    .filter(({ i }) => !excluded.has(i))
+    .sort((a, b) => a.pool - b.pool || a.i - b.i);
+  // If every guide is excluded, plan for all of them again —
+  // a bounded caller still terminates, and one more honest try
+  // beats refusing while guides remain untried this round.
+  const usable = order.length > 0 ? order : poolCounts.map((_, i) => ({ pool: 0, i }));
+  for (const { i } of usable) {
+    if (missing === 0) break;
+    const ask = Math.min(CUMULATIVE_TOPUP_PER_GUIDE_PER_PASS, missing);
+    increments[i] = ask;
+    missing -= ask;
+  }
+  return increments;
 }
 
 export const FINAL_TEST_CUMULATIVE_PREFIX = "cumulative-";
@@ -508,13 +604,28 @@ export function saveCumulativeTestForFinalTest(
   payload: CumulativeTestPayload
 ): string | null {
   try {
-    const input = `${payload.title}\n${payload.questions.map((q) => q.question).join("\n").slice(0, 4000)}`;
+    // Normalise before stashing (Wave 37 Job A): the target is
+    // the formula count for the topics on file and the
+    // questions are de-duplicated and cut to it, so what is
+    // stashed can never serve more than was promised.
+    const topics = payload.topics.slice(0, MAX_CUMULATIVE_TOPICS);
+    const target =
+      topics.length >= 2
+        ? cumulativeTestQuestionCount(topics.length)
+        : payload.target;
+    const normalized: CumulativeTestPayload = {
+      ...payload,
+      topics,
+      target,
+      questions: exactCumulativeQuestions(payload.questions, target),
+    };
+    const input = `${normalized.title}\n${normalized.questions.map((q) => q.question).join("\n").slice(0, 4000)}`;
     let hash = 5381;
     for (let i = 0; i < input.length; i++) {
       hash = ((hash << 5) + hash + input.charCodeAt(i)) >>> 0;
     }
     const id = `${FINAL_TEST_CUMULATIVE_PREFIX}${hash.toString(36)}`;
-    window.sessionStorage.setItem(cumulativeTestKey(id), JSON.stringify(payload));
+    window.sessionStorage.setItem(cumulativeTestKey(id), JSON.stringify(normalized));
     return id;
   } catch {
     return null;
@@ -549,23 +660,28 @@ export function readCumulativeTestForFinalTest(
         ? parsed.topics.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
         : []
     ).slice(0, MAX_CUMULATIVE_TOPICS);
+    // Wave 36 Job A — the target is recomputed from the topic
+    // count by the current formula, never trusted from the
+    // stash: a payload stashed under the old 8-per-topic rule
+    // (7 topics -> 56) must not promise 56 when the formula
+    // says 65, and a 2-topic target of 15 must not be clamped
+    // up to the single-guide 20 floor. With no topics on file
+    // the stored target is clamped to the valid band instead.
+    const target =
+      topics.length >= 2
+        ? cumulativeTestQuestionCount(topics.length)
+        : typeof parsed.target === "number" && parsed.target > 0
+          ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(MIN_FINAL_TEST_QUESTIONS, Math.floor(parsed.target)))
+          : MIN_FINAL_TEST_QUESTIONS;
     return {
       title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title : "Cumulative final",
       topics,
-      // Wave 36 Job A — the target is recomputed from the topic
-      // count by the current formula, never trusted from the
-      // stash: a payload stashed under the old 8-per-topic rule
-      // (7 topics -> 56) must not promise 56 when the formula
-      // says 65, and a 2-topic target of 15 must not be clamped
-      // up to the single-guide 20 floor. With no topics on file
-      // the stored target is clamped to the valid band instead.
-      target:
-        topics.length >= 2
-          ? cumulativeTestQuestionCount(topics.length)
-          : typeof parsed.target === "number" && parsed.target > 0
-            ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(MIN_FINAL_TEST_QUESTIONS, Math.floor(parsed.target)))
-            : MIN_FINAL_TEST_QUESTIONS,
-      questions,
+      target,
+      // Wave 37 Job A — the questions are cut to the recomputed
+      // target (and de-duplicated), not just the target number:
+      // a stale 2-topic stash holding 20 questions served all
+      // 20 against a 15 promise. Exact means exact.
+      questions: exactCumulativeQuestions(questions, target),
     };
   } catch {
     return null;
