@@ -1,180 +1,105 @@
 /**
- * Wave 35 Job B — Account modal / teacher-join UX predicates.
+ * Account modal / teacher-join UX predicates.
  *
- * Pure logic only (unit-tested in lib/w35-job-b.test.ts). The
- * Dec 10–11 re-test findings these encode:
+ * Pure logic only (unit-tested in lib/w35-job-b.test.ts and
+ * lib/w36-job-b.test.ts).
  *
- * (1) The Account modal closed BY ITSELF for fresh accounts.
- *     Root cause: the just-created auto-close rules were
- *     level-triggered — `signedUpUserId` survives until the wizard
- *     resolves (Wave 32 lifecycle), so EVERY modal open while it
- *     was set, including a deliberate manual re-open, satisfied
- *     "close the modal" seconds later. The wizard-mount effect had
- *     the same shape. Fix: track HOW the modal was opened. Only
- *     the sign-in/sign-up flow session may auto-close (once, to
- *     reveal the wizard); a manual Account open never auto-closes.
+ * Wave 36 Job B — the Dec 11 re-test failed the Wave 35 fix a
+ * second time: fresh signup78/79 Account/onboarding modals closed
+ * by themselves within seconds of sign-up with no interaction
+ * (signup77 stayed open — flaky), and closing the AUTO-OPENED
+ * post-sign-in modal for A/B still redirected to /school-admin
+ * (a manual open/close did not). Wave 35 had scoped the
+ * auto-close and the held redirect to the sign-in-flow session —
+ * but that session is exactly the one the re-test exercised, so
+ * scoping was not enough. The required behaviour now, no
+ * exceptions:
  *
- * (2) Teacher/Admin closing the modal redirected to /school-admin.
- *     Root cause: the Wave 33 held redirect fired on ANY modal
- *     close (and on later state changes while the modal happened
- *     to be closed), so a teacher who was already on the home page
- *     intentionally, opened Account by hand and closed it, was
- *     navigated away. Fix: a held route remembers the origin of
- *     the modal session that held it, and fires ONLY on the close
- *     transition of that same sign-in-flow session. A manual open
- *     cancels the held route (the user chose to be home).
+ * (1) A modal that is open after sign-up/sign-in stays open
+ *     until the USER closes it. No timer, no level-triggered
+ *     auto-close, no closing when detection / version resolution
+ *     completes, and the onboarding wizard mounting never hides
+ *     it — the wizard (and the Free welcome popup) wait behind
+ *     the modal and appear only after the user closes it
+ *     (shouldMountOnboardingWizard below; the page gates the
+ *     welcome popup the same way). The ONLY setAuthOpen(false)
+ *     left in app/page.tsx is the modal's own onClose handler
+ *     (X / backdrop / sign-out inside the modal).
+ *
+ * (2) Closing any modal NEVER navigates. The held-redirect-on-
+ *     close mechanism is removed entirely: there is no held
+ *     route, no close-transition effect, and the onClose handler
+ *     only closes. An approved teacher/admin landing is kept
+ *     only where it can happen immediately with no modal open:
+ *     a genuine sign-in that completes while the Account modal
+ *     is open does not even arm the once-per-sign-in flag
+ *     (shouldMarkAdminRoutePending below), so no later detection
+ *     result can navigate after the user closes the modal; and a
+ *     route decided while any modal / the wizard is up is
+ *     DROPPED (flag consumed), never held
+ *     (shouldFireAdminRedirect in lib/onboarding.ts gates the
+ *     immediate landing, the page consumes the flag either way).
+ *     From inside the modal, the portal is reached only by
+ *     clicking its portal link.
  *
  * (3) A pending teacher got no waiting message and flipped to the
- *     Teacher version/badge immediately. Root cause: the version
- *     resolvers read the ONBOARDING role (teacher, written by the
- *     wizard before approval) and nothing recorded the pending
- *     membership status on the home page, so pending == approved
- *     for display. Fix: pending status is recorded from detection,
- *     the version is held (loading) until the membership check
- *     lands for school-role accounts, and a pending teacher reads
- *     as the standard version with a waiting message until a
- *     School Admin approves them.
+ *     Teacher version/badge immediately (Wave 35, preserved).
+ *     Root cause: the version resolvers read the ONBOARDING role
+ *     (teacher, written by the wizard before approval) and
+ *     nothing recorded the pending membership status on the home
+ *     page, so pending == approved for display. Fix: pending
+ *     status is recorded from detection, the version is held
+ *     (loading) until the membership check lands for school-role
+ *     accounts, and a pending teacher reads as the standard
+ *     version with a waiting message until a School Admin
+ *     approves them.
  *
- * (4) The saturated teacher-seat-cap message was not red. Root
- *     cause: the Account modal rendered every role-code message —
- *     success and failure alike — with the neutral class. Fix: one
- *     shared class helper; failures are visibly red.
+ * (4) The saturated teacher-seat-cap message was not red
+ *     (Wave 35, preserved). Root cause: the Account modal
+ *     rendered every role-code message — success and failure
+ *     alike — with the neutral class. Fix: one shared class
+ *     helper; failures are visibly red.
  *
  * (5) /school-admin "Approve teacher accounts" first painted
- *     "No teacher requests waiting" before the roster loaded.
- *     Root cause: members started as [] with no loaded flag, so
- *     "not loaded yet" and "loaded, none waiting" rendered the
- *     same. Fix: an explicit loaded flag + list-state predicate.
+ *     "No teacher requests waiting" before the roster loaded
+ *     (Wave 35, preserved). Root cause: members started as []
+ *     with no loaded flag, so "not loaded yet" and "loaded, none
+ *     waiting" rendered the same. Fix: an explicit loaded flag +
+ *     list-state predicate.
  */
-
-/** How the current Account-modal session was opened. */
-export type AuthModalOpenOrigin =
-  /** Opened signed-out to sign in / sign up (or by the pre-auth
-   *  code verification handing into sign-up). This session is the
-   *  initial post-sign-in flow: it may auto-close once for a
-   *  just-created account's wizard, and a held admin landing may
-   *  fire when it closes. */
-  | "sign-in-flow"
-  /** Opened by hand while already signed in (header Account
-   *  button, nav "You" items). Closing it must never navigate,
-   *  and nothing may auto-close it. */
-  | "manual-account";
-
-/** Origin for an open triggered from a sign-in/sign-up button:
- *  signed-out opens start the auth flow; the same button tapped
- *  while already signed in is a manual Account open. */
-export function authModalOriginForOpen(input: {
-  signedIn: boolean;
-  viaAccountNav?: boolean;
-}): AuthModalOpenOrigin {
-  if (input.viaAccountNav) return "manual-account";
-  return input.signedIn ? "manual-account" : "sign-in-flow";
-}
 
 /**
- * (1) Whether the modal may auto-close itself for a just-created
- * account (to reveal the onboarding wizard). Only the sign-up
- * flow session itself, only once, and only while setup is still
- * genuinely pending: a completed onboarding or an approved
- * membership means the modal is the account view, not a blocker.
- * A manual open NEVER auto-closes, however fresh the account is.
+ * (2) Whether a genuine sign-in may arm the once-per-sign-in
+ * admin-landing flag. Only when NO Account modal is open at the
+ * moment sign-in completes: that is the one case where the
+ * landing can fire immediately, before any modal opens. A
+ * sign-in completed through the open modal (the normal
+ * sign-in/sign-up form, and the auto-opened post-sign-in account
+ * view) never arms it — so detection finishing seconds later,
+ * or the user closing the modal, can never navigate. The portal
+ * stays one explicit click away inside the modal.
  */
-export function shouldAutoCloseFreshAccountModal(input: {
-  origin: AuthModalOpenOrigin;
-  signedUpUserId: string | null;
-  userId: string | null;
-  adminRouteTaken: boolean;
-  /** True once this rule already fired for this sign-up. */
-  alreadyAutoClosed: boolean;
-  /** Known onboarding completion; null = not loaded yet (the
-   *  early close fires before the profile read lands). */
-  onboardingCompleted: boolean | null;
-  hasApprovedMembership: boolean;
-  onboardingDismissed: boolean;
-  forceShowOnboarding: boolean;
-  onboardingSkippedLocally: boolean;
-}): boolean {
-  if (input.origin !== "sign-in-flow") return false;
-  if (input.alreadyAutoClosed) return false;
-  if (
-    input.signedUpUserId === null ||
-    input.userId === null ||
-    input.signedUpUserId !== input.userId
-  ) {
-    return false;
-  }
-  if (input.adminRouteTaken) return false;
-  if (input.onboardingCompleted === true) return false;
-  if (input.hasApprovedMembership) return false;
-  if (input.onboardingDismissed && !input.forceShowOnboarding) return false;
-  if (input.onboardingSkippedLocally && !input.forceShowOnboarding) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Whether the onboarding wizard mounting may hide/close the modal.
- * The sign-up flow session yields to the wizard; a modal the user
- * opened by hand stays until they close it (the wizard waits
- * behind it) — mounting setup must never make a manual Account
- * open vanish.
- */
-export function wizardMayHideAuthModal(origin: AuthModalOpenOrigin): boolean {
-  return origin !== "manual-account";
-}
-
-/** Where a decided admin route is being held, and for whom. */
-export type HeldAdminRoute = {
-  route: "/school-admin" | "/school-admin/executive" | "/school-admin/tech";
-  userId: string;
-  /** Origin of the modal session that was open when the route was
-   *  decided, or "onboarding" when the wizard / just-created guard
-   *  (not the modal) held it. Only "sign-in-flow" may ever fire. */
-  heldDuring: AuthModalOpenOrigin | "onboarding";
-};
-
-/**
- * (2) Whether a HELD admin route may fire at a modal-close
- * transition. Fires only for the initial sign-in flow: the route
- * was held during that flow's modal session and that same session
- * is the one closing. A manual Account open/close never fires it,
- * a route held by the wizard never fires on a later close, and
- * any guard (wizard up, just-created, flag spent, different user)
- * keeps the user where they are.
- */
-export function shouldFireHeldRedirect(input: {
-  held: HeldAdminRoute | null;
-  /** Origin of the modal session that just closed. */
-  closingOrigin: AuthModalOpenOrigin;
-  wizardOpen: boolean;
-  justCreatedAccount: boolean;
-  routePending: boolean;
-  userId: string | null;
-}): boolean {
-  if (!input.held) return false;
-  if (input.held.heldDuring !== "sign-in-flow") return false;
-  if (input.closingOrigin !== "sign-in-flow") return false;
-  if (input.wizardOpen) return false;
-  if (input.justCreatedAccount) return false;
-  if (!input.routePending) return false;
-  if (input.userId === null || input.held.userId !== input.userId) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Whether a decided admin route should be dropped (flag consumed,
- * no navigation) instead of held/fired: the user opened Account
- * by hand while already signed in, i.e. they are on the home page
- * intentionally. The portal stays one tap away in the modal.
- */
-export function shouldDropAdminRouteForManualModal(input: {
+export function shouldMarkAdminRoutePending(input: {
+  genuineSignIn: boolean;
   authModalOpen: boolean;
-  origin: AuthModalOpenOrigin;
 }): boolean {
-  return input.authModalOpen && input.origin === "manual-account";
+  return input.genuineSignIn && !input.authModalOpen;
+}
+
+/**
+ * (1) Whether the onboarding wizard may MOUNT. The wizard gate
+ * (setup still owed) is necessary but not sufficient: while the
+ * Account modal is open the wizard waits, however the modal was
+ * opened and however fresh the account is. Mounting setup must
+ * never hide or replace a modal the user has not closed; the
+ * wizard appears as soon as they close it, so the fresh-sign-up
+ * flow is preserved, just sequenced after the user's close.
+ */
+export function shouldMountOnboardingWizard(input: {
+  wizardGateOpen: boolean;
+  authModalOpen: boolean;
+}): boolean {
+  return input.wizardGateOpen && !input.authModalOpen;
 }
 
 // ---------------------------------------------------------------------------

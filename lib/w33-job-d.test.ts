@@ -7,13 +7,12 @@
  * as the other lib/*.test.ts files. Relative imports only.)
  *
  * Covered:
- * (1) F5/F2 — shouldFireAdminRedirect: a decided admin route is
- *     HELD while the Account modal is open (the redirect used to
- *     navigate away underneath a modal still showing "Loading your
- *     version…", so the modal looked self-closing — or never
- *     appeared at all when the push won the race), and fires only
- *     once the modal is closed, the wizard is not showing, the
- *     account is not just-created, and the flag is still pending.
+ * (1) F5/F2 — shouldFireAdminRedirect: a decided admin route
+ *     fires only immediately, with no Account modal open, no
+ *     wizard showing, the account not just-created, and the flag
+ *     still pending. (Wave 36 Job B: a false answer drops the
+ *     route — it is never held to fire on modal close; see
+ *     lib/w36-job-b.test.ts.)
  * (2) Version flash — the AuthModal sync effect's derivation
  *     (resolveDisplaySiteVersion with roleSourcesSettled=false)
  *     returns a per-account version or null, NEVER the shared
@@ -132,7 +131,7 @@ assert.equal(
 );
 
 // ---------------------------------------------------------------------------
-// (1) shouldFireAdminRedirect — hold while the modal is open
+// (1) shouldFireAdminRedirect — immediate landing only
 // ---------------------------------------------------------------------------
 
 const fireBase = {
@@ -149,17 +148,17 @@ assert.equal(
 assert.equal(
   shouldFireAdminRedirect({ ...fireBase, authModalOpen: true }),
   false,
-  "F5: the route is HELD while the Account modal is open — the push used to navigate away underneath a modal still showing 'Loading your version…'",
+  "F5: the route never fires while the Account modal is open — the caller drops it, closing the modal never navigates",
 );
 assert.equal(
   shouldFireAdminRedirect({ ...fireBase, wizardOpen: true }),
   false,
-  "the route is held while the wizard is showing",
+  "the route never fires while the wizard is showing (dropped, not held)",
 );
 assert.equal(
   shouldFireAdminRedirect({ ...fireBase, justCreatedAccount: true }),
   false,
-  "the route is held for a just-created account — the wizard, not the portal, is its next step",
+  "the route never fires for a just-created account — the wizard, not the portal, is its next step",
 );
 assert.equal(
   shouldFireAdminRedirect({ ...fireBase, routePending: false }),
@@ -174,7 +173,7 @@ assert.equal(
     routePending: true,
   }),
   false,
-  "every hold condition at once still holds",
+  "every blocking condition at once still blocks",
 );
 
 // ---------------------------------------------------------------------------

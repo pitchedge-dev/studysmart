@@ -285,17 +285,12 @@ import {
 } from "@/lib/freeWelcomePopup";
 import FreeWelcomePopup from "@/components/FreeWelcomePopup";
 import {
-  authModalOriginForOpen,
   isPendingTeacherMembership,
   pendingTeacherDisplayVersion,
   pendingTeacherWaitingMessage,
-  shouldAutoCloseFreshAccountModal,
-  shouldDropAdminRouteForManualModal,
-  shouldFireHeldRedirect,
   shouldHoldVersionForMembershipCheck,
-  wizardMayHideAuthModal,
-  type AuthModalOpenOrigin,
-  type HeldAdminRoute,
+  shouldMarkAdminRoutePending,
+  shouldMountOnboardingWizard,
 } from "@/lib/accountModalUx";
 import { sectionFromQueryParam, urlWithoutQueryParam } from "@/lib/homeDeepLinks";
 import { classCodeFromQueryParam } from "@/lib/classCodeQr";
@@ -848,13 +843,6 @@ export default function Home() {
   // True only when detection actually decided "/school-admin" for a
   // pending admin sign-in (the redirect is about to fire).
   const [adminRouteTaken, setAdminRouteTaken] = useState(false);
-  // Wave 33 Job D — the decided admin route, HELD while the
-  // Account modal is open (see fireOrHoldAdminRoute below): the
-  // redirect fires when the modal closes, never by navigating
-  // away underneath it. A ref, not state: the held route is a
-  // routing decision, not render input, and the detection effect
-  // must read it without re-running.
-  const heldAdminRouteRef = useRef<HeldAdminRoute | null>(null);
   // Scholar status for the navbar Upgrade button: null until the
   // own-subscription read resolves (the button stays hidden while
   // unknown, so a Scholar never sees it flash), false = Free.
@@ -1048,82 +1036,54 @@ export default function Home() {
       return false;
     }
   }
-  // Wave 33 Job D — fire a decided once-per-sign-in admin route,
-  // or HOLD it while the Account modal is open (F5/F2).
+  // Wave 36 Job B — land a decided once-per-sign-in admin route
+  // IMMEDIATELY, or drop it. There is no held route any more.
   //
-  // ROOT CAUSE (Dec 10 re-test, deployment 6e27faf): the redirect
-  // fired the moment detection decided it — including while the
-  // Account modal was still open showing "Loading your version…"
-  // for a teacher/admin who had just signed in through that
-  // modal. The navigation unmounts the home page, so the modal
-  // closed BY ITSELF (F5, five times, 1:56–2:12 PM) — or, when
-  // the push won the race before the modal's post-sign-in
-  // account view ever painted, no modal was visible at all (F2,
-  // 2:21 PM). The Wave 32 removal of the wizardPending effect
-  // did not fix it because that effect was never the closer: the
-  // redirect was. While held, the once-per-sign-in flag is NOT
-  // consumed and adminRouteTaken stays false, so the decision
-  // survives until the modal closes — the held-push effect below
-  // fires it then. The redirect is deferred, never dropped.
-  // The full hold rule lives in lib/onboarding.ts
-  // (shouldFireAdminRedirect); the refs mirror the live values
+  // History: the redirect used to fire the moment detection
+  // decided it, navigating away underneath the open Account
+  // modal (the modal "closed by itself"); Wave 33 held it and
+  // fired it when the modal closed; Wave 35 scoped that held
+  // firing to the sign-in-flow session — and the Dec 11 re-test
+  // still saw closing the auto-opened post-sign-in modal
+  // redirect A/B to /school-admin. Closing a modal must NEVER
+  // navigate, so a route decided while the Account modal is
+  // open, while the wizard is up/pending, or for a just-created
+  // account is DROPPED here: the once-per-sign-in flag is
+  // consumed and nothing is stored for later. The landing only
+  // fires when nothing is in the way (shouldFireAdminRedirect,
+  // lib/onboarding.ts) — i.e. sign-in completed with no modal
+  // open; a sign-in through the modal never even arms the flag
+  // (shouldMarkAdminRoutePending in the auth listener below),
+  // and from inside the modal the portal is one explicit
+  // portal-link click away. The refs mirror the live values
   // because the detection effect closes over its mount render.
-  function fireOrHoldAdminRoute(
+  function landOrDropAdminRoute(
     route:
       | "/school-admin"
       | "/school-admin/executive"
       | "/school-admin/tech",
     userId: string,
   ): void {
-    // Wave 35 Job B — a modal the user opened BY HAND while signed
-    // in means they are on the home page intentionally: the
-    // once-per-sign-in landing is dropped (flag consumed), never
-    // held to fire when they close Account. Closing a manual
-    // Account modal must never navigate.
-    if (
-      shouldDropAdminRouteForManualModal({
-        authModalOpen: authOpenRef.current,
-        origin: authModalOriginRef.current,
-      })
-    ) {
-      heldAdminRouteRef.current = null;
-      consumeAdminRoutePending(window.sessionStorage, userId);
-      return;
-    }
-    if (
-      !shouldFireAdminRedirect({
-        authModalOpen: authOpenRef.current,
-        wizardOpen: showOnboardingWizardRef.current,
-        justCreatedAccount: justCreatedAccountRef.current,
-        routePending: true,
-      })
-    ) {
-      // Hold WITH the origin that held it: only a route held
-      // during the sign-in-flow modal session may fire, and only
-      // on that session's close (shouldFireHeldRedirect). A route
-      // held by the wizard / just-created guard never fires on a
-      // later modal close.
-      heldAdminRouteRef.current = {
-        route,
-        userId,
-        heldDuring: authOpenRef.current
-          ? authModalOriginRef.current
-          : "onboarding",
-      };
-      return;
-    }
-    heldAdminRouteRef.current = null;
+    const landNow = shouldFireAdminRedirect({
+      authModalOpen: authOpenRef.current,
+      wizardOpen: showOnboardingWizardRef.current,
+      justCreatedAccount: justCreatedAccountRef.current,
+      routePending: true,
+    });
+    // Spent either way: a dropped landing must never resurrect
+    // on a later detection re-run, modal close, or reload.
     consumeAdminRoutePending(window.sessionStorage, userId);
+    if (!landNow) return;
     setAdminRouteTaken(true);
     router.push(route);
   }
   // Wave 29 Job A — the user id the Account modal just created in
-  // this tab (AuthModal's onSignUpSuccess). It is the ONLY signal
-  // that separates a fresh sign-up — whose wizard is the next step,
-  // so the modal must close as soon as the wizard is pending — from
-  // a returning user signing in to look at their account, whose
-  // modal must stay open (Wave 19). Declared here, above the wizard
-  // gate, because the gate reads it (Wave 32 Job F bypass below).
+  // this tab (AuthModal's onSignUpSuccess). It separates a fresh
+  // sign-up — whose wizard is the next step once the user closes
+  // the modal (Wave 36 Job B: the modal itself never auto-closes)
+  // — from a returning user signing in to look at their account.
+  // Declared here, above the wizard gate, because the gate reads
+  // it (Wave 32 Job F bypass below).
   //
   // Wave 32 Job F — LIFECYCLE: the id is cleared when the wizard
   // RESOLVES (onDone / onSkip in the wizard render below) or on
@@ -1131,13 +1091,11 @@ export default function Home() {
   // The Wave 31 close fires the moment the session user lands,
   // which is BEFORE the profile read lands, and the wizard gate's
   // just-created bypass below needs the id until that profile read
-  // lands; clearing it in the close effect (the old lifecycle)
-  // would strand the wizard behind the detection gate again on
-  // every sign-up. While the id survives, the close rules keep the
-  // modal shut whenever setup is still pending — which is the
-  // design (the wizard is the setup flow the user is in the middle
-  // of) — and a user who skipped or finished setup clears it, so a
-  // later manual modal open is never auto-closed by it.
+  // lands; clearing it early would strand the wizard behind the
+  // detection gate again on every sign-up. A user who skipped or
+  // finished setup clears it. (Wave 36 Job B removed the modal
+  // close rules that also read this id: nothing auto-closes the
+  // modal for a fresh account any more.)
   const [signedUpUserId, setSignedUpUserId] = useState<string | null>(null);
   // Wave 32 Job F — whether the signed-in account is the one this
   // tab's modal session just created (lib/onboarding.ts
@@ -1160,7 +1118,7 @@ export default function Home() {
     isJustCreatedAccount(signedUpUserId, user?.id ?? null) ||
     isRecentlyCreatedProfile(profile?.created_at, Date.now());
   // Wave 33 Job D — ref mirrors for the detection effect's
-  // fire-or-hold decision (shouldFireAdminRedirect): the effect
+  // land-or-drop decision (shouldFireAdminRedirect): the effect
   // closes over its mount render, so it reads these instead of
   // stale state. Mirrored every render, like showTasksRef.
   const justCreatedAccountRef = useRef(false);
@@ -1238,34 +1196,33 @@ export default function Home() {
     !hasApprovedMembership &&
     wizardSchoolHint === null;
   const [authOpen, setAuthOpen] = useState(false);
-  // Wave 35 Job B — HOW the current modal session was opened
-  // (lib/accountModalUx.ts): the sign-in/sign-up flow session may
-  // auto-close once for a fresh account's wizard and may land an
-  // approved teacher/admin in their portal on close; a manual
-  // Account open (already signed in) never auto-closes and its
-  // close never navigates. The ref mirrors it for the detection
-  // effect / fireOrHoldAdminRoute, which close over stale renders.
-  const [authModalOrigin, setAuthModalOrigin] =
-    useState<AuthModalOpenOrigin>("sign-in-flow");
-  const authModalOriginRef = useRef<AuthModalOpenOrigin>("sign-in-flow");
-  useEffect(() => {
-    authModalOriginRef.current = authModalOrigin;
-  });
-  // Wave 35 Job B — the sign-up the fresh-account auto-close
-  // already fired for: the close is one-shot, never level-triggered
-  // for as long as signedUpUserId survives.
-  const autoClosedFreshAccountRef = useRef<string | null>(null);
-  // Wave 35 Job B — previous authOpen, for the held-redirect
-  // close-TRANSITION check below.
-  const prevAuthOpenRef = useRef(false);
-  // Wave 33 Job D — ref mirror of authOpen for the detection
-  // effect's fire-or-hold decision (shouldFireAdminRedirect):
-  // the effect closes over its mount render, so it reads this
-  // instead of stale state. Mirrored every render, like
-  // showTasksRef above.
+  // Wave 36 Job B — there is deliberately NO modal-origin state
+  // any more. Wave 35 tracked how the modal was opened so only
+  // the sign-in-flow session could auto-close / fire a held
+  // redirect on close, and the Dec 11 re-test failed exactly
+  // that session (fresh signup78/79 self-closed; closing the
+  // auto-opened post-sign-in modal redirected A/B). Now every
+  // session behaves the same: nothing auto-closes the modal,
+  // closing it never navigates, and the wizard / welcome popup
+  // wait behind it until the user closes it.
+  // Ref mirror of authOpen for the detection effect's
+  // land-or-drop decision and the auth listener's flag-arming
+  // decision: both close over stale renders, so they read this.
+  // Mirrored every render, like showTasksRef above.
   const authOpenRef = useRef(false);
   useEffect(() => {
     authOpenRef.current = authOpen;
+  });
+  // Wave 36 Job B — the wizard MOUNTS only once the Account
+  // modal is closed by the user (shouldMountOnboardingWizard,
+  // lib/accountModalUx.ts). showOnboardingWizard above stays
+  // the setup-owed gate (detection / landing decisions read it
+  // through its ref); this is the render gate, so a fresh
+  // sign-up sees their account modal stay open, and the wizard
+  // appears the moment they close it — never instead of it.
+  const onboardingWizardVisible = shouldMountOnboardingWizard({
+    wizardGateOpen: showOnboardingWizard,
+    authModalOpen: authOpen,
   });
   // Wave 30 Job B — Free-plan welcome popup: signed-in Free
   // individual learners whose onboarding is resolved (finished, or
@@ -1275,20 +1232,25 @@ export default function Home() {
   // (Wave 29 modal-over-wizard rule), and never for a school-code
   // signup (an onboarding school id or a membership hides it) or
   // a Scholar. The gate itself lives in lib/freeWelcomePopup.ts.
-  const showFreeWelcomePopup = shouldShowFreeWelcomePopup({
-    userId: user?.id ?? null,
-    onboardingResolved:
-      onboardingState?.completed === true ||
-      wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id),
-    onboardingSchoolId: onboardingState?.schoolId ?? null,
-    hasSchoolMembership: matchedSchool !== null || hasApprovedMembership,
-    schoolMatched: matchedSchool !== null,
-    isScholar,
-    wizardOpen: showOnboardingWizard,
-    welcomeOpen,
-    seen: hasSeenFreeWelcomePopup(onboardingLocalStorage(), user?.id),
-    dismissedThisSession: freeWelcomeDismissed,
-  });
+  // Wave 36 Job B — the welcome popup also waits behind the
+  // Account modal: it must never stack over a modal the user
+  // has not closed, and it appears once they close it.
+  const showFreeWelcomePopup =
+    !authOpen &&
+    shouldShowFreeWelcomePopup({
+      userId: user?.id ?? null,
+      onboardingResolved:
+        onboardingState?.completed === true ||
+        wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id),
+      onboardingSchoolId: onboardingState?.schoolId ?? null,
+      hasSchoolMembership: matchedSchool !== null || hasApprovedMembership,
+      schoolMatched: matchedSchool !== null,
+      isScholar,
+      wizardOpen: showOnboardingWizard,
+      welcomeOpen,
+      seen: hasSeenFreeWelcomePopup(onboardingLocalStorage(), user?.id),
+      dismissedThisSession: freeWelcomeDismissed,
+    });
   // Wave 12 Fix 4: the role a signed-out /?role=<role> deep link
   // preselected (validated by roleFromQueryParam — only the four
   // real roles ever land here). Shown in the make-an-account modal
@@ -1338,193 +1300,39 @@ export default function Home() {
   // Open the account modal on a specific tab — "Sign in" for existing
   // users, "Make an account" for new ones. The mode resets on every
   // open, so a previous choice never leaks into the next one.
-  // Wave 35 Job B — a manual Account open cancels any held admin
-  // landing: the user is home on purpose, so closing Account
-  // stays home (the flag is consumed so a later detection re-run
-  // cannot resurrect the redirect either).
-  function cancelHeldAdminRouteForManualOpen() {
-    heldAdminRouteRef.current = null;
-    // Consume even when nothing is held yet: detection may not
-    // have decided, and a manual open already proves the user is
-    // home intentionally — a later decision must not bounce them.
+  // Wave 36 Job B — opening Account by hand while signed in spends
+  // any once-per-sign-in admin landing: the user is home on
+  // purpose, and a detection result landing after they close the
+  // modal must not navigate them away (closing never navigates).
+  // The same spend runs when a portal link inside the modal is
+  // clicked (onPortalNavigate): that explicit click is the
+  // navigation, and returning home must never bounce back.
+  function spendAdminRoutePending() {
     if (user?.id) consumeAdminRoutePending(window.sessionStorage, user.id);
   }
   function openSignIn() {
-    const origin = authModalOriginForOpen({ signedIn: user !== null });
-    if (origin === "manual-account") cancelHeldAdminRouteForManualOpen();
-    setAuthModalOrigin(origin);
+    if (user !== null) spendAdminRoutePending();
     setAuthInitialMode("signin");
     setAuthOpen(true);
   }
   function openSignUp() {
-    const origin = authModalOriginForOpen({ signedIn: user !== null });
-    if (origin === "manual-account") cancelHeldAdminRouteForManualOpen();
-    setAuthModalOrigin(origin);
+    if (user !== null) spendAdminRoutePending();
     setAuthInitialMode("signup");
     setAuthOpen(true);
   }
-  // Wave 26 Job C — the Account modal must never cover the
-  // onboarding wizard: after sign-up the modal stays open (no
-  // auto-close since Wave 19 Job C), and the Dec 9 re-test found
-  // it sitting on top of the wizard, hiding it until dismissed —
-  // on both roles. The wizard is the setup flow the user is in
-  // the middle of, so the moment it shows, the modal closes.
-  // The modal is only ever opened by a tap (header / menu /
-  // pre-auth signup) or by the pre-auth code verification, never
-  // while the post-auth wizard is already showing, so closing it
-  // here cannot fight a user action.
-  useEffect(() => {
-    // Wave 35 Job B — only the sign-in-flow session yields to the
-    // wizard. A manual Account open stays until the user closes
-    // it; the wizard mounting seconds later (detection landing)
-    // must not make it vanish.
-    if (showOnboardingWizard && wizardMayHideAuthModal(authModalOrigin)) {
-      setAuthOpen(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showOnboardingWizard, authModalOrigin]);
-  // Wave 32 Job F — the Wave 27 wizardPending effect that lived
-  // here is REMOVED. It closed the modal as soon as the wizard
-  // was PENDING (profile + onboarding loaded, setup incomplete,
-  // no admin flag) — WITHOUT waiting for detection — and that
-  // fires spuriously for a RETURNING member: a legacy / pre-wizard
-  // member (e.g. B) has onboarding_completed=false, and until
-  // detection settles the membership is not known yet, so the
-  // gate reads "setup incomplete" and closes their modal — then
-  // detection lands the membership, the wizard gate goes false,
-  // and no wizard ever follows: the modal closed by itself while
-  // still showing "Loading your version…" (Dec 10 re-test: B's
-  // sign-in did not keep the modal open; signup66's modal closed
-  // by itself). The window is real: the admin flag is consumed
-  // right after the /api/school/detect fetch resolves, while the
-  // membership (matchedSchool) lands only after loadStudentSchool's
-  // sequential reads — seconds on a cold preview — so the flag
-  // conjunct stops protecting the member exactly when the
-  // membership is still unknown. The effect's only legitimate
-  // case — a just-created account — is covered EARLIER by the
-  // just-created rule below (session user, no profile wait), and
-  // the wizard-mount case by the Wave 26 effect above, so
-  // removing it loses no real coverage: a returning user with
-  // incomplete onboarding and no membership still gets the modal
-  // closed by the Wave 26 effect when the wizard mounts, and a
-  // returning member keeps the Wave 19 behaviour (modal stays
-  // open until they close it).
-  // Wave 29 Job A — the REAL early close (the Wave 27 note above
-  // explains why a flag-gated pending-wizard effect cannot fire
-  // early on the normal path — and why it was removed in Wave 32
-  // Job F). For an account this modal session JUST created
-  // (signedUpUserId, from AuthModal's onSignUpSuccess), close the
-  // modal the moment the wizard is pending — profile + onboarding
-  // loaded, setup incomplete, not skipped/dismissed — WITHOUT
-  // waiting for school detection or for the admin-route flag to
-  // be consumed. refreshAuth lands the profile/onboarding
-  // milliseconds after sign-up, while detection can cold-start
-  // for ~60s, so the modal is gone long before the wizard mounts,
-  // on every role path (teacher / student / individual).
-  // Returning users never set signedUpUserId, so the Wave 19
-  // behaviour is untouched for them — including a returning user
-  // who chose "Skip for now" (the skip/dismissal checks are in
-  // the helper). The Wave 26 effect stays as the backstop for
-  // sign-in paths that never set signedUpUserId (e.g. an
-  // email-confirmation reload, where the sign-up happened in a
-  // previous page load).
-  //
-  // Wave 32 Job F — the id is NOT cleared here any more (see the
-  // declaration above): the wizard gate's just-created bypass
-  // needs it until the profile read lands, and clearing it in
-  // this effect would strand the wizard behind detection again.
-  // It clears when the wizard resolves (onDone / onSkip) or on
-  // sign-out. While it survives, these rules keep the modal shut
-  // whenever setup is still pending — the design, not a leak.
-  //
-  // Wave 31 Job F — the Wave 29 rule above STILL was not reliable
-  // enough (Dec 10 combined re-test: signup52 immediate,
-  // signup53/54/57 needed a reload). It waits for `profileLoaded`
-  // and the onboarding read, which land only at the END of a
-  // refreshAuth call — and refreshAuth runs two or three times per
-  // sign-up (the SIGNED_IN echo plus onAuthChanged), each run
-  // re-clearing profile + onboardingState until its own reads
-  // land, so on a cold preview the close can miss its window for
-  // a minute. The first disjunct below is the earlier rule
-  // (lib/onboarding.ts shouldCloseAuthModalForJustCreatedAccount):
-  // close the moment the SESSION user is known to be the account
-  // this modal just created — the session user lands in
-  // refreshAuth BEFORE any profile/onboarding await, and a
-  // just-created account needs the wizard by construction (new
-  // profiles default onboarding_completed=false; no membership row
-  // and no per-account skip key can exist yet for a brand-new id).
-  // The Wave 29 rule stays as the second disjunct (backstop).
-  // Wave 35 Job B — the auto-close is scoped to the sign-up flow
-  // session itself and fires ONCE (shouldAutoCloseFreshAccountModal,
-  // lib/accountModalUx.ts). The Wave 29/31 rules it replaces were
-  // level-triggered on signedUpUserId, which survives until the
-  // wizard resolves — so a fresh account's deliberate manual
-  // Account re-open satisfied "close" and vanished seconds later
-  // with no click (signup73/74/76). A manual open never
-  // auto-closes, and a known-completed setup / approved membership
-  // never auto-closes either: the modal is then the account view.
-  const closeModalForNewAccount = shouldAutoCloseFreshAccountModal({
-    origin: authModalOrigin,
-    signedUpUserId,
-    userId: user?.id ?? null,
-    adminRouteTaken,
-    alreadyAutoClosed:
-      signedUpUserId !== null &&
-      autoClosedFreshAccountRef.current === signedUpUserId,
-    onboardingCompleted: onboardingState?.completed ?? null,
-    hasApprovedMembership: matchedSchool !== null || hasApprovedMembership,
-    onboardingDismissed,
-    forceShowOnboarding,
-    onboardingSkippedLocally: wasOnboardingSkippedLocally(
-      onboardingLocalStorage(),
-      user?.id,
-    ),
-  });
-  useEffect(() => {
-    if (closeModalForNewAccount) {
-      if (signedUpUserId) autoClosedFreshAccountRef.current = signedUpUserId;
-      setAuthOpen(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [closeModalForNewAccount]);
-  // Wave 35 Job B — a HELD admin redirect fires ONLY on the close
-  // transition of the sign-in-flow modal session that held it
-  // (shouldFireHeldRedirect). The Wave 33 version fired whenever
-  // the modal happened to be closed and any dep changed, so a
-  // teacher/admin already home intentionally — opening Account by
-  // hand and closing it — was redirected to /school-admin (4+
-  // times in the re-test). A close transition that does not fire
-  // spends the held route (flag consumed): it must never surprise
-  // the user on a later close or state change. The approved
-  // teacher/admin landing after sign-in is preserved: sign in
-  // through the modal, close it, land in the portal — once.
-  useEffect(() => {
-    const wasOpen = prevAuthOpenRef.current;
-    prevAuthOpenRef.current = authOpen;
-    if (!wasOpen || authOpen) return;
-    const held = heldAdminRouteRef.current;
-    if (!held) return;
-    heldAdminRouteRef.current = null;
-    const fire = shouldFireHeldRedirect({
-      held,
-      closingOrigin: authModalOriginRef.current,
-      wizardOpen: showOnboardingWizard,
-      justCreatedAccount,
-      routePending: user?.id ? peekAdminRoutePending(user.id) : false,
-      userId: user?.id ?? null,
-    });
-    if (user?.id) consumeAdminRoutePending(window.sessionStorage, user.id);
-    if (!fire) return;
-    setAdminRouteTaken(true);
-    router.push(held.route);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    authOpen,
-    showOnboardingWizard,
-    justCreatedAccount,
-    user?.id,
-    schoolDetectionSettled,
-  ]);
+  // Wave 36 Job B — NOTHING here closes the Account modal. The
+  // effects that used to live at this spot are removed, all of
+  // them: the wizard-mount effect that hid the modal when setup
+  // mounted, the just-created-account auto-close (level-triggered
+  // on signedUpUserId in Waves 29/31, scoped to the sign-in-flow
+  // session in Wave 35 — still self-closing fresh signup78/79 in
+  // the Dec 11 re-test), and the held-redirect effect that fired
+  // a stored admin route on modal close (redirecting A/B when
+  // they closed the auto-opened post-sign-in modal). The modal
+  // now stays open until the user closes it (its onClose below is
+  // the only setAuthOpen(false) in this file); the wizard and the
+  // Free welcome popup wait behind it and appear after that
+  // close, and no close ever navigates.
   // Sign out from the You menu (Wave 19 Job C): the SIGNED_OUT
   // listener above clears the previous account's client state and
   // the guest buckets, then refreshAuth sets the user to null.
@@ -1646,10 +1454,7 @@ export default function Home() {
   const [authAccountSection, setAuthAccountSection] =
     useState<AccountSection | null>(null);
   function openAccountTo(s: AccountSection) {
-    cancelHeldAdminRouteForManualOpen();
-    setAuthModalOrigin(
-      authModalOriginForOpen({ signedIn: user !== null, viaAccountNav: true }),
-    );
+    spendAdminRoutePending();
     setAuthAccountSection(s);
     setAuthOpen(true);
   }
@@ -2720,14 +2525,11 @@ export default function Home() {
       setMembershipSchoolName(null);
       setWizardSchoolHint(null);
       setAdminRouteTaken(false);
-      // Wave 33 Job D — the membership determination and any
-      // held admin route belong to the previous account too: a
-      // stale "determined" would let the new account's version
-      // settle from the mirror before its own membership is
-      // known, and a stale held route could bounce the new
-      // account to a portal it never earned.
+      // Wave 33 Job D — the membership determination belongs to
+      // the previous account too: a stale "determined" would let
+      // the new account's version settle from the mirror before
+      // its own membership is known.
       setMembershipDetermined(false);
-      heldAdminRouteRef.current = null;
     }
     // A signed-in user with no profile row is invisible to friend
     // search (see lib/profileRepair.ts) — the sign-up insert is the
@@ -3069,12 +2871,10 @@ export default function Home() {
     // The school / friends data that belongs to the signed-in user.
     setMatchedSchool(null);
     setHasApprovedMembership(false);
-    // Wave 33 Job D — the membership determination and any held
-    // admin route belong to the signed-in user too: a sign-out
-    // drops both, so the next account never inherits a settled
-    // membership it never had, or a redirect it never earned.
+    // Wave 33 Job D — the membership determination belongs to
+    // the signed-in user too: a sign-out drops it, so the next
+    // account never inherits a settled membership it never had.
     setMembershipDetermined(false);
-    heldAdminRouteRef.current = null;
     // Wave 27 Job C — the membership role / school name belong to
     // the signed-in user too: a stale "school_admin" must never
     // survive into the next account's version badge or Plan line.
@@ -3164,7 +2964,20 @@ export default function Home() {
       if (event === "INITIAL_SESSION") {
         knownUserId = session?.user?.id ?? null;
       } else if (event === "SIGNED_IN" && session?.user?.id) {
-        if (isGenuineSignIn(session.user.id, knownUserId)) {
+        // Wave 36 Job B — a sign-in that completes while the
+        // Account modal is open (the sign-in/sign-up form, the
+        // auto-opened post-sign-in account view) never arms the
+        // once-per-sign-in landing: detection finishing later, or
+        // the user closing the modal, must never navigate. The
+        // landing is armed only when sign-in completes with no
+        // modal open, so it can fire immediately; from inside
+        // the modal the portal is an explicit link click.
+        if (
+          shouldMarkAdminRoutePending({
+            genuineSignIn: isGenuineSignIn(session.user.id, knownUserId),
+            authModalOpen: authOpenRef.current,
+          })
+        ) {
           markAdminRoutePending(window.sessionStorage, session.user.id);
         }
         knownUserId = session.user.id;
@@ -3684,11 +3497,10 @@ export default function Home() {
                 : null,
             )
           ) {
-            // Wave 33 Job D — the push goes through
-            // fireOrHoldAdminRoute: while the Account modal is
-            // open the route is HELD (F5/F2), never fired
-            // underneath the modal.
-            fireOrHoldAdminRoute(earlyRoute, user.id);
+            // Wave 36 Job B — land-or-drop: while the Account
+            // modal is open (or the wizard is up/pending) the
+            // route is dropped, never held for modal close.
+            landOrDropAdminRoute(earlyRoute, user.id);
           }
         }
       }
@@ -3772,14 +3584,13 @@ export default function Home() {
             schoolName: api.school?.name ?? null,
           });
         }
-        // Wave 33 Job D — PEEK the once-per-sign-in flag here, do
-        // not consume it yet: a decided admin route that must be
-        // HELD (Account modal open — F5/F2) keeps its flag until
-        // the modal closes, and fireOrHoldAdminRoute owns the
-        // consume when it fires. Every non-admin exit below
-        // consumes the flag instead — the routing decision is
-        // spent either way, so a reload or a return to the Hub
-        // later can never bounce the admin away.
+        // PEEK the once-per-sign-in flag here: the admin branch
+        // below hands it to landOrDropAdminRoute, which consumes
+        // it whether the landing fires immediately or is dropped
+        // (Wave 36 Job B — never held for a modal close). Every
+        // non-admin exit below consumes the flag too — the routing
+        // decision is spent either way, so a reload or a return to
+        // the Hub later can never bounce the admin away.
         const routePending = peekAdminRoutePending(user.id);
         if (!api.matched || !api.school) {
           clearSchool();
@@ -3832,20 +3643,17 @@ export default function Home() {
             // the waiting message.
             consumeAdminRoutePending(window.sessionStorage, user.id);
           } else if (routePending) {
-            // Wave 8: the admin redirect is about to fire — the
-            // onboarding wizard must never mount for this user.
-            // Wave 11: the route is the portal for their role
-            // (/school-admin, /school-admin/executive, /school-admin/tech).
-            // Wave 33 Job D — the push goes through
-            // fireOrHoldAdminRoute: while the Account modal is
-            // open the route is HELD (F5/F2), never fired
-            // underneath the modal.
+            // The route is the portal for their role
+            // (/school-admin, /school-admin/executive,
+            // /school-admin/tech). Wave 36 Job B — land-or-drop:
+            // it fires only immediately with no modal/wizard in
+            // the way, otherwise it is dropped, never held.
             if (
               api.route === "/school-admin" ||
               api.route === "/school-admin/executive" ||
               api.route === "/school-admin/tech"
             ) {
-              fireOrHoldAdminRoute(api.route, user.id);
+              landOrDropAdminRoute(api.route, user.id);
             }
           }
           return;
@@ -3875,19 +3683,15 @@ export default function Home() {
         // spent: consume the flag so a later reload can never bounce
         // the admin, then fall through to the client-side fallback
         // (which never routes admins — they stay on the Hub and can
-        // reach the portal from the account menu). The early push
-        // above already fired for onboarded-school admins before
-        // this fetch, so a failed detect cannot lose their redirect.
-        // Wave 33 Job D — …unless a route is HELD from the early
-        // path (the modal was open when it was decided): the flag
-        // is the held route's lifeline, so it survives the failed
-        // fetch and the held-push effect fires it when the modal
-        // closes. Without a held route the flag is consumed as
-        // before, so a waiting-for-choice user is not left with
-        // the wizard hidden by a stale flag.
-        if (!heldAdminRouteRef.current) {
-          consumeAdminRoutePending(window.sessionStorage, user.id);
-        }
+        // reach the portal from the account menu). The early
+        // land-or-drop above already ran for onboarded-school
+        // admins before this fetch.
+        // Wave 36 Job B — no held route survives a failed fetch
+        // either: the flag is always consumed here, so a
+        // waiting-for-choice user is not left with the wizard
+        // hidden by a stale flag, and nothing can navigate on a
+        // later modal close.
+        consumeAdminRoutePending(window.sessionStorage, user.id);
       }
       // FALLBACK (client-side detection, pre-Dec-5 behavior): only
       // used when the API call itself failed. Teachers/admins stay on
@@ -8305,7 +8109,6 @@ export default function Home() {
           // Landing in the portal by choice spends the
           // once-per-sign-in flag, so returning home never bounces.
           if (user?.id) {
-            heldAdminRouteRef.current = null;
             consumeAdminRoutePending(window.sessionStorage, user.id);
           }
           router.push(roleRoute(role));
@@ -8314,21 +8117,12 @@ export default function Home() {
       />
 
       <AuthModal
-        // Wave 33 Job D — the modal never renders over the
-        // onboarding wizard: the Wave 26 effect below closes it
-        // (sets authOpen false) when the wizard mounts, but that
-        // is an effect — one commit still painted the modal on
-        // top of the wizard (Dec 10 re-test: signup68 once had
-        // the Account modal open behind the wizard). Deriving
-        // `open` from the wizard hides the modal in the SAME
-        // commit the wizard appears. The effect stays as the
-        // state cleanup, so authOpen does not stay true while
-        // the wizard is up (which would pop the modal back open
-        // the moment the wizard unmounts).
-        open={
-          authOpen &&
-          !(showOnboardingWizard && wizardMayHideAuthModal(authModalOrigin))
-        }
+        // Wave 36 Job B — open is exactly authOpen. Nothing
+        // derives it from the wizard, detection, or version
+        // state: those completing must never hide the modal.
+        // The wizard waits behind it (onboardingWizardVisible)
+        // and mounts only after the user closes this modal.
+        open={authOpen}
         onClose={() => {
           setAuthOpen(false);
           setAuthAccountSection(null);
@@ -8386,7 +8180,7 @@ export default function Home() {
         onboardingSetupOpen={onboardingSetupOpen}
         pendingTeacher={pendingTeacher}
         pendingSchoolName={pendingMembership?.schoolName ?? null}
-        onPortalNavigate={cancelHeldAdminRouteForManualOpen}
+        onPortalNavigate={spendAdminRoutePending}
         // Wave 29 Job B — tri-state: undefined while school
         // detection is still in flight (the modal shows "Loading
         // your plan…" instead of the Free copy), null once
@@ -8400,8 +8194,9 @@ export default function Home() {
         }
         onAuthChanged={refreshAuth}
         // Wave 29 Job A — the account this modal session just
-        // created: the one-shot early close (closeModalForNewAccount
-        // above) fires on it as soon as the wizard is pending.
+        // created: the wizard gate's just-created bypass reads
+        // it. Wave 36 Job B — it never closes this modal; the
+        // wizard mounts after the user closes it.
         onSignUpSuccess={(id) => setSignedUpUserId(id)}
         style={style}
         onStyleChange={setStyle}
@@ -8409,13 +8204,14 @@ export default function Home() {
 
       {/* Onboarding wizard (Wave 8, Worker B's component — loaded
           lazily above, so this renders nothing until the file has
-          landed). Mounts only when showOnboardingWizard holds:
+          landed). Mounts only when onboardingWizardVisible holds
+          (the setup gate, and the Account modal closed by the user):
           signed in, profile loaded, onboarding not completed, school
           detection settled, no admin redirect pending or taken, and
           not dismissed this session. onDone refreshes the profile so
           the gate re-evaluates from the stored row; onSkip hides it
           for this session only. */}
-      {showOnboardingWizard && OnboardingWizard !== null && (
+      {onboardingWizardVisible && OnboardingWizard !== null && (
         <OnboardingWizard
           email={user?.email ?? null}
           // Wave 15 Job 1: the verified active school detection
@@ -8467,11 +8263,10 @@ export default function Home() {
             }
           }}
           onDone={() => {
-            // Wave 35 Job B — finishing setup is the landing
-            // decision (Enter your portal / Continue home): spend
-            // the once-per-sign-in flag so returning home from the
+            // Finishing setup is the landing decision (Enter
+            // your portal / Continue home): spend the
+            // once-per-sign-in flag so returning home from the
             // portal never bounces back into it.
-            heldAdminRouteRef.current = null;
             if (user?.id) {
               consumeAdminRoutePending(window.sessionStorage, user.id);
             }
@@ -8490,9 +8285,8 @@ export default function Home() {
             clearTrialRoleLocally(onboardingLocalStorage());
             clearVerifiedTrialCodeLocally(onboardingLocalStorage());
             // Wave 32 Job F — the just-created id clears here:
-            // setup resolved, so the modal close rules and the
-            // wizard gate's bypass stand down — a later manual
-            // modal open is never auto-closed by them.
+            // setup resolved, so the wizard gate's bypass stands
+            // down.
             setSignedUpUserId(null);
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
@@ -8517,8 +8311,7 @@ export default function Home() {
             clearTrialRoleLocally(onboardingLocalStorage());
             clearVerifiedTrialCodeLocally(onboardingLocalStorage());
             // Wave 32 Job F — the just-created id clears here
-            // too: a skipped setup must not keep auto-closing a
-            // modal the user deliberately re-opens (Wave 19).
+            // too: setup was skipped, the bypass stands down.
             setSignedUpUserId(null);
             setOnboardingDismissed(true);
             setForceShowOnboarding(false);
@@ -8557,7 +8350,6 @@ export default function Home() {
             setTrialRole(verified.role);
             saveTrialRoleLocally(onboardingLocalStorage(), verified.role);
             setPreAuthWizardOpen(false);
-            setAuthModalOrigin("sign-in-flow");
             setAuthInitialMode("signup");
             setAuthOpen(true);
           }}

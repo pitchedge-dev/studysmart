@@ -285,26 +285,20 @@ export function isRecentlyCreatedProfile(
 }
 
 /**
- * Wave 33 Job D — whether a decided once-per-sign-in admin
- * route may fire RIGHT NOW, or must be held for a later moment.
+ * Whether a decided once-per-sign-in admin route may fire RIGHT
+ * NOW (immediately, with nothing in the way).
  *
- * ROOT CAUSE it fixes (Dec 10 re-test F5/F2, deployment
- * 6e27faf): the admin redirect (router.push to /school-admin)
- * fires the moment school detection decides it — including
- * while the Account modal is still open showing "Loading your
- * version…" for a teacher/admin who just signed in through
- * that modal. The navigation unmounts the home page, so the
- * tester sees the modal close BY ITSELF (F5, 5 times) — or,
- * when the push wins the race before the modal's post-sign-in
- * account view ever paints, no modal at all (F2). The modal
- * never closes itself: the redirect closes it by navigating
- * away. The redirect is therefore HELD while the modal is open
- * (and while the wizard is showing, or the account is
- * just-created — the wizard, not the portal, is that account's
- * next step), and fires when the modal closes. The once-per-
- * sign-in flag is NOT consumed while held, so the decision
- * survives until the modal closes — the redirect is deferred,
- * never dropped. Pure and unit-tested (lib/w33-job-d.test.ts).
+ * Wave 36 Job B: a false answer means the caller DROPS the
+ * route (consumes the once-per-sign-in flag, stores nothing) —
+ * it is never held to fire when a modal closes. History: the
+ * redirect once fired underneath the open Account modal (the
+ * modal looked self-closing), then was held and fired on modal
+ * close (closing the auto-opened post-sign-in modal redirected
+ * A/B in the Dec 11 re-test). Closing a modal must never
+ * navigate, so the only landing left is this immediate one —
+ * sign-in completed with no modal open, no wizard up/pending,
+ * not just-created, flag still pending. Pure and unit-tested
+ * (lib/w33-job-d.test.ts, lib/w36-job-b.test.ts).
  */
 export function shouldFireAdminRedirect(input: {
   /** The Account modal is open right now. */
