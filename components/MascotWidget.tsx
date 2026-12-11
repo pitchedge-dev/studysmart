@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Egg, Moon, Shield, Skull, Sparkles } from "lucide-react";
 import {
   isMascotSleepy,
@@ -97,7 +97,15 @@ export default function MascotWidget({
   // the egg's hatched state — the XP tier alone contradicted it.
   const display = mascotDisplay(
     balance,
-    eggActive && egg ? (egg.hatched ? "hatched" : "unhatched") : "legacy"
+    eggActive && egg
+      ? egg.hatched
+        ? "hatched"
+        : "unhatched"
+      : // Signed out (Wave 36 Job C): no account, no egg — generic
+        // egg copy, never an XP tier or an "Evolved!" story.
+        !userId
+        ? "guest"
+        : "legacy"
   );
   const tier = display.tier;
   const { next, remaining } = display;
@@ -107,9 +115,17 @@ export default function MascotWidget({
   // Egg-aware path: the freeze lives on the egg; legacy path: the shop.
   const shieldsOwned = eggActive && egg ? egg.shieldsOwned : shop.shieldsOwned;
 
-  // Celebration animation when the tier changes upward.
+  // Celebration animation when the tier changes upward — only on a
+  // real change after mount (Wave 36 Job C). This effect used to
+  // fire on first render too, so every mount — including the
+  // signed-out home, where there is no mascot at all — flashed
+  // "Evolved!" next to a brand-new egg.
   const tierName = tier.tier;
+  const prevTierRef = useRef<string | null>(null);
   useEffect(() => {
+    const prev = prevTierRef.current;
+    prevTierRef.current = tierName;
+    if (prev === null || prev === tierName || !userId) return;
     setCelebrating(true);
     const id = window.setTimeout(() => setCelebrating(false), 2500);
     return () => window.clearTimeout(id);
@@ -261,7 +277,7 @@ export default function MascotWidget({
           )}
           <p className="mt-1 text-xs font-semibold text-ink-400">
             {balance.toLocaleString()} XP · {shownStreak}-day streak
-            {next && !dead ? ` · ${remaining} XP to ${next.tier}` : dead || (eggActive && egg && !egg.hatched) ? "" : " · Top tier reached!"}
+            {next && !dead ? ` · ${remaining} XP to ${next.tier}` : dead || !userId || (eggActive && egg && !egg.hatched) ? "" : " · Top tier reached!"}
           </p>
           {eggActive && egg && egg.hatched && !dead && (
             <p className="mt-1 text-xs font-semibold text-ink-400">

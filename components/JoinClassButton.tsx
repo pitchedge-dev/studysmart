@@ -4,6 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { GraduationCap, Loader2, Plus } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
 import { normalizeClassCode } from "@/lib/classCodes";
+import {
+  joinedClassFromJoin,
+  mergeJoinedClasses,
+  type JoinedClass,
+} from "@/lib/joinedClasses";
+
+export type { JoinedClass };
 
 /**
  * Join Class (Wave 8, Dec 6 2026 — Worker C). Rendered inside the
@@ -26,14 +33,6 @@ import { normalizeClassCode } from "@/lib/classCodes";
  * list shows the class name + code honestly, with no invented
  * number.
  */
-
-export type JoinedClass = {
-  id: string;
-  code: string;
-  name: string;
-  schoolName: string | null;
-  joinedAt: string | null;
-};
 
 export default function JoinClassButton({
   initialCode,
@@ -58,6 +57,15 @@ export default function JoinClassButton({
   const [classes, setClasses] = useState<JoinedClass[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const initialConsumed = useRef(false);
+  // Wave 36 Job C — the Dec 11 re-test joined a class and My Tasks
+  // still said "haven't joined a class yet": the post-join refetch
+  // could return a cached empty list, or a slower pre-join load
+  // could land after it and overwrite it. Classes the join route
+  // confirmed this session are kept here and merged into every
+  // load (lib/joinedClasses.ts), loads are no-store, and a
+  // generation counter drops stale loads entirely.
+  const justJoinedRef = useRef<JoinedClass[]>([]);
+  const loadGenerationRef = useRef(0);
 
   useEffect(() => {
     if (initialConsumed.current) return;
@@ -70,27 +78,41 @@ export default function JoinClassButton({
   }, [initialCode, onInitialCodeConsumed]);
 
   const loadMine = useCallback(async () => {
+    const generation = ++loadGenerationRef.current;
+    const current = () => loadGenerationRef.current === generation;
     setListError(null);
+    // A failed load must never erase a class the join route just
+    // confirmed — show those, and only surface the error when there
+    // is nothing truthful to list.
+    const fail = (message: string) => {
+      if (!current()) return;
+      const known = mergeJoinedClasses([], justJoinedRef.current);
+      setClasses(known);
+      setListError(known.length > 0 ? null : message);
+    };
     try {
-      const res = await authedFetch("/api/classes/mine");
+      // no-store: the list right after a join must be the server's
+      // current enrollments, never a cached pre-join empty list.
+      const res = await authedFetch("/api/classes/mine", {
+        cache: "no-store",
+      });
       const data = (await res.json()) as {
         ok?: boolean;
         classes?: JoinedClass[];
         error?: string;
       };
+      if (!current()) return;
       if (!res.ok || data.ok !== true || !Array.isArray(data.classes)) {
-        setClasses([]);
-        setListError(
+        fail(
           typeof data.error === "string" && data.error
             ? data.error
             : "Could not load your classes right now — try reloading the page.",
         );
         return;
       }
-      setClasses(data.classes);
+      setClasses(mergeJoinedClasses(data.classes, justJoinedRef.current));
     } catch {
-      setClasses([]);
-      setListError(
+      fail(
         "Could not load your classes right now — try reloading the page.",
       );
     }
@@ -126,11 +148,32 @@ export default function JoinClassButton({
       };
       setBusy(false);
       if (res.ok && data.ok === true) {
-        setNotice(
-          `You're in ${typeof data.className === "string" && data.className ? data.className : normalized}!`,
-        );
+        const className =
+          typeof data.className === "string" && data.className
+            ? data.className
+            : normalized;
+        setNotice(`You're in ${className}!`);
         setCode("");
         setOpen(false);
+        // Show the confirmed class at once (Wave 36 Job C), then
+        // refetch: the server list replaces this entry with the
+        // real row, and the merge keeps it even if the refetch
+        // lags behind the enrollment it just wrote.
+        const joined = joinedClassFromJoin({
+          className,
+          classCode:
+            typeof data.classCode === "string" && data.classCode
+              ? data.classCode
+              : normalized,
+        });
+        justJoinedRef.current = mergeJoinedClasses(
+          justJoinedRef.current,
+          [joined],
+        );
+        setClasses((prev) =>
+          mergeJoinedClasses(prev ?? [], justJoinedRef.current),
+        );
+        setListError(null);
         await loadMine();
         return;
       }
@@ -144,6 +187,14 @@ export default function JoinClassButton({
             ? data.error
             : "Could not join that class — try again.",
       );
+      // "Already in that class" means the list below is stale —
+      // refresh it so it shows the class the student is in.
+      if (
+        typeof data.reason === "string" &&
+        /already in that class/i.test(data.reason)
+      ) {
+        await loadMine();
+      }
     } catch {
       setBusy(false);
       setNotice("Could not reach StudySMART to join that class — try again.");
@@ -240,7 +291,7 @@ export default function JoinClassButton({
           <ul className="mt-2 space-y-2">
             {classes.map((c) => (
               <li
-                key={c.id}
+                key={c.id || c.code}
                 className="flex items-center gap-2.5 rounded-xl border border-ink-100 bg-white px-3 py-2.5 dark:border-ink-700 dark:bg-ink-800"
               >
                 <GraduationCap className="h-4 w-4 shrink-0 text-indigo-600" aria-hidden />

@@ -85,8 +85,12 @@ export function buyStreakShield(xp: number, shieldsOwned: number): { xp: number;
 
 /** Which mascot story the widget is telling (Wave 35 Job D):
  *  "legacy" = no egg entity (XP tier alone), "unhatched" = the
- *  account's egg has not hatched, "hatched" = it has. */
-export type MascotPhase = "legacy" | "unhatched" | "hatched";
+ *  account's egg has not hatched, "hatched" = it has, "guest" =
+ *  signed out (Wave 36 Job C — no account, no egg of their own, so
+ *  a generic egg and no XP-tier story: the signed-out home used to
+ *  read "Evolved! A brand-new mascot egg." as if a pet had just
+ *  evolved for a visitor who has none). */
+export type MascotPhase = "legacy" | "unhatched" | "hatched" | "guest";
 
 export type MascotDisplay = {
   tier: (typeof MASCOT_TIERS)[number];
@@ -114,6 +118,17 @@ export type MascotDisplay = {
  */
 export function mascotDisplay(xp: number, phase: MascotPhase): MascotDisplay {
   const balance = Math.max(0, Math.floor(xp));
+  if (phase === "guest") {
+    // Signed out: a generic egg, whatever XP the device happens to
+    // carry — the visitor has no mascot yet and nothing has evolved.
+    return {
+      tier: MASCOT_TIERS[0],
+      blurb:
+        "A mascot egg. Sign in to get your own — it hatches after a 1-day streak.",
+      next: null,
+      remaining: 0,
+    };
+  }
   if (phase === "unhatched") {
     return {
       tier: MASCOT_TIERS[0],

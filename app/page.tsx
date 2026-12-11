@@ -349,6 +349,7 @@ import GroupWhiteboard from "@/components/GroupWhiteboard";
 import SilentHelpButton from "@/components/SilentHelpButton";
 import SeatingLock from "@/components/SeatingLock";
 import ConfessionsPoll from "@/components/ConfessionsPoll";
+import { guidePollPeriod, guidePollTopics } from "@/lib/classPoll";
 import ParentReport from "@/components/ParentReport";
 import { todayKey } from "@/lib/activity";
 import type { AutopsyAttempt } from "@/lib/autopsy";
@@ -6060,7 +6061,11 @@ export default function Home() {
           {matchedSchool ? (
             <>
               <SchoolBranding school={matchedSchool} />
+              {/* Keyed per account (Wave 36 Job C): an account switch
+                  remounts, so the joined-classes list (and any
+                  just-joined entry) never carries across accounts. */}
               <JoinClassButton
+                key={user?.id ?? "signed-out"}
                 initialCode={pendingClassCode}
                 onInitialCodeConsumed={() => setPendingClassCode(null)}
               />
@@ -6078,7 +6083,11 @@ export default function Home() {
                   your teacher gave you.
                 </p>
               </div>
+              {/* Keyed per account (Wave 36 Job C): an account switch
+                  remounts, so the joined-classes list (and any
+                  just-joined entry) never carries across accounts. */}
               <JoinClassButton
+                key={user?.id ?? "signed-out"}
                 initialCode={pendingClassCode}
                 onInitialCodeConsumed={() => setPendingClassCode(null)}
               />
@@ -7971,9 +7980,14 @@ export default function Home() {
               onExit={() => setCelebration("Test mode off — good luck!")}
             />
           </div>
+          {/* Wave 36 Job C: period/topics via the shared helpers, so
+              this inline poll and the one on the shared guide page
+              (/guide/[id]) are the identical poll — classmates who
+              open the published guide vote in these same totals. */}
           <ConfessionsPoll
-            period={`guide-${result.guideTitle ?? "study"}`}
-            topics={(result.modules ?? []).map((m) => m.title)}
+            period={guidePollPeriod(result.guideTitle)}
+            periodLabel={result.guideTitle ?? "this guide"}
+            topics={guidePollTopics(result.modules)}
             userId={user?.id ?? null}
             onGroupReview={(topic) => {
               setInputText(topic);
