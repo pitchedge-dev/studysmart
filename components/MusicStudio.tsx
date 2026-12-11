@@ -27,10 +27,16 @@ import MusicStudioExtras from "@/components/MusicStudioExtras";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { announceReviewMilestone } from "@/lib/reviews";
 import {
-  MAX_ATTACHMENTS_PER_MESSAGE,
   processHomeworkFile,
   type PreparedAttachment,
 } from "@/lib/homeworkUploads";
+import {
+  batchErrorMessage,
+  chunkByCharBudget,
+  processFilesInBatch,
+  type BatchProgress,
+} from "@/lib/imageUploadBatch";
+import UploadProgressBar from "@/components/UploadProgressBar";
 import {
   buildScorecardSummary,
   centsBetween,
@@ -312,6 +318,7 @@ export default function MusicStudio({
    *  async) — shown so the student sees something is happening
    *  between picking the file and the attachment appearing. */
   const [attachBusy, setAttachBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
   const [instrument, setInstrument] = useState<MusicInstrument | "">("");
   const [part, setPart] = useState<MusicPart | "">("");
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -474,32 +481,26 @@ export default function MusicStudio({
   // ---- Upload handling (same patterns as lib/homeworkUploads.ts) --------------
   async function handlePickedFiles(files: FileList | null): Promise<void> {
     if (!files || files.length === 0) return;
+    // Wave 38 Job C — no count cap; batch with progress, every
+    // file staged or plainly errored.
     setAttachError(null);
     setAttachBusy(true);
     try {
-      // Count files added in THIS pick: `attachments` is the state
-      // captured when the handler started, so reading its length
-      // inside this async loop would let one multi-file pick add
-      // more than the cap (stale closure — the state updates from
-      // the first file are not visible yet when the second is
-      // checked).
-      let added = 0;
-      for (const file of Array.from(files)) {
-        if (attachments.length + added >= MAX_ATTACHMENTS_PER_MESSAGE) {
-          setAttachError(
-            `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`
-          );
-          break;
-        }
-        const result = await processHomeworkFile(file);
-        if ("error" in result) {
-          setAttachError(result.error);
-        } else {
-          added += 1;
-          setAttachments((prev) => [...prev, result.attachment]);
-        }
-      }
+      const { values, errors } = await processFilesInBatch<File, PreparedAttachment>(
+        Array.from(files),
+        async (file) => {
+          const result = await processHomeworkFile(file);
+          return "error" in result
+            ? { error: result.error }
+            : { value: result.attachment };
+        },
+        setUploadProgress,
+      );
+      if (values.length > 0) setAttachments((prev) => [...prev, ...values]);
+      const notice = batchErrorMessage(errors);
+      if (notice) setAttachError(notice);
     } finally {
+      setUploadProgress(null);
       setAttachBusy(false);
     }
   }
@@ -560,30 +561,50 @@ export default function MusicStudio({
       // body first, then the signed-in profile — so the fingering
       // hints are worded for this student even before an owner
       // threads the prop down. Signed out, plain fetch + default.
-      const res = await authedFetch("/api/music-part", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          instrument,
-          part,
-          title: pieceTitle.trim() || "Untitled piece",
-          audioUrl: audioUrl.trim() || undefined,
-          attachments: bodyAttachments,
-          ageTier,
-        }),
-      });
-      const data = (await res.json()) as {
-        notes?: MusicNote[];
-        error?: string;
-      };
-      if (!res.ok || !data.notes) {
-        setGenError(
-          data.error ??
-            "The part breakdown could not be generated. Please try again."
-        );
-        return;
+      // Chunked sends (Wave 38): attachments travel in batches
+      // under the body budget; notes from every batch are merged
+      // (deduped) so no image is dropped however many there are.
+      const batches = chunkByCharBudget(bodyAttachments, (a) =>
+        ("dataUrl" in a && typeof a.dataUrl === "string" ? a.dataUrl.length : 0) +
+        ("text" in a && typeof a.text === "string" ? a.text.length : 0),
+      );
+      const mergedNotes: MusicNote[] = [];
+      const seenNotes = new Set<string>();
+      for (const batch of batches.length > 0 ? batches : [[]]) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await authedFetch("/api/music-part", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            instrument,
+            part,
+            title: pieceTitle.trim() || "Untitled piece",
+            audioUrl: audioUrl.trim() || undefined,
+            attachments: batch,
+            ageTier,
+          }),
+        });
+        // eslint-disable-next-line no-await-in-loop
+        const data = (await res.json()) as {
+          notes?: MusicNote[];
+          error?: string;
+        };
+        if (!res.ok || !data.notes) {
+          setGenError(
+            data.error ??
+              "The part breakdown could not be generated. Please try again."
+          );
+          return;
+        }
+        for (const note of data.notes) {
+          const key = JSON.stringify(note);
+          if (!seenNotes.has(key)) {
+            seenNotes.add(key);
+            mergedNotes.push(note);
+          }
+        }
       }
-      setNotes(data.notes);
+      setNotes(mergedNotes);
       setStage(1);
     } catch {
       setGenError(
@@ -1230,7 +1251,8 @@ export default function MusicStudio({
                 ))}
               </ul>
             )}
-            {attachBusy && (
+            <UploadProgressBar progress={uploadProgress} />
+            {attachBusy && !uploadProgress && (
               <p className="mt-2 text-sm text-ink-500">
                 Reading your file…
               </p>

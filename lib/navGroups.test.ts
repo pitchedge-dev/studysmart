@@ -253,17 +253,22 @@ check("action items keep their own name in every tier; plain home items take the
 });
 
 // Wave 8: hidden sections — individual learners never see Tasks.
-check("visibleNavGroups: no filter returns the full nav", () => {
-  assert.strictEqual(visibleNavGroups(), NAV_GROUPS);
-  assert.strictEqual(visibleNavGroups([]), NAV_GROUPS);
+check("visibleNavGroups: default hides the staff Teacher group (Wave 38)", () => {
+  // Students/guests/unknown accounts see NO Teacher links; only an
+  // explicit staff flag reveals the group, and then it is complete.
+  assert.ok(!visibleNavGroups().some((g) => g.id === "teacher"));
+  assert.ok(!visibleNavGroups([]).some((g) => g.id === "teacher"));
+  const staff = visibleNavGroups(undefined, true, { canSeeTeacherPortal: true });
+  assert.deepStrictEqual(
+    staff.map((g) => g.id),
+    NAV_GROUPS.map((g) => g.id),
+  );
 });
 
 check("visibleNavGroups: hiding tasks drops only the My Tasks row", () => {
-  const visible = visibleNavGroups(["tasks"]);
+  const visible = visibleNavGroups(["tasks"], true, { canSeeTeacherPortal: true });
   const allKeys = visible.flatMap((g) => g.items.map((i) => i.key));
   assert.ok(!allKeys.includes("my-tasks"));
-  // Everything else survives, groups included (You keeps Progress
-  // + Achievements, so no group is dropped for this filter).
   assert.strictEqual(visible.length, NAV_GROUPS.length);
   assert.strictEqual(
     allKeys.length,
@@ -305,8 +310,8 @@ check("You menu ends with Give feedback + Sign out, in that order", () => {
 });
 
 check("visibleNavGroups: signed in keeps Give feedback + Sign out", () => {
-  const visible = visibleNavGroups(undefined, true);
-  assert.strictEqual(visible, NAV_GROUPS);
+  const visible = visibleNavGroups(undefined, true, { canSeeTeacherPortal: true });
+  assert.deepStrictEqual(visible.map((g) => g.id), NAV_GROUPS.map((g) => g.id));
   const keys = visible.flatMap((g) => g.items.map((i) => i.key));
   assert.ok(keys.includes("give-feedback"));
   assert.ok(keys.includes("sign-out"));
@@ -317,10 +322,11 @@ check("visibleNavGroups: signed out hides Sign out, keeps Give feedback", () => 
   const keys = visible.flatMap((g) => g.items.map((i) => i.key));
   assert.ok(keys.includes("give-feedback"), "guests can still give feedback");
   assert.ok(!keys.includes("sign-out"), "guests must not see Sign out");
-  // Everything else survives — only that one row goes.
+  // Sign out + the staff Teacher group go; everything else survives.
+  const teacherItems = NAV_GROUPS.find((g) => g.id === "teacher")!.items.length;
   assert.strictEqual(
     keys.length,
-    NAV_GROUPS.flatMap((g) => g.items).length - 1,
+    NAV_GROUPS.flatMap((g) => g.items).length - 1 - teacherItems,
   );
 });
 

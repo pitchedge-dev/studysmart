@@ -403,21 +403,17 @@ assert.throws(
   // silently complete.
   assert.ok(validateFullGame(game, 25).some((p) => p.includes("Expected 25")));
 }
-// Images: the per-game cap is 6 (was 3) — text files were already
-// uncapped in count, so the step-1 "upload images/PDFs" input can
-// carry more photos into the vision read.
+// Images: NO per-game count cap (Wave 38 Job C) — every attached
+// image is kept; only the total request payload is bounded, with
+// a plain error instead of a silent slice.
 {
-  assert.strictEqual(MAX_GAME_IMAGES, 6);
-  const six = Array.from(
-    { length: 6 },
+  assert.strictEqual(MAX_GAME_IMAGES, Number.POSITIVE_INFINITY);
+  const many = Array.from(
+    { length: 25 },
     (_, i) => `data:image/png;base64,AAA${i}`
   );
-  assert.strictEqual(parseGameImages({ images: six }).images.length, 6);
-  assert.strictEqual(
-    parseGameImages({ images: [...six, "data:image/png;base64,AAA6"] }).images
-      .length,
-    6
-  );
+  assert.strictEqual(parseGameImages({ images: many }).images.length, 25);
+  assert.ok(parseGameImages({ images: [...many, "not-an-image"] }).error);
 }
 
 // --- canGenerateGame: the image-only failure ---------------------------
@@ -609,8 +605,7 @@ assert.ok(
     .error !== undefined
 );
 assert.strictEqual(parseGameImages({ images: [realDataUrl, realDataUrl, realDataUrl, realDataUrl] }).images.length, 4);
-// Wave 15: the per-game image cap is 6 (was 3) — seven images keep
-// the first six.
+// Wave 38: no per-game image count cap — seven images all keep.
 assert.strictEqual(
   parseGameImages({
     images: [
@@ -623,7 +618,7 @@ assert.strictEqual(
       realDataUrl,
     ],
   }).images.length,
-  6
+  7
 );
 // The message sent to the vision model carries the image as an
 // image content part (not inlined into the text).

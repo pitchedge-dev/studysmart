@@ -128,10 +128,15 @@ check("mobile menu sees exactly the sections the desktop nav sees", () => {
     forIndividual.length > 0 && forIndividual.length <= NAV_GROUPS.length,
     "filtering must keep the other groups"
   );
+  // Wave 38: no staff flag = no Teacher group in either nav.
+  assert.ok(
+    !visibleNavGroups(undefined).some((g) => g.id === "teacher"),
+    "default nav must not offer Teacher links"
+  );
   assert.deepStrictEqual(
-    visibleNavGroups(undefined),
-    NAV_GROUPS,
-    "no filter means the full nav"
+    visibleNavGroups(undefined, true, { canSeeTeacherPortal: true }).map((g) => g.id),
+    NAV_GROUPS.map((g) => g.id),
+    "staff flag means the full nav"
   );
 });
 

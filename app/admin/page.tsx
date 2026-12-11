@@ -1,7 +1,16 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { getMyProfile, getSupabase } from "@/lib/supabase";
+import { isStudentRole } from "@/lib/portalGuard";
+
 /**
- * /admin — founder admin index (Wave 38 Job B). The tabs themselves
- * are passcode-gated (OUTREACH_PASSCODE cookie, lib/outreachAuth.ts);
- * this page only links them, so it shows nothing sensitive.
+ * /admin — founder admin index (Wave 38 Jobs B+C+D). A signed-in
+ * student is blocked and redirected to the Study Hub. Everyone
+ * else sees links to the founder tabs; each tab itself is
+ * passcode-gated (OUTREACH_PASSCODE cookie, lib/outreachAuth.ts),
+ * so this page shows nothing sensitive.
  */
 
 const TABS = [
@@ -21,9 +30,61 @@ const TABS = [
     blurb:
       "Every real review — pin the best to the Praise for StudySMART wall, hide the rest.",
   },
+  {
+    href: "/admin/codes",
+    label: "Codes & QR",
+    blurb:
+      "Scholar, VIP, school role, and classroom codes — search, copy, QR PNG, revoke, create.",
+  },
+  {
+    href: "/admin/name-flags",
+    label: "Name Flags",
+    blurb: "Blocked username and display-name attempts, flagged for review.",
+  },
 ];
 
 export default function AdminIndexPage() {
+  const router = useRouter();
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const sb = getSupabase();
+        const session = sb
+          ? (await sb.auth.getSession()).data.session
+          : null;
+        if (session?.user) {
+          const profile = await getMyProfile(session.user.id).catch(
+            () => null,
+          );
+          if (
+            !cancelled &&
+            isStudentRole(profile?.onboarding_school_role ?? null)
+          ) {
+            router.replace("/");
+            return;
+          }
+        }
+      } catch {
+        // Fall through to the passcode-gated tabs.
+      }
+      if (!cancelled) setChecking(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  if (checking) {
+    return (
+      <main className="mx-auto max-w-5xl p-4">
+        <p className="text-ink-600 dark:text-ink-300">Checking access…</p>
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto max-w-4xl p-4 sm:p-6">
       <h1 className="text-2xl font-extrabold tracking-tight text-ink-900 dark:text-white">

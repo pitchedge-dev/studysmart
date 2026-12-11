@@ -24,6 +24,7 @@ import {
   type Profile,
 } from "@/lib/supabase";
 import { applyStyle, getStyle, type StyleId } from "@/lib/style";
+import { studentRedirectForPath } from "@/lib/portalGuard";
 import TeacherPortalNav from "@/components/TeacherPortalNav";
 import AuthModal from "@/components/AuthModal";
 import {
@@ -106,6 +107,15 @@ export default function TechPortalPage() {
   const [token, setToken] = useState<string | null>(null);
   const [school, setSchool] = useState<RegisteredSchool | null>(null);
   const [membership, setMembership] = useState<SchoolMembership | null>(null);
+  // Wave 38 Job C — a student who opens this portal URL directly
+  // is blocked and redirected to the Study Hub (staff without
+  // access keep the honest blocked page below).
+  useEffect(() => {
+    if (membership && studentRedirectForPath("/school-admin/tech", membership.role)) {
+      router.replace("/");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [membership?.role]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

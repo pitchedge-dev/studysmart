@@ -32,6 +32,11 @@
  * client component.
  */
 
+import {
+  IMAGE_COMPRESSION_STEPS,
+  IMAGE_TARGET_DATA_URL_CHARS,
+} from "./imageUploadBatch";
+
 export type ChatAttachmentKind = "image" | "text" | "pdf";
 
 /** One attachment as it arrives in the /api/chat request body. */
@@ -55,12 +60,19 @@ export interface ChatAttachment {
   truncated?: boolean;
 }
 
-/** Max attachments (images + files together) on one message. */
-export const MAX_ATTACHMENTS_PER_MESSAGE = 3;
-/** Max images on one message (the same cap — images count toward it). */
-export const MAX_IMAGES_PER_MESSAGE = 3;
-/** Max original image file size, before resizing (5 MB). */
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+/** Wave 38 Job C — NO file-count cap: attach as many images/files
+ *  as you like. Sends are chunked under the per-request body
+ *  budget instead (lib/imageUploadBatch.ts). These constants stay
+ *  only so older imports keep compiling; nothing enforces them. */
+export const MAX_ATTACHMENTS_PER_MESSAGE = Number.POSITIVE_INFINITY;
+export const MAX_IMAGES_PER_MESSAGE = Number.POSITIVE_INFINITY;
+/** No original-size cap either: oversized images are compressed
+ *  in the browser (step-down ladder) before sending. */
+export const MAX_IMAGE_BYTES = Number.POSITIVE_INFINITY;
+/** Per-request total attachment budget (chars of JSON). The
+ *  client chunks sends under this; a forged/oversized single
+ *  request gets a plain error, never a silent drop. */
+export const MAX_ATTACHMENT_BATCH_CHARS = 3_800_000;
 /** Images are downscaled to at most this many px on the long edge. */
 export const MAX_IMAGE_LONG_EDGE = 1024;
 /** JPEG quality for the resized image (0.8). */
@@ -134,9 +146,10 @@ export function validateAttachmentFile(file: {
   if (!isImage && !isText && !isPdf) {
     return "That file type isn't supported — attach an image (JPG, PNG, WebP or GIF), a text file (.txt or .md), or a PDF.";
   }
-  if (isImage && file.size > MAX_IMAGE_BYTES) {
-    return "That image is over 5 MB — try a smaller photo or take it again.";
-  }
+  // No size rejection: images are compressed client-side however
+  // large the original is (Wave 38 Job C). A file the browser
+  // cannot decode gets its plain per-file error at read time.
+  void isImage;
   return null;
 }
 
@@ -232,20 +245,24 @@ export function normalizeChatAttachments(raw: unknown): {
       error: "Attachments must be a list.",
     };
   }
-  if (raw.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+  // No count cap (Wave 38 Job C). The one honest server limit is
+  // the total size of THIS request; the client chunks larger
+  // sends into batches under it, so hitting this means a forged
+  // or unchunked request — answered plainly, nothing dropped.
+  const batchChars = raw.reduce((n, a) => {
+    if (typeof a !== "object" || a === null) return n;
+    const entry = a as ChatAttachmentInput;
+    return (
+      n +
+      (typeof entry.dataUrl === "string" ? entry.dataUrl.length : 0) +
+      (typeof entry.text === "string" ? entry.text.length : 0)
+    );
+  }, 0);
+  if (batchChars > MAX_ATTACHMENT_BATCH_CHARS) {
     return {
       attachments: [],
-      error: `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`,
-    };
-  }
-  const imageCount = raw.filter(
-    (a) =>
-      typeof a === "object" && a !== null && (a as ChatAttachmentInput).kind === "image"
-  ).length;
-  if (imageCount > MAX_IMAGES_PER_MESSAGE) {
-    return {
-      attachments: [],
-      error: `You can attach up to ${MAX_IMAGES_PER_MESSAGE} images per message.`,
+      error:
+        "Those attachments are too large to send in one batch — send them in smaller groups and every one will be read.",
     };
   }
   const out: ChatAttachment[] = [];
@@ -385,17 +402,26 @@ function loadImage(file: File): Promise<HTMLImageElement> {
  *  small enough to send with the chat message. */
 export async function resizeImageToDataUrl(file: File): Promise<string> {
   const img = await loadImage(file);
-  const { width, height } = computeResizeDimensions(
-    img.naturalWidth,
-    img.naturalHeight
-  );
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("That image couldn't be opened.");
-  ctx.drawImage(img, 0, 0, width, height);
-  return canvas.toDataURL("image/jpeg", IMAGE_JPEG_QUALITY);
+  // Compression ladder (Wave 38 Job C): step size/quality down
+  // until the data URL fits the per-image target, so even a huge
+  // original photo sends. The last step's output is returned
+  // as-is; the server cap error then names the file plainly.
+  let last = "";
+  for (const step of IMAGE_COMPRESSION_STEPS) {
+    const longest = Math.max(img.naturalWidth, img.naturalHeight);
+    const scale = longest > step.maxLongEdge ? step.maxLongEdge / longest : 1;
+    const width = Math.max(1, Math.round(img.naturalWidth * scale));
+    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("That image couldn't be opened.");
+    ctx.drawImage(img, 0, 0, width, height);
+    last = canvas.toDataURL("image/jpeg", step.quality);
+    if (last.length <= IMAGE_TARGET_DATA_URL_CHARS) return last;
+  }
+  return last;
 }
 
 /** Downscale an image to a SMALL thumbnail (at most 320px on the

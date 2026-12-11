@@ -870,13 +870,13 @@ export function fixGameDescription(
 /** Max facts kept from one photo read (matches the prompt's ask). */
 export const IMAGE_NOTES_MAX_FACTS = 12;
 
-/** Max images per game request (Wave 15: raised from 3 to 6 — the
- *  browser downscales them first; the hosted function body limit is
- *  ~4.5 MB, so each image is also capped by length. Text files
- *  (.pdf/.txt/.md/.csv) have no per-file count cap — only the 50 MB
- *  total — so "unlimited images/PDFs" holds for files; images are
- *  capped by what the vision payload can carry). */
-export const MAX_GAME_IMAGES = 6;
+/** Wave 38 Job C — NO image-count cap per game. The honest limit
+ *  is the total payload of one request (hosted body ~4.5 MB);
+ *  the browser compresses every image first, and a request over
+ *  the total budget gets a plain error naming the limit instead
+ *  of silently dropping images past a count. */
+export const MAX_GAME_IMAGES = Number.POSITIVE_INFINITY;
+export const MAX_GAME_IMAGES_TOTAL_CHARS = 3_800_000;
 export const MAX_GAME_IMAGE_CHARS = 2_000_000;
 
 /** The vision read of attached photos: what the notes actually show. */
@@ -983,15 +983,30 @@ export function parseGameImages(body: Record<string, unknown>): {
   if (raw === undefined) return { images: [] };
   if (!Array.isArray(raw))
     return { images: [], error: "Images must be an array of image data URLs." };
-  const images = raw
-    .filter((v): v is string => typeof v === "string" && v.startsWith("data:image/"))
-    .slice(0, MAX_GAME_IMAGES);
+  const images: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== "string" || !v.startsWith("data:image/")) {
+      return {
+        images: [],
+        error: "One of the attached images couldn't be read — remove it and try again. No images were used.",
+      };
+    }
+    images.push(v);
+  }
   if (images.length === 0)
     return { images: [], error: "No usable images were attached — upload a photo or screenshot image." };
   if (images.some((i) => i.length > MAX_GAME_IMAGE_CHARS)) {
     return {
       images: [],
       error: "One of the images is too large — use a smaller photo or screenshot.",
+    };
+  }
+  const totalChars = images.reduce((n, i) => n + i.length, 0);
+  if (totalChars > MAX_GAME_IMAGES_TOTAL_CHARS) {
+    return {
+      images: [],
+      error:
+        "Those images are too large to send in one batch — remove a few or use smaller photos, and every image you keep will be read.",
     };
   }
   return { images };

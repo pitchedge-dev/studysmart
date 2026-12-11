@@ -24,6 +24,7 @@
 // sign-in: every failure path returns null and the app carries on
 // exactly as before (profile null, email shown).
 
+import { isNameAllowed, safeDisplayName } from "./nameFilter";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AppUser, Profile } from "@/lib/supabase";
 import { PROFILE_COLUMNS, PROFILE_SELECTS } from "./supabase";
@@ -104,9 +105,12 @@ export function deriveProfileIdentity(user: {
     typeof meta.username === "string" ? meta.username : "";
   const emailPrefix =
     typeof user.email === "string" ? user.email.split("@")[0] ?? "" : "";
-  const username = sanitizeUsername(
+  const rawUsername = sanitizeUsername(
     metaUsername.trim() || emailPrefix || "student"
   );
+  // Name filter (Wave 38): a blocked username (typed pre-filter or
+  // via OAuth metadata) never lands on a profile.
+  const username = isNameAllowed(rawUsername) ? rawUsername : "student";
   const metaDisplay =
     typeof meta.display_name === "string" ? meta.display_name.trim() : "";
   // Google OAuth (Wave 15 Job 1): Supabase stores the Google
@@ -136,7 +140,7 @@ export function deriveProfileIdentity(user: {
         : null;
   return {
     username,
-    displayName: metaDisplay || metaFullName || username,
+    displayName: safeDisplayName(metaDisplay || metaFullName || username, username),
     ageTier,
     avatarUrl,
   };
