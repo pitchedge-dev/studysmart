@@ -24,6 +24,10 @@ import { joinSchool as joinSchoolMembership } from "@/lib/schoolSupabase";
 import { authedFetch } from "@/lib/authedFetch";
 import { onboardingLocalStorage } from "@/lib/onboarding";
 import {
+  joinMessageClassName,
+  pendingTeacherWaitingMessage,
+} from "@/lib/accountModalUx";
+import {
   FREE_WELCOME_UPGRADE_LABEL,
   markFreeWelcomePopupSeen,
   WELCOME_CODE_SECTIONS,
@@ -95,7 +99,11 @@ export default function FreeWelcomePopup({
   onClose: () => void;
   /** A code verified and saved: the page refreshes auth and
    *  routes to the portal for this role. */
-  onCodeJoined: (role: OnboardingRole, schoolName: string | null) => void;
+  onCodeJoined: (
+    role: OnboardingRole,
+    schoolName: string | null,
+    ownerBypass: boolean,
+  ) => void;
 }) {
   const [sections, setSections] =
     useState<Record<WelcomeCodeSectionId, SectionState>>(initialSectionState);
@@ -237,16 +245,25 @@ export default function FreeWelcomePopup({
         return;
       }
       const label = ROLE_LABELS[result.role];
-      const success = result.ownerBypass
-        ? `You're in! Owner access unlocked — you're set up as ${label}.`
-        : `You're in! You're set up as ${label} at ${result.schoolName ?? "your school"}.`;
+      // Wave 35 Job B — a teacher join lands PENDING approval:
+      // waiting copy, no "Taking you to your portal", and the
+      // parent is told at once (below) so it refreshes the
+      // pending state without routing or closing this popup.
+      const pendingTeacher =
+        result.role === "teacher" && !result.ownerBypass && result.rosterOk;
+      const success = pendingTeacher
+        ? pendingTeacherWaitingMessage(result.schoolName)
+        : result.ownerBypass
+          ? `You're in! Owner access unlocked — you're set up as ${label}.`
+          : `You're in! You're set up as ${label} at ${result.schoolName ?? "your school"}.`;
       setSection(section.id, {
         busy: false,
         joined: true,
         message: {
           ok: true,
-          text:
-            result.rosterOk || !result.rosterNote
+          text: pendingTeacher
+            ? success
+            : result.rosterOk || !result.rosterNote
               ? `${success} Taking you to your portal…`
               : `${success} ${result.rosterNote} Taking you to your portal…`,
         },
@@ -256,8 +273,12 @@ export default function FreeWelcomePopup({
       // (their plan is no longer Free, so the gate would hide it
       // anyway on return).
       markSeen();
+      if (pendingTeacher) {
+        onCodeJoined(result.role, result.schoolName, result.ownerBypass);
+        return;
+      }
       joinTimerRef.current = window.setTimeout(() => {
-        onCodeJoined(result.role, result.schoolName);
+        onCodeJoined(result.role, result.schoolName, result.ownerBypass);
       }, 1200);
     } catch {
       setSection(section.id, {
@@ -398,9 +419,8 @@ export default function FreeWelcomePopup({
                     </div>
                     {state.message && (
                       <p
-                        className={`mt-2 flex items-start gap-1.5 text-xs font-medium leading-relaxed ${
-                          state.message.ok ? "text-emerald-700" : "text-rose-700"
-                        }`}
+                        role={state.message.ok ? undefined : "alert"}
+                        className={`${joinMessageClassName(state.message.ok)} flex items-start gap-1.5 text-xs leading-relaxed`}
                       >
                         {state.message.ok ? (
                           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />

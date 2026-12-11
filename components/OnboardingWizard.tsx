@@ -13,6 +13,10 @@ import { joinSchool } from "@/lib/schoolSupabase";
 import { membershipFailureMessage } from "@/lib/membershipForVerifiedCode";
 import { isTeacherSeatCapFailure } from "@/lib/roleCodeEntry";
 import {
+  joinMessageClassName,
+  pendingTeacherWaitingMessage,
+} from "@/lib/accountModalUx";
+import {
   clearTrialRoleLocally,
   clearVerifiedTrialCodeLocally,
   clearVerifiedTrialCodeUnlessRole,
@@ -1200,8 +1204,11 @@ export default function OnboardingWizard({
                 below. Every other message stays neutral. */}
             {message && (
               <p
+                role={messageIsError ? "alert" : undefined}
                 className={
-                  messageIsError ? "feedback-wrong" : "feedback-neutral"
+                  messageIsError
+                    ? joinMessageClassName(false)
+                    : "feedback-neutral"
                 }
               >
                 {message}
@@ -1233,12 +1240,33 @@ export default function OnboardingWizard({
 
         {step === "success" && role && (
           <div className="mt-4 space-y-3">
-            <p className="text-sm font-bold">You&apos;re in!</p>
-            <p className="text-sm leading-relaxed text-ink-600">
-              {ownerBypass
-                ? `Owner access unlocked — you're set up as ${roleLabel}.`
-                : `You're set up as ${roleLabel} at ${schoolName ?? "your school"}.`}
-            </p>
+            {/* Wave 35 Job B — a teacher join lands PENDING a
+                School Admin's approval: the success screen says
+                waiting, not "You're in!", and the button stays
+                home instead of entering a portal that is not open
+                yet. Owner bypass / other roles are unchanged. */}
+            {role === "teacher" && !ownerBypass && !joinFailed ? (
+              <>
+                <p className="text-sm font-bold">
+                  Teacher request sent
+                </p>
+                <p
+                  role="status"
+                  className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium leading-relaxed text-amber-900 dark:border-amber-500/40 dark:bg-amber-950 dark:text-amber-100"
+                >
+                  {pendingTeacherWaitingMessage(schoolName)}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-bold">You&apos;re in!</p>
+                <p className="text-sm leading-relaxed text-ink-600">
+                  {ownerBypass
+                    ? `Owner access unlocked — you're set up as ${roleLabel}.`
+                    : `You're set up as ${roleLabel} at ${schoolName ?? "your school"}.`}
+                </p>
+              </>
+            )}
             {savedLocallyOnly && (
               <p className="feedback-neutral">{DEVICE_SAVED_NOTE}</p>
             )}
@@ -1250,10 +1278,16 @@ export default function OnboardingWizard({
             )}
             <button
               type="button"
-              onClick={handleEnterPortal}
+              onClick={
+                role === "teacher" && !ownerBypass && !joinFailed
+                  ? finishWizard
+                  : handleEnterPortal
+              }
               className="btn-primary w-full justify-center"
             >
-              Enter your portal
+              {role === "teacher" && !ownerBypass && !joinFailed
+                ? "Continue to StudySMART"
+                : "Enter your portal"}
             </button>
           </div>
         )}

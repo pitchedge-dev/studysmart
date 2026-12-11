@@ -20,6 +20,7 @@ import {
   type RegisteredSchool,
   type SchoolRole,
 } from "@/lib/school";
+import { teacherRequestsListState } from "@/lib/accountModalUx";
 import {
   addSchoolDomain,
   answerQuestion,
@@ -2388,6 +2389,12 @@ function PlanSection({
   onSchoolChange: (s: RegisteredSchool) => void;
 }) {
   const [members, setMembers] = useState<SchoolMembership[]>([]);
+  // Wave 35 Job B — false until the first roster read lands, so
+  // "Approve teacher accounts" shows Loading instead of the false
+  // "No teacher requests waiting" first paint. Refreshes after
+  // approve/decline keep it true (no loading flash over a list
+  // the admin is already looking at).
+  const [membersLoaded, setMembersLoaded] = useState(false);
   const [codes, setCodes] = useState<VipCodeRow[]>([]);
   const [foundingCount, setFoundingCount] = useState<number | undefined>(undefined);
   // Bulk VIP codes (Dec 5): generate N distinct codes at once.
@@ -2419,6 +2426,7 @@ function PlanSection({
         listSchools().catch(() => []),
       ]);
     setMembers(loadedMembers);
+    setMembersLoaded(true);
     setCodes(loadedCodes);
     setDomains(loadedDomains);
     setInvites(loadedInvites);
@@ -2515,7 +2523,14 @@ function PlanSection({
         <>
           <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
             <h2 className="font-bold text-ink-900 dark:text-white">Approve teacher accounts</h2>
-            {pendingTeachers.length === 0 ? (
+            {teacherRequestsListState({
+              membersLoaded,
+              pendingCount: pendingTeachers.length,
+            }) === "loading" ? (
+              <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+                Loading teacher requests…
+              </p>
+            ) : pendingTeachers.length === 0 ? (
               <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
                 No teacher requests waiting.
               </p>
@@ -2571,7 +2586,11 @@ function PlanSection({
               approved above first; school_admins are not demoted here. */}
           <section className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
             <h2 className="font-bold text-ink-900 dark:text-white">Manage member roles</h2>
-            {members.filter((m) => m.status === "approved").length === 0 ? (
+            {!membersLoaded ? (
+              <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+                Loading members…
+              </p>
+            ) : members.filter((m) => m.status === "approved").length === 0 ? (
               <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
                 No approved members yet.
               </p>
