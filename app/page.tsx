@@ -276,6 +276,8 @@ import {
   shouldShowFreeWelcomePopup,
 } from "@/lib/freeWelcomePopup";
 import FreeWelcomePopup from "@/components/FreeWelcomePopup";
+import PraiseForStudySMART from "@/components/PraiseForStudySMART";
+import ReviewPromptHost from "@/components/ReviewPromptHost";
 import {
   isPendingTeacherMembership,
   pendingTeacherDisplayVersion,
@@ -7843,6 +7845,24 @@ export default function Home() {
       )}
 
       </main>
+
+      {/* Main footer (Wave 38 Job B): the "Praise for StudySMART"
+          band is the footer's top band — real curated reviews
+          only, honest empty state until they exist — with the
+          subtle Leave a Review link in its header. */}
+      <footer className="mx-auto max-w-5xl px-4 pb-24 pt-4 sm:px-6">
+        <PraiseForStudySMART />
+        <p className="mt-4 text-center text-xs text-ink-400">
+          StudySMART — learn anything, smarter. Reviews shown here are from
+          real verified accounts; nobody is paid or prompted to write a
+          positive one.
+        </p>
+      </footer>
+
+      {/* Wave 38 Job B — milestone review popup host (Brain Dump /
+          Music Studio milestones announce from their components;
+          the popup asks once per account, ever). */}
+      <ReviewPromptHost />
 
       {/* Global floating AI Study Assistant */}
       <button

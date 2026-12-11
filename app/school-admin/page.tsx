@@ -90,6 +90,8 @@ import {
   StudyGroupsBuilder,
 } from "@/components/TeacherPortalExtras";
 import StudyModeBar from "@/components/StudyModeBar";
+import ReviewPromptHost from "@/components/ReviewPromptHost";
+import { announceReviewMilestone } from "@/lib/reviews";
 import AssignmentBuilder from "@/components/AssignmentBuilder";
 import { CALCULATOR_PERMISSION_LABELS, type CalculatorPermission } from "@/lib/studyMode";
 import GrowthBadges from "@/components/GrowthBadges";
@@ -623,6 +625,9 @@ export default function SchoolAdminPage() {
 
   return (
     <div>
+      {/* Wave 38 Job B — milestone review popup host (teacher's
+          first Study Kit / Study Mode session; once per account). */}
+      <ReviewPromptHost />
       {/* Sticky top nav bar (Wave 6): brand + period switcher, the 5
           core tabs, Study Mode lockdown, Student View preview, avatar
           menu. The old header + pill nav it replaces lived here. */}
@@ -2042,6 +2047,10 @@ function TasksSection({
                     setNotice(
                       `Study Kit “${bundle.title}” pushed${kitClassName ? ` to ${kitClassName}` : ""} as a Hint-Only task (${bundle.flashcardCount} flashcards, ${bundle.quizQuestionCount}-question quiz).`
                     );
+                    // Wave 38 Job B — a teacher's Study Kit push is
+                    // a review milestone; the host asks once per
+                    // account, ever, so only the first can prompt.
+                    announceReviewMilestone("teacher-first");
                     setKitGuideId("");
                     refresh();
                   } else {

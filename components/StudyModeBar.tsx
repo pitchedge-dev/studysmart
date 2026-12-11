@@ -20,6 +20,7 @@ import {
   studentLockStatus,
   type StudyModeSettings,
 } from "@/lib/studyMode";
+import { announceReviewMilestone } from "@/lib/reviews";
 
 /**
  * Activate Study Mode — the live classroom control bar (Batch 4, B6).
@@ -139,6 +140,10 @@ export default function StudyModeBar({
     if (session) {
       setSessions((prev) => [session, ...prev]);
       setMsg(`Study Mode is live${endsAt ? ` until ${new Date(endsAt).toLocaleTimeString()}` : ""}. Students see the lock badge now.`);
+      // Wave 38 Job B — a teacher's Study Mode session is a review
+      // milestone. The host asks once per account, ever, so only
+      // the first session can ever prompt.
+      announceReviewMilestone("teacher-first");
     } else {
       setMsg("Could not start Study Mode — the study-mode tables may not be set up yet (migration 0018).");
     }

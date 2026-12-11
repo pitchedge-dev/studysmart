@@ -23,6 +23,8 @@ import {
   type FinalTestQuestion,
 } from "@/lib/finalTest";
 import type { GenerateResult } from "@/app/page";
+import { announceReviewMilestone } from "@/lib/reviews";
+import ReviewPromptHost from "@/components/ReviewPromptHost";
 
 /**
  * Graded Final Test (Dec 1–3 mega-spec, item 7) — its own page at
@@ -377,6 +379,18 @@ export default function FinalTestPage() {
     })();
   }, [submitted, score, row, id]);
 
+  // Wave 38 Job B — a submitted Graded Final Test (single-topic or
+  // cumulative) is a review milestone. Announced only once the
+  // results screen exists, never during the test; the host asks
+  // once per account, ever, after a delay. The signature guard
+  // keeps a re-render / retake in this mount from re-announcing.
+  const reviewMilestoneRef = useRef(false);
+  useEffect(() => {
+    if (!submitted || !score || reviewMilestoneRef.current) return;
+    reviewMilestoneRef.current = true;
+    announceReviewMilestone("final-test");
+  }, [submitted, score]);
+
   const mm = Math.floor(secondsLeft / 60);
   const ss = String(secondsLeft % 60).padStart(2, "0");
   const currentQuestion = questions[current];
@@ -528,6 +542,9 @@ export default function FinalTestPage() {
   if (submitted && score) {
     return (
       <main className="mx-auto max-w-2xl px-4 py-10">
+        {/* Wave 38 Job B — milestone review popup host (results
+            screen only; never mounted during the test). */}
+        <ReviewPromptHost />
         <h1 className="text-2xl font-bold tracking-tight">Your result</h1>
         <div className="card mt-4 p-6 text-center">
           <p className="text-6xl font-bold tracking-tight">{score.letter}</p>
