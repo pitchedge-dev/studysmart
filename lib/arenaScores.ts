@@ -22,6 +22,7 @@ import {
   type AppUser,
 } from "@/lib/supabase";
 import { sumCupTotals, weekendCupWindow } from "./weekendCup";
+import { safeDisplayName } from "./nameFilter";
 import type { GhostRecording } from "./multiplayer";
 
 export type ArenaScoreRow = {
@@ -162,14 +163,17 @@ export async function recordArenaScore(args: {
     // A game with no answered questions is not a played game.
     if (args.answered <= 0 || args.questionCount <= 0) return null;
     const profile = await getMyProfile(args.user.id).catch(() => null);
-    const username =
+    // Name filter (Wave 38): blocked names never reach the board.
+    const username = safeDisplayName(
       profile?.username ||
-      (args.user.user_metadata?.username as string | undefined) ||
-      "Anonymous";
-    const displayName =
+        (args.user.user_metadata?.username as string | undefined) ||
+        "Anonymous",
+    );
+    const displayName = safeDisplayName(
       profile?.display_name ||
-      (args.user.user_metadata?.display_name as string | undefined) ||
-      username;
+        (args.user.user_metadata?.display_name as string | undefined) ||
+        username,
+    );
     const row = {
       user_id: args.user.id,
       username: username.slice(0, 100),

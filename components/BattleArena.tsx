@@ -97,10 +97,16 @@ import {
   type ArenaExportSource,
 } from "@/lib/arenaExport";
 import {
-  ARENA_MAX_TOTAL_BYTES,
   extractArenaFileText,
   type ArenaUploadedFile,
 } from "@/lib/arenaUpload";
+import {
+  batchErrorMessage,
+  processFilesInBatch,
+  type BatchProgress,
+} from "@/lib/imageUploadBatch";
+import UploadProgressBar from "@/components/UploadProgressBar";
+import { safeDisplayName } from "@/lib/nameFilter";
 import {
   processHomeworkFile,
   resizeImageToThumbnailDataUrl,
@@ -653,6 +659,7 @@ export default function BattleArena({
     Array<{ name: string; dataUrl: string; thumbUrl: string }>
   >([]);
   const [arenaFileNotice, setArenaFileNotice] = useState<string | null>(null);
+  const [arenaUploadProgress, setArenaUploadProgress] = useState<BatchProgress | null>(null);
   // Publishing: the saved row id for the game on screen (set when a
   // generated game is auto-saved), and whether that game is published.
   const [savedGameRowId, setSavedGameRowId] = useState<string | null>(null);
@@ -1368,75 +1375,60 @@ export default function BattleArena({
   async function handleArenaUpload(files: FileList | null) {
     if (!files || files.length === 0) return;
     setArenaFileNotice(null);
-    const incoming = Array.from(files);
-    const currentTotal = arenaFiles.reduce((n, f) => n + f.size, 0);
-    const incomingTotal = incoming.reduce((n, f) => n + f.size, 0);
-    if (currentTotal + incomingTotal > ARENA_MAX_TOTAL_BYTES) {
-      setArenaFileNotice(
-        "Those files are too large to process — keep total uploads under 50 MB."
-      );
-      return;
-    }
-    const done: ArenaUploadedFile[] = [];
-    const doneImages: Array<{ name: string; dataUrl: string; thumbUrl: string }> = [];
-    for (const file of incoming) {
-      // Images go through the homework uploader (resize + data URL)
-      // and are sent to vision-capable models with the game request.
-      if (file.type.startsWith("image/")) {
-        if (arenaImages.length + doneImages.length >= 6) {
-          setArenaFileNotice("Up to 6 images per game — remove one to add another.");
-          continue;
-        }
-        const result = await processHomeworkFile(file);
-        if ("error" in result) {
-          setArenaFileNotice(result.error);
-          continue;
-        }
-        if (result.attachment.kind === "image" && result.attachment.dataUrl) {
-          // A small thumbnail rides along for Pollinations: its free
-          // tier caps the whole prompt at 16,000 chars and 413s on a
-          // full-size photo. A thumbnail that fails to build is not
-          // fatal — the full image still goes, and Pollinations is
-          // simply skipped for that photo.
-          let thumbUrl = "";
-          try {
-            thumbUrl = await resizeImageToThumbnailDataUrl(file);
-          } catch {
-            thumbUrl = "";
+    // Wave 38 Job C — no image-count cap, no total-size rejection:
+    // batch with progress, images compressed, every file staged
+    // or plainly errored (all errors shown).
+    const { values, errors } = await processFilesInBatch<
+      File,
+      { image?: { name: string; dataUrl: string; thumbUrl: string }; file?: ArenaUploadedFile }
+    >(
+      Array.from(files),
+      async (file) => {
+        if (file.type.startsWith("image/")) {
+          const result = await processHomeworkFile(file);
+          if ("error" in result) return { error: result.error };
+          if (result.attachment.kind === "image" && result.attachment.dataUrl) {
+            let thumbUrl = "";
+            try {
+              thumbUrl = await resizeImageToThumbnailDataUrl(file);
+            } catch {
+              thumbUrl = "";
+            }
+            return {
+              value: {
+                image: { name: file.name, dataUrl: result.attachment.dataUrl, thumbUrl },
+              },
+            };
           }
-          doneImages.push({
-            name: file.name,
-            dataUrl: result.attachment.dataUrl,
-            thumbUrl,
-          });
+          return { error: `The image "${file.name}" couldn't be read — try attaching it again.` };
         }
-        continue;
-      }
-      try {
-        const text = await extractArenaFileText(file);
-        if (!text.trim()) {
-          setArenaFileNotice(
-            `Could not read any text from ${file.name} — it may be a scanned image PDF.`
-          );
-          continue;
+        try {
+          const text = await extractArenaFileText(file);
+          if (!text.trim()) {
+            return {
+              error: `Could not read any text from ${file.name} — it may be a scanned image PDF.`,
+            };
+          }
+          return {
+            value: {
+              file: { name: file.name, size: file.size, text: text.slice(0, 100000) } as ArenaUploadedFile,
+            },
+          };
+        } catch {
+          return {
+            error: `${file.name} is not a supported file type. Upload .pdf, .txt, .md, .csv, or an image — other files can't be used for games.`,
+          };
         }
-        done.push({
-          name: file.name,
-          size: file.size,
-          text: text.slice(0, 100000),
-        });
-      } catch {
-        setArenaFileNotice(
-          `${file.name} is not a supported file type. Upload .pdf, .txt, .md, .csv, or an image — other files can't be used for games.`
-        );
-      }
-    }
-    if (done.length > 0) {
-      setArenaFiles((prev) => [...prev, ...done]);
-    }
-    if (doneImages.length > 0) {
-      setArenaImages((prev) => [...prev, ...doneImages]);
-    }
+      },
+      setArenaUploadProgress,
+    );
+    setArenaUploadProgress(null);
+    const doneFiles = values.flatMap((v) => ("file" in v && v.file ? [v.file] : []));
+    const doneImages = values.flatMap((v) => ("image" in v && v.image ? [v.image] : []));
+    if (doneFiles.length > 0) setArenaFiles((prev) => [...prev, ...doneFiles]);
+    if (doneImages.length > 0) setArenaImages((prev) => [...prev, ...doneImages]);
+    const notice = batchErrorMessage(errors);
+    if (notice) setArenaFileNotice(notice);
   }
 
   // Secondary path: fast, incomplete template previews — three game
@@ -2192,10 +2184,13 @@ export default function BattleArena({
       return;
     }
     const id = (data as { id: string }).id;
-    const displayName =
+    // Arena nickname filter (Wave 38): a blocked profile name
+    // never reaches the lobby — it shows as Anonymous.
+    const displayName = safeDisplayName(
       (user.user_metadata?.display_name as string | undefined) ||
-      (user.user_metadata?.username as string | undefined) ||
-      "Anonymous";
+        (user.user_metadata?.username as string | undefined) ||
+        "Anonymous",
+    );
     const joined = await sb.from("arena_lobby_players").insert({
       lobby_id: id,
       user_id: user.id,
@@ -2272,10 +2267,13 @@ export default function BattleArena({
       status: string;
       game?: { mode?: string } | null;
     };
-    const displayName =
+    // Arena nickname filter (Wave 38): a blocked profile name
+    // never reaches the lobby — it shows as Anonymous.
+    const displayName = safeDisplayName(
       (user.user_metadata?.display_name as string | undefined) ||
-      (user.user_metadata?.username as string | undefined) ||
-      "Anonymous";
+        (user.user_metadata?.username as string | undefined) ||
+        "Anonymous",
+    );
     const joined = await sb.from("arena_lobby_players").insert({
       lobby_id: row.id,
       user_id: user.id,
@@ -3535,6 +3533,7 @@ export default function BattleArena({
               A photo alone is enough — you don't need to type a topic.
               Your files are never published.
             </span>
+            <UploadProgressBar progress={arenaUploadProgress} />
             {arenaFileNotice && (
               <p className="feedback-wrong mt-2">{arenaFileNotice}</p>
             )}

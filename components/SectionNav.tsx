@@ -74,6 +74,7 @@ export default function SectionNav({
   ageTier,
   hiddenSections,
   signedIn = true,
+  canSeeTeacherPortal = false,
   onGiveFeedback,
   onSignOut,
 }: {
@@ -111,6 +112,9 @@ export default function SectionNav({
    *  "Sign out" row is hidden while signed out — "Give feedback"
    *  stays. Defaults to true; the home page passes the real value. */
   signedIn?: boolean;
+  /** Staff-only Teacher group (Wave 38 Job C): default hidden so
+   *  students/guests never see Teacher Portal links. */
+  canSeeTeacherPortal?: boolean;
   /** You-menu "Give feedback": open the full feedback modal. */
   onGiveFeedback?: () => void;
   /** You-menu "Sign out": sign the account out. */
@@ -124,7 +128,9 @@ export default function SectionNav({
   // render path and the keyboard focus helper read these, never
   // NAV_GROUPS directly, so a hidden item can never be focused.
   // The signed-in flag hides only the "Sign out" row for guests.
-  const visibleGroups = visibleNavGroups(hiddenSections, signedIn);
+  const visibleGroups = visibleNavGroups(hiddenSections, signedIn, {
+    canSeeTeacherPortal,
+  });
   // Open state is the lib/navDropdown.ts machine: it remembers HOW
   // the menu was opened (hover / click / keyboard), so a click can
   // never close the menu that hover just opened.

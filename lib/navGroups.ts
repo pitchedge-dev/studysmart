@@ -221,17 +221,27 @@ export function isNavItemVisible(item: NavItem, signedIn: boolean): boolean {
 export function visibleNavGroups(
   hiddenSections?: SectionId[],
   signedIn = true,
+  opts?: { canSeeTeacherPortal?: boolean },
 ): NavGroup[] {
   const hidden = new Set<SectionId>(hiddenSections ?? []);
-  if (hidden.size === 0 && signedIn) return NAV_GROUPS;
-  return NAV_GROUPS.map((group) => ({
-    ...group,
-    items: group.items.filter(
-      (item) =>
-        isNavItemVisible(item, signedIn) &&
-        (item.section === undefined || !hidden.has(item.section)),
-    ),
-  })).filter((group) => group.items.length > 0);
+  // Wave 38 Job C — the Teacher group (Teacher Dashboard and the
+  // /school-admin deep links) is staff-only. Default is HIDDEN:
+  // students, signed-out visitors and still-loading accounts see
+  // no Teacher links at all; the caller passes true only for a
+  // settled staff account (lib/portalGuard.ts).
+  const canSeeTeacherPortal = opts?.canSeeTeacherPortal === true;
+  return NAV_GROUPS.filter(
+    (group) => canSeeTeacherPortal || group.id !== "teacher",
+  )
+    .map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) =>
+          isNavItemVisible(item, signedIn) &&
+          (item.section === undefined || !hidden.has(item.section)),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
 }
 
 /**

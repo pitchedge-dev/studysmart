@@ -30,10 +30,16 @@ import type { AgeTierId } from "@/lib/ageTier";
 import { clientRetryDelayMs } from "@/lib/chatFallback";
 import { authedFetch } from "@/lib/authedFetch";
 import {
-  MAX_ATTACHMENTS_PER_MESSAGE,
   processHomeworkFile,
   type PreparedAttachment,
 } from "@/lib/homeworkUploads";
+import {
+  batchErrorMessage,
+  chunkByCharBudget,
+  processFilesInBatch,
+  type BatchProgress,
+} from "@/lib/imageUploadBatch";
+import UploadProgressBar from "./UploadProgressBar";
 
 /** A message's attachments, for display only: name + kind, and the
  *  image thumbnail while this session lasts. The image data and the
@@ -136,6 +142,7 @@ export default function HomeworkHelp({
   const [pending, setPending] = useState<PreparedAttachment[]>([]);
   /** Plain error for a file that could not be attached. */
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
   /** The attach menu (upload image / take photo / upload file). */
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   /** Bumping this remounts the sketchpad blank for a new problem. */
@@ -191,7 +198,7 @@ export default function HomeworkHelp({
    *  `retryable` / `retryAfterMs` ride on the thrown error so the
    *  caller can decide whether an auto-retry could help (see
    *  clientRetryDelayMs in lib/chatFallback.ts). */
-  async function postChat(
+  async function postChatOnce(
     msgs: Message[],
     attachments: PreparedAttachment[]
   ): Promise<{ reply: string; cached: boolean }> {
@@ -223,35 +230,55 @@ export default function HomeworkHelp({
     return { reply: data.reply as string, cached: data.cached === true };
   }
 
-  /** Stage one picked file: validate + read + (for images) resize
-   *  it, then add it to the pending attachments. A file that cannot
-   *  be used shows a plain error instead of being silently dropped.
-   *  Returns true when the file was staged. */
-  async function addFile(file: File): Promise<boolean> {
-    setAttachError(null);
-    const result = await processHomeworkFile(file);
-    if ("error" in result) {
-      setAttachError(result.error);
-      return false;
+  /** Chunked send (Wave 38): however many attachments, they go
+   *  in request batches under the body budget; each batch is read
+   *  by the tutor and the replies are joined — no image dropped. */
+  async function postChat(
+    msgs: Message[],
+    attachments: PreparedAttachment[]
+  ): Promise<{ reply: string; cached: boolean }> {
+    const batches = chunkByCharBudget(attachments, (a) =>
+      (a.dataUrl?.length ?? 0) + (a.text?.length ?? 0),
+    );
+    if (batches.length <= 1) return postChatOnce(msgs, attachments);
+    const replies: string[] = [];
+    let cached = false;
+    for (let i = 0; i < batches.length; i++) {
+      const partMsgs = msgs.map((m, idx) =>
+        idx === msgs.length - 1 && m.role === "user"
+          ? {
+              ...m,
+              content: `${m.content}\n\n[Attachments part ${i + 1} of ${batches.length} — read these ${batches[i].length} file(s); the other parts are sent separately.]`,
+            }
+          : m,
+      );
+      // eslint-disable-next-line no-await-in-loop
+      const part = await postChatOnce(partMsgs, batches[i]);
+      replies.push(part.reply);
+      cached = cached || part.cached;
     }
-    setPending((prev) => [...prev, result.attachment]);
-    return true;
+    return { reply: replies.join("\n\n"), cached };
   }
 
   async function onPickFiles(files: FileList | null) {
     if (!files) return;
-    let staged = pending.length;
-    for (const file of Array.from(files)) {
-      if (staged >= MAX_ATTACHMENTS_PER_MESSAGE) {
-        setAttachError(
-          `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`
-        );
-        break;
-      }
-      // eslint-disable-next-line no-await-in-loop
-      const ok = await addFile(file);
-      if (ok) staged += 1;
-    }
+    // Wave 38 Job C — no count cap: process the whole batch with
+    // progress; every file is staged or plainly errored.
+    setAttachError(null);
+    const { values, errors } = await processFilesInBatch<File, PreparedAttachment>(
+      Array.from(files),
+      async (file) => {
+        const result = await processHomeworkFile(file);
+        return "error" in result
+          ? { error: result.error }
+          : { value: result.attachment };
+      },
+      setUploadProgress,
+    );
+    setUploadProgress(null);
+    if (values.length > 0) setPending((prev) => [...prev, ...values]);
+    const notice = batchErrorMessage(errors);
+    if (notice) setAttachError(notice);
     setAttachMenuOpen(false);
   }
 
@@ -612,6 +639,7 @@ export default function HomeworkHelp({
                 ))}
               </div>
             )}
+            <UploadProgressBar progress={uploadProgress} />
             {attachError && (
               <div className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
                 {attachError}
@@ -655,7 +683,7 @@ export default function HomeworkHelp({
                       (.txt, .md, .pdf)
                     </button>
                     <p className="border-t border-ink-100 px-3 py-2 text-xs text-ink-400 dark:border-ink-700">
-                      Up to 3 files per message. Photos are resized
+                      As many files as you like. Photos are compressed
                       before sending and never stored.
                     </p>
                   </div>

@@ -72,6 +72,24 @@ import {
   type Profile,
 } from "@/lib/supabase";
 import Avatar from "@/components/Avatar";
+import QrCodeScanner from "@/components/QrCodeScanner";
+import {
+  checkNameAllowed,
+  reportBlockedNameAttempt,
+} from "@/lib/nameFilter";
+import {
+  clearPendingSignupCode,
+  parseSignupCode,
+  readPendingSignupCode,
+  savePendingSignupCode,
+  type PendingSignupCode,
+} from "@/lib/signupCode";
+import { saveVerifiedTrialCodeLocally } from "@/lib/onboarding";
+import {
+  canSeeFounderAdminLink,
+  isStudentRole,
+  visibleVersionSwitchOptions,
+} from "@/lib/portalGuard";
 import ThemePicker from "@/components/ThemePicker";
 import AiHealthStatus from "@/components/AiHealthStatus";
 import BookmarkletPanel from "@/components/BookmarkletPanel";
@@ -413,6 +431,15 @@ export default function AuthModal({
     ok: boolean;
     message: string;
   } | null>(null);
+  // Sign-up code box (Wave 38 Job C): one visible box + QR scan
+  // for school / teacher / Scholar codes, verified before the
+  // account is created and bound immediately after.
+  const [signupCodeInput, setSignupCodeInput] = useState("");
+  const [signupCodeMessage, setSignupCodeMessage] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
 
   // Deep-link targets in the signed-in "Your Account" view, for
   // initialAccountSection (nav "You" items). "account" needs no
@@ -475,6 +502,8 @@ export default function AuthModal({
     setRoleCodeRole("");
     setRoleCode("");
     setRoleCodeMessage(null);
+    setSignupCodeMessage(null);
+    setQrScannerOpen(false);
     setEmailForwardMessage(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialMode, initialAccountSection, user?.id]);
@@ -658,8 +687,17 @@ export default function AuthModal({
   useEffect(() => {
     if (!open || !user) return;
     const pending = readPendingScholarCode(scholarStorage());
-    if (!pending) return;
-    void redeemScholarCode(pending);
+    if (pending) void redeemScholarCode(pending);
+    // Wave 38: a school/Scholar/VIP code from the sign-up box that
+    // could not bind at creation (email confirmation, network)
+    // applies now — the code is never lost through sign-up.
+    const pendingSignup = readPendingSignupCode(scholarStorage());
+    if (pendingSignup) {
+      void applySignupCode(pendingSignup, user.id).then((outcome) => {
+        setSignupCodeMessage(outcome);
+        if (outcome.ok) onAuthChanged();
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, user?.id]);
 
@@ -832,6 +870,15 @@ export default function AuthModal({
 
   async function handleSwitchVersion(version: SiteVersion) {
     if (!user || versionSaving || version === displayVersion) return;
+    // Wave 38: a student account never switches into Teacher.
+    if (
+      version === "teacher" &&
+      (isStudentRole(membershipRole) ||
+        (!membershipRole && isStudentRole(modalRole)))
+    ) {
+      setVersionMessage("The Teacher version is for school staff accounts.");
+      return;
+    }
     setVersionSaving(true);
     setVersionMessage(null);
     const result = await persistSiteVersion(version, toggleUnlocked);
@@ -899,6 +946,16 @@ export default function AuthModal({
           : "Switcher unlocked — pick a version below.",
       );
       onAuthChanged();
+      return;
+    }
+    // Wave 38: a student account cannot code-switch into Teacher.
+    if (
+      entered.version === "teacher" &&
+      (isStudentRole(membershipRole) ||
+        (!membershipRole && isStudentRole(modalRole)))
+    ) {
+      setVersionCodeBusy(false);
+      setVersionCodeMessage("The Teacher version is for school staff accounts.");
       return;
     }
     const result = await persistSiteVersion(entered.version, true);
@@ -1045,23 +1102,12 @@ export default function AuthModal({
   // success onAuthChanged() refreshes the onboarding role and
   // re-runs school detection, so the roster, class codes and
   // portal access follow the new role with no reload.
-  async function handleEnterRoleCode() {
-    if (roleCodeBusy) return;
-    if (!roleCodeRole) {
-      setRoleCodeMessage({
-        ok: false,
-        message:
-          "Pick a role first — Student, Teacher, Administration, or Tech Department.",
-      });
-      return;
-    }
-    const role = roleCodeRole;
-    setRoleCodeBusy(true);
-    setRoleCodeMessage(null);
-    try {
-      const result = await enterSchoolRoleCode(
-        {
-          verifyCode: async (code, verifyRole) => {
+  // Shared verify/complete/join deps for school role codes —
+  // used by the Account modal code entry and by the sign-up code
+  // box binding a role immediately after account creation.
+  function roleCodeDeps(forUserId: string | null) {
+    return {
+          verifyCode: async (code: string, verifyRole: OnboardingRole) => {
             const res = await fetch("/api/onboarding/verify-role-code", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -1077,7 +1123,7 @@ export default function AuthModal({
               }
             );
           },
-          completeOnboarding: async (body) => {
+          completeOnboarding: async (body: { schoolId: string | null; role: OnboardingRole; code?: string; ownerBypass?: boolean }) => {
             const res = await authedFetch("/api/onboarding/complete", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -1112,7 +1158,7 @@ export default function AuthModal({
                   : undefined,
             };
           },
-          joinSchool: async (schoolId, userId, joinRole) => {
+          joinSchool: async (schoolId: string, userId: string, joinRole: "student" | "teacher") => {
             const session = (await getSupabase()?.auth.getSession())?.data
               .session ?? null;
             if (!session?.user || session.user.id !== userId) return false;
@@ -1125,8 +1171,101 @@ export default function AuthModal({
               )) !== null
             );
           },
-          userId: user?.id ?? null,
-        },
+          userId: forUserId,
+        
+    };
+  }
+
+  /** Apply a sign-up code now that the account exists + is signed
+   *  in: Scholar redeems, a school role code binds the role, a
+   *  VIP pilot code is offered to the pilot endpoint (only a
+   *  school admin can redeem it — its plain answer is shown).
+   *  Returns the plain outcome message; clears the pending copy
+   *  on any final answer so it is never retried forever. */
+  async function applySignupCode(
+    pending: PendingSignupCode,
+    forUserId: string,
+  ): Promise<{ ok: boolean; message: string }> {
+    if (pending.kind === "scholar") {
+      const redeemed = await redeemScholarCode(pending.code);
+      if (!redeemed.networkError) clearPendingSignupCode(scholarStorage());
+      return {
+        ok: redeemed.ok,
+        message: redeemed.ok
+          ? "Welcome to Scholar — everything is unlimited now."
+          : "Your Scholar code couldn't be applied — check it in Your Account.",
+      };
+    }
+    if (pending.kind === "vip") {
+      try {
+        const session = (await getSupabase()?.auth.getSession())?.data.session ?? null;
+        const res = await fetch("/api/school/pilot-redeem", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code: pending.code,
+            userId: forUserId,
+            accessToken: session?.access_token,
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: unknown;
+          message?: string;
+        } | null;
+        clearPendingSignupCode(scholarStorage());
+        return {
+          ok: data?.ok === true,
+          message:
+            typeof data?.message === "string" && data.message
+              ? data.message
+              : "That pilot code couldn't be redeemed just now.",
+        };
+      } catch {
+        return {
+          ok: false,
+          message: "Couldn't reach the server — your code is saved and will be tried again when you open your account.",
+        };
+      }
+    }
+    const role = pending.role ?? "student";
+    const result = await enterSchoolRoleCode(roleCodeDeps(forUserId), {
+      code: pending.code,
+      role,
+    });
+    clearPendingSignupCode(scholarStorage());
+    if (!result.ok) return { ok: false, message: result.message };
+    const label = ROLE_LABELS[result.role];
+    const success =
+      result.role === "teacher" && !result.ownerBypass && result.rosterOk
+        ? pendingTeacherWaitingMessage(result.schoolName)
+        : result.ownerBypass
+          ? `You're in! Owner access unlocked — you're set up as ${label}.`
+          : `You're in! You're set up as ${label} at ${result.schoolName ?? "your school"}.`;
+    return {
+      ok: true,
+      message:
+        result.rosterOk || !result.rosterNote
+          ? success
+          : `${success} ${result.rosterNote}`,
+    };
+  }
+
+  async function handleEnterRoleCode() {
+    if (roleCodeBusy) return;
+    if (!roleCodeRole) {
+      setRoleCodeMessage({
+        ok: false,
+        message:
+          "Pick a role first — Student, Teacher, Administration, or Tech Department.",
+      });
+      return;
+    }
+    const role = roleCodeRole;
+    setRoleCodeBusy(true);
+    setRoleCodeMessage(null);
+    try {
+      const result = await enterSchoolRoleCode(
+        roleCodeDeps(user?.id ?? null),
         { code: roleCode, role },
       );
       if (!result.ok) {
@@ -1194,6 +1333,72 @@ export default function AuthModal({
           );
           setBusy(false);
           return;
+        }
+        // Name filter (Wave 38): username + display name, leet /
+        // spacing bypasses included. Blocked attempts are flagged
+        // for /admin/name-flags; the account is not created.
+        const usernameCheck = checkNameAllowed(cleanUsername);
+        if (!usernameCheck.ok) {
+          reportBlockedNameAttempt({ name: cleanUsername, surface: "signup-username" });
+          setMessage(usernameCheck.message);
+          setBusy(false);
+          return;
+        }
+        const displayCheck = checkNameAllowed(displayName.trim());
+        if (!displayCheck.ok) {
+          reportBlockedNameAttempt({ name: displayName.trim(), surface: "signup-display-name" });
+          setMessage(displayCheck.message);
+          setBusy(false);
+          return;
+        }
+        // Sign-up code box (Wave 38): parse + verify BEFORE the
+        // account exists, so an invalid code creates no account
+        // and no wrong role. A verified school code is saved as
+        // the verified-trial-code handoff AND the pending sign-up
+        // code, then bound immediately after creation below.
+        const rawSignupCode = signupCodeInput.trim() || scholarCode.trim();
+        let pendingSignup: PendingSignupCode | null = null;
+        if (rawSignupCode) {
+          const parsed = parseSignupCode(rawSignupCode);
+          if (parsed.kind === "invalid") {
+            setSignupCodeMessage({ ok: false, message: parsed.message });
+            setMessage(parsed.message);
+            setBusy(false);
+            return;
+          }
+          if (parsed.kind === "role") {
+            let verify: RoleCodeVerifyResult;
+            try {
+              const res = await fetch("/api/onboarding/verify-role-code", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ code: parsed.code, role: parsed.role }),
+              });
+              verify =
+                ((await res.json().catch(() => null)) as RoleCodeVerifyResult | null) ??
+                { ok: false, reason: "Something went wrong — try again in a moment." };
+            } catch {
+              setMessage("Couldn't reach the server to check that code — check your connection and try again.");
+              setBusy(false);
+              return;
+            }
+            if (!verify.ok) {
+              setSignupCodeMessage({ ok: false, message: verify.reason });
+              setMessage(verify.reason);
+              setBusy(false);
+              return;
+            }
+            saveVerifiedTrialCodeLocally(scholarStorage(), {
+              code: parsed.code,
+              role: parsed.role,
+              schoolId: verify.schoolId,
+              schoolName: verify.schoolName,
+            });
+            pendingSignup = { code: parsed.code, kind: "role", role: parsed.role };
+          } else {
+            pendingSignup = { code: parsed.code, kind: parsed.kind };
+          }
+          savePendingSignupCode(scholarStorage(), pendingSignup);
         }
         const taken = await getProfileByUsername(cleanUsername);
         if (taken) {
@@ -1338,6 +1543,25 @@ export default function AuthModal({
             );
           }
         }
+        // Bind the sign-up code immediately (Wave 38): role codes
+        // set the role/membership now, not in a later wizard step.
+        let pendingSignup = readPendingSignupCode(scholarStorage());
+        if (pending && pendingSignup?.kind === "scholar") {
+          // Same code already redeemed via the Scholar pending path.
+          clearPendingSignupCode(scholarStorage());
+          pendingSignup = null;
+        }
+        if (pendingSignup && signedUpUserId) {
+          const outcome = await applySignupCode(pendingSignup, signedUpUserId);
+          setSignupCodeMessage(outcome);
+          if (outcome.ok) {
+            setMessage(`Account created — ${outcome.message}`);
+          } else {
+            setMessage(
+              `Account created and you are signed in. ${outcome.message}`,
+            );
+          }
+        }
       }
       onAuthChanged();
       // Wave 29 Job A — report the just-created account (if this
@@ -1395,6 +1619,11 @@ export default function AuthModal({
           </p>
         )}
 
+        {configured && user && signupCodeMessage && (
+          <p className={joinMessageClassName(signupCodeMessage.ok)}>
+            {signupCodeMessage.message}
+          </p>
+        )}
         {configured && user && (
           <div className="mt-4 space-y-3">
             <div className="flex items-center gap-3">
@@ -1527,9 +1756,17 @@ export default function AuthModal({
                     <Wrench className="h-4 w-4" /> Tech portal
                   </a>
                 )}
-                <a href="/admin/outreach" className="btn-secondary btn-sm">
-                  <Mail className="h-4 w-4" /> Founder Outreach
-                </a>
+                {canSeeFounderAdminLink({
+                  membershipRole: membershipRole ?? null,
+                  onboardingRole: modalRole,
+                  storedSiteVersion: profile?.site_version ?? null,
+                  versionSettled,
+                  pendingTeacher,
+                }) && (
+                  <a href="/admin/outreach" className="btn-secondary btn-sm">
+                    <Mail className="h-4 w-4" /> Founder Outreach
+                  </a>
+                )}
                 <a href="/schools" className="btn-secondary btn-sm">
                   <User className="h-4 w-4" /> Classroom
                 </a>
@@ -1576,7 +1813,7 @@ export default function AuthModal({
               {toggleUnlocked ? (
                 <>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    {SITE_VERSIONS.map((v) => (
+                    {visibleVersionSwitchOptions(SITE_VERSIONS, { membershipRole: membershipRole ?? null, onboardingRole: modalRole }).map((v) => (
                       <button
                         key={v}
                         type="button"
@@ -2193,6 +2430,45 @@ export default function AuthModal({
                 account is signed in; "Save code" gives immediate
                 feedback for a code typed before sign-up. */}
             {mode === "signup" && (
+              <div className="rounded-xl border border-brand-100 bg-brand-50/50 p-3">
+                <label
+                  className="block text-sm font-bold"
+                  htmlFor="auth-signup-code"
+                >
+                  Have a School, Teacher, or Scholar Code?
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id="auth-signup-code"
+                    value={signupCodeInput}
+                    onChange={(e) => setSignupCodeInput(e.target.value)}
+                    placeholder="MENLO-TEACHER-4821 or SCHOLAR-ABCD-1234"
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    className="input min-w-0 flex-1 uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setQrScannerOpen(true)}
+                    className="btn-secondary btn-sm shrink-0"
+                  >
+                    Scan QR Code
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-ink-400">
+                  Optional. Your code is checked before your account is
+                  created and applied as soon as you are signed in — a
+                  school code sets your role, a Scholar code switches on
+                  Scholar. No code? Leave it blank.
+                </p>
+                {signupCodeMessage && (
+                  <p className={joinMessageClassName(signupCodeMessage.ok)}>
+                    {signupCodeMessage.message}
+                  </p>
+                )}
+              </div>
+            )}
+            {mode === "signup" && (
               <div className="rounded-xl border border-ink-100 bg-ink-100/50 p-3">
                 <p className="text-sm font-bold">
                   Not part of a school but still want the premium
@@ -2271,6 +2547,19 @@ export default function AuthModal({
 
         {/* Style picker lives in Account too — it is per-device, and it
             syncs to the account when signed in. */}
+        {qrScannerOpen && (
+          <QrCodeScanner
+            onResult={(code) => {
+              setSignupCodeInput(code);
+              setQrScannerOpen(false);
+              setSignupCodeMessage({
+                ok: true,
+                message: "Code scanned — it will be checked when you create your account.",
+              });
+            }}
+            onClose={() => setQrScannerOpen(false)}
+          />
+        )}
         <div className="mt-5 border-t border-ink-100 pt-4">
           <ThemePicker
             variant="panel"

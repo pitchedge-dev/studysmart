@@ -95,6 +95,14 @@ import {
   type SectionId,
 } from "@/lib/navGroups";
 import { ageLabelsFor } from "@/lib/ageLabels";
+import { canSeeTeacherPortalLinks } from "@/lib/portalGuard";
+import {
+  processFilesInBatch,
+  batchErrorMessage,
+  type BatchProgress,
+} from "@/lib/imageUploadBatch";
+import { resizeImageToDataUrl } from "@/lib/homeworkUploads";
+import UploadProgressBar from "@/components/UploadProgressBar";
 import {
   hasEnrichment,
   requestEnrichment,
@@ -451,7 +459,6 @@ type UploadedFile = {
  * itself, and the error message says so. The 50 MB cap is the app's
  * own guard; the platform's is below it and out of our control.
  */
-const MAX_TOTAL_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB across all files
 const MAX_PDF_PAGES = 50;
 const MAX_FILE_CHARS = 100000;
 
@@ -467,6 +474,7 @@ export default function Home() {
   const [images, setImages] = useState<string[]>([]);
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
   const [fileNotice, setFileNotice] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
   const [includeQuiz, setIncludeQuiz] = useState(true);
   const [extractConcepts, setExtractConcepts] = useState(true);
   const [educationLevel, setEducationLevel] = useState("");
@@ -1354,6 +1362,16 @@ export default function Home() {
         ))
       : null;
   const versionReady = knownVersion !== null;
+  // Wave 38 Job C — Teacher nav group is staff-only: students,
+  // guests and still-loading accounts see no Teacher links.
+  const canSeeTeacherPortal = canSeeTeacherPortalLinks({
+    membershipRole,
+    onboardingRole:
+      onboardingState?.role ?? profile?.onboarding_school_role ?? null,
+    storedSiteVersion: profile?.site_version ?? null,
+    versionSettled: versionReady && user !== null,
+    pendingTeacher,
+  });
   const effectiveSiteVersion = pendingTeacher
     ? "student"
     : resolveEffectiveSiteVersion(
@@ -3718,14 +3736,6 @@ export default function Home() {
     });
   }
 
-  function readFileAsDataUrl(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = () => reject(new Error("Could not read file."));
-      reader.readAsDataURL(file);
-    });
-  }
 
   async function extractPdfText(file: File): Promise<string> {
     // pdfjs-dist is loaded in the browser only, on demand.
@@ -3747,104 +3757,71 @@ export default function Home() {
     return chunks.join("\n");
   }
 
-  /**
-   * Downscale an uploaded image in the browser before it is sent to
-   * the model: photos of notes are usually 3000+ px wide, and the
-   * model reads them fine at 1600 px. Keeps the generate payload
-   * small (see the MAX_TOTAL_UPLOAD_BYTES note — the hosted platform
-   * caps request bodies at ~4.5 MB). Returns the original data URL
-   * unchanged when the image is already small or downscaling fails —
-   * never blocks an upload.
-   */
-  function downscaleImage(dataUrl: string): Promise<string> {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const MAX_SIDE = 1600;
-          const longest = Math.max(img.naturalWidth, img.naturalHeight);
-          if (longest <= MAX_SIDE) {
-            resolve(dataUrl);
-            return;
-          }
-          const scale = MAX_SIDE / longest;
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.round(img.naturalWidth * scale);
-          canvas.height = Math.round(img.naturalHeight * scale);
-          const ctx = canvas.getContext("2d");
-          if (!ctx) {
-            resolve(dataUrl);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL("image/jpeg", 0.82));
-        } catch {
-          resolve(dataUrl);
-        }
-      };
-      img.onerror = () => resolve(dataUrl);
-      img.src = dataUrl;
-    });
-  }
-
   /** Upload .pdf / .txt / .md / .csv files and images. Text is extracted in
    *  the browser and appended to the notes at generate time; images keep the
    *  existing image path to Gemini. */
   async function handleUploadFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
     setFileNotice(null);
+    // Wave 38 Job C — no count cap and no total-size rejection:
+    // every picked file is processed in a batch with progress;
+    // images are compressed in the browser; a file that cannot
+    // be read gets a plain per-file error (all of them shown,
+    // none silently dropped).
     const incoming = Array.from(files);
-    const currentTotal = uploadedFiles.reduce((n, f) => n + f.size, 0);
-    const incomingTotal = incoming.reduce((n, f) => n + f.size, 0);
-    if (currentTotal + incomingTotal > MAX_TOTAL_UPLOAD_BYTES) {
-      setFileNotice(
-        `Those files are too large to process — keep total uploads under ${formatBytes(MAX_TOTAL_UPLOAD_BYTES)}.`
-      );
-      return;
-    }
-    const done: UploadedFile[] = [];
-    for (const file of incoming) {
-      const lower = file.name.toLowerCase();
-      try {
-        if (/\.(png|jpe?g|webp)$/.test(lower)) {
-          const rawDataUrl = await readFileAsDataUrl(file);
-          const dataUrl = await downscaleImage(rawDataUrl);
-          setImages((prev) => [...prev, dataUrl]);
-          done.push({ name: file.name, size: file.size, kind: "image", dataUrl });
-        } else if (/\.pdf$/.test(lower)) {
+    const { values, errors } = await processFilesInBatch<File, UploadedFile>(
+      incoming,
+      async (file) => {
+        const lower = file.name.toLowerCase();
+        if (/\.(png|jpe?g|webp|gif)$/.test(lower) || file.type.startsWith("image/")) {
+          const dataUrl = await resizeImageToDataUrl(file);
+          return {
+            value: { name: file.name, size: file.size, kind: "image" as const, dataUrl },
+          };
+        }
+        if (/\.pdf$/.test(lower)) {
           const text = await extractPdfText(file);
           if (!text.trim()) {
-            setFileNotice(
-              `Could not read any text from ${file.name} — it may be a scanned image PDF.`
-            );
-            continue;
+            return {
+              error: `Could not read any text from ${file.name} — it may be a scanned image PDF.`,
+            };
           }
-          done.push({
-            name: file.name,
-            size: file.size,
-            kind: "text",
-            text: text.slice(0, MAX_FILE_CHARS),
-          });
-        } else if (/\.(txt|md|csv)$/.test(lower)) {
-          const text = await readFileAsText(file);
-          done.push({
-            name: file.name,
-            size: file.size,
-            kind: "text",
-            text: text.slice(0, MAX_FILE_CHARS),
-          });
-        } else {
-          setFileNotice(
-            `${file.name} is not a supported file type. Upload .pdf, .txt, .md, .csv, or an image.`
-          );
+          return {
+            value: {
+              name: file.name,
+              size: file.size,
+              kind: "text" as const,
+              text: text.slice(0, MAX_FILE_CHARS),
+            },
+          };
         }
-      } catch {
-        setFileNotice(`Could not read ${file.name}. Try a different file.`);
-      }
+        if (/\.(txt|md|csv)$/.test(lower)) {
+          const text = await readFileAsText(file);
+          return {
+            value: {
+              name: file.name,
+              size: file.size,
+              kind: "text" as const,
+              text: text.slice(0, MAX_FILE_CHARS),
+            },
+          };
+        }
+        return {
+          error: `${file.name} is not a supported file type. Upload .pdf, .txt, .md, .csv, or an image.`,
+        };
+      },
+      setUploadProgress,
+    );
+    setUploadProgress(null);
+    if (values.length > 0) {
+      const newImages = values
+        .filter((f) => f.kind === "image" && f.dataUrl)
+        .map((f) => f.dataUrl as string);
+      if (newImages.length > 0) setImages((prev) => [...prev, ...newImages]);
+      setUploadedFiles((prev) => [...prev, ...values]);
     }
-    if (done.length > 0) {
-      setUploadedFiles((prev) => [...prev, ...done]);
-    }
+    const notice = batchErrorMessage(errors);
+    if (notice) setFileNotice(notice);
   }
 
   function removeUploadedFile(index: number) {
@@ -4273,6 +4250,16 @@ export default function Home() {
   ): Promise<string | null> {
     const notes = notesOverride ?? combinedNotes;
     if ((!notes && images.length === 0) || loading) return null;
+    // Honest payload limit (Wave 38): images are compressed and
+    // uncapped in count, but one generate request still has a
+    // body limit — say so plainly instead of failing silently.
+    const imageChars = images.reduce((n, i) => n + i.length, 0);
+    if (imageChars > 3_800_000) {
+      setError(
+        "Those images are too large to send in one batch — remove a few photos and generate again. Every image you keep will be read."
+      );
+      return null;
+    }
     // Wave 13 Fix 4 — the sign-out count at the start of this run:
     // if the user signs out while the stream is still awaiting,
     // the guide below must never land on the signed-out view.
@@ -5200,7 +5187,7 @@ export default function Home() {
       )}
       {/* Top navigation bar — the section navigation for the whole app */}
       <header className="sticky top-0 z-50 border-b border-ink-100/70 bg-white/90 backdrop-blur-lg">
-        <div className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-5xl flex-nowrap items-center gap-2 px-4 py-3 sm:px-6">
           <button
             type="button"
             onClick={() => goToSection("generate")}
@@ -5234,8 +5221,8 @@ export default function Home() {
             </span>
           )}
 
-          <div className="ml-auto flex items-center gap-2">
-            <div className="hidden sm:block">
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <div className="hidden md:block">
               <StreakWidget
                 streak={activity.streak}
                 xp={activity.xp}
@@ -5253,10 +5240,12 @@ export default function Home() {
             </div>
             {/* Pomodoro pill (Dec 3 restructure): live timer readout in
                 the header — tap it to jump to the Study Hub timer. */}
-            <PomodoroPill
-              onOpen={() => goToSection("generate")}
-              userId={user?.id ?? null}
-            />
+            <span className="hidden md:inline-flex">
+              <PomodoroPill
+                onOpen={() => goToSection("generate")}
+                userId={user?.id ?? null}
+              />
+            </span>
             <div className="hidden lg:block">
               <ThemePicker
                 style={style}
@@ -5269,7 +5258,7 @@ export default function Home() {
               onClick={toggleDark}
               aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
               title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white p-2 text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
+              className="hidden min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white p-2 text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700 md:inline-flex"
             >
               {darkMode ? (
                 <Sun className="h-4 w-4" />
@@ -5389,6 +5378,7 @@ export default function Home() {
           ageTier={effectiveAgeTier}
           hiddenSections={showTasks ? undefined : ["tasks"]}
           signedIn={user !== null}
+          canSeeTeacherPortal={canSeeTeacherPortal}
           onGiveFeedback={() => {
             setFeedbackToast(false);
             setFeedbackOpen(true);
@@ -5407,9 +5397,19 @@ export default function Home() {
             // its bottom items can never be scrolled to. Cap it to the
             // visible viewport minus the ~68px header row and let it
             // scroll with momentum on phone Safari.
-            className="nav-drawer-scroll border-t border-ink-100 bg-white px-4 py-2 lg:hidden"
-            style={{ maxHeight: "calc(100dvh - 68px)" }}
+            className="nav-drawer-scroll fixed right-0 top-0 z-50 h-dvh w-[min(85vw,340px)] overflow-y-auto border-l border-ink-100 bg-white px-4 py-3 shadow-lift lg:hidden"
           >
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-sm font-extrabold">Menu</span>
+              <button
+                type="button"
+                aria-label="Close menu"
+                onClick={() => setMenuOpen(false)}
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white p-2 text-ink-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
             {!user && (
               <button
                 type="button"
@@ -5431,7 +5431,7 @@ export default function Home() {
                 render NAV_GROUPS directly with raw labels, so a
                 K–2 learner saw "Study Hub" on their phone and
                 "Study Time" on desktop (Wave 14, Job 2). */}
-            {visibleNavGroups(showTasks ? undefined : ["tasks"], user !== null).map((group) => (
+            {visibleNavGroups(showTasks ? undefined : ["tasks"], user !== null, { canSeeTeacherPortal }).map((group) => (
               <div
                 key={group.id}
                 className={isDropdownGroup(group) ? "mt-3" : undefined}
@@ -6119,7 +6119,7 @@ export default function Home() {
               <FileUp className="h-4 w-4 text-brand-600" /> Upload files
             </button>
             <span className="text-xs font-medium text-ink-400">
-              .pdf, .txt, .md, .csv, or images — text is read from your files
+              .pdf, .txt, .md, .csv, or images — as many as you like; text is read from your files and photos are compressed
             </span>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50">
               <input
@@ -6157,6 +6157,7 @@ export default function Home() {
             </button>
           </div>
 
+          <UploadProgressBar progress={uploadProgress} />
           {/* YouTube / Google Docs paste + audio lectures (Dec 1–3
               mega-spec, item 20). A Doc's text is read in; a YouTube
               link is verified and added as its real topic (no
