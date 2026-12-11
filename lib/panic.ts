@@ -9,9 +9,11 @@
  * The 3-minute rapid-fire check at the end is sized from the facts
  * actually picked, never padded with invented questions.
  *
- * Mega-Merge: merge 5–10 past guides into one cumulative final exam
+ * Mega-Merge: merge 2–10 past guides into one cumulative final exam
  * by pooling their real questions and de-duplicating by question
- * text. Weak spots are the guides whose supplied accuracy is lowest.
+ * text, sized 10 * guides - 5 questions (2 -> 15 … 10 -> 95, the
+ * user's Dec 11 formula; lib/finalTest.ts). Weak spots are the
+ * guides whose supplied accuracy is lowest.
  *
  * Wrapped: an end-of-semester recap computed ONLY from real local
  * activity days (lib/activity.ts) plus per-subject minutes and a
@@ -20,6 +22,7 @@
  */
 
 import type { ActivityDay } from "./activity";
+import { MAX_CUMULATIVE_TOPICS, cumulativeTestQuestionCount } from "./finalTest";
 
 // --- Panic Mode ----------------------------------------------------------
 
@@ -54,14 +57,22 @@ export type MergeGuideInput = {
  * stopped at the cap inside the third guide, so a 7-guide merge
  * contained zero questions from guides 4-7. One question per
  * guide per round means every guide is represented before any
- * guide contributes twice.
+ * guide contributes twice. At most the first 10 guides are used
+ * (the cumulative cap); the default size is the user's formula,
+ * 10 * guides - 5 (2 -> 15 … 10 -> 95).
  */
-export function mergeGuides(guides: MergeGuideInput[], maxQuestions = 50): string[] {
+export function mergeGuides(
+  guides: MergeGuideInput[],
+  maxQuestions: number = cumulativeTestQuestionCount(
+    Math.min(guides.length, MAX_CUMULATIVE_TOPICS)
+  )
+): string[] {
+  const capped = guides.slice(0, MAX_CUMULATIVE_TOPICS);
   const seen = new Set<string>();
   const out: string[] = [];
-  const maxRounds = Math.max(0, ...guides.map((g) => g.questions.length));
+  const maxRounds = Math.max(0, ...capped.map((g) => g.questions.length));
   for (let round = 0; round < maxRounds && out.length < maxQuestions; round++) {
-    for (const g of guides) {
+    for (const g of capped) {
       if (out.length >= maxQuestions) break;
       const q = g.questions[round];
       if (typeof q !== "string") continue;

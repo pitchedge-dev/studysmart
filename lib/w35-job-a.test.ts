@@ -158,15 +158,19 @@ function topicGuide(title: string, mcqs: number) {
   };
 }
 
-check("7 topics -> 56 questions, every topic represented", () => {
+check("7 topics -> 65 questions, every topic represented", () => {
+  // Wave 36 Job A formula: 10 * 7 - 5 = 65, drawn round-robin
+  // so counts differ by at most one (65 = 10+10+9+9+9+9+9).
   const titles = ["Volcanoes", "Water Cycle", "Solar System", "Cells", "Fractions", "Maps", "Poetry"];
   const payload = buildCumulativeTest(titles.map((t) => topicGuide(t, 18)));
-  assert.strictEqual(payload.target, 56);
-  assert.strictEqual(payload.questions.length, 56);
+  assert.strictEqual(payload.target, 65);
+  assert.strictEqual(payload.questions.length, 65);
   const perTopic = new Map<string, number>();
   for (const q of payload.questions) perTopic.set(q.source, (perTopic.get(q.source) ?? 0) + 1);
   assert.strictEqual(perTopic.size, 7);
-  for (const t of titles) assert.strictEqual(perTopic.get(t), 8, `${t} contributes 8`);
+  const counts = titles.map((t) => perTopic.get(t) ?? 0);
+  assert.strictEqual(Math.max(...counts) - Math.min(...counts), 1, "round-robin evenness");
+  assert.deepStrictEqual(counts, [10, 10, 9, 9, 9, 9, 9]);
 });
 
 check("cumulative draw is round-robin, not front-loaded", () => {
@@ -177,11 +181,12 @@ check("cumulative draw is round-robin, not front-loaded", () => {
   assert.deepStrictEqual(picked.slice(7, 14).map((q) => q.source), titles);
 });
 
-check("2 topics -> 20 questions; thin guides drop out, others fill", () => {
+check("2 topics -> 15 questions; thin guides drop out, others fill", () => {
+  // Wave 36 Job A formula: 10 * 2 - 5 = 15.
   const picked = pickCumulativeFinalTestQuestions([topicGuide("Thin", 3), topicGuide("Rich", 30)]);
-  assert.strictEqual(picked.length, 20);
+  assert.strictEqual(picked.length, 15);
   assert.strictEqual(picked.filter((q) => q.source === "Thin").length, 3);
-  assert.strictEqual(picked.filter((q) => q.source === "Rich").length, 17);
+  assert.strictEqual(picked.filter((q) => q.source === "Rich").length, 12);
 });
 
 check("cumulative de-duplicates identical questions across guides", () => {
@@ -199,12 +204,14 @@ check("mergeGuides pools round-robin across all guides", () => {
     accuracy: null,
     questions: Array.from({ length: 18 }, (_, i) => `${t} q${i + 1}`),
   }));
-  const merged = mergeGuides(guides, 56);
-  assert.strictEqual(merged.length, 56);
+  // Default size is the formula: 10 * 7 - 5 = 65.
+  const merged = mergeGuides(guides);
+  assert.strictEqual(merged.length, 65);
   assert.deepStrictEqual(merged.slice(0, 7), ["A q1", "B q1", "C q1", "D q1", "E q1", "F q1", "G q1"]);
-  for (const t of ["A", "B", "C", "D", "E", "F", "G"]) {
-    assert.strictEqual(merged.filter((q) => q.startsWith(`${t} `)).length, 8);
-  }
+  const counts = ["A", "B", "C", "D", "E", "F", "G"].map(
+    (t) => merged.filter((q) => q.startsWith(`${t} `)).length
+  );
+  assert.deepStrictEqual(counts, [10, 10, 9, 9, 9, 9, 9]);
 });
 
 console.log(`\nw35-job-a: ${checks} checks passed`);

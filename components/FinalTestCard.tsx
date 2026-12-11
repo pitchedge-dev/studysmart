@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GraduationCap } from "lucide-react";
 import type { GenerateResult } from "@/app/page";
-import { saveLocalGuideForFinalTest } from "@/lib/finalTest";
+import { finalTestTargetCount, saveLocalGuideForFinalTest } from "@/lib/finalTest";
 
 /**
  * Graded Final Test card (Dec 1–3 mega-spec, item 7; Dec 5 fix —
@@ -28,6 +28,11 @@ export default function FinalTestCard({
   result: GenerateResult;
 }) {
   const router = useRouter();
+  // The promised count is the formula target for this guide's
+  // topics (lib/finalTest.ts: single-topic 20, then 10 * topics
+  // - 5 — 3 topics 25, 7 topics 65, capped at 95), so the card
+  // never promises a different test than the page builds.
+  const questionCount = finalTestTargetCount(result);
 
   function startLocalTest() {
     const id = saveLocalGuideForFinalTest(result);
@@ -38,8 +43,8 @@ export default function FinalTestCard({
     <div className="card p-5 sm:p-6">
       <h2 className="text-base font-bold tracking-tight text-ink-900">Graded Final Test</h2>
       <p className="mt-1 text-sm leading-relaxed text-ink-600">
-        A timed, auto-graded final test drawn from this guide — letter grade, breakdown, and every question
-        explained afterwards.
+        A timed, auto-graded {questionCount}-question final test drawn from this guide — letter grade,
+        breakdown, and every question explained afterwards.
       </p>
       {guideId ? (
         <Link href={`/final-test/${guideId}`} className="btn-primary mt-3 inline-flex">
