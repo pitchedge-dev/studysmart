@@ -145,7 +145,7 @@ mustContain(
 );
 mustContain(
   "components/MusicStudio.tsx",
-  "attachments: bodyAttachments,\n          ageTier,",
+  "attachments: batch,\n            ageTier,",
   "music-part body must carry ageTier"
 );
 
