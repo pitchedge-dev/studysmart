@@ -65,12 +65,21 @@ export type ClassesCaller =
 export async function lookupApprovedMembership(
   client: SupabaseClient,
   userId: string,
+  schoolId?: string | null,
 ): Promise<MembershipLookupResult> {
-  const { data, error } = await client
+  // Wave 35 Job D: when the caller names a school (the
+  // /school-admin panel's own school), the membership must be for
+  // THAT school. The old most-recent-membership guess listed a
+  // different school's codes for a multi-school admin, so a code
+  // created in the panel's school never appeared in its list
+  // (RETEST-QR-1211). No schoolId = the old most-recent rule.
+  let query = client
     .from("school_memberships")
     .select("school_id, role")
     .eq("user_id", userId)
-    .eq("status", "approved")
+    .eq("status", "approved");
+  if (schoolId) query = query.eq("school_id", schoolId);
+  const { data, error } = await query
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();

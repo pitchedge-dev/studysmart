@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import type { RegisteredSchool } from "@/lib/school";
+import { authedFetch } from "@/lib/authedFetch";
 import { portalLinksForRole } from "@/lib/school";
 import {
   createStudyModeSession,
@@ -494,8 +495,9 @@ export default function TeacherPortalNav({
     let cancelled = false;
     const load = async () => {
       try {
-        const res = await fetch(
-          `/api/silent-help?schoolId=${encodeURIComponent(school.id)}`
+        const res = await authedFetch(
+          `/api/silent-help?schoolId=${encodeURIComponent(school.id)}`,
+          { cache: "no-store" }
         );
         const data = (await res.json()) as {
           alerts?: Array<{ resolved?: boolean | null }>;

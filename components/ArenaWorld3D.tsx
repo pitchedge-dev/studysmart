@@ -25,6 +25,8 @@ import {
 import { resolveTapTarget } from "@/lib/arenaWorldTap";
 import {
   hopPosition,
+  isEditableKeyTarget,
+  normalizeRoamKey,
   nudgeHopY,
   nudgeRoamOffset,
   roamFacingAngle,
@@ -384,7 +386,7 @@ export default function ArenaWorld3D({
   onNext: () => void;
   onUsePowerUp: (kind: ArenaPowerUpKind) => void;
   onAskTutor: () => void;
-  onReady?: () => void;
+  onReady?: (ready: boolean) => void;
   onQuestionPanelReady?: (node: HTMLDivElement | null) => void;
 }) {
   const total = questions.length;
@@ -457,8 +459,12 @@ export default function ArenaWorld3D({
     const mount = mountRef.current;
     if (!mount) return;
     // A rebuilt scene fires onReady again once its first frame
-    // renders (see the animation loop).
+    // renders (see the animation loop). Wave 35 Job D: report
+    // NOT ready at rebuild start too, so the parent timer gate
+    // cannot ride the previous scene's ready flag while this
+    // world is still building.
     readyFiredRef.current = false;
+    onReadyRef.current?.(false);
     const width = mount.clientWidth || 640;
     const height = mount.clientHeight || 420;
 
@@ -739,41 +745,6 @@ export default function ArenaWorld3D({
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointermove", onPointerMove);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
-
-    // ---- Keyboard movement (WASD / arrows). ----
-    function onKeyDown(e: KeyboardEvent) {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-      const k = e.key.toLowerCase();
-      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) {
-        e.preventDefault();
-      }
-      // Wave 23 Job C — one press steps the avatar at once (see
-      // nudgeRoamOffset, lib/arenaWorldRoam.ts): holding still
-      // walks through the animation loop, but a tap now moves
-      // visibly instead of ~0.2 units. A held key repeats
-      // keydown — the continuous roam already covers repeats, so
-      // only the first press nudges.
-      // Wave 33 Job E — the press ALSO plays the step-hop
-      // (nudgeHopY): the Dec 10 re-test saw the tile-advance
-      // hop and missed the tap, so a tap jumps as well as
-      // steps. nudgeRoamOffset returns the SAME object for an
-      // unknown key, so the hop only fires when the offset
-      // actually moved — Space / Enter / letters never hop.
-      if (!e.repeat) {
-        const stepped = nudgeRoamOffset(roamRef.current, k);
-        if (stepped !== roamRef.current) {
-          roamRef.current = stepped;
-          nudgeHopStartRef.current = performance.now();
-        }
-      }
-      keysRef.current.add(k);
-    }
-    function onKeyUp(e: KeyboardEvent) {
-      keysRef.current.delete(e.key.toLowerCase());
-    }
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
 
     // ---- Resize. ----
     const resizeObserver = new ResizeObserver(() => {
@@ -1066,7 +1037,7 @@ export default function ArenaWorld3D({
       // scene build.
       if (!readyFiredRef.current) {
         readyFiredRef.current = true;
-        onReadyRef.current?.();
+        onReadyRef.current?.(true);
       }
     }
     animate();
@@ -1075,8 +1046,6 @@ export default function ArenaWorld3D({
     return () => {
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
@@ -1110,6 +1079,60 @@ export default function ArenaWorld3D({
     return () => {
       if (noteTimerRef.current !== null) window.clearTimeout(noteTimerRef.current);
     };
+  }, []);
+
+  // ---- Keyboard movement (WASD / arrows), Wave 35 Job D. ----
+  // Its OWN effect, registered once for the component's life in
+  // the CAPTURE phase — it used to live inside the scene-build
+  // effect, so it existed only while that effect's scene did, and
+  // it silently returned when focus was still in a setup field
+  // (the Dec 10–11 re-test: pad Move right worked, ArrowRight did
+  // nothing). Now: the world container takes focus on mount (see
+  // the mount div), movement keys are recognised by e.code as
+  // well as e.key (normalizeRoamKey), arrows preventDefault so
+  // the page never scrolls instead of the avatar moving, and only
+  // a genuinely editable target (typing in a field) is left alone.
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableKeyTarget(e.target as HTMLElement | null)) return;
+      const k = normalizeRoamKey(e.key, e.code);
+      if (!k) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) {
+        const stepped = nudgeRoamOffset(roamRef.current, k);
+        if (stepped !== roamRef.current) {
+          roamRef.current = stepped;
+          nudgeHopStartRef.current = performance.now();
+        }
+      }
+      keysRef.current.add(k);
+    }
+    function onKeyUp(e: KeyboardEvent) {
+      const k = normalizeRoamKey(e.key, e.code);
+      if (k) keysRef.current.delete(k);
+    }
+    function onBlur() {
+      keysRef.current.clear();
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", onBlur);
+      keysRef.current.clear();
+    };
+  }, []);
+
+  // Take keyboard focus when the world mounts, so WASD/arrows move
+  // the avatar immediately instead of going to whatever setup
+  // field was last focused. preventScroll: the timer effect owns
+  // scrolling Q1 into view.
+  useEffect(() => {
+    mountRef.current?.focus({ preventScroll: true });
   }, []);
 
   if (!question) return null;
@@ -1161,7 +1184,10 @@ export default function ArenaWorld3D({
 
         <div
           ref={mountRef}
-          className="relative h-[420px] w-full touch-none sm:h-[480px]"
+          tabIndex={0}
+          role="application"
+          onPointerDown={() => mountRef.current?.focus({ preventScroll: true })}
+          className="relative h-[420px] w-full touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-400 sm:h-[480px]"
           aria-label={`${theme.label} — interactive 3D world. Move with WASD or arrow keys, drag to look around, tap coins to collect them.`}
         >
           {/* Scoreboard + lives + timer, over the world. z-10 puts

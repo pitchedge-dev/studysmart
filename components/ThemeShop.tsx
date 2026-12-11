@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ShoppingBag } from "lucide-react";
 import { MASCOT_ACCESSORIES } from "@/lib/mascot";
 import { buyItem, effectiveXp, equipItem, loadShop, type ShopState } from "@/lib/shopStore";
@@ -14,8 +14,19 @@ import { buyItem, effectiveXp, equipItem, loadShop, type ShopState } from "@/lib
  * with the Mascot widget (lib/shopStore.ts), so spending shows up in
  * both places. A student with 0 XP sees everything locked, honestly.
  */
-export default function ThemeShop({ xp }: { xp: number }) {
-  const [shop, setShop] = useState<ShopState>(() => loadShop());
+export default function ThemeShop({
+  xp,
+  userId,
+}: {
+  xp: number;
+  /** Per-account shop ledger (Wave 35 Job D); guest = empty. */
+  userId?: string | null;
+}) {
+  const [shop, setShop] = useState<ShopState>(() => loadShop(userId));
+  useEffect(() => {
+    setShop(loadShop(userId));
+    setNote(null);
+  }, [userId]);
   const [note, setNote] = useState<string | null>(null);
   const balance = effectiveXp(xp, shop);
 
@@ -44,7 +55,7 @@ export default function ThemeShop({ xp }: { xp: number }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setShop(equipItem(shop, a.id));
+                    setShop(equipItem(shop, a.id, userId));
                     setNote(`${a.name} equipped.`);
                   }}
                   className="mt-2 rounded-full bg-brand-50 px-3 py-1 text-[11px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100"
@@ -56,7 +67,11 @@ export default function ThemeShop({ xp }: { xp: number }) {
                   type="button"
                   disabled={!affordable}
                   onClick={() => {
-                    const next = buyItem(shop, a.id, a.xpCost, xp);
+                    if (!userId) {
+                      setNote("Sign in to unlock shop items — they belong to your account.");
+                      return;
+                    }
+                    const next = buyItem(shop, a.id, a.xpCost, xp, userId);
                     if (next) {
                       setShop(next);
                       setNote(`${a.name} unlocked with XP!`);

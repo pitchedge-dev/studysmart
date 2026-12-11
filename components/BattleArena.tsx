@@ -3120,7 +3120,15 @@ export default function BattleArena({
     setRelayHandoff(
       relayRoster ? relayHandoffMessage(relayRoster[0]) : null
     );
-    setTimeLeft(game.timedSecondsPerQuestion ?? null);
+    // Wave 35 Job D: a replay mounts a fresh world/panel — the
+    // readiness flags reset and the countdown is NOT pre-set, so
+    // Q1's timer cannot run (or expire) while the 3D world is
+    // still behind "Building your 3D world…". The timer effect
+    // sets the full value once its gate passes.
+    setWorldReady(false);
+    setTriviaPanelReady(false);
+    setRealmPanelReady(false);
+    setTimeLeft(null);
   }
 
   function restart() {
@@ -4485,7 +4493,23 @@ export default function BattleArena({
                 <button
                   key={pm}
                   type="button"
-                  onClick={() => setPlayMode(pm)}
+                  onClick={() => {
+                    // Wave 35 Job D: switching mode remounts the
+                    // world/panel, so readiness from the previous
+                    // mount must not carry over — a stale
+                    // worldReady=true started Q1's 15s timer while
+                    // the fresh world was still "Building your 3D
+                    // world…", and it expired during the load.
+                    if (pm !== playMode) {
+                      if (pm === "realm") {
+                        setWorldReady(false);
+                        setRealmPanelReady(false);
+                      }
+                      if (pm === "trivia") setTriviaPanelReady(false);
+                      setTimeLeft(null);
+                    }
+                    setPlayMode(pm);
+                  }}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${
                     playMode === pm
                       ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
@@ -5155,7 +5179,7 @@ export default function BattleArena({
               onNext={nextQuestion}
               onUsePowerUp={usePowerUp}
               onAskTutor={openTutorForCurrentMiss}
-              onReady={() => setWorldReady(true)}
+              onReady={(ready) => setWorldReady(ready)}
               onQuestionPanelReady={handleRealmPanelReady}
                 />
               ) : arenaWorldMode === "2d-fallback" ? (

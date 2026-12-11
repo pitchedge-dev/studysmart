@@ -351,10 +351,10 @@ async function main(): Promise<void> {
   const stored1 = ensurePetEggForUser("user-1", TODAY, {
     shieldsOwned: 2,
     accessoryIds: ["cap"],
-  });
+  })!;
   assert.equal(stored1.shieldsOwned, 2, "legacy shields adopted at creation");
   assert.deepEqual(stored1.accessoryIds, ["cap"]);
-  const stored2 = ensurePetEggForUser("user-1", TODAY, { shieldsOwned: 99 });
+  const stored2 = ensurePetEggForUser("user-1", TODAY, { shieldsOwned: 99 })!;
   assert.equal(stored2.eggId, stored1.eggId, "second ensure returns the same egg");
   assert.deepEqual(stored2, stored1, "second ensure changes nothing");
   assert.equal(stored2.shieldsOwned, 2, "legacy is NOT re-adopted on later loads");
@@ -371,7 +371,7 @@ async function main(): Promise<void> {
   assert.equal(reloaded?.eggId, stored1.eggId, "still the same egg");
 
   // A different account gets its own egg, never the first account's.
-  const other = ensurePetEggForUser("user-2", TODAY);
+  const other = ensurePetEggForUser("user-2", TODAY)!;
   assert.notEqual(other.eggId, stored1.eggId);
   assert.equal(other.shieldsOwned, 0);
   assert.equal(loadPetEgg("user-2")?.eggId, other.eggId);
