@@ -619,6 +619,43 @@ export function clearImportStorage(storage: HandoffStorageLike): void {
   }}
 
 /**
+ * Origin used only when there is no window to ask (server render /
+ * first paint, tests). The panel replaces it with the current
+ * origin immediately after mount — see resolveBookmarkletOrigin.
+ */
+export const BOOKMARKLET_FALLBACK_ORIGIN = "https://studysmart-tau.vercel.app";
+
+/**
+ * Which origin the bookmarklet must send captures back to (Wave 36
+ * Job C): the origin of the site the student copied/dragged it
+ * FROM — a bookmarklet taken from a preview deployment returns to
+ * that preview, not production. The Dec 11 re-test found the href
+ * pointing at production even when copied from preview: the panel
+ * read `window.location.origin` during render, so the server HTML
+ * (production fallback) and the first client render (preview)
+ * disagreed, and React does not patch a mismatched href during
+ * hydration — the production href stayed. The panel now renders
+ * the fallback first (matching the server) and swaps in the real
+ * origin in an effect, which does patch the href and the copied
+ * code. Anything that is not a plain http(s) origin falls back.
+ */
+export function resolveBookmarkletOrigin(
+  currentOrigin: string | null | undefined,
+): string {
+  if (typeof currentOrigin === "string" && currentOrigin.trim()) {
+    try {
+      const url = new URL(currentOrigin.trim());
+      if (url.protocol === "http:" || url.protocol === "https:") {
+        return url.origin;
+      }
+    } catch {
+      // Not a URL — fall through to the fallback.
+    }
+  }
+  return BOOKMARKLET_FALLBACK_ORIGIN;
+}
+
+/**
  * The bookmarklet code itself: a `javascript:` URL the student drags
  * to their bookmarks bar. It inlines the same capture and transfer
  * rules as this module (selection → article → body; <= 1,500 chars in

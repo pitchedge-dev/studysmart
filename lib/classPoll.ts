@@ -44,6 +44,52 @@ export function normalizePollTopic(input: string): string | null {
 }
 
 /**
+ * The ONE period key for a guide's poll (Wave 36 Job C). The owner
+ * sees this poll inline in the generated-guide view on the home
+ * page; classmates see the SAME poll on the shared guide page
+ * (/guide/[id], GuideView) once the guide is published — a second
+ * account cannot open a private guide, so before this the shared
+ * totals could never be verified cross-account. Both surfaces MUST
+ * derive the period through here so they always land on the same
+ * class_poll_votes rows.
+ *
+ * Deliberately title-based, NOT guide-id-based: this is the exact
+ * key the inline poll has always used (`guide-<title>`), so votes
+ * already cast keep counting instead of being orphaned by a key
+ * change; the inline poll also exists for unsaved guides (signed
+ * out / save failed) which have no id yet, and an id key there
+ * would split one guide's poll in two the moment it saved. The
+ * trade-off, accepted: two guides with the identical title share
+ * one poll — they are the same topic's hardest-question poll, and
+ * that aggregation is the pre-existing behaviour.
+ */
+export function guidePollPeriod(
+  guideTitle: string | null | undefined,
+): string {
+  const title = typeof guideTitle === "string" ? guideTitle.trim() : "";
+  return `guide-${title || "study"}`;
+}
+
+/**
+ * The topics a guide's poll votes on: its module titles, in order,
+ * blanks dropped. One derivation for the inline and shared views,
+ * so both list the same topics for the same guide (topics another
+ * student added by hand still merge in via mergePollTopics).
+ */
+export function guidePollTopics(
+  modules: Array<{ title?: unknown }> | null | undefined,
+): string[] {
+  if (!Array.isArray(modules)) return [];
+  const out: string[] = [];
+  for (const m of modules) {
+    const title =
+      m && typeof m.title === "string" ? normalizePollTopic(m.title) : null;
+    if (title && !out.includes(title)) out.push(title);
+  }
+  return out;
+}
+
+/**
  * Count one vote per row. Rows with an empty or over-long topic are
  * skipped, never counted — a corrupt row cannot inflate a topic.
  */

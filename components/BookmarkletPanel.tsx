@@ -2,7 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Bookmark, Copy, ExternalLink, MousePointer2 } from "lucide-react";
-import { buildBookmarkletCode } from "@/lib/bookmarklet";
+import {
+  BOOKMARKLET_FALLBACK_ORIGIN,
+  buildBookmarkletCode,
+  resolveBookmarkletOrigin,
+} from "@/lib/bookmarklet";
 
 /**
  * Highlight Any Webpage — "Send to StudySMART" bookmarklet
@@ -24,7 +28,19 @@ export default function BookmarkletPanel() {
   const [copied, setCopied] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const guideTimerRef = useRef<number | null>(null);
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://studysmart-tau.vercel.app";
+  // Wave 36 Job C: start from the fallback origin so the first
+  // client render matches the server HTML, then swap in THIS
+  // site's origin after mount. Reading window.location.origin
+  // during render made server (production) and client (preview)
+  // disagree, React left the server's production href in place
+  // through hydration, and a bookmarklet dragged/copied from
+  // preview sent captures to production. The effect re-render
+  // patches both the pill href and the copied code to the origin
+  // the student is actually on.
+  const [origin, setOrigin] = useState(BOOKMARKLET_FALLBACK_ORIGIN);
+  useEffect(() => {
+    setOrigin(resolveBookmarkletOrigin(window.location.origin));
+  }, []);
   const code = useMemo(() => buildBookmarkletCode(origin), [origin]);
 
   useEffect(() => {
@@ -63,6 +79,9 @@ export default function BookmarkletPanel() {
         Highlight text on any webpage — or click with nothing highlighted
         to grab the whole article — and it opens StudySMART with that text
         ready to become a study guide, flashcards, or a narrated video.
+      </p>
+      <p className="mt-1 text-xs font-medium text-ink-400">
+        It sends captures back to this site ({origin}).
       </p>
       <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm font-medium text-ink-700">
         <li>Drag this pill to your bookmarks bar:</li>

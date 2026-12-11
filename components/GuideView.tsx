@@ -105,6 +105,8 @@ import ConceptMapView from "./ConceptMapView";
 import SnapToSolve from "./SnapToSolve";
 import ExamWarmup from "./ExamWarmup";
 import GuideBatch3Tools from "./GuideBatch3Tools";
+import ConfessionsPoll from "./ConfessionsPoll";
+import { guidePollPeriod, guidePollTopics } from "@/lib/classPoll";
 import FinalTestCard from "./FinalTestCard";
 import type { AutopsyAttempt } from "@/lib/autopsy";
 import { citationCoverage, conceptSourceRef } from "@/lib/sourceGrounding";
@@ -2235,6 +2237,40 @@ export default function GuideView({
             onLaunchArena={launchArenaFromTools}
             onBattleMistakes={handleBattleMistakes}
           />
+
+          {/* Class Confessions poll (Wave 36 Job C) — the SAME poll
+              the owner sees inline in the generated-guide view: same
+              period key (guidePollPeriod, title-based) and same
+              topics (the module titles), so the live totals here and
+              there are one poll. This page is the shared surface: a
+              private guide loads only for its owner (RLS), so a
+              classmate reaches this poll only once the owner
+              publishes the guide — then any signed-in account opening
+              /guide/[id] sees the same totals and votes once under
+              its own per-account flag, anonymously. */}
+          <section id="class-confessions-poll" className="scroll-mt-32">
+            <ConfessionsPoll
+              period={guidePollPeriod(result.guideTitle)}
+              periodLabel={result.guideTitle ?? "this guide"}
+              topics={guidePollTopics(modules)}
+              userId={userId}
+            />
+            {isOwner && guideId && isPublic === false && (
+              <p className="mt-2 text-xs leading-relaxed text-ink-400">
+                This guide is private, so only you can open this page and
+                vote in this poll. Publish it (top of the page) and share
+                this page&apos;s link so your class can vote in the same
+                poll.
+              </p>
+            )}
+            {isOwner && guideId && isPublic === true && (
+              <p className="mt-2 text-xs leading-relaxed text-ink-400">
+                This guide is published — anyone who opens this page can
+                vote in this same poll, and everyone sees the same live
+                totals.
+              </p>
+            )}
+          </section>
 
           {/* Graded Final Test (Dec 5, job 5 — guide-path symmetry):
               the same FinalTestCard the fresh inline guide shows

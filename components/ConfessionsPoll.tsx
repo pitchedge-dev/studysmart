@@ -51,6 +51,14 @@ import { getSupabase } from "@/lib/supabase";
  *    here too, so their votes aggregate into the totals instead
  *    of vanishing from this device's topic list.
  *
+ * Wave 36 Job C — shared surface: the guide poll also renders on
+ * the shared guide page (/guide/[id] via GuideView) with the
+ * identical period key (lib/classPoll.ts guidePollPeriod), so once
+ * the owner publishes the guide, a second signed-in account opening
+ * that page sees the same live totals and votes once under its own
+ * per-account flag. A private guide still cannot be opened by
+ * anyone but its owner (RLS in getGuideById) — privacy unchanged.
+ *
  * Honest fallback: when the shared table cannot be reached the
  * poll still works on this device — votes live in localStorage —
  * and it says so under the title instead of pretending the totals
@@ -61,12 +69,19 @@ import { getSupabase } from "@/lib/supabase";
  */
 export default function ConfessionsPoll({
   period,
+  periodLabel,
   topics,
   onGroupReview,
   userId: userIdProp,
 }: {
-  /** Class period id, e.g. "period-2-biology". */
+  /** Class period id, e.g. "period-2-biology". This is the storage
+   *  key — for a guide poll it is `guide-<title>` (guidePollPeriod),
+   *  identical on the owner's inline view and the shared guide page. */
   period: string;
+  /** Human label for the period shown in the copy, when the key
+   *  itself is not presentable (a guide poll shows the guide title
+   *  instead of "guide-<title>"). Display only — never the key. */
+  periodLabel?: string;
   /** Topics to vote on — supplied by the teacher / the class. */
   topics: string[];
   onGroupReview?: (topic: string) => void;
@@ -341,7 +356,7 @@ export default function ConfessionsPoll({
       </p>
       <p className="mt-1 text-sm font-medium text-ink-500">
         Anonymous — no name is stored with your vote. Vote for the topic that scares you most before the test.{" "}
-        {total} vote{total === 1 ? "" : "s"} in {period}.
+        {total} vote{total === 1 ? "" : "s"} in {periodLabel ?? period}.
       </p>
       <p className="mt-1 text-xs font-semibold text-ink-400">
         {pollStatusCopy(status)}
