@@ -7,11 +7,8 @@
  */
 import assert from "node:assert";
 import {
-  ADMIN_ROUTE_PENDING_KEY,
   canAccessSchoolAdmin,
   canAccessTeacherPortal,
-  clearAdminRoutePending,
-  consumeAdminRoutePending,
   detectSchoolAccess,
   displayNameWhileLoading,
   emailDomain,
@@ -19,9 +16,7 @@ import {
   formatUsd,
   hasSchoolPermission,
   isFoundingSlotAvailable,
-  isGenuineSignIn,
   isPilotActive,
-  markAdminRoutePending,
   matchSchoolForDomain,
   normalizeVipCode,
   parseVipCode,
@@ -32,7 +27,6 @@ import {
   schoolInvoiceSplit,
   truncateUserId,
   vipCodeForSchool,
-  type AdminRoutePendingStorage,
   type RegisteredSchool,
 } from "./school";
 import {
@@ -78,72 +72,9 @@ check("school_admin membership routes to /school-admin", () => {
   assert.strictEqual(r.route, "/school-admin");
 });
 
-/** In-memory Storage stand-in for the admin-route flag tests. */
-class MemoryStorage implements AdminRoutePendingStorage {
-  private map = new Map<string, string>();
-  getItem(key: string): string | null {
-    return this.map.get(key) ?? null;
-  }
-  setItem(key: string, value: string): void {
-    this.map.set(key, value);
-  }
-  removeItem(key: string): void {
-    this.map.delete(key);
-  }
-}
-
-check("admin-route flag: redirect once per sign-in, never on reload", () => {
-  const storage = new MemoryStorage();
-  // No sign-in yet: nothing pending, no redirect.
-  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
-  // Sign-in marks it; the first detection consumes it and redirects.
-  markAdminRoutePending(storage, "u1");
-  assert.strictEqual(storage.getItem(ADMIN_ROUTE_PENDING_KEY), "u1");
-  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), true);
-  // Reload / return to the Hub: the flag is gone, no redirect.
-  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
-  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
-  // A genuinely new sign-in sets it again — once per sign-in.
-  markAdminRoutePending(storage, "u1");
-  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), true);
-  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
-});
-
-check("admin-route flag: a flag for another user never redirects", () => {
-  const storage = new MemoryStorage();
-  markAdminRoutePending(storage, "admin-1");
-  assert.strictEqual(consumeAdminRoutePending(storage, "student-9"), false);
-  // The stale flag was cleared, so the admin is not bounced later either.
-  assert.strictEqual(storage.getItem(ADMIN_ROUTE_PENDING_KEY), null);
-  assert.strictEqual(consumeAdminRoutePending(storage, "admin-1"), false);
-});
-
-// Wave 12 Fix 3: the listener must tell a genuine sign-in apart
-// from the SIGNED_IN echo auth-js emits when it recovers a stored
-// session on init. knownUserId is what INITIAL_SESSION already
-// reported (undefined = not seen yet).
-check("isGenuineSignIn: recovery echo is not a sign-in", () => {
-  // INITIAL_SESSION not seen yet — the event can only be the init
-  // echo, even for a user id.
-  assert.strictEqual(isGenuineSignIn("u1", undefined), false);
-  // Same user INITIAL_SESSION already reported — a duplicate echo.
-  assert.strictEqual(isGenuineSignIn("u1", "u1"), false);
-  // No session known (signed out) — a genuine sign-in.
-  assert.strictEqual(isGenuineSignIn("u1", null), true);
-  // A different user than the one known — a genuine sign-in
-  // (user switch).
-  assert.strictEqual(isGenuineSignIn("u2", "u1"), true);
-});
-
-check("clearAdminRoutePending: sign-out drops the flag", () => {
-  const storage = new MemoryStorage();
-  markAdminRoutePending(storage, "u1");
-  clearAdminRoutePending(storage);
-  assert.strictEqual(storage.getItem(ADMIN_ROUTE_PENDING_KEY), null);
-  assert.strictEqual(consumeAdminRoutePending(storage, "u1"), false);
-  // Clearing an already-empty flag is a no-op, never a throw.
-  clearAdminRoutePending(storage);
-});
+// Wave 37 Job B: the admin-route flag helpers tested here are
+// removed with the whole landing machinery — detection never
+// navigates (lib/w37-job-b.test.ts).
 
 check("unregistered domain falls back to standard", () => {
   const r = detectSchoolAccess("kid@gmail.com", SCHOOLS);

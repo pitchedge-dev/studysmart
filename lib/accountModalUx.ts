@@ -1,8 +1,8 @@
 /**
  * Account modal / teacher-join UX predicates.
  *
- * Pure logic only (unit-tested in lib/w35-job-b.test.ts and
- * lib/w36-job-b.test.ts).
+ * Pure logic only (unit-tested in lib/w35-job-b.test.ts,
+ * lib/w36-job-b.test.ts and lib/w37-job-b.test.ts).
  *
  * Wave 36 Job B — the Dec 11 re-test failed the Wave 35 fix a
  * second time: fresh signup78/79 Account/onboarding modals closed
@@ -26,21 +26,18 @@
  *     left in app/page.tsx is the modal's own onClose handler
  *     (X / backdrop / sign-out inside the modal).
  *
- * (2) Closing any modal NEVER navigates. The held-redirect-on-
- *     close mechanism is removed entirely: there is no held
- *     route, no close-transition effect, and the onClose handler
- *     only closes. An approved teacher/admin landing is kept
- *     only where it can happen immediately with no modal open:
- *     a genuine sign-in that completes while the Account modal
- *     is open does not even arm the once-per-sign-in flag
- *     (shouldMarkAdminRoutePending below), so no later detection
- *     result can navigate after the user closes the modal; and a
- *     route decided while any modal / the wizard is up is
- *     DROPPED (flag consumed), never held
- *     (shouldFireAdminRedirect in lib/onboarding.ts gates the
- *     immediate landing, the page consumes the flag either way).
- *     From inside the modal, the portal is reached only by
- *     clicking its portal link.
+ * (2) Closing any modal NEVER navigates. Wave 36 removed the
+ *     held-redirect-on-close but kept an immediate landing armed
+ *     by a sessionStorage flag at sign-in; the re-test still saw
+ *     Teacher B's FIRST sign-in redirect to /school-admin on
+ *     closing the auto-opened modal (later sign-ins stayed home).
+ *     Wave 37 Job B removes the landing machinery entirely: no
+ *     flag is armed at sign-in, detection records membership
+ *     state only and never navigates, and the portal is reached
+ *     solely by clicking its explicit link. There is therefore
+ *     no predicate left to gate a landing — nothing can fire
+ *     after (or because of) a modal close, for any account,
+ *     first sign-in or later, manual or auto-opened.
  *
  * (3) A pending teacher got no waiting message and flipped to the
  *     Teacher version/badge immediately (Wave 35, preserved).
@@ -67,24 +64,6 @@
  *     waiting" rendered the same. Fix: an explicit loaded flag +
  *     list-state predicate.
  */
-
-/**
- * (2) Whether a genuine sign-in may arm the once-per-sign-in
- * admin-landing flag. Only when NO Account modal is open at the
- * moment sign-in completes: that is the one case where the
- * landing can fire immediately, before any modal opens. A
- * sign-in completed through the open modal (the normal
- * sign-in/sign-up form, and the auto-opened post-sign-in account
- * view) never arms it — so detection finishing seconds later,
- * or the user closing the modal, can never navigate. The portal
- * stays one explicit click away inside the modal.
- */
-export function shouldMarkAdminRoutePending(input: {
-  genuineSignIn: boolean;
-  authModalOpen: boolean;
-}): boolean {
-  return input.genuineSignIn && !input.authModalOpen;
-}
 
 /**
  * (1) Whether the onboarding wizard may MOUNT. The wizard gate
