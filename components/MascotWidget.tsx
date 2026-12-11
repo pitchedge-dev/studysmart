@@ -4,10 +4,9 @@ import { useEffect, useState } from "react";
 import { Egg, Moon, Shield, Skull, Sparkles } from "lucide-react";
 import {
   isMascotSleepy,
-  mascotTierForXp,
+  mascotDisplay,
   MASCOT_ACCESSORIES,
   STREAK_SHIELD_COST_XP,
-  xpToNextTier,
 } from "@/lib/mascot";
 import {
   addShieldToEgg,
@@ -62,18 +61,28 @@ export default function MascotWidget({
   egg,
   onEggChange,
   displayStreak,
+  userId,
 }: {
   xp: number;
   streak: number;
   lastStudyDate: string | null;
   todayKey: string;
+  /** The signed-in account the shop ledger belongs to (Wave 35
+   *  Job D — per-account storage; null/guest = empty default). */
+  userId?: string | null;
   /** The account's one egg (Wave 34). Omit for the legacy shop path. */
   egg?: PetEggState | null;
   onEggChange?: (next: PetEggState) => void;
   /** Shield-aware streak (computeProtectedStreak). Falls back to `streak`. */
   displayStreak?: number;
 }) {
-  const [shop, setShop] = useState<ShopState>(() => loadShop());
+  const [shop, setShop] = useState<ShopState>(() => loadShop(userId));
+  // Account switch without a remount must not keep the previous
+  // account's accessories/equipped item in memory (Wave 35 Job D).
+  useEffect(() => {
+    setShop(loadShop(userId));
+    setNote(null);
+  }, [userId]);
   const [celebrating, setCelebrating] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [eggNameInput, setEggNameInput] = useState(egg?.eggName ?? "");
@@ -83,8 +92,15 @@ export default function MascotWidget({
   const dead = eggActive && egg ? isPetEggDead(egg) : false;
 
   const balance = effectiveXp(xp, shop);
-  const tier = mascotTierForXp(balance);
-  const { next, remaining } = xpToNextTier(balance);
+  // Wave 35 Job D: tier/emoji/blurb/next come from ONE
+  // deterministic display (lib/mascot.ts mascotDisplay) keyed on
+  // the egg's hatched state — the XP tier alone contradicted it.
+  const display = mascotDisplay(
+    balance,
+    eggActive && egg ? (egg.hatched ? "hatched" : "unhatched") : "legacy"
+  );
+  const tier = display.tier;
+  const { next, remaining } = display;
   const sleepy = isMascotSleepy(lastStudyDate, todayKey);
   const equipped = MASCOT_ACCESSORIES.find((a) => a.id === shop.equippedId) ?? null;
   const shownStreak = displayStreak ?? streak;
@@ -109,7 +125,11 @@ export default function MascotWidget({
   }, [egg?.petName]);
 
   function onBuy(id: string, cost: number) {
-    const nextShop = buyItem(shop, id, cost, xp);
+    if (!userId) {
+      setNote("Sign in to keep accessories — they belong to your account's mascot.");
+      return;
+    }
+    const nextShop = buyItem(shop, id, cost, xp, userId);
     if (!nextShop) {
       setNote("Not enough XP yet — keep studying to earn it.");
       return;
@@ -125,8 +145,12 @@ export default function MascotWidget({
   }
 
   function onBuyShield() {
+    if (!userId) {
+      setNote("Sign in to buy a Streak Shield — it belongs to your account's mascot.");
+      return;
+    }
     if (eggActive && egg && onEggChange) {
-      const nextShop = spendXp(shop, STREAK_SHIELD_COST_XP, xp);
+      const nextShop = spendXp(shop, STREAK_SHIELD_COST_XP, xp, userId);
       if (!nextShop) {
         setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} XP — keep studying to earn it.`);
         return;
@@ -143,7 +167,7 @@ export default function MascotWidget({
       );
       return;
     }
-    const nextShop = buyShield(shop, xp, STREAK_SHIELD_COST_XP);
+    const nextShop = buyShield(shop, xp, STREAK_SHIELD_COST_XP, userId);
     if (!nextShop) {
       setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} XP — keep studying to earn it.`);
       return;
@@ -153,7 +177,7 @@ export default function MascotWidget({
   }
 
   function onWakeUp() {
-    const nextShop = useShield(shop);
+    const nextShop = useShield(shop, userId);
     if (!nextShop) {
       setNote("No shields left — buy one with XP first.");
       return;
@@ -233,11 +257,11 @@ export default function MascotWidget({
                 : `Your egg died on ${egg.diedAt} after 3 days without studying. It never hatched, and no replacement egg is ever given.`}
             </p>
           ) : (
-            <p className="mt-0.5 text-sm font-medium text-ink-500">{tier.blurb}</p>
+            <p className="mt-0.5 text-sm font-medium text-ink-500">{display.blurb}</p>
           )}
           <p className="mt-1 text-xs font-semibold text-ink-400">
             {balance.toLocaleString()} XP · {shownStreak}-day streak
-            {next && !dead ? ` · ${remaining} XP to ${next.tier}` : dead ? "" : " · Top tier reached!"}
+            {next && !dead ? ` · ${remaining} XP to ${next.tier}` : dead || (eggActive && egg && !egg.hatched) ? "" : " · Top tier reached!"}
           </p>
           {eggActive && egg && egg.hatched && !dead && (
             <p className="mt-1 text-xs font-semibold text-ink-400">
@@ -327,7 +351,7 @@ export default function MascotWidget({
         </summary>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
           {MASCOT_ACCESSORIES.map((a) => {
-            const owned = shop.ownedIds.includes(a.id);
+            const owned = shop.ownedIds.includes(a.id) || (egg?.accessoryIds.includes(a.id) ?? false);
             const affordable = balance >= a.xpCost;
             return (
               <div key={a.id} className="rounded-xl border border-ink-200 p-3 text-center dark:border-ink-700">
@@ -337,7 +361,21 @@ export default function MascotWidget({
                 {owned ? (
                   <button
                     type="button"
-                    onClick={() => setShop(equipItem(shop, a.id))}
+                    onClick={() =>
+                        setShop(
+                          equipItem(
+                            // Egg-owned accessories (adopted before
+                            // the per-account shop ledger) equip
+                            // without re-buying: record ownership
+                            // in this account's ledger, no XP spent.
+                            shop.ownedIds.includes(a.id)
+                              ? shop
+                              : { ...shop, ownedIds: [...shop.ownedIds, a.id] },
+                            a.id,
+                            userId
+                          )
+                        )
+                      }
                     className="mt-2 rounded-full bg-brand-50 px-3 py-1 text-[11px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100"
                   >
                     {shop.equippedId === a.id ? "Equipped ✓" : "Equip"}

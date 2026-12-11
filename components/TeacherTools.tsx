@@ -5,6 +5,7 @@ import { BellRing, FileSpreadsheet, Loader2, Megaphone } from "lucide-react";
 import type { SilentHelpAlert } from "@/app/api/silent-help/route";
 import { AGE_TIERS, type AgeTierId } from "@/lib/ageTier";
 import { resolveClientAgeTier } from "@/lib/clientAgeTier";
+import { authedFetch } from "@/lib/authedFetch";
 
 /**
  * Teacher Portal tools (Batch 3, items 7, 8, 15) — used by the
@@ -252,7 +253,9 @@ export function SilentHelpAlerts({ schoolId }: { schoolId: string | null }) {
     setError(null);
     try {
       const url = schoolId ? `/api/silent-help?schoolId=${encodeURIComponent(schoolId)}` : "/api/silent-help";
-      const res = await fetch(url);
+      // authedFetch: the route forwards the staff session token so
+      // the RLS staff branch can match (Wave 35 Job D).
+      const res = await authedFetch(url, { cache: "no-store" });
       const data = (await res.json()) as { alerts?: SilentHelpAlert[]; needsMigration?: boolean; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Could not load alerts.");
       setAlerts(data.alerts ?? []);

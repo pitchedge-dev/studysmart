@@ -82,3 +82,49 @@ export function buyStreakShield(xp: number, shieldsOwned: number): { xp: number;
   if (xp < STREAK_SHIELD_COST_XP) return null;
   return { xp: xp - STREAK_SHIELD_COST_XP, shieldsOwned: shieldsOwned + 1 };
 }
+
+/** Which mascot story the widget is telling (Wave 35 Job D):
+ *  "legacy" = no egg entity (XP tier alone), "unhatched" = the
+ *  account's egg has not hatched, "hatched" = it has. */
+export type MascotPhase = "legacy" | "unhatched" | "hatched";
+
+export type MascotDisplay = {
+  tier: (typeof MASCOT_TIERS)[number];
+  blurb: string;
+  next: (typeof MASCOT_TIERS)[number] | null;
+  remaining: number;
+};
+
+/**
+ * The ONE deterministic mascot display for a phase + XP balance
+ * (Wave 35 Job D). The widget used to render the XP tier's blurb
+ * next to the egg's streak-based state, and the two contradicted
+ * each other: a hatched pet under 100 XP read "A brand-new mascot
+ * egg. Earn XP to hatch it!" above "Hatched … after a 1-day
+ * streak", while an unhatched egg over 100 XP read "It hatched!"
+ * above "study one day to hatch it" — alternating as XP and egg
+ * state loaded. Hatching is streak-based (1-day streak, Wave 34),
+ * never XP-based, so:
+ *   - unhatched: always the Egg tier/emoji and the streak
+ *     instruction, whatever the XP balance; no XP-to-next-tier
+ *     line (XP does not hatch the egg);
+ *   - hatched: at least Rookie (never the egg again), blurb from
+ *     the XP tier once past Rookie;
+ *   - legacy (no egg): the XP tier exactly as before.
+ */
+export function mascotDisplay(xp: number, phase: MascotPhase): MascotDisplay {
+  const balance = Math.max(0, Math.floor(xp));
+  if (phase === "unhatched") {
+    return {
+      tier: MASCOT_TIERS[0],
+      blurb: "Your mascot egg. Study one day — a 1-day streak — to hatch it!",
+      next: null,
+      remaining: 0,
+    };
+  }
+  const xpTier = mascotTierForXp(balance);
+  const tier =
+    phase === "hatched" && xpTier.tier === "Egg" ? MASCOT_TIERS[1] : xpTier;
+  const { next, remaining } = xpToNextTier(Math.max(balance, tier.minXp));
+  return { tier, blurb: tier.blurb, next, remaining };
+}

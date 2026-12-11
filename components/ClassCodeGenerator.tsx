@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSupabase } from "@/lib/supabase";
 import { buildClassJoinUrl } from "@/lib/classCodeQr";
+import {
+  classCodesListPath,
+  mergeClassCodeRows,
+  type ClassCodeListRow,
+} from "@/lib/classCodes";
 
 /**
  * ClassCodeGenerator — the school's class codes (Wave 8, Dec 6 2026).
@@ -23,19 +28,11 @@ import { buildClassJoinUrl } from "@/lib/classCodeQr";
  * never silently renders an empty list.
  */
 
-type ClassCodeRow = {
-  id: string;
-  code: string;
-  name: string;
-  teacherId: string;
-  teacherName: string;
-  /** Students enrolled in this class, or null when the count could
-   *  not be read (the enrolment count needs the service role, and
-   *  no service key is configured) — the panel omits the count
-   *  then instead of showing a wrong 0 (Wave 13 Fix 2). */
-  studentCount: number | null;
-  createdAt: string;
-};
+// Row shape lives in lib/classCodes.ts (ClassCodeListRow) so the
+// just-created merge is pure and tested. studentCount is null
+// when the enrolment count could not be read — the panel omits
+// the count then instead of showing a wrong 0 (Wave 13 Fix 2).
+type ClassCodeRow = ClassCodeListRow;
 
 async function authedFetch(
   path: string,
@@ -45,6 +42,7 @@ async function authedFetch(
   const { data } = (await sb?.auth.getSession()) ?? { data: null };
   const token = data?.session?.access_token ?? "";
   const res = await fetch(path, {
+    cache: "no-store",
     ...init,
     headers: {
       ...(init?.headers ?? {}),
@@ -92,10 +90,25 @@ export default function ClassCodeGenerator({
   /** The auto-create runs once per mount — the list refresh after
    *  a create must not trigger a second initial code. */
   const autoTried = useRef(false);
+  /** Wave 35 Job D — codes created in this panel session, kept
+   *  merged into the list until the server list itself contains
+   *  them, so a created code (and its QR) is reachable at once
+   *  and a stale refresh cannot make it vanish. */
+  const justCreated = useRef<ClassCodeRow[]>([]);
+  const justCreatedSchool = useRef(schoolId);
 
   const load = useCallback(async () => {
+    if (justCreatedSchool.current !== schoolId) {
+      justCreatedSchool.current = schoolId;
+      justCreated.current = [];
+      autoTried.current = false;
+    }
     setError(null);
-    const { res, body } = await authedFetch("/api/classes/list");
+    // The panel's OWN school scopes the list (Wave 35 Job D): the
+    // route used to re-derive the school from the caller's most
+    // recent membership, so a multi-school admin's panel listed
+    // another school's codes and a code created here never showed.
+    const { res, body } = await authedFetch(classCodesListPath(schoolId));
     if (!res.ok || body.ok !== true) {
       setLoading(false);
       setError(
@@ -105,12 +118,32 @@ export default function ClassCodeGenerator({
       );
       return { codes: [] as ClassCodeRow[], ok: false };
     }
-    const list = (body.codes ?? []) as ClassCodeRow[];
+    const serverList = (body.codes ?? []) as ClassCodeRow[];
+    const list = mergeClassCodeRows(serverList, justCreated.current);
     setCodes(list);
     setIsAdminView(body.isAdmin === true);
     setLoading(false);
     return { codes: list, ok: true };
-  }, []);
+  }, [schoolId]);
+
+  /** Show a just-created code immediately (before the refresh
+   *  lands) and remember it for the merge in load(). */
+  function showCreated(body: Record<string, unknown>) {
+    const id = typeof body.id === "string" ? body.id : "";
+    const code = typeof body.code === "string" ? body.code : "";
+    if (!id || !code) return;
+    const row: ClassCodeRow = {
+      id,
+      code,
+      name: typeof body.name === "string" && body.name ? body.name : code,
+      teacherId,
+      teacherName: "You",
+      studentCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+    justCreated.current = mergeClassCodeRows(justCreated.current, [row]);
+    setCodes((cur) => mergeClassCodeRows(cur, [row]));
+  }
 
   useEffect(() => {
     let live = true;
@@ -125,9 +158,10 @@ export default function ClassCodeGenerator({
         autoTried.current = true;
         const { res, body } = await authedFetch("/api/classes/create", {
           method: "POST",
-          body: JSON.stringify({ auto: true }),
+          body: JSON.stringify({ auto: true, schoolId }),
         });
         if (res.ok && body.ok === true) {
+          showCreated(body);
           setCreateMsg(
             `Your first class code is ${(body as { code?: string }).code ?? "CLASS-1"} — write it on the board; students join with it.`
           );
@@ -146,7 +180,7 @@ export default function ClassCodeGenerator({
     return () => {
       live = false;
     };
-  }, [load, teacherId]);
+  }, [load, teacherId, schoolId]);
 
   async function createCode() {
     const name = newName.trim();
@@ -159,7 +193,7 @@ export default function ClassCodeGenerator({
     setCreateMsg(null);
     const { res, body } = await authedFetch("/api/classes/create", {
       method: "POST",
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, schoolId }),
     });
     setCreating(false);
     if (!res.ok || body.ok !== true) {
@@ -168,6 +202,7 @@ export default function ClassCodeGenerator({
       );
       return;
     }
+    showCreated(body);
     setNewName("");
     setShowForm(false);
     setCreateMsg(

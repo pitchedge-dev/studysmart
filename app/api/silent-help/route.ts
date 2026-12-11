@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, getSupabaseWithToken } from "@/lib/supabase";
 
 /**
  * /api/silent-help — Silent Help alerts (Batch 3, item 8) + tab-switch
@@ -30,7 +30,16 @@ function isMissingRelation(error: { code?: string; message?: string }): boolean 
 }
 
 export async function GET(req: NextRequest) {
-  const sb = getSupabase();
+  // Wave 35 Job D: forward the caller's session token when they
+  // sent one (the teacher dashboard polls signed-in), so the RLS
+  // staff branch sees a real auth.uid(). Without a token this is
+  // the anon client exactly as before — school-less alerts only.
+  // (The anon list also needs migration 0057: the policy's
+  // school_memberships subquery 42501'd for anon, which had no
+  // grant on that table — see the migration header.)
+  const header = req.headers.get("authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const sb = getSupabaseWithToken(token || null);
   if (!sb) {
     return NextResponse.json({ alerts: [], needsMigration: true });
   }

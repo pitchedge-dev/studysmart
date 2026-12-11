@@ -1697,13 +1697,21 @@ export default function Home() {
 
   useEffect(() => {
     const userId = user?.id ?? null;
-    const legacyShop = loadShop();
+    // Wave 35 Job D: a guest gets NO egg (the signed-out home must
+    // not show a pet), and legacy adoption reads only THIS
+    // account's shop ledger — the old device-wide shop leaked the
+    // last account's shields/accessories into every new egg.
+    if (!userId) {
+      setPetEgg(null);
+      return;
+    }
+    const ownShop = loadShop(userId);
     const egg = ensurePetEggForUser(userId, todayKey(), {
-      shieldsOwned: legacyShop.shieldsOwned,
-      accessoryIds: legacyShop.ownedIds,
+      shieldsOwned: ownShop.shieldsOwned,
+      accessoryIds: ownShop.ownedIds,
     });
     setPetEgg(egg);
-    void syncPetEggToSupabase(userId, egg);
+    if (egg) void syncPetEggToSupabase(userId, egg);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
@@ -6323,6 +6331,8 @@ export default function Home() {
           {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
               (item 3) — on the Study Hub, next to the focus timer. */}
           <MascotWidget
+            key={user?.id ?? "guest"}
+            userId={user?.id ?? null}
             xp={activity.xp}
             streak={activity.streak}
             lastStudyDate={lastStudyDate}
@@ -8070,7 +8080,7 @@ export default function Home() {
               musicHighScore: null,
             }}
           />
-          <ThemeShop xp={activity.xp} />
+          <ThemeShop key={user?.id ?? "guest"} xp={activity.xp} userId={user?.id ?? null} />
           {/* Parent–Teacher 1-click report card (item 24). */}
           <ParentReport
             studentName={certificateName}

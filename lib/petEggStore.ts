@@ -4,8 +4,9 @@
  *
  * The egg lives in localStorage under a PER-USER key — the same
  * pattern as lib/activity.ts `storageKeyFor` — so one browser never
- * shows another account's egg, and a signed-out guest never inherits
- * the last account's egg. The Supabase `study_mascots` table
+ * shows another account's egg. A signed-out guest gets NO egg at
+ * all (Wave 35 Job D: the old shared guest bucket leaked the last
+ * session's pet onto the signed-out home). The Supabase `study_mascots` table
  * (migration 0055) is the server mirror: best-effort only, local
  * state is the source of truth, and a missing table / RLS refusal
  * silently no-ops exactly like `syncDayToSupabase` in lib/activity.ts.
@@ -29,9 +30,18 @@ import {
 
 const LEGACY_STORAGE_KEY = "studysmart-pet-egg:v1";
 
-export function petEggStorageKeyFor(userId: string | null): string {
-  if (!userId) return LEGACY_STORAGE_KEY;
+export function petEggStorageKeyFor(userId: string | null): string | null {
+  // Wave 35 Job D: a guest has NO egg. The old code returned the
+  // shared legacy bucket for signed-out visitors, so the
+  // signed-out home showed (and kept mutating) an egg that
+  // belonged to no account — and clearGuestPetEgg only ran on a
+  // sign-out transition, so a fresh signed-out load inherited
+  // whatever the last session left there. The legacy bucket is
+  // never read again: it carries no owner id, so it cannot be
+  // migrated to anyone without risking the cross-account leak.
+  if (!userId) return null;
   const safe = userId.replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!safe) return null;
   return `${LEGACY_STORAGE_KEY}:${safe}`;
 }
 
@@ -125,8 +135,10 @@ export function parsePetEgg(raw: string | null): PetEggState | null {
 }
 
 export function loadPetEgg(userId: string | null): PetEggState | null {
+  const key = petEggStorageKeyFor(userId);
+  if (!key) return null; // Guest: no egg (see petEggStorageKeyFor).
   try {
-    const raw = window.localStorage.getItem(petEggStorageKeyFor(userId));
+    const raw = window.localStorage.getItem(key);
     return parsePetEgg(raw);
   } catch {
     return null;
@@ -134,11 +146,10 @@ export function loadPetEgg(userId: string | null): PetEggState | null {
 }
 
 export function savePetEgg(userId: string | null, state: PetEggState): void {
+  const key = petEggStorageKeyFor(userId);
+  if (!key) return; // Guest: nothing persists.
   try {
-    window.localStorage.setItem(
-      petEggStorageKeyFor(userId),
-      JSON.stringify(state)
-    );
+    window.localStorage.setItem(key, JSON.stringify(state));
   } catch {
     // Storage unavailable — the egg stays in memory for this session.
   }
@@ -155,7 +166,9 @@ export function ensurePetEggForUser(
   userId: string | null,
   today: string,
   legacy?: { shieldsOwned?: number; accessoryIds?: string[] }
-): PetEggState {
+): PetEggState | null {
+  // Guest: no egg is created or loaded (Wave 35 Job D).
+  if (!userId) return null;
   const existing = loadPetEgg(userId);
   if (existing) return existing;
   const created = createPetEgg(newEggId(), today);

@@ -166,3 +166,64 @@ export function hopPosition(
     z: from.z + (to.z - from.z) * e,
   };
 }
+
+/**
+ * Canonical movement key for a keyboard event (Wave 35 Job D), or
+ * null when the key does not move the avatar. Reads BOTH e.key and
+ * e.code: e.code ("KeyW", "ArrowRight") is layout-independent and
+ * survives Caps Lock / dead-key layouts where e.key is not the
+ * letter the student pressed; legacy e.key values ("Right", "Up"
+ * — old IE/Edge) map too. The component records the canonical key
+ * in its held-keys set, so stepRoamOffset / nudgeRoamOffset see
+ * exactly "w"/"a"/"s"/"d"/"arrowup"/… however the press arrived.
+ */
+export function normalizeRoamKey(
+  key: string | null | undefined,
+  code?: string | null
+): string | null {
+  const byCode: Record<string, string> = {
+    KeyW: "w",
+    KeyA: "a",
+    KeyS: "s",
+    KeyD: "d",
+    ArrowUp: "arrowup",
+    ArrowDown: "arrowdown",
+    ArrowLeft: "arrowleft",
+    ArrowRight: "arrowright",
+  };
+  if (code && byCode[code]) return byCode[code];
+  const k = (key ?? "").toLowerCase();
+  if (k === "w" || k === "a" || k === "s" || k === "d") return k;
+  if (
+    k === "arrowup" ||
+    k === "arrowdown" ||
+    k === "arrowleft" ||
+    k === "arrowright"
+  )
+    return k;
+  const legacy: Record<string, string> = {
+    up: "arrowup",
+    down: "arrowdown",
+    left: "arrowleft",
+    right: "arrowright",
+  };
+  return legacy[k] ?? null;
+}
+
+/** True when a keyboard event's target is a field the student is
+ *  typing in — movement keys must not steal arrows/letters from
+ *  it. Everything else (body, buttons, the world container) moves
+ *  the avatar: the Dec 10–11 re-test's ArrowRight did nothing
+ *  while the pad worked, because focus was still in a setup field
+ *  and the old handler silently returned. The world container now
+ *  takes focus on mount, and this check covers SELECT and
+ *  contentEditable too, which the old INPUT/TEXTAREA check missed. */
+export function isEditableKeyTarget(target: {
+  tagName?: string;
+  isContentEditable?: boolean;
+} | null | undefined): boolean {
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  const tag = (target.tagName ?? "").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}

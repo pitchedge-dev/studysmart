@@ -62,6 +62,13 @@ export async function GET(req: NextRequest) {
     );
   }
   const service = getSupabaseServiceRole();
+  // Wave 35 Job D: the panel names its school (?schoolId=) and the
+  // membership check is for THAT school — a multi-school admin's
+  // most-recent membership is a different school, whose codes are
+  // not the ones this panel's heading promises (RETEST-QR-1211
+  // was created in the panel's school and never listed).
+  const requestedSchoolId =
+    req.nextUrl.searchParams.get("schoolId")?.trim() || null;
   const caller = await resolveClassesCaller({
     token,
     getUserId: async (t) => {
@@ -69,9 +76,9 @@ export async function GET(req: NextRequest) {
       return error || !data?.user ? null : data.user.id;
     },
     lookupMembership: (userId) =>
-      lookupApprovedMembership(userClient, userId),
+      lookupApprovedMembership(userClient, userId, requestedSchoolId),
     lookupMembershipViaService: service
-      ? (userId) => lookupApprovedMembership(service, userId)
+      ? (userId) => lookupApprovedMembership(service, userId, requestedSchoolId)
       : undefined,
   });
   if (!caller.ok) {
@@ -162,17 +169,22 @@ export async function GET(req: NextRequest) {
       );
     }
   }
-  return NextResponse.json({
-    ok: true,
-    isAdmin,
-    codes: rows.map((r) => ({
-      id: r.id,
-      code: r.code,
-      name: r.name,
-      teacherId: r.teacher_id,
-      teacherName: names.get(r.teacher_id) ?? truncateUserId(r.teacher_id),
-      studentCount: countsAvailable ? (counts.get(r.id) ?? 0) : null,
-      createdAt: r.created_at,
-    })),
-  });
+  return NextResponse.json(
+    {
+      ok: true,
+      isAdmin,
+      codes: rows.map((r) => ({
+        id: r.id,
+        code: r.code,
+        name: r.name,
+        teacherId: r.teacher_id,
+        teacherName: names.get(r.teacher_id) ?? truncateUserId(r.teacher_id),
+        studentCount: countsAvailable ? (counts.get(r.id) ?? 0) : null,
+        createdAt: r.created_at,
+      })),
+    },
+    // A just-created code must list immediately — never serve a
+    // cached list (Wave 35 Job D).
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }

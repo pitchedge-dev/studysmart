@@ -52,6 +52,7 @@ function bearerToken(req: NextRequest): string | null {
 
 async function authenticateCaller(
   req: NextRequest,
+  requestedSchoolId: string | null,
 ): Promise<
   | {
       ok: true;
@@ -78,9 +79,9 @@ async function authenticateCaller(
       return error || !data?.user ? null : data.user.id;
     },
     lookupMembership: (userId) =>
-      lookupApprovedMembership(userClient, userId),
+      lookupApprovedMembership(userClient, userId, requestedSchoolId),
     lookupMembershipViaService: service
-      ? (userId) => lookupApprovedMembership(service, userId)
+      ? (userId) => lookupApprovedMembership(service, userId, requestedSchoolId)
       : undefined,
   });
   if (!resolved.ok) {
@@ -163,7 +164,24 @@ async function insertClassCode(
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await authenticateCaller(req);
+  // Wave 35 Job D: the body is read first so the panel's schoolId
+  // can scope the membership check (see /api/classes/list — a code
+  // must be created in the school whose panel created it, not the
+  // caller's most-recent-membership school).
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: "Request body must be JSON." },
+      { status: 400 },
+    );
+  }
+  const requestedSchoolId =
+    typeof body.schoolId === "string" && body.schoolId.trim()
+      ? body.schoolId.trim()
+      : null;
+  const auth = await authenticateCaller(req, requestedSchoolId);
   if (!auth.ok) {
     return NextResponse.json(
       { ok: false, error: auth.error },
@@ -175,15 +193,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { ok: false, error: "Only your school's teachers or admin can create class codes." },
       { status: 403 },
-    );
-  }
-  let body: Record<string, unknown> = {};
-  try {
-    body = (await req.json()) as Record<string, unknown>;
-  } catch {
-    return NextResponse.json(
-      { ok: false, error: "Request body must be JSON." },
-      { status: 400 },
     );
   }
   const auto = body.auto === true;
