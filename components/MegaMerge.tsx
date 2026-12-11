@@ -5,13 +5,12 @@ import { useRouter } from "next/navigation";
 import { GitMerge, Loader2 } from "lucide-react";
 import { listMyGuides, type StudyGuideRow } from "@/lib/supabase";
 import {
-  CUMULATIVE_TOPUP_MAX_PASSES,
   MAX_CUMULATIVE_TOPICS,
   MAX_FINAL_TEST_QUESTIONS,
   buildCumulativeTest,
-  countAutoGradeableQuestions,
+  cumulativeInputFromSavedGuide,
   cumulativeTestQuestionCount,
-  planCumulativeTopUp,
+  runCumulativeTopUp,
   saveCumulativeTestForFinalTest,
   type CumulativeGuideInput,
   type GuideForFinalTest,
@@ -39,14 +38,15 @@ import {
  * the spot — Wave 37 Job A: the checkbox used to be disabled,
  * so the attempt was blocked silently) instead of silently
  * building a different test. If the guides cannot supply the
- * full count, fresh questions are generated first
- * (/api/final-test-topup) in bounded, re-planned passes sized
- * from the real unique shortfall (lib/finalTest.ts
- * planCumulativeTopUp) — including when every guide is above
- * the old 20 floor but their pools overlap. Still short after
- * generation genuinely fails, the exact shortfall is named
- * and no shorter test is opened. Weak-spot kit: guides are
- * listed in pick order — no invented accuracy scores.
+ * full count — or a selected topic would contribute nothing —
+ * fresh questions are generated first (/api/final-test-topup)
+ * via lib/finalTest.ts runCumulativeTopUp: bounded, re-planned
+ * passes sized from the real unique shortfall, thin and
+ * unrepresented topics first, game guides' quiz/game questions
+ * counted (Wave 38 Job A). Still short after generation
+ * genuinely fails, the exact shortfall (or the unrepresented
+ * topic) is named and no shorter test is opened. Weak-spot
+ * kit: guides are listed in pick order — no invented scores.
  */
 export default function MegaMerge({ userId }: { userId: string | null }) {
   const router = useRouter();
@@ -99,114 +99,94 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
     setMerging(true);
     setError(null);
     try {
-      const inputs: CumulativeGuideInput[] = chosen.map((g) => {
-        const guide = (g.guide ?? {}) as Record<string, unknown>;
-        return {
-          title: (guide.guideTitle as string) || g.topic || "Guide",
-          guide: guide as GuideForFinalTest,
-        };
-      });
+      // Wave 38 Job A — normalise each saved row first: a game
+      // row's questions live in its quiz/game columns, not in
+      // guide JSON, so reading guide alone counted a
+      // 20-question game as a zero-question topic (and the
+      // top-up route rejected its module-less guide).
+      const inputs: CumulativeGuideInput[] = chosen.map((g) =>
+        cumulativeInputFromSavedGuide(g)
+      );
       let payload = buildCumulativeTest(inputs);
       let triedTopUp = false;
-      // Wave 37 Job A — generate the missing questions, sized
-      // from the real UNIQUE shortfall, in bounded passes.
-      // The old code topped up only guides below the 20 floor,
-      // once each, to 20: a 7-guide merge holding 56 unique
-      // questions of the 65 needed generated nothing when each
-      // pool was already >= 20 (overlap), and a partial add was
-      // never retried. Now every pass re-plans from the current
-      // shortfall (planCumulativeTopUp: thin guides first, a
-      // few fresh questions each, never more than the shortfall
-      // in total, so the test cannot overshoot either), asks
-      // each planned guide to grow by exactly its increment
-      // (in-session only — saved guides are untouched), and
-      // rebuilds. A guide whose call adds nothing is excluded
-      // from the next pass so it cannot block the others. The
-      // loop ends when the draw is exact, when a whole pass
-      // adds no unique question (generation genuinely failing),
-      // or after CUMULATIVE_TOPUP_MAX_PASSES passes.
-      let excluded = new Set<number>();
-      for (
-        let pass = 0;
-        pass < CUMULATIVE_TOPUP_MAX_PASSES &&
-        payload.questions.length < payload.target;
-        pass++
-      ) {
-        const poolCounts = inputs.map((input) =>
-          countAutoGradeableQuestions(input.guide)
-        );
-        const increments = planCumulativeTopUp(
-          poolCounts,
-          payload.questions.length,
-          payload.target,
-          excluded
-        );
-        if (increments.every((n) => n === 0)) break;
-        const missing = payload.target - payload.questions.length;
-        setMergeProgress(
-          `Generating ${missing} more question${missing === 1 ? "" : "s"} so this ${chosen.length}-guide test reaches exactly ${payload.target}…`
-        );
-        const beforeUnique = payload.questions.length;
-        const failedThisPass = new Set<number>();
-        for (let i = 0; i < inputs.length; i++) {
-          if (increments[i] === 0) continue;
-          triedTopUp = true;
-          try {
-            const res = await fetch("/api/final-test-topup", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                guide: inputs[i].guide,
-                // Exactly this guide's share of the shortfall —
-                // a cumulative share can be below the single-
-                // guide 20, and the route honours it as given.
-                target: poolCounts[i] + increments[i],
-              }),
-            });
-            const data = (await res.json()) as { guide?: GuideForFinalTest };
-            if (res.ok && data.guide) {
-              const grew =
-                countAutoGradeableQuestions(data.guide) > poolCounts[i];
-              inputs[i] = { ...inputs[i], guide: data.guide };
-              if (!grew) failedThisPass.add(i);
-            } else {
-              failedThisPass.add(i);
+      // Wave 38 Job A — runCumulativeTopUp drives generation
+      // until the draw is exact AND every selected topic is
+      // represented (planCumulativeTopUp inside it: thin and
+      // unrepresented topics first, over-asked so filtering
+      // loss still lands the shortfall). Exclusions accumulate
+      // across passes — the old loop replaced them, so two
+      // failing thin guides ping-ponged and the pass budget
+      // ran out before other guides were tried (needing 5
+      // refused at 62 twice). Each call carries the guide's
+      // real topic (a game guide has no source material) and
+      // the other topics' stems, so fresh questions are on
+      // topic and never duplicate another topic's question.
+      // Refusal below happens only after genuine retries.
+      // Run even when the count is already exact: a selected
+      // topic may still be unrepresented in the draw.
+      const needsTopUp = payload.questions.length < payload.target;
+      void needsTopUp;
+      {
+        const result = await runCumulativeTopUp(
+          inputs,
+          async ({ input, ask, targetPool, avoidQuestions }) => {
+            triedTopUp = true;
+            try {
+              const res = await fetch("/api/final-test-topup", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  guide: input.guide,
+                  topic: input.topic ?? input.title,
+                  avoidQuestions,
+                  // Exactly this guide's planned share of the
+                  // shortfall — a cumulative share can be below
+                  // the single-guide 20, and the route honours
+                  // it as given. (ask is targetPool minus the
+                  // current pool; the route over-asks within
+                  // its batch so filtering loss still lands.)
+                  target: targetPool,
+                }),
+              });
+              void ask;
+              const data = (await res.json().catch(() => ({}))) as {
+                guide?: GuideForFinalTest;
+              };
+              return res.ok && data.guide ? data.guide : null;
+            } catch {
+              return null;
             }
-          } catch {
-            failedThisPass.add(i);
+          },
+          {
+            onProgress: (readiness) => {
+              const missing = readiness.shortfall;
+              const unrepresented = readiness.unrepresented
+                .map((i) => inputs[i]?.title)
+                .filter(Boolean);
+              setMergeProgress(
+                missing > 0
+                  ? `Generating ${missing} more question${missing === 1 ? "" : "s"} so this ${chosen.length}-guide test reaches exactly ${readiness.target}…`
+                  : `Generating questions for ${unrepresented.join(", ")} so every topic you picked is in the test…`
+              );
+            },
           }
-          // Rebuild as we go: stop asking once the draw is exact.
-          payload = buildCumulativeTest(inputs);
-          if (payload.questions.length >= payload.target) break;
-        }
-        payload = buildCumulativeTest(inputs);
-        if (payload.questions.length >= payload.target) break;
-        if (payload.questions.length === beforeUnique) {
-          // A whole pass added no unique question. One more
-          // pass excluding the guides that just failed (the
-          // planner rotates to the others); if every guide has
-          // failed, generation is genuinely not answering and
-          // the honest shortfall below stands.
-          if (failedThisPass.size >= inputs.length) break;
-          if (
-            excluded.size > 0 &&
-            [...failedThisPass].every((i) => excluded.has(i))
-          ) {
-            break;
-          }
-          excluded = failedThisPass;
-        } else {
-          excluded = new Set();
+        );
+        payload = result.payload;
+        if (!result.readiness.ready) {
+          setMergeProgress(null);
+          const shortfall = result.readiness.shortfall;
+          const unrepresentedTitles = result.readiness.unrepresented
+            .map((i) => result.inputs[i]?.title)
+            .filter(Boolean);
+          setError(
+            shortfall > 0
+              ? `Those ${chosen.length} guides only hold ${payload.questions.length} auto-gradeable questions between them — a ${chosen.length}-topic cumulative test needs ${payload.target} questions, so it's ${shortfall} short${triedTopUp ? " even after trying to generate more" : ""}. Generate more practice in those guides first, or pick different guides.`
+              : `That test reaches ${payload.target} questions, but ${unrepresentedTitles.join(", ")} contributed none of them even after trying to generate questions for ${unrepresentedTitles.length === 1 ? "it" : "them"} — pick a different guide for that topic, or generate more practice in it first.`
+          );
+          return;
         }
       }
       setMergeProgress(null);
-      if (payload.questions.length < payload.target) {
-        const shortfall = payload.target - payload.questions.length;
-        setError(
-          `Those ${chosen.length} guides only hold ${payload.questions.length} auto-gradeable questions between them — a ${chosen.length}-topic cumulative test needs ${payload.target} questions, so it's ${shortfall} short${triedTopUp ? " even after trying to generate more" : ""}. Generate more practice in those guides first, or pick different guides.`
-        );
-        return;
-      }
       const id = saveCumulativeTestForFinalTest(payload);
       if (!id) {
         setError("Couldn't open the cumulative test in this tab — try again.");

@@ -70,8 +70,14 @@ export async function POST(req: NextRequest) {
   let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
-    const { guide, target, ageTier } = body as {
+    const { guide, target, ageTier, topic, avoidQuestions } = body as {
       guide?: unknown;
+      /** Real topic for generation when the guide carries no
+       *  source material of its own (a saved game guide). */
+      topic?: unknown;
+      /** Stems from other topics in a cumulative test — fresh
+       *  questions must not duplicate these. */
+      avoidQuestions?: unknown;
       /** Auto-gradeable questions this guide should hold after
        *  the top-up (defaults to the single-topic 20 when
        *  omitted). An explicit target is honoured as given,
@@ -84,9 +90,27 @@ export async function POST(req: NextRequest) {
       target?: unknown;
       ageTier?: string;
     };
-    if (!guide || typeof guide !== "object" || !Array.isArray((guide as { modules?: unknown }).modules)) {
+    if (!guide || typeof guide !== "object") {
       return NextResponse.json({ error: "Provide the guide to top up." }, { status: 400 });
     }
+    // Wave 38 Job A — a saved GAME guide has no modules array
+    // (guide = { guideTitle, gameTitle }; questions live in the
+    // quiz/game columns, merged client-side). The old guard
+    // rejected it with 400, so generation for that topic never
+    // ran and cumulative merges refused at 0 / left the topic
+    // unrepresented. Normalise instead: placement already
+    // lands fresh questions in the standalone quiz when a
+    // guide has no modules.
+    const guideRecord = guide as Record<string, unknown>;
+    if (!Array.isArray(guideRecord.modules)) guideRecord.modules = [];
+    if (!Array.isArray(guideRecord.quiz)) guideRecord.quiz = [];
+    const topicText =
+      typeof topic === "string" && topic.trim() ? topic.trim().slice(0, 200) : undefined;
+    const avoidStems: string[] = Array.isArray(avoidQuestions)
+      ? avoidQuestions
+          .filter((q): q is string => typeof q === "string" && q.trim().length > 0)
+          .slice(0, 90)
+      : [];
     const wanted =
       typeof target === "number" && Number.isFinite(target)
         ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(1, Math.floor(target)))
@@ -146,7 +170,14 @@ export async function POST(req: NextRequest) {
     // the route past its 60s maxDuration.
     const missing = wanted - autoGradeable;
     const topUpStartedAt = Date.now();
-    const TOP_UP_DEADLINE_MS = 40000;
+    // Wave 38 Job A — the deadline now bounds each ATTEMPT, not
+    // just rounds: a round could start at 39s and burn four
+    // 15s attempts past the 60s maxDuration, so Vercel killed
+    // the route and even questions already added were lost.
+    // Attempts get only the time actually left (minus a return
+    // margin), and partial progress is always returned.
+    const TOP_UP_DEADLINE_MS = 50000;
+    const rejectedStems: string[] = [];
     let toppedGuide = guide;
     let addedTotal = 0;
     let lastErr: unknown = null;
@@ -171,8 +202,12 @@ export async function POST(req: NextRequest) {
         wanted
       );
       if (stillMissing === 0) break;
-      if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS) break;
-      const needed = Math.min(6, stillMissing);
+      if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS - 4000) break;
+      // Over-ask by 2 (batch-capped): filtering drops
+      // duplicates/unusable questions, so asking exactly the
+      // shortfall lands short and burns another round. Pool
+      // overshoot is harmless — tests pick their exact count.
+      const needed = Math.min(6, stillMissing + 2);
       let placedInBatch = 0;
       const rotated =
         candidates.length > 1
@@ -182,10 +217,19 @@ export async function POST(req: NextRequest) {
             ]
           : candidates;
       for (const model of rotated.slice(0, 4)) {
+        const remainingMs = TOP_UP_DEADLINE_MS - (Date.now() - topUpStartedAt);
+        if (remainingMs < 4000) break;
         try {
           const { system, user } = topUpPrompt(
             toppedGuide as Parameters<typeof topUpPrompt>[0],
-            needed
+            needed,
+            {
+              topic: topicText,
+              // Other topics' stems plus every stem an earlier
+              // attempt in this pass produced that filtering
+              // rejected — a retry is never the identical call.
+              avoidQuestions: [...avoidStems, ...rejectedStems],
+            }
           );
           // Wave 10: the top-up questions are generated after the
           // core guide, so they need the same tier wording —
@@ -204,12 +248,13 @@ export async function POST(req: NextRequest) {
                 messages: [{ role: "user", content: user }],
                 maxTokens: 3072,
                 maxRetries: 0,
-                abortSignal: AbortSignal.timeout(15000),
+                abortSignal: AbortSignal.timeout(Math.min(15000, remainingMs - 2000)),
               }),
             { isRetryable: isRetryableProviderError }
           );
           const placed = appendTopUpQuestions(toppedGuide, object.questions ?? [], {
             includeQuiz: true,
+            avoidTexts: avoidStems,
           });
           if (placed.added > 0) {
             toppedGuide = placed.guide;
@@ -218,8 +263,12 @@ export async function POST(req: NextRequest) {
             break;
           }
           // The model answered but nothing was placeable (all
-          // duplicates or tautological): fall through to the
-          // next model for this batch.
+          // duplicates or tautological): remember its stems so
+          // the next attempt is told not to repeat them, then
+          // fall through to the next model for this batch.
+          for (const q of object.questions ?? []) {
+            if (q?.question) rejectedStems.push(q.question);
+          }
         } catch (err) {
           lastErr = err;
           // Any model error falls through to the next candidate
@@ -245,7 +294,13 @@ export async function POST(req: NextRequest) {
     if (addedTotal === 0) {
       console.error("[/api/final-test-topup] all attempts failed:", lastErr);
       return NextResponse.json(
-        { error: "Couldn't add more questions right now — the AI providers didn't answer. Your guide is unchanged; try again in a moment." },
+        {
+          error: "Couldn't add more questions right now — the AI providers didn't answer. Your guide is unchanged; try again in a moment.",
+          added: 0,
+          autoGradeable: finalAutoGradeable,
+          target: wanted,
+          reachedTarget: false,
+        },
         { status: 502 }
       );
     }

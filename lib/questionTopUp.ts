@@ -434,9 +434,19 @@ type PlaceableQuestion = {
  *  slot with a real question instead. */
 export function filterTopUpQuestions(
   guide: CountableGuide | null | undefined,
-  questions: unknown
+  questions: unknown,
+  opts?: { avoidTexts?: Iterable<string> }
 ): PlaceableQuestion[] {
   const seen = collectExistingQuestionTexts(guide);
+  // Wave 38 Job A — stems from OTHER guides in a cumulative
+  // test: a fresh question duplicating another topic's stem
+  // grows this guide's pool without growing the unique draw,
+  // which is how top-up "succeeded" yet the merge stayed short.
+  for (const text of opts?.avoidTexts ?? []) {
+    if (typeof text === "string" && text.trim()) {
+      seen.add(normalizeQuestionText(text));
+    }
+  }
   const topic = topicFromGuideTitle(
     (guide as { guideTitle?: unknown } | null | undefined)?.guideTitle
   );
@@ -448,18 +458,39 @@ export function filterTopUpQuestions(
     const norm = normalizeQuestionText(q.question);
     if (!norm || seen.has(norm)) continue;
     if (!Array.isArray(q.options) || q.options.length < 3 || q.options.length > 4) continue;
-    const options = q.options.filter(
-      (o): o is string => typeof o === "string" && o.trim().length > 0
-    );
+    // De-duplicate options (normalised): two identical options
+    // make the question ungradeable however good the stem is.
+    const optionSeen = new Set<string>();
+    const options = q.options.filter((o): o is string => {
+      if (typeof o !== "string" || !o.trim()) return false;
+      const key = normalizeAnswer(o);
+      if (!key || optionSeen.has(key)) return false;
+      optionSeen.add(key);
+      return true;
+    });
     if (options.length < 3) continue;
-    if (typeof q.correctAnswer !== "string" || !options.includes(q.correctAnswer)) continue;
+    if (typeof q.correctAnswer !== "string" || !q.correctAnswer.trim()) continue;
+    // Wave 38 Job A — repair a near-miss key instead of
+    // dropping the whole question: free providers regularly
+    // return the right answer with different case/punctuation
+    // or a letter prefix ("B) Mars", "mars.") while the option
+    // reads "Mars". Exact-match filtering silently discarded
+    // those, so a batch the model answered well placed nothing.
+    // The key is only ever mapped to an option it normalised-
+    // equals (letter prefix stripped) — never guessed.
+    const stripLetter = (v: string) => v.replace(/^[a-d]\s*[).:\-]\s*/i, "");
+    const answerKey = normalizeAnswer(stripLetter(q.correctAnswer.trim()));
+    const matchedOption = options.find(
+      (o) => normalizeAnswer(stripLetter(o.trim())) === answerKey
+    );
+    if (!matchedOption) continue;
     if (typeof q.explanation !== "string" || !q.explanation.trim()) continue;
-    if (isTautologicalQuestion(q.question, q.correctAnswer, topic)) continue;
+    if (isTautologicalQuestion(q.question, matchedOption, topic)) continue;
     seen.add(norm);
     out.push({
       question: q.question.trim(),
       options,
-      correctAnswer: q.correctAnswer,
+      correctAnswer: matchedOption,
       explanation: q.explanation.trim(),
       ...(Array.isArray(q.whyWrong)
         ? {
@@ -470,7 +501,7 @@ export function filterTopUpQuestions(
                 w.option.trim().length > 0 &&
                 typeof w.reason === "string" &&
                 w.reason.trim().length > 0 &&
-                w.option !== q.correctAnswer
+                w.option !== matchedOption
             ),
           }
         : {}),
@@ -521,11 +552,11 @@ export type TopUpResult<T> = {
 export function appendTopUpQuestions<T extends CountableGuide>(
   guide: T,
   questions: unknown,
-  opts?: { includeQuiz?: boolean }
+  opts?: { includeQuiz?: boolean; avoidTexts?: Iterable<string> }
 ): TopUpResult<T> {
   const next = JSON.parse(JSON.stringify(guide)) as T & CountableGuide;
   const placed: TopUpPlacement = { quiz: 0, practice: 0, checkpoint: 0, extraGroups: 0 };
-  const fresh = filterTopUpQuestions(next, questions).slice(0, TOP_UP_MAX_NEW);
+  const fresh = filterTopUpQuestions(next, questions, { avoidTexts: opts?.avoidTexts }).slice(0, TOP_UP_MAX_NEW);
   let i = 0;
   const take = (): PlaceableQuestion | null => (i < fresh.length ? fresh[i++]! : null);
 
@@ -722,20 +753,42 @@ export function selectTopUpModels(
  *  questions it already has, so the model writes fresh questions
  *  on the same material without repeating one. Kept tight — the
  *  call is small on purpose, so it fits the time left in the wall
- *  clock. */
+ *  clock.
+ *
+ *  Wave 38 Job A — the prompt now always carries a SUBJECT.
+ *  Root cause of thin/game guides generating nothing: the old
+ *  prompt contained only module concepts + summary, and forbade
+ *  facts "beyond the concepts below" — but a saved game guide
+ *  ("Solar System Race") has no modules, concepts or summary,
+ *  and its title/topic was never included, so the model was
+ *  asked for questions about nothing and answered with
+ *  tautologies/duplicates that filtering dropped. The topic
+ *  (explicit, else from the guide title), module titles and a
+ *  study-guide excerpt are source material too; when a guide
+ *  genuinely carries none, the model writes school-level
+ *  questions on the named topic itself. `avoidQuestions` adds
+ *  other topics' stems (cumulative tests) and stems rejected
+ *  by earlier attempts in the same pass, so a retry is never
+ *  the identical call that just failed. */
 export function topUpPrompt(
   guide: CountableGuide & {
     guideTitle?: string;
     summary?: string;
+    studyGuide?: string;
     modules?: Array<{
       title?: string;
       concepts?: Array<{ title?: string; formulaOrDefinition?: string }>;
     }>;
   },
-  count: number
+  count: number,
+  opts?: { topic?: string; avoidQuestions?: string[] }
 ): { system: string; user: string } {
+  const topic =
+    opts?.topic?.trim() || topicFromGuideTitle(guide.guideTitle) || "";
   const conceptLines: string[] = [];
+  const moduleTitles: string[] = [];
   for (const mod of guide.modules ?? []) {
+    if (mod.title?.trim()) moduleTitles.push(mod.title.trim());
     for (const c of mod.concepts ?? []) {
       if (!c.title) continue;
       const def = (c.formulaOrDefinition ?? "").slice(0, 160);
@@ -758,17 +811,37 @@ export function topUpPrompt(
   pushReadable(guide.quiz);
   pushReadable(guide.finalReview?.questions);
   pushReadable(guide.curveballQuestions);
+  for (const q of opts?.avoidQuestions ?? []) {
+    if (typeof q === "string" && q.trim()) {
+      existingReadable.push(q.trim().slice(0, 120));
+    }
+  }
+  const summary = (guide.summary ?? "").trim().slice(0, 400);
+  const studyGuideExcerpt = (guide.studyGuide ?? "").trim().slice(0, 1200);
+  const hasSource =
+    conceptLines.length > 0 || summary.length > 0 || studyGuideExcerpt.length > 0;
   const system =
     `You are StudySMART, an expert study assistant. Write exactly ${count} NEW multiple-choice practice question${count === 1 ? "" : "s"} ` +
-    `on the concepts below — each one must test something different from every existing question listed, and different from each other. ` +
-    `Never repeat or rephrase a listed question, never invent facts beyond the concepts below, and never write a question whose answer is not in the concepts. ` +
-    `Never write a question whose answer is just the guide's topic itself, or that can only be answered by naming the topic (for example "What topic does the supplied material name?"). ` +
-    `Each question has exactly 4 short options, a correctAnswer matching one of them, and a one- or two-sentence explanation of why the correct answer is right.`;
+    (topic ? `about ${topic} ` : "") +
+    (hasSource
+      ? `on the material below — each one must test something different from every existing question listed, and different from each other. ` +
+        `Never repeat or rephrase a listed question, never invent facts beyond the material below, and never write a question whose answer is not in the material. `
+      : `— each one must test a different real fact or idea about the topic, different from every existing question listed and different from each other. ` +
+        `Never repeat or rephrase a listed question. Use accurate, school-level facts about the topic. `) +
+    `Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic (for example "What topic does the supplied material name?"). ` +
+    `Each question has exactly 4 short options, a correctAnswer matching one of them exactly, and a one- or two-sentence explanation of why the correct answer is right.`;
   const user =
-    `Concepts:\n${conceptLines.join("\n") || "(no concepts listed — use the guide summary)"}\n\n` +
-    `Guide summary: ${(guide.summary ?? "").slice(0, 400)}\n\n` +
-    `Existing questions — do NOT repeat or rephrase any of these:\n${existingReadable.slice(0, 30).map((q, i) => `${i + 1}. ${q}`).join("\n") || "(none)"}\n\n` +
-    `Write exactly ${count} new multiple-choice questions.`;
+    (topic ? `Topic: ${topic}\n\n` : "") +
+    (moduleTitles.length > 0 ? `Sections: ${moduleTitles.join(" · ")}\n\n` : "") +
+    `Concepts:\n${conceptLines.join("\n") || "(no concepts listed)"}\n\n` +
+    (summary ? `Guide summary: ${summary}\n\n` : "") +
+    (studyGuideExcerpt ? `Guide material:\n${studyGuideExcerpt}\n\n` : "") +
+    // Wave 38 Job A: the avoid list used to stop at 30 stems,
+    // so a guide already holding 30+ questions (or a cumulative
+    // merge) never told the model about the rest and it
+    // repeated them; filtering then placed nothing.
+    `Existing questions — do NOT repeat or rephrase any of these:\n${existingReadable.slice(0, 90).map((q, i) => `${i + 1}. ${q}`).join("\n") || "(none)"}\n\n` +
+    `Write exactly ${count} new multiple-choice questions${topic ? ` about ${topic}` : ""}.`;
   return { system, user };
 }
 

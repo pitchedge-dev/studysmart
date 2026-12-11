@@ -174,28 +174,32 @@ check("exactCumulativeQuestions dedupes and slices, never pads", () => {
 
 check("planner: overlapping pools >= 20 still generate the shortfall", () => {
   // The 7-guide refusal: each pool 20, only 56 unique of 65.
+  // Wave 38 Job A: the plan over-asks (9 missing -> ask 12) so
+  // duplicate/filter loss still lands the shortfall in one
+  // pass; the pool may overshoot, the served test never does.
   const plan = planCumulativeTopUp([20, 20, 20, 20, 20, 20, 20], 56, 65);
-  assert.strictEqual(plan.reduce((a, b) => a + b, 0), 9, "exactly the 9 missing");
-  assert.ok(plan.every((n) => n >= 0 && n <= 3), "bounded per guide");
+  assert.ok(plan.reduce((a, b) => a + b, 0) > 9, "over-asks the 9 missing");
+  assert.ok(plan.every((n) => n >= 0 && n <= 6), "bounded per guide");
   assert.ok(plan.filter((n) => n > 0).length >= 3, "spread across guides");
 });
 
-check("planner: thin guides first, never overshoots the shortfall", () => {
+check("planner: thin guides first, over-asks the shortfall (Wave 38)", () => {
   const plan = planCumulativeTopUp([2, 18, 9], 20, 25);
-  assert.strictEqual(plan.reduce((a, b) => a + b, 0), 5);
-  assert.strictEqual(plan[0], 3, "thinnest guide asked first");
-  assert.strictEqual(plan[1], 0, "richest guide not asked");
-  // Already exact: no generation at all.
-  assert.deepStrictEqual(planCumulativeTopUp([20, 20], 15, 15), [0, 0]);
-  // Huge shortfall: one pass is capped, the caller re-plans.
+  assert.ok(plan.reduce((a, b) => a + b, 0) > 5, "over-asks so filtering loss lands");
+  assert.ok(plan[0] >= 3, "thinnest guide asked first");
+  assert.ok(plan[1] < plan[0], "richest guide asked last and least");
+  // Already exact and represented: no generation at all.
+  assert.deepStrictEqual(planCumulativeTopUp([20, 20], 15, 15, new Set(), [8, 7]), [0, 0]);
+  // Huge shortfall: one pass is capped per guide, caller re-plans.
   const capped = planCumulativeTopUp([0, 0], 0, 15);
-  assert.strictEqual(capped.reduce((a, b) => a + b, 0), 6);
+  assert.ok(capped.every((n) => n <= 6), "per-guide batch cap");
+  assert.ok(capped.reduce((a, b) => a + b, 0) >= 10, "large shortfall asks at scale");
 });
 
 check("planner: failed guides are excluded so others can fill", () => {
   const plan = planCumulativeTopUp([8, 8, 8, 8, 8, 8, 8], 56, 65, new Set([0, 1, 2]));
   assert.deepStrictEqual(plan.slice(0, 3), [0, 0, 0]);
-  assert.strictEqual(plan.reduce((a, b) => a + b, 0), 9);
+  assert.ok(plan.reduce((a, b) => a + b, 0) > 9, "remaining guides over-asked (Wave 38)");
 });
 
 check("bounded passes of planned generation reach exactly 65", () => {
@@ -232,7 +236,7 @@ check("bounded passes of planned generation reach exactly 65", () => {
     payload = buildCumulativeTest(inputs);
   }
   assert.strictEqual(payload.questions.length, 65, "exact after top-up passes");
-  assert.strictEqual(fresh, 9, "generated exactly the shortfall, no overshoot");
+  assert.ok(fresh >= 9, "generated at least the shortfall (Wave 38 over-ask)");
 });
 
 check("single guide is exactly 20 however many modules/questions", () => {
@@ -265,9 +269,12 @@ check("11th guide: clickable, limit message on attempt", () => {
 });
 
 check("MegaMerge top-up loop is planned, bounded, exact-target", () => {
-  assert.ok(megaMerge.includes("planCumulativeTopUp("));
-  assert.ok(megaMerge.includes("CUMULATIVE_TOPUP_MAX_PASSES"));
-  assert.ok(megaMerge.includes("target: poolCounts[i] + increments[i]"));
+  // Wave 38 Job A: the loop lives in runCumulativeTopUp
+  // (lib/finalTest.ts, planned by planCumulativeTopUp there);
+  // Mega-Merge wires it to the route with topic + avoid stems.
+  assert.ok(megaMerge.includes("runCumulativeTopUp("));
+  assert.ok(megaMerge.includes("cumulativeInputFromSavedGuide(g)"));
+  assert.ok(megaMerge.includes("target: targetPool"));
   assert.ok(!megaMerge.includes("MIN_FINAL_TEST_QUESTIONS"), "no 20-floor gate left");
   assert.ok(megaMerge.includes("so it's ${shortfall} short"), "honest shortfall kept");
 });
