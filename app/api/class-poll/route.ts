@@ -24,6 +24,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
+/** Live totals must never come from an HTTP cache: a cached GET
+ *  from before another student's vote made the totals look like
+ *  they never aggregated across accounts (Wave 35 Job C). */
+const NO_STORE = { "Cache-Control": "no-store" };
+
 function unavailable() {
   return NextResponse.json(
     {
@@ -31,7 +36,7 @@ function unavailable() {
       message:
         "Shared poll votes aren't set up yet — votes stay on this device for now.",
     },
-    { status: 503 },
+    { status: 503, headers: NO_STORE },
   );
 }
 
@@ -42,7 +47,7 @@ export async function GET(req: NextRequest) {
   if (!period) {
     return NextResponse.json(
       { error: "Send a poll period to read." },
-      { status: 400 },
+      { status: 400, headers: NO_STORE },
     );
   }
   if (!isSupabaseConfigured()) return unavailable();
@@ -56,10 +61,13 @@ export async function GET(req: NextRequest) {
     console.error("[class-poll] read failed:", error.message);
     return unavailable();
   }
-  return NextResponse.json({
-    ok: true,
-    counts: countsFromRows((data ?? []) as Array<{ topic?: unknown }>),
-  });
+  return NextResponse.json(
+    {
+      ok: true,
+      counts: countsFromRows((data ?? []) as Array<{ topic?: unknown }>),
+    },
+    { headers: NO_STORE },
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -69,7 +77,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: "Send a poll period and a topic to vote." },
-      { status: 400 },
+      { status: 400, headers: NO_STORE },
     );
   }
   const period = normalizePollPeriod(
@@ -81,7 +89,7 @@ export async function POST(req: NextRequest) {
   if (!period || !topic) {
     return NextResponse.json(
       { error: "Send a poll period and a topic to vote." },
-      { status: 400 },
+      { status: 400, headers: NO_STORE },
     );
   }
   if (!isSupabaseConfigured()) return unavailable();
@@ -102,10 +110,13 @@ export async function POST(req: NextRequest) {
     console.error("[class-poll] re-read failed:", readError.message);
     // The vote landed; only the fresh counts could not be read —
     // say so honestly instead of failing the vote.
-    return NextResponse.json({ ok: true, counts: null });
+    return NextResponse.json({ ok: true, counts: null }, { headers: NO_STORE });
   }
-  return NextResponse.json({
-    ok: true,
-    counts: countsFromRows((data ?? []) as Array<{ topic?: unknown }>),
-  });
+  return NextResponse.json(
+    {
+      ok: true,
+      counts: countsFromRows((data ?? []) as Array<{ topic?: unknown }>),
+    },
+    { headers: NO_STORE },
+  );
 }

@@ -7780,6 +7780,7 @@ export default function Home() {
           <ConfessionsPoll
             period={`guide-${result.guideTitle ?? "study"}`}
             topics={(result.modules ?? []).map((m) => m.title)}
+            userId={user?.id ?? null}
             onGroupReview={(topic) => {
               setInputText(topic);
               goToSection("video-studio");
