@@ -48,17 +48,27 @@ export type MergeGuideInput = {
   questions: string[];
 };
 
-/** Pool questions across guides, de-duplicated by normalised text. */
+/**
+ * Pool questions across guides ROUND-ROBIN (Wave 35 Job A),
+ * de-duplicated by normalised text. The old guide-by-guide fill
+ * stopped at the cap inside the third guide, so a 7-guide merge
+ * contained zero questions from guides 4-7. One question per
+ * guide per round means every guide is represented before any
+ * guide contributes twice.
+ */
 export function mergeGuides(guides: MergeGuideInput[], maxQuestions = 50): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const g of guides) {
-    for (const q of g.questions) {
+  const maxRounds = Math.max(0, ...guides.map((g) => g.questions.length));
+  for (let round = 0; round < maxRounds && out.length < maxQuestions; round++) {
+    for (const g of guides) {
+      if (out.length >= maxQuestions) break;
+      const q = g.questions[round];
+      if (typeof q !== "string") continue;
       const key = q.trim().toLowerCase();
       if (!key || seen.has(key)) continue;
       seen.add(key);
       out.push(q.trim());
-      if (out.length >= maxQuestions) return out;
     }
   }
   return out;

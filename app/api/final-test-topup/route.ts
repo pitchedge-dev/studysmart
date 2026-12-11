@@ -24,7 +24,9 @@ import {
 import {
   MAX_FINAL_TEST_QUESTIONS,
   MIN_FINAL_TEST_QUESTIONS,
+  countAutoGradeableQuestions,
   finalTestTargetCount,
+  missingAutoGradeableQuestions,
 } from "@/lib/finalTest";
 
 export const maxDuration = 60;
@@ -86,14 +88,22 @@ export async function POST(req: NextRequest) {
         ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(MIN_FINAL_TEST_QUESTIONS, Math.floor(target)))
         : finalTestTargetCount(guide as { modules?: unknown[] });
 
-    const total = countGuideQuestions(
-      guide as Parameters<typeof countGuideQuestions>[0]
-    ).total;
-    if (total >= wanted) {
+    // Wave 35 Job A — measure the AUTO-GRADEABLE pool, not the
+    // guide's total question count. The old check returned the
+    // guide unchanged with reachedTarget: true whenever the TOTAL
+    // (short-answer + curveballs included) reached the target,
+    // even with only 11-19 MCQs the test could actually use —
+    // the page then refused the test and its "Try generating
+    // more questions" button looked like a no-op.
+    const autoGradeable = countAutoGradeableQuestions(
+      guide as Parameters<typeof countAutoGradeableQuestions>[0]
+    );
+    if (autoGradeable >= wanted) {
       return NextResponse.json({
         guide,
         added: 0,
-        total,
+        total: countGuideQuestions(guide as Parameters<typeof countGuideQuestions>[0]).total,
+        autoGradeable,
         target: wanted,
         reachedTarget: true,
       });
@@ -130,27 +140,25 @@ export async function POST(req: NextRequest) {
     // honestly instead of a bare 502. The whole pass stays inside
     // a 40s deadline so an in-flight 15s attempt can never push
     // the route past its 60s maxDuration.
-    const missing = wanted - total;
+    const missing = wanted - autoGradeable;
     const topUpStartedAt = Date.now();
     const TOP_UP_DEADLINE_MS = 40000;
     let toppedGuide = guide;
     let addedTotal = 0;
     let lastErr: unknown = null;
-    for (const batchSize of topUpBatchSizes(missing)) {
-      if (
-        countGuideQuestions(
-          toppedGuide as Parameters<typeof countGuideQuestions>[0]
-        ).total >= wanted
-      )
-        break;
-      if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS) break;
-      const needed = Math.min(
-        batchSize,
-        wanted -
-          countGuideQuestions(
-            toppedGuide as Parameters<typeof countGuideQuestions>[0]
-          ).total
+    // Recheck the auto-gradeable pool after every batch and keep
+    // going (bounded rounds) until it reaches the target — a
+    // batch that places fewer than asked (duplicates dropped)
+    // must not end the pass short of 20.
+    const maxRounds = topUpBatchSizes(missing).length + 2;
+    for (let round = 0; round < maxRounds; round++) {
+      const stillMissing = missingAutoGradeableQuestions(
+        toppedGuide as Parameters<typeof missingAutoGradeableQuestions>[0],
+        wanted
       );
+      if (stillMissing === 0) break;
+      if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS) break;
+      const needed = Math.min(6, stillMissing);
       let placedInBatch = 0;
       for (const model of candidates.slice(0, 2)) {
         try {
@@ -203,6 +211,9 @@ export async function POST(req: NextRequest) {
     const finalTotal = countGuideQuestions(
       toppedGuide as Parameters<typeof countGuideQuestions>[0]
     ).total;
+    const finalAutoGradeable = countAutoGradeableQuestions(
+      toppedGuide as Parameters<typeof countAutoGradeableQuestions>[0]
+    );
     if (addedTotal === 0) {
       console.error("[/api/final-test-topup] all attempts failed:", lastErr);
       return NextResponse.json(
@@ -214,8 +225,9 @@ export async function POST(req: NextRequest) {
       guide: toppedGuide,
       added: addedTotal,
       total: finalTotal,
+      autoGradeable: finalAutoGradeable,
       target: wanted,
-      reachedTarget: finalTotal >= wanted,
+      reachedTarget: finalAutoGradeable >= wanted,
     });
   } catch (err) {
     const busy = serviceErrorResponse(err);

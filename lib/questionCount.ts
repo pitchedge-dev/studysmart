@@ -185,9 +185,23 @@ export function missingQuestionCount(guide: CountableGuide | null | undefined): 
  * count and the floor, so the student is never told a thin guide is
  * complete. Returns null when the guide meets the floor.
  */
-export function questionFloorNote(guide: CountableGuide | null | undefined): string | null {
+export function questionFloorNote(
+  guide: CountableGuide | null | undefined,
+  autoGradeable?: number
+): string | null {
   const { total } = countGuideQuestions(guide);
-  if (total >= MIN_GUIDE_QUESTIONS) return null;
+  if (total >= MIN_GUIDE_QUESTIONS) {
+    // Wave 35 Job A — 20 total with fewer than 20 auto-gradeable
+    // MCQs is still incomplete: its final test cannot start.
+    if (typeof autoGradeable === "number" && autoGradeable < MIN_GUIDE_QUESTIONS) {
+      return (
+        `This guide has ${total} questions but only ${autoGradeable} auto-gradeable ` +
+        `multiple-choice questions — a full final test needs ${MIN_GUIDE_QUESTIONS}. ` +
+        `Use "Generate more questions" to add more.`
+      );
+    }
+    return null;
+  }
   return (
     `This guide has ${total} question${total === 1 ? "" : "s"} — below the ` +
     `${MIN_GUIDE_QUESTIONS}-question floor for a complete study guide. ` +
@@ -203,7 +217,10 @@ export function questionFloorPrompt(): string {
   return (
     `QUESTION FLOOR — this guide must contain at least ${MIN_GUIDE_QUESTIONS} questions in total, ` +
     `counting every practice problem in the modules, every quiz question, and the 2 curveball ` +
-    `application questions. A guide with fewer than ${MIN_GUIDE_QUESTIONS} questions is incomplete: ` +
+    `application questions — and at least ${MIN_GUIDE_QUESTIONS} of them must be auto-gradeable ` +
+    `multiple-choice questions (3-4 options with correctAnswer matching one option exactly), ` +
+    `because the Graded Final Test is built from those. ` +
+    `A guide with fewer than ${MIN_GUIDE_QUESTIONS} questions is incomplete: ` +
     `if the material is thin, add more practice problems per concept (two per concept is the ` +
     `minimum) rather than stopping short. Never pad with repeated or near-duplicate questions — ` +
     `each question must test something different.`
