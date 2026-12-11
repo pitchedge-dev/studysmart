@@ -580,11 +580,13 @@ async function main(): Promise<void> {
       successAt !== -1,
       "a non-cap join must still reach the success screen",
     );
+    // Wave 35 Job B: the red styling moved to the shared
+    // joinMessageClassName helper (feedback-wrong + visibly rose
+    // utilities, pinned in lib/w35-job-b.test.ts) so the wizard,
+    // Account modal and welcome popup cannot drift apart.
     assert.ok(
-      wizard.includes(
-        'messageIsError ? "feedback-wrong" : "feedback-neutral"',
-      ),
-      "the code step must render the cap message red (feedback-wrong)",
+      wizard.includes("joinMessageClassName(false)"),
+      "the code step must render the cap message red (joinMessageClassName)",
     );
     assert.ok(
       !wizard.includes("markFreeWelcomePopupSeen"),

@@ -54,6 +54,10 @@ import {
 } from "@/lib/roleCodeEntry";
 import { joinSchool as joinSchoolMembership } from "@/lib/schoolSupabase";
 import { portalLinksForRole } from "@/lib/school";
+import {
+  joinMessageClassName,
+  pendingTeacherWaitingMessage,
+} from "@/lib/accountModalUx";
 import { classifySignupResponse } from "@/lib/authSignup";
 import {
   getProfileByUsername,
@@ -156,6 +160,9 @@ export default function AuthModal({
   showUnregisteredSchoolBanner,
   onSignUpSuccess,
   onboardingSetupOpen,
+  pendingTeacher,
+  pendingSchoolName,
+  onPortalNavigate,
 }: {
   open: boolean;
   onClose: () => void;
@@ -282,6 +289,23 @@ export default function AuthModal({
    * keeps the old behaviour.
    */
   onboardingSetupOpen?: boolean;
+  /**
+   * Wave 35 Job B — this account's teacher request is PENDING a
+   * School Admin's approval. The modal shows the waiting message,
+   * reads as the standard version (never Teacher), and offers no
+   * Teacher Portal link until approval lands. Omitted/false for
+   * every other account (portal modals: approved members only).
+   */
+  pendingTeacher?: boolean;
+  /** School the pending request is for, when known. */
+  pendingSchoolName?: string | null;
+  /**
+   * Wave 35 Job B — called when a portal link is clicked, so the
+   * caller can spend its once-per-sign-in landing flag: the user
+   * is going to the portal by choice, and returning home must
+   * never bounce them back into it.
+   */
+  onPortalNavigate?: () => void;
   /**
    * Wave 29 Job A — called exactly once when THIS modal session
    * creates an account that is signed in right away (a session
@@ -666,7 +690,7 @@ export default function AuthModal({
     version: currentVersion,
     userId: versionUserId,
   };
-  const displayVersion = resolveModalDisplayVersion(
+  const resolvedDisplayVersion = resolveModalDisplayVersion(
     user?.id ?? null,
     versionSettled,
     modalVersionState,
@@ -679,6 +703,12 @@ export default function AuthModal({
     membershipRole ?? null,
     onboardingSetupOpen,
   );
+  // Wave 35 Job B — a pending teacher never displays the Teacher
+  // version, whatever the onboarding role / stored choice says.
+  const displayVersion =
+    pendingTeacher && resolvedDisplayVersion !== null
+      ? "student"
+      : resolvedDisplayVersion;
   const planDisplay: AccountPlanDisplay = !versionSettled
     ? "loading"
     : resolveAccountPlanDisplay(schoolPlanName);
@@ -1108,9 +1138,14 @@ export default function AuthModal({
         return;
       }
       const label = ROLE_LABELS[result.role];
-      const success = result.ownerBypass
-        ? `You're in! Owner access unlocked — you're set up as ${label}.`
-        : `You're in! You're set up as ${label} at ${result.schoolName ?? "your school"}.`;
+      // Wave 35 Job B — a teacher join lands PENDING approval:
+      // say so, instead of "You're in! set up as Teacher".
+      const success =
+        result.role === "teacher" && !result.ownerBypass && result.rosterOk
+          ? pendingTeacherWaitingMessage(result.schoolName)
+          : result.ownerBypass
+            ? `You're in! Owner access unlocked — you're set up as ${label}.`
+            : `You're in! You're set up as ${label} at ${result.schoolName ?? "your school"}.`;
       setRoleCodeMessage({
         ok: true,
         message:
@@ -1382,6 +1417,14 @@ export default function AuthModal({
               Your email is never shown to anyone. Other people only see your
               username and display name.
             </p>
+            {pendingTeacher && (
+              <p
+                role="status"
+                className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium leading-relaxed text-amber-900 dark:border-amber-500/40 dark:bg-amber-950 dark:text-amber-100"
+              >
+                {pendingTeacherWaitingMessage(pendingSchoolName)}
+              </p>
+            )}
             {/* Custom avatar (Dec 5): pick a built-in character — it
                 shows next to your name for friends, in group chats,
                 and in Battle Arena. No photo upload. Tapping a choice
@@ -1445,7 +1488,8 @@ export default function AuthModal({
                 Teacher / Classroom
               </p>
               <div className="mt-1.5 flex flex-wrap gap-2">
-                {shouldShowTeacherPortalLink({
+                {!pendingTeacher &&
+                  shouldShowTeacherPortalLink({
                   membershipRole: membershipRole ?? null,
                   onboardingRole: modalRole,
                   // Wave 32 Job F — the stored per-account choice,
@@ -1459,6 +1503,7 @@ export default function AuthModal({
                 }) && (
                   <a
                     href="/school-admin"
+                    onClick={onPortalNavigate}
                     className="btn-secondary btn-sm"
                   >
                     <ShieldCheck className="h-4 w-4" /> Teacher Portal
@@ -1473,6 +1518,7 @@ export default function AuthModal({
                 {portalLinks.executive && (
                   <a
                     href="/school-admin/executive"
+                    onClick={onPortalNavigate}
                     className="btn-secondary btn-sm"
                   >
                     <ShieldCheck className="h-4 w-4" /> Executive portal
@@ -1481,6 +1527,7 @@ export default function AuthModal({
                 {portalLinks.tech && (
                   <a
                     href="/school-admin/tech"
+                    onClick={onPortalNavigate}
                     className="btn-secondary btn-sm"
                   >
                     <Wrench className="h-4 w-4" /> Tech portal
@@ -1517,6 +1564,12 @@ export default function AuthModal({
               {displayVersion === null ? (
                 <p className="mt-1 text-xs leading-relaxed text-ink-500">
                   Loading your version…
+                </p>
+              ) : pendingTeacher ? (
+                <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                  Teacher access is waiting for approval — you are on
+                  the standard version until a School Admin approves
+                  your request.
                 </p>
               ) : (
                 <p className="mt-1 text-xs leading-relaxed text-ink-500">
@@ -1618,9 +1671,10 @@ export default function AuthModal({
                 Email me when someone messages me
               </label>
               <p className="mt-1 text-xs leading-relaxed text-ink-500">
-                When on, StudySMART emails you at your account email when
-                a friend messages you — &apos;[Name] said …&apos;. Turn
-                it off to stop the emails.
+                When on, StudySMART emails you at your account email
+                about messages you RECEIVE — &apos;[Name] said …&apos;
+                when a friend messages you. It does not affect
+                messages you send. Turn it off to stop these emails.
               </p>
               {mailForwardConfigured === false && (
                 <p className="mt-1 text-xs leading-relaxed text-ink-500">
@@ -1740,7 +1794,7 @@ export default function AuthModal({
                   One code upgrades one account to Scholar.
                 </p>
                 {scholarCodeMessage && (
-                  <p className="feedback-neutral mt-2">
+                  <p className={joinMessageClassName(scholarCodeMessage.ok)}>
                     {scholarCodeMessage.message}
                   </p>
                 )}
@@ -1822,7 +1876,10 @@ export default function AuthModal({
                   Codes are case-insensitive — your school gives you the code.
                 </p>
                 {roleCodeMessage && (
-                  <p className="feedback-neutral mt-2">
+                  <p
+                    role={roleCodeMessage.ok ? undefined : "alert"}
+                    className={joinMessageClassName(roleCodeMessage.ok)}
+                  >
                     {roleCodeMessage.message}
                   </p>
                 )}
@@ -2209,7 +2266,7 @@ export default function AuthModal({
                   No problem — your account starts on the Free plan.
                 </p>
                 {scholarCodeMessage && (
-                  <p className="feedback-neutral mt-2">
+                  <p className={joinMessageClassName(scholarCodeMessage.ok)}>
                     {scholarCodeMessage.message}
                   </p>
                 )}
