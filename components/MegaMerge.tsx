@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { GitMerge, Loader2 } from "lucide-react";
 import { listMyGuides, type StudyGuideRow } from "@/lib/supabase";
 import {
+  CUMULATIVE_TOPUP_MAX_PASSES,
   MAX_CUMULATIVE_TOPICS,
   MAX_FINAL_TEST_QUESTIONS,
-  MIN_FINAL_TEST_QUESTIONS,
   buildCumulativeTest,
   countAutoGradeableQuestions,
   cumulativeTestQuestionCount,
+  planCumulativeTopUp,
   saveCumulativeTestForFinalTest,
   type CumulativeGuideInput,
   type GuideForFinalTest,
@@ -34,12 +35,18 @@ import {
  * -> 15 questions, 3 -> 25, 4 -> 35, up to the 10-guide limit
  * -> 95. The copy below promises exactly that count for the
  * current selection, and the 10-guide limit is stated plainly
- * (an 11th guide cannot be selected) instead of silently
+ * (picking an 11th guide shows the 10-guide limit message on
+ * the spot — Wave 37 Job A: the checkbox used to be disabled,
+ * so the attempt was blocked silently) instead of silently
  * building a different test. If the guides cannot supply the
- * full count, thin guides are topped up first
- * (/api/final-test-topup); still short, the exact shortfall is
- * named and no shorter test is opened. Weak-spot kit: guides
- * are listed in pick order — no invented accuracy scores.
+ * full count, fresh questions are generated first
+ * (/api/final-test-topup) in bounded, re-planned passes sized
+ * from the real unique shortfall (lib/finalTest.ts
+ * planCumulativeTopUp) — including when every guide is above
+ * the old 20 floor but their pools overlap. Still short after
+ * generation genuinely fails, the exact shortfall is named
+ * and no shorter test is opened. Weak-spot kit: guides are
+ * listed in pick order — no invented accuracy scores.
  */
 export default function MegaMerge({ userId }: { userId: string | null }) {
   const router = useRouter();
@@ -48,6 +55,11 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [merging, setMerging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Shown the moment an 11th guide is attempted (Wave 37). */
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
+  /** Top-up progress while merging, so a long generation is
+   *  explained instead of looking stuck. */
+  const [mergeProgress, setMergeProgress] = useState<string | null>(null);
 
   useEffect(() => {
     if (!userId) return;
@@ -60,11 +72,15 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
 
   function toggle(id: string) {
     if (!selected.has(id) && selected.size >= MAX_CUMULATIVE_TOPICS) {
-      setError(
-        `Mega-Merge is limited to ${MAX_CUMULATIVE_TOPICS} guides (a ${MAX_FINAL_TEST_QUESTIONS}-question cumulative test) — unpick one before adding another.`
+      // Wave 37 Job A — the attempt itself gets a plain answer.
+      // The checkbox is NOT disabled at the limit: a disabled
+      // box swallows the click and the block looks silent.
+      setLimitNotice(
+        `${MAX_CUMULATIVE_TOPICS}-guide limit: Mega-Merge takes at most ${MAX_CUMULATIVE_TOPICS} guides (a ${MAX_FINAL_TEST_QUESTIONS}-question cumulative test) — unpick one before adding another.`
       );
       return;
     }
+    setLimitNotice(null);
     setError(null);
     setSelected((prev) => {
       const next = new Set(prev);
@@ -92,15 +108,48 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
       });
       let payload = buildCumulativeTest(inputs);
       let triedTopUp = false;
-      if (payload.questions.length < payload.target) {
-        // Top up first: any guide below the 20 auto-gradeable
-        // floor gets fresh questions generated (in-session only,
-        // the saved guide is untouched), then the merge is
-        // rebuilt from the topped-up guides.
+      // Wave 37 Job A — generate the missing questions, sized
+      // from the real UNIQUE shortfall, in bounded passes.
+      // The old code topped up only guides below the 20 floor,
+      // once each, to 20: a 7-guide merge holding 56 unique
+      // questions of the 65 needed generated nothing when each
+      // pool was already >= 20 (overlap), and a partial add was
+      // never retried. Now every pass re-plans from the current
+      // shortfall (planCumulativeTopUp: thin guides first, a
+      // few fresh questions each, never more than the shortfall
+      // in total, so the test cannot overshoot either), asks
+      // each planned guide to grow by exactly its increment
+      // (in-session only — saved guides are untouched), and
+      // rebuilds. A guide whose call adds nothing is excluded
+      // from the next pass so it cannot block the others. The
+      // loop ends when the draw is exact, when a whole pass
+      // adds no unique question (generation genuinely failing),
+      // or after CUMULATIVE_TOPUP_MAX_PASSES passes.
+      let excluded = new Set<number>();
+      for (
+        let pass = 0;
+        pass < CUMULATIVE_TOPUP_MAX_PASSES &&
+        payload.questions.length < payload.target;
+        pass++
+      ) {
+        const poolCounts = inputs.map((input) =>
+          countAutoGradeableQuestions(input.guide)
+        );
+        const increments = planCumulativeTopUp(
+          poolCounts,
+          payload.questions.length,
+          payload.target,
+          excluded
+        );
+        if (increments.every((n) => n === 0)) break;
+        const missing = payload.target - payload.questions.length;
+        setMergeProgress(
+          `Generating ${missing} more question${missing === 1 ? "" : "s"} so this ${chosen.length}-guide test reaches exactly ${payload.target}…`
+        );
+        const beforeUnique = payload.questions.length;
+        const failedThisPass = new Set<number>();
         for (let i = 0; i < inputs.length; i++) {
-          if (countAutoGradeableQuestions(inputs[i].guide) >= MIN_FINAL_TEST_QUESTIONS) {
-            continue;
-          }
+          if (increments[i] === 0) continue;
           triedTopUp = true;
           try {
             const res = await fetch("/api/final-test-topup", {
@@ -108,20 +157,49 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 guide: inputs[i].guide,
-                target: MIN_FINAL_TEST_QUESTIONS,
+                // Exactly this guide's share of the shortfall —
+                // a cumulative share can be below the single-
+                // guide 20, and the route honours it as given.
+                target: poolCounts[i] + increments[i],
               }),
             });
             const data = (await res.json()) as { guide?: GuideForFinalTest };
             if (res.ok && data.guide) {
+              const grew =
+                countAutoGradeableQuestions(data.guide) > poolCounts[i];
               inputs[i] = { ...inputs[i], guide: data.guide };
+              if (!grew) failedThisPass.add(i);
+            } else {
+              failedThisPass.add(i);
             }
           } catch {
-            // Keep the original guide; the shortfall message
-            // below names whatever is still missing.
+            failedThisPass.add(i);
           }
+          // Rebuild as we go: stop asking once the draw is exact.
+          payload = buildCumulativeTest(inputs);
+          if (payload.questions.length >= payload.target) break;
         }
-        if (triedTopUp) payload = buildCumulativeTest(inputs);
+        payload = buildCumulativeTest(inputs);
+        if (payload.questions.length >= payload.target) break;
+        if (payload.questions.length === beforeUnique) {
+          // A whole pass added no unique question. One more
+          // pass excluding the guides that just failed (the
+          // planner rotates to the others); if every guide has
+          // failed, generation is genuinely not answering and
+          // the honest shortfall below stands.
+          if (failedThisPass.size >= inputs.length) break;
+          if (
+            excluded.size > 0 &&
+            [...failedThisPass].every((i) => excluded.has(i))
+          ) {
+            break;
+          }
+          excluded = failedThisPass;
+        } else {
+          excluded = new Set();
+        }
       }
+      setMergeProgress(null);
       if (payload.questions.length < payload.target) {
         const shortfall = payload.target - payload.questions.length;
         setError(
@@ -137,6 +215,7 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
       router.push(`/final-test/${id}`);
     } finally {
       setMerging(false);
+      setMergeProgress(null);
     }
   }
 
@@ -175,11 +254,17 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
           const isSelected = selected.has(g.id);
           const atLimit = !isSelected && selected.size >= MAX_CUMULATIVE_TOPICS;
           return (
-            <label key={g.id} className="flex cursor-pointer items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 text-sm font-semibold text-ink-800">
+            <label
+              key={g.id}
+              className={`flex cursor-pointer items-center gap-2 rounded-xl border border-ink-200 px-3 py-2 text-sm font-semibold text-ink-800 ${atLimit ? "opacity-60" : ""}`}
+            >
+              {/* Not disabled at the limit (Wave 37 Job A): the
+                  click must reach toggle() so the 10-guide limit
+                  message shows instead of a silent block. */}
               <input
                 type="checkbox"
                 checked={isSelected}
-                disabled={atLimit}
+                aria-disabled={atLimit || undefined}
                 onChange={() => toggle(g.id)}
               />
               {title}
@@ -193,6 +278,16 @@ export default function MegaMerge({ userId }: { userId: string | null }) {
           ? `Merge into a ${promisedCount}-question cumulative final exam`
           : "Merge into a cumulative final exam"}
       </button>
+      {limitNotice && (
+        <p role="alert" className="mt-2 text-sm font-semibold text-red-600">
+          {limitNotice}
+        </p>
+      )}
+      {mergeProgress && (
+        <p role="status" className="mt-2 flex items-center gap-2 text-sm font-medium text-ink-600">
+          <Loader2 className="h-4 w-4 animate-spin" /> {mergeProgress}
+        </p>
+      )}
       {error && <p className="mt-2 text-sm font-medium text-red-600">{error}</p>}
     </div>
   );

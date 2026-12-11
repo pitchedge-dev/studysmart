@@ -13,7 +13,7 @@ import {
   FINAL_TEST_LOCAL_PREFIX,
   MAX_FINAL_TEST_QUESTIONS,
   MIN_FINAL_TEST_QUESTIONS,
-  countGuideTopics,
+  exactCumulativeQuestions,
   finalTestTargetCount,
   gradeFinalTest,
   pickFinalTestQuestions,
@@ -38,11 +38,12 @@ import type { GenerateResult } from "@/app/page";
  * question with its explanation.
  *
  * Wave 34 Job D — a test must actually be a test (sizing
- * corrected by the user Dec 11, Wave 36 Job A):
- *  - the question count SCALES with topics (lib/finalTest.ts:
- *    single-topic 20, then 10 * topics - 5 — 3 topics -> 25,
- *    7 topics -> 65, capped at 10 topics / 95), never a fixed
- *    20 and never 5; a 2-topic cumulative test is exactly 15;
+ * corrected by the user Dec 11, Wave 36 Job A; single-topic
+ * count made uniform Wave 37 Job A):
+ *  - a single guide is a single topic: exactly 20 questions,
+ *    however many modules it has, and never 5. A cumulative
+ *    test over several guides is 10 * topics - 5 (2 topics
+ *    -> exactly 15, 3 -> 25, 7 -> 65, capped at 10 / 95);
  *  - when the guide's auto-gradeable pool is short of the target,
  *    the page tops the guide up via /api/final-test-topup (fresh
  *    questions generated from the guide's own concepts, in-session
@@ -180,9 +181,9 @@ export default function FinalTestPage() {
       .catch(() => setStatus("not-found"));
   }, [id]);
 
-  // The target for these topics (Wave 36 Job A): single-topic
-  // 20, then 10 * topics - 5 (2-topic cumulative 15, 3 -> 25,
-  // 7 -> 65, capped at 95).
+  // The target (Wave 37 Job A): a single guide is exactly 20;
+  // a cumulative test is its formula count (2 guides 15,
+  // 3 -> 25, 7 -> 65, capped at 95).
   const target = useMemo(
     () =>
       cumulative
@@ -192,13 +193,16 @@ export default function FinalTestPage() {
           : MIN_FINAL_TEST_QUESTIONS,
     [cumulative, testGuide]
   );
-  const topicCount = useMemo(
-    () => (cumulative ? cumulative.topics.length : testGuide ? countGuideTopics(testGuide) : 0),
-    [cumulative, testGuide]
-  );
+  // Topics are guides: a single guide is 1 topic however many
+  // modules it has (Wave 37 Job A — module count used to leak
+  // into this copy, promising e.g. a 25-question test for a
+  // 3-module guide while 20 were served).
+  const topicCount = cumulative ? cumulative.topics.length : 1;
 
   const questions: FinalTestQuestion[] = useMemo(() => {
-    if (cumulative) return cumulative.questions;
+    // Exact means exact (Wave 37 Job A): even an oversized
+    // stashed payload serves only its formula target.
+    if (cumulative) return exactCumulativeQuestions(cumulative.questions, target);
     if (!testGuide) return [];
     return pickFinalTestQuestions(testGuide, target);
   }, [cumulative, testGuide, target]);
@@ -457,8 +461,7 @@ export default function FinalTestPage() {
               ) : (
                 <>
                   This guide has only {questions.length} auto-gradeable question{questions.length === 1 ? "" : "s"} — a
-                  real test needs at least {MIN_FINAL_TEST_QUESTIONS}, and a guide on {topicCount} topic
-                  {topicCount === 1 ? "" : "s"} should have a {target}-question test. The question generator
+                  single-topic test is exactly {target} questions. The question generator
                   {topUpState === "failed" ? " didn't answer when we tried to add more" : " couldn't add enough"}.
                   Generate more practice in the guide first, then come back for the test.
                 </>
@@ -499,7 +502,7 @@ export default function FinalTestPage() {
         </p>
         {!meetsTarget && (
           <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
-            This test is short of its {target}-question target for a {topicCount}-topic guide — the guide only had{" "}
+            This test is short of its {target}-question target — the guide only had{" "}
             {questions.length} auto-gradeable questions{topUpState === "failed" ? ", and the question generator didn't answer when we tried to add more" : ""}. You can
             start with {questions.length} questions, or go back to the guide and generate more practice first.
           </p>
@@ -537,8 +540,8 @@ export default function FinalTestPage() {
           </p>
           {!meetsTarget && (
             <p className="mt-1 text-sm text-ink-600">
-              This test had {questions.length} questions, short of the {target}-question target for a {topicCount}
-              -topic guide — generate more practice in the guide for a full-length test next time.
+              This test had {questions.length} questions, short of the {target}-question target — generate more
+              practice in the guide for a full-length test next time.
             </p>
           )}
           {!cumulative && (

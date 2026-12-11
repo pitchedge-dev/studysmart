@@ -28,10 +28,11 @@ export default function FinalTestCard({
   result: GenerateResult;
 }) {
   const router = useRouter();
-  // The promised count is the formula target for this guide's
-  // topics (lib/finalTest.ts: single-topic 20, then 10 * topics
-  // - 5 — 3 topics 25, 7 topics 65, capped at 95), so the card
-  // never promises a different test than the page builds.
+  // One guide is one topic: the promised count is exactly 20
+  // (lib/finalTest.ts finalTestTargetCount), however many
+  // modules the guide has — Wave 37 Job A: a 3-module guide was
+  // promised 25 here while the page served 20. The card and
+  // the page read the same target, so they cannot disagree.
   const questionCount = finalTestTargetCount(result);
 
   function startLocalTest() {

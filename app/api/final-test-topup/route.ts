@@ -1,9 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  isOverloadedError,
-  isRetryableProviderError,
-  MISSING_KEY_MESSAGE,
-} from "@/lib/gemini";
+import { isRetryableProviderError, MISSING_KEY_MESSAGE } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
 import { ageTierById, tierGuidance, type AgeTierId } from "@/lib/ageTier";
 import { dispatch } from "@/lib/ai/dispatcher";
@@ -23,7 +19,6 @@ import {
 } from "@/lib/questionTopUp";
 import {
   MAX_FINAL_TEST_QUESTIONS,
-  MIN_FINAL_TEST_QUESTIONS,
   countAutoGradeableQuestions,
   finalTestTargetCount,
   missingAutoGradeableQuestions,
@@ -44,11 +39,11 @@ function validTierId(value: unknown): AgeTierId | null {
 /**
  * Final-test top-up (Wave 34 Job D, Dec 10 2026).
  *
- * The Graded Final Test must actually be a test: its question
- * count scales with the guide's topics (lib/finalTest.ts —
- * 1 topic -> 20, 3 topics -> 25, 7 topics -> 65, capped at 95;
- * a 2-topic cumulative test is 15 by the same 10 * topics - 5
- * formula). The test samples
+ * The Graded Final Test must actually be a test: a single
+ * guide is a single topic with exactly 20 questions
+ * (lib/finalTest.ts), and a cumulative test over several
+ * guides is 10 * topics - 5 (2 -> 15, 7 -> 65, cap 95).
+ * The test samples
  * from the guide itself and never invents questions, so a guide
  * whose auto-gradeable pool is short of its target needs fresh
  * questions generated first. The /final-test/[id] page calls this
@@ -77,10 +72,15 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { guide, target, ageTier } = body as {
       guide?: unknown;
-      /** Questions the test needs (defaults to the guide's own
-       *  scaled target when omitted). Clamped to the 20–95 band:
-       *  this route tops up a single guide, whose final test
-       *  never drops below the 20-question floor. */
+      /** Auto-gradeable questions this guide should hold after
+       *  the top-up (defaults to the single-topic 20 when
+       *  omitted). An explicit target is honoured as given,
+       *  clamped to 1–95: a cumulative test's per-guide share
+       *  can be below 20 (Wave 37 Job A — the old 20 floor here
+       *  forced every merged guide to generate up to 20, and
+       *  Mega-Merge skipped guides already at 20 entirely, so
+       *  an overlapping 7-guide pool 9 short of 65 generated
+       *  nothing). Single-guide callers pass 20. */
       target?: unknown;
       ageTier?: string;
     };
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
     }
     const wanted =
       typeof target === "number" && Number.isFinite(target)
-        ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(MIN_FINAL_TEST_QUESTIONS, Math.floor(target)))
+        ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(1, Math.floor(target)))
         : finalTestTargetCount(guide as { modules?: unknown[] });
 
     // Wave 35 Job A — measure the AUTO-GRADEABLE pool, not the
@@ -153,8 +153,18 @@ export async function POST(req: NextRequest) {
     // Recheck the auto-gradeable pool after every batch and keep
     // going (bounded rounds) until it reaches the target — a
     // batch that places fewer than asked (duplicates dropped)
-    // must not end the pass short of 20.
-    const maxRounds = topUpBatchSizes(missing).length + 2;
+    // must not end the pass short. Wave 37 Job A: a batch that
+    // places NOTHING no longer ends the pass either — the old
+    // loop tried at most 2 models and then broke, so one
+    // duplicate-only or erroring batch refused a cumulative
+    // test that a retry would have filled. Now up to 4 models
+    // are tried per batch (rotating the start so a retry does
+    // not lead with the model that just failed), any model's
+    // error falls through to the next, and up to 2 consecutive
+    // zero batches are tolerated before giving up honestly —
+    // all still inside the deadline above.
+    const maxRounds = topUpBatchSizes(missing).length + 4;
+    let zeroBatchStreak = 0;
     for (let round = 0; round < maxRounds; round++) {
       const stillMissing = missingAutoGradeableQuestions(
         toppedGuide as Parameters<typeof missingAutoGradeableQuestions>[0],
@@ -164,7 +174,14 @@ export async function POST(req: NextRequest) {
       if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS) break;
       const needed = Math.min(6, stillMissing);
       let placedInBatch = 0;
-      for (const model of candidates.slice(0, 2)) {
+      const rotated =
+        candidates.length > 1
+          ? [
+              ...candidates.slice(round % candidates.length),
+              ...candidates.slice(0, round % candidates.length),
+            ]
+          : candidates;
+      for (const model of rotated.slice(0, 4)) {
         try {
           const { system, user } = topUpPrompt(
             toppedGuide as Parameters<typeof topUpPrompt>[0],
@@ -201,16 +218,23 @@ export async function POST(req: NextRequest) {
             break;
           }
           // The model answered but nothing was placeable (all
-          // duplicates or tautological): try the next model once
-          // for this batch, then stop — retrying the identical
-          // batch is what stalled.
+          // duplicates or tautological): fall through to the
+          // next model for this batch.
         } catch (err) {
           lastErr = err;
-          if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
-          break;
+          // Any model error falls through to the next candidate
+          // (Wave 37 Job A) — overloaded/retryable or not, one
+          // model's failure is not the whole chain's. The
+          // deadline and round bound keep this finite.
+          continue;
         }
       }
-      if (placedInBatch === 0) break;
+      if (placedInBatch === 0) {
+        zeroBatchStreak += 1;
+        if (zeroBatchStreak >= 3) break;
+      } else {
+        zeroBatchStreak = 0;
+      }
     }
     const finalTotal = countGuideQuestions(
       toppedGuide as Parameters<typeof countGuideQuestions>[0]
