@@ -11,6 +11,7 @@ import Calculator, { type CalculatorPermission } from "@/components/Calculator";
 import {
   FINAL_TEST_CUMULATIVE_PREFIX,
   FINAL_TEST_LOCAL_PREFIX,
+  MAX_FINAL_TEST_QUESTIONS,
   MIN_FINAL_TEST_QUESTIONS,
   countGuideTopics,
   finalTestTargetCount,
@@ -36,19 +37,25 @@ import type { GenerateResult } from "@/app/page";
  * results screen shows the letter grade, the breakdown, and every
  * question with its explanation.
  *
- * Wave 34 Job D — a test must actually be a test:
- *  - the question count SCALES with the guide's topics
- *    (lib/finalTest.ts: 1 topic -> 20, 7 topics -> 56, capped at
- *    60), never a fixed 20 and never 5;
+ * Wave 34 Job D — a test must actually be a test (sizing
+ * corrected by the user Dec 11, Wave 36 Job A):
+ *  - the question count SCALES with topics (lib/finalTest.ts:
+ *    single-topic 20, then 10 * topics - 5 — 3 topics -> 25,
+ *    7 topics -> 65, capped at 10 topics / 95), never a fixed
+ *    20 and never 5; a 2-topic cumulative test is exactly 15;
  *  - when the guide's auto-gradeable pool is short of the target,
  *    the page tops the guide up via /api/final-test-topup (fresh
  *    questions generated from the guide's own concepts, in-session
  *    only — the saved guide is untouched);
- *  - when the pool is still below the 20-question minimum after
- *    the top-up, the page shows an honest error and NEVER starts
- *    a test — no silent 5-question "test". Short of the target
- *    but at/above the minimum, the intro screen names the exact
- *    shortfall before the student chooses to start;
+ *  - when a single guide's pool is still below the 20-question
+ *    minimum after the top-up, the page shows an honest error
+ *    and NEVER starts a test — no silent 5-question "test".
+ *    Short of the target but at/above the minimum, the intro
+ *    screen names the exact shortfall before the student
+ *    chooses to start. A cumulative test must meet its exact
+ *    formula target (15 included — the 20 floor is for single
+ *    guides); short of it, the page refuses and names the
+ *    shortfall instead of silently serving fewer questions;
  *  - the test itself is one question at a time — a focused
  *    full-page view with a progress bar, an answered count, and a
  *    question navigator to jump to any question — not a long
@@ -173,8 +180,9 @@ export default function FinalTestPage() {
       .catch(() => setStatus("not-found"));
   }, [id]);
 
-  // The target for this guide's topics (Wave 34 Job D): 1 topic
-  // -> 20, 7 topics -> 56, capped at 60.
+  // The target for these topics (Wave 36 Job A): single-topic
+  // 20, then 10 * topics - 5 (2-topic cumulative 15, 3 -> 25,
+  // 7 -> 65, capped at 95).
   const target = useMemo(
     () =>
       cumulative
@@ -259,20 +267,26 @@ export default function FinalTestPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testGuide, id, started, topUpState, target]);
 
-  // Shortfall, from the real sampled pool (Wave 34 Job D): below
-  // the 20-question minimum the test cannot start at all; short
-  // of the target but at/above the minimum the intro screen names
-  // the gap before the student chooses to start.
-  const meetsMinimum = questions.length >= MIN_FINAL_TEST_QUESTIONS;
+  // Shortfall, from the real sampled pool (Wave 34 Job D; Wave 36
+  // Job A): a single guide below the 20-question minimum cannot
+  // start at all; short of its target but at/above the minimum
+  // the intro screen names the gap before the student chooses to
+  // start. A cumulative test has no 20 floor — its formula
+  // target IS the minimum (a 2-topic test is 15), and anything
+  // short of that target is refused with the exact shortfall
+  // rather than silently served as a shorter test.
+  const minimum = cumulative ? target : MIN_FINAL_TEST_QUESTIONS;
+  const meetsMinimum = questions.length >= minimum;
   const meetsTarget = questions.length >= target;
   const answeredCount = useMemo(
     () => questions.filter((_, i) => answers[i] !== undefined).length,
     [questions, answers]
   );
 
-  // 1 minute per question, 10–45 minutes.
+  // 1 minute per question, 10 minutes to the 95-question cap —
+  // a 95-question cumulative test gets its full 95 minutes.
   const timeLimitSeconds = useMemo(
-    () => Math.min(45, Math.max(10, questions.length)) * 60,
+    () => Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(10, questions.length)) * 60,
     [questions.length]
   );
 
@@ -412,9 +426,11 @@ export default function FinalTestPage() {
         </main>
       );
     }
-    // Wave 34 Job D — below the 20-question minimum even after
-    // the top-up: an honest error, and NO test. A 5-question
-    // "test" is never served.
+    // Wave 34 Job D — below the minimum even after the top-up
+    // (20 for a single guide; the exact formula target for a
+    // cumulative test): an honest error naming the shortfall,
+    // and NO test. A 5-question "test" is never served, and a
+    // cumulative test is never silently shorter than promised.
     if (!meetsMinimum) {
       return (
         <main className="mx-auto max-w-2xl px-4 py-10">
@@ -425,13 +441,28 @@ export default function FinalTestPage() {
             <GraduationCap className="h-6 w-6 text-brand-600" /> Graded Final Test
           </h1>
           <div className="card mt-4 border-rose-200 bg-rose-50 p-4">
-            <p className="text-sm font-bold text-rose-800">Couldn&apos;t build a full test from this guide</p>
+            <p className="text-sm font-bold text-rose-800">
+              {cumulative
+                ? "Couldn't build the full cumulative test"
+                : "Couldn't build a full test from this guide"}
+            </p>
             <p className="mt-1 text-sm leading-relaxed text-rose-700">
-              This guide has only {questions.length} auto-gradeable question{questions.length === 1 ? "" : "s"} — a
-              real test needs at least {MIN_FINAL_TEST_QUESTIONS}, and a guide on {topicCount} topic
-              {topicCount === 1 ? "" : "s"} should have a {target}-question test. The question generator
-              {topUpState === "failed" ? " didn't answer when we tried to add more" : " couldn't add enough"}.
-              Generate more practice in the guide first, then come back for the test.
+              {cumulative ? (
+                <>
+                  These {topicCount} guides only supplied {questions.length} auto-gradeable question
+                  {questions.length === 1 ? "" : "s"} — a {topicCount}-topic cumulative test needs{" "}
+                  {target} questions, so it&apos;s {target - questions.length} short. Generate more
+                  practice in those guides first, then merge them again.
+                </>
+              ) : (
+                <>
+                  This guide has only {questions.length} auto-gradeable question{questions.length === 1 ? "" : "s"} — a
+                  real test needs at least {MIN_FINAL_TEST_QUESTIONS}, and a guide on {topicCount} topic
+                  {topicCount === 1 ? "" : "s"} should have a {target}-question test. The question generator
+                  {topUpState === "failed" ? " didn't answer when we tried to add more" : " couldn't add enough"}.
+                  Generate more practice in the guide first, then come back for the test.
+                </>
+              )}
             </p>
             {topUpMessage && <p className="mt-2 text-sm font-semibold text-rose-800">{topUpMessage}</p>}
           </div>

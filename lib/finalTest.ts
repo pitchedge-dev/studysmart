@@ -12,15 +12,17 @@
  * repair (lib/worksheet.ts checkWorksheetArithmetic), itself
  * pure — the final test must use the same corrected key as the
  * worksheet (Wave 32 Job C, see pickFinalTestQuestions).
- * Unit tested in lib/batch1.test.ts, lib/w32-job-c.test.ts and
- * lib/w34-job-d.test.ts.
+ * Unit tested in lib/batch1.test.ts, lib/w32-job-c.test.ts,
+ * lib/w34-job-d.test.ts, lib/w35-job-a.test.ts and
+ * lib/w36-job-a.test.ts.
  */
 
 import { checkWorksheetArithmetic } from "./worksheet";
 import { countGuideQuestions, MIN_GUIDE_QUESTIONS } from "./questionCount";
 
 // ---------------------------------------------------------------------------
-// Test-length scaling (Wave 34 Job D, Dec 10 2026).
+// Test-length scaling (Wave 34 Job D, Dec 10 2026; formula
+// CORRECTED by the user Dec 11 2026, Wave 36 Job A).
 //
 // The user reported a test must actually be a test: a generated
 // test was coming back with 5 questions. The Graded Final Test
@@ -29,40 +31,73 @@ import { countGuideQuestions, MIN_GUIDE_QUESTIONS } from "./questionCount";
 // auto-gradeable questions it served the short test anyway, with
 // only a warning under 10 questions.
 //
-// The scaling rule (pinned in lib/w34-job-d.test.ts):
-//   target = clamp(topics * QUESTIONS_PER_TOPIC, MIN, MAX)
-// with QUESTIONS_PER_TOPIC = 8, MIN = 20, MAX = 60:
-//   1 topic  -> 20 questions (the floor — the same 20-question
-//                floor as the study guide itself)
-//   2 topics -> 20 (16, clamped up to the floor)
-//   3 topics -> 24
-//   5 topics -> 40
-//   7 topics -> 56 (inside the 40–60 band the user asked for)
-//   8+ topics -> 60 (the cap — a test past an hour stops being a
-//                test and starts being an exam)
+// Wave 34 sized tests clamp(topics * 8, 20, 60) — 7 topics -> 56.
+// The user corrected the CUMULATIVE (multi-topic) pattern on
+// Dec 11: 2 topics -> 15 questions, 3 -> 25, 4 -> 35, continuing
+// to ten. That is:
+//   questions = 10 * topics - 5
+//   2 -> 15, 3 -> 25, 4 -> 35, 5 -> 45, 6 -> 55,
+//   7 -> 65, 8 -> 75, 9 -> 85, 10 -> 95
+// Cumulative tests are capped at 10 topics / 95 questions: the
+// Mega-Merge UI and /api/mega-merge state the 10-guide limit
+// plainly, and the builders below take at most the first 10
+// guides rather than silently sizing a different test.
+//
+// A SINGLE-topic Graded Final Test stays 20 questions — never the
+// 5 the raw formula would give for 1 topic, and never below the
+// 20-question floor. A single guide covering several topics
+// (modules) follows the same 10 * topics - 5 growth with that
+// 20 floor applied: 1-2 modules -> 20, 3 -> 25, 7 -> 65,
+// 10+ -> 95. The cumulative 2-topic test is the one case below
+// the floor, at exactly the 15 the user specified.
 // Topics are the guide's modules: each module covers one topic.
 // A guide with no modules counts as 0 topics and still gets the
 // 20-question floor — the floor, never a 5-question test.
+// Pinned in lib/w36-job-a.test.ts.
 // ---------------------------------------------------------------------------
 
-/** A test is never shorter than this — the same floor as the guide. */
+/** A single-guide test is never shorter than this — the same
+ *  floor as the guide itself. (A 2-topic cumulative test is 15
+ *  by the user's formula; see cumulativeTestQuestionCount.) */
 export const MIN_FINAL_TEST_QUESTIONS = 20;
-/** A test never grows past this, however many topics the guide has. */
-export const MAX_FINAL_TEST_QUESTIONS = 60;
-/** Questions per topic in the scaling rule (7 topics -> 56). */
-export const FINAL_TEST_QUESTIONS_PER_TOPIC = 8;
+/** No test grows past this: 10 topics * 10 - 5. */
+export const MAX_FINAL_TEST_QUESTIONS = 95;
+/** A cumulative test covers at most this many topics/guides. */
+export const MAX_CUMULATIVE_TOPICS = 10;
+/** The formula's per-topic step: questions = 10 * topics - 5. */
+export const TEST_QUESTIONS_PER_TOPIC = 10;
+/** The formula's offset: questions = 10 * topics - 5. */
+export const TEST_QUESTION_OFFSET = 5;
 
 /**
- * How many questions a test on `topicCount` topics should have:
- * topics * 8, clamped to the 20–60 band. A fractional or negative
- * count is floored to a whole number first; 0 topics still gets
- * the 20-question floor.
+ * How many questions a CUMULATIVE test on `topicCount` topics
+ * should have: 10 * topics - 5, capped at 10 topics / 95
+ * questions (2 -> 15, 3 -> 25, 7 -> 65, 10 -> 95, 11+ -> 95).
+ * Fewer than 2 topics is not a cumulative test — it gets the
+ * single-topic 20, never the raw formula's 5. A fractional or
+ * negative count is floored to a whole number first.
+ */
+export function cumulativeTestQuestionCount(topicCount: number): number {
+  const topics = Math.max(0, Math.floor(topicCount) || 0);
+  if (topics < 2) return MIN_FINAL_TEST_QUESTIONS;
+  return (
+    Math.min(topics, MAX_CUMULATIVE_TOPICS) * TEST_QUESTIONS_PER_TOPIC -
+    TEST_QUESTION_OFFSET
+  );
+}
+
+/**
+ * How many questions a single guide's Graded Final Test should
+ * have when the guide covers `topicCount` topics (modules):
+ * the same 10 * topics - 5 growth, with the 20-question floor
+ * (0-2 topics -> 20, 3 -> 25, 7 -> 65, 10+ -> 95). Unlike a
+ * 2-topic cumulative test (15), a guide's own final test never
+ * drops below 20.
  */
 export function testQuestionCountForTopics(topicCount: number): number {
-  const topics = Math.max(0, Math.floor(topicCount) || 0);
-  return Math.min(
-    MAX_FINAL_TEST_QUESTIONS,
-    Math.max(MIN_FINAL_TEST_QUESTIONS, topics * FINAL_TEST_QUESTIONS_PER_TOPIC)
+  return Math.max(
+    MIN_FINAL_TEST_QUESTIONS,
+    cumulativeTestQuestionCount(topicCount)
   );
 }
 
@@ -213,8 +248,8 @@ type TestQuestionSource = {
  *
  * Wave 34 Job D — the count SCALES with the guide's topics: when
  * `count` is omitted it is the scaled target from
- * finalTestTargetCount (1 topic -> 20, 7 topics -> 56, capped at
- * 60), never a fixed 20 and never 5. Returns fewer when the guide
+ * finalTestTargetCount (1 topic -> 20, 3 topics -> 25,
+ * 7 topics -> 65, capped at 95), never a fixed 20 and never 5. Returns fewer when the guide
  * has fewer — never invents a question to fill the test. The
  * caller (app/final-test/[id]/page.tsx) tops the guide up via
  * /api/final-test-topup when the pool is short, and refuses to
@@ -249,7 +284,7 @@ export function pickFinalTestQuestions(
 ): FinalTestQuestion[] {
   // Wave 34 Job D — no count passed means the scaled target for
   // this guide's topics (see finalTestTargetCount above), not a
-  // fixed 20: a 7-topic guide's test asks for 56.
+  // fixed 20: a 7-topic guide's test asks for 65.
   const wanted = count ?? finalTestTargetCount(guide);
   const pool: FinalTestQuestion[] = [];
   const seen = new Set<string>();
@@ -374,17 +409,23 @@ export function missingGuideQuestionsForTest(
 }
 
 // ---------------------------------------------------------------------------
-// Cumulative (Mega-Merge) final test (Wave 35 Job A).
+// Cumulative (Mega-Merge) final test (Wave 35 Job A; sizing
+// corrected Wave 36 Job A).
 //
 // The old Mega-Merge pooled question STRINGS guide-by-guide and
 // stopped at 50, so a 7-guide merge served Q1-18 from guide 1,
 // Q19-36 from guide 2, Q37-50 from guide 3 and nothing from the
 // other four — as an unanswerable inline list. A cumulative test
 // now draws auto-gradeable questions ROUND-ROBIN across every
-// selected guide (one per guide per round, de-duplicated), sized
-// by the same scaling rule as a single-guide test (topics =
-// guides: 2 -> 20, 7 -> 56, capped at 60), and opens on the
-// dedicated /final-test page like any other test.
+// selected guide (one per guide per round, de-duplicated, so
+// counts per guide differ by at most one while pools last:
+// 15 across 2 guides is 8 + 7, 25 across 3 is 9 + 8 + 8), sized
+// by the user's formula 10 * topics - 5 (topics = guides:
+// 2 -> 15, 3 -> 25, 7 -> 65, 10 -> 95), capped at 10 topics,
+// and opens on the dedicated /final-test page like any other
+// test. More than 10 guides: only the first 10 are used — the
+// UI and API state that limit plainly before this point, so a
+// different count is never built silently.
 // ---------------------------------------------------------------------------
 
 export type CumulativeGuideInput = {
@@ -406,8 +447,9 @@ export function pickCumulativeFinalTestQuestions(
   guides: CumulativeGuideInput[],
   count?: number
 ): FinalTestQuestion[] {
-  const wanted = count ?? testQuestionCountForTopics(guides.length);
-  const pools = guides.map((g) =>
+  const capped = guides.slice(0, MAX_CUMULATIVE_TOPICS);
+  const wanted = count ?? cumulativeTestQuestionCount(capped.length);
+  const pools = capped.map((g) =>
     pickFinalTestQuestions(g.guide, Number.MAX_SAFE_INTEGER).map((q) => ({
       ...q,
       source: g.title,
@@ -434,19 +476,22 @@ export type CumulativeTestPayload = {
   title: string;
   /** The merged guides' titles, in pick order. */
   topics: string[];
-  /** Scaled target for this many topics (topics * 8, 20-60). */
+  /** Formula target for this many topics (10 * topics - 5,
+   *  2 -> 15 … 10 -> 95). */
   target: number;
   questions: FinalTestQuestion[];
 };
 
-/** Build the payload the /final-test page loads for a Mega-Merge. */
+/** Build the payload the /final-test page loads for a Mega-Merge.
+ *  At most the first MAX_CUMULATIVE_TOPICS (10) guides are used. */
 export function buildCumulativeTest(guides: CumulativeGuideInput[]): CumulativeTestPayload {
-  const topics = guides.map((g) => g.title);
+  const capped = guides.slice(0, MAX_CUMULATIVE_TOPICS);
+  const topics = capped.map((g) => g.title);
   return {
     title: `Cumulative final — ${topics.join(" · ")}`,
     topics,
-    target: testQuestionCountForTopics(guides.length),
-    questions: pickCumulativeFinalTestQuestions(guides),
+    target: cumulativeTestQuestionCount(capped.length),
+    questions: pickCumulativeFinalTestQuestions(capped),
   };
 }
 
@@ -499,16 +544,27 @@ export function readCumulativeTestForFinalTest(
         typeof q.correctAnswer === "string" &&
         q.options.includes(q.correctAnswer)
     );
-    const topics = Array.isArray(parsed.topics)
-      ? parsed.topics.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
-      : [];
+    const topics = (
+      Array.isArray(parsed.topics)
+        ? parsed.topics.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        : []
+    ).slice(0, MAX_CUMULATIVE_TOPICS);
     return {
       title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title : "Cumulative final",
       topics,
+      // Wave 36 Job A — the target is recomputed from the topic
+      // count by the current formula, never trusted from the
+      // stash: a payload stashed under the old 8-per-topic rule
+      // (7 topics -> 56) must not promise 56 when the formula
+      // says 65, and a 2-topic target of 15 must not be clamped
+      // up to the single-guide 20 floor. With no topics on file
+      // the stored target is clamped to the valid band instead.
       target:
-        typeof parsed.target === "number" && parsed.target > 0
-          ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(MIN_FINAL_TEST_QUESTIONS, Math.floor(parsed.target)))
-          : testQuestionCountForTopics(topics.length),
+        topics.length >= 2
+          ? cumulativeTestQuestionCount(topics.length)
+          : typeof parsed.target === "number" && parsed.target > 0
+            ? Math.min(MAX_FINAL_TEST_QUESTIONS, Math.max(MIN_FINAL_TEST_QUESTIONS, Math.floor(parsed.target)))
+            : MIN_FINAL_TEST_QUESTIONS,
       questions,
     };
   } catch {

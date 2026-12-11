@@ -46,7 +46,9 @@ function validTierId(value: unknown): AgeTierId | null {
  *
  * The Graded Final Test must actually be a test: its question
  * count scales with the guide's topics (lib/finalTest.ts —
- * 1 topic -> 20, 7 topics -> 56, capped at 60). The test samples
+ * 1 topic -> 20, 3 topics -> 25, 7 topics -> 65, capped at 95;
+ * a 2-topic cumulative test is 15 by the same 10 * topics - 5
+ * formula). The test samples
  * from the guide itself and never invents questions, so a guide
  * whose auto-gradeable pool is short of its target needs fresh
  * questions generated first. The /final-test/[id] page calls this
@@ -76,7 +78,9 @@ export async function POST(req: NextRequest) {
     const { guide, target, ageTier } = body as {
       guide?: unknown;
       /** Questions the test needs (defaults to the guide's own
-       *  scaled target when omitted). Clamped to the 20–60 band. */
+       *  scaled target when omitted). Clamped to the 20–95 band:
+       *  this route tops up a single guide, whose final test
+       *  never drops below the 20-question floor. */
       target?: unknown;
       ageTier?: string;
     };
