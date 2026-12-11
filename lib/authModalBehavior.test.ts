@@ -8,11 +8,13 @@
  * sign-up/sign-in: the sign-in success path ran
  * `window.setTimeout(onClose, 900)`, so a returning user who had
  * just signed in to look at their account watched it vanish. The
- * fix removed the timer; the post-sign-in flow is intact because
- * the onboarding wizard mounts on top of the modal (same z-50,
- * later in the DOM) when onboarding is incomplete, and the
- * admin-route redirect navigates away, unmounting the modal with
- * the page.
+ * fix removed the timer. Wave 36 Job B removed every remaining
+ * auto-close / redirect-on-close path in app/page.tsx (fresh
+ * signup78/79 still self-closed; closing the auto-opened
+ * post-sign-in modal still redirected A/B): the wizard and the
+ * Free welcome popup now wait behind the modal and mount only
+ * after the user closes it, and closing never navigates. See
+ * lib/w36-job-b.test.ts for those pins.
  *
  * This is a static source scan (same pattern as
  * lib/ai/routeWiring.test.ts): the close behaviour lives in the

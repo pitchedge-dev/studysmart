@@ -1346,22 +1346,23 @@ export default function AuthModal({
       onAuthChanged();
       // Wave 29 Job A — report the just-created account (if this
       // was a signup with a session) AFTER the auth refresh, so
-      // the home page's one-shot close can fire on the next render
-      // — as soon as the profile + onboarding load, before school
-      // detection settles. Sign-ins never report anything here.
+      // the home page's wizard gate can use its just-created
+      // bypass. Wave 36 Job B — this never closes the modal; the
+      // wizard mounts only after the user closes it. Sign-ins
+      // never report anything here.
       if (signedUpUserId) onSignUpSuccess?.(signedUpUserId);
-      // Wave 19 Job C — NO auto-close timer here. The old code
-      // closed the modal on a 900ms timer after every sign-in /
-      // sign-up, so a returning user who had just signed in to
-      // look at their account watched it vanish (Dec 8 re-test:
-      // "auto-closes seconds after sign-up/sign-in").
-      // The modal now stays open until the user closes it (X,
-      // backdrop tap, or Sign out). The post-sign-in flow is
-      // intact: the onboarding wizard mounts on top of the modal
-      // (same z-50, later in the DOM) when onboarding is
-      // incomplete, and the admin-route redirect navigates away,
-      // unmounting the modal with the page. A returning user with
-      // no wizard sees the account view and closes it themselves.
+      // NO auto-close here, ever (Wave 19 Job C removed the old
+      // 900ms timer; Wave 36 Job B removed every remaining
+      // auto-close / redirect-on-close path in app/page.tsx
+      // after fresh signup78/79 still self-closed and closing
+      // the auto-opened post-sign-in modal still redirected
+      // A/B). The modal stays open until the user closes it (X,
+      // backdrop tap, or Sign out), and closing it never
+      // navigates. The post-sign-in flow is sequenced after
+      // that close: the onboarding wizard (incomplete setup) or
+      // the Free welcome popup mounts once the modal is closed,
+      // and an approved teacher/admin reaches their portal by
+      // clicking its link in this modal.
     } finally {
       setBusy(false);
     }
