@@ -158,18 +158,47 @@ export function buildCompactImportUrl(
   return `${origin.replace(/\/$/, "")}/import?${params.toString()}`;
 }
 
-/** Parse the compact fallback params back into a payload. */
+/**
+ * Parse the compact fallback params back into a payload.
+ *
+ * Wave 37 Job C — `source=bookmarklet` is NOT required. The Dec 11
+ * re-test opened /import?title=…&url=…&text=… (the same params the
+ * bookmarklet sends, minus the source marker) and got "Nothing
+ * arrived… 0 characters": this parser returned null without the
+ * marker, and the page never even called it outside the bookmarklet
+ * branch. A title/url/text link is an import however it was built —
+ * bookmarklet, shared link, or typed by hand — so any non-empty
+ * `text` param prefills the card. The marker still matters on the
+ * page, but only to decide whether to WAIT for a postMessage payload
+ * when no text arrived in the URL. Empty/whitespace text is still
+ * not a payload (the honest paste-box state), and a non-http(s)
+ * `url` is dropped rather than rendered as a link — now that any
+ * link can carry these params, a crafted `url=javascript:…` must
+ * never become a clickable href. Length is not gated here: the
+ * receiver caps oversized text via capImportText.
+ */
 export function parseCompactFallbackParams(
   search: string | URLSearchParams,
 ): CapturedImport | null {
   const params =
     typeof search === "string" ? new URLSearchParams(search) : search;
-  if (params.get("source") !== "bookmarklet") return null;
   const text = params.get("text");
   if (text === null || !text.trim()) return null;
+  const rawUrl = (params.get("url") ?? "").trim();
+  let url = "";
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        url = rawUrl;
+      }
+    } catch {
+      // Not a URL — drop it; title and text still prefill.
+    }
+  }
   return {
     title: params.get("title") ?? "",
-    url: params.get("url") ?? "",
+    url,
     text,
     source: "selection",
   };

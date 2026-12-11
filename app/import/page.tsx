@@ -36,7 +36,9 @@ import {
  * The "Send to StudySMART" bookmarklet opens this page as
  * /import?source=bookmarklet and passes the captured title, URL, and
  * text either as compact URL params (short selections) or via
- * window.postMessage (long captures). This page shows a clean
+ * window.postMessage (long captures). The same title/url/text params
+ * prefill without the source marker too (Wave 37 Job C) — only the
+ * postMessage wait is bookmarklet-only. This page shows a clean
  * pre-filled "Imported from Web" card and routes the text into the
  * existing generation flows with one click — it never generates
  * anything itself.
@@ -148,19 +150,30 @@ function ImportReceiver() {
     if (typeof window === "undefined") return;
     const fromBookmarklet = searchParams.get("source") === "bookmarklet";
     setIsBookmarklet(fromBookmarklet);
-    if (!fromBookmarklet) {
-      // Opened directly (no bookmarklet): restore the session's
-      // imported text when there is one (Wave 20 Job C — the
-      // student came back from a route and the text must still be
-      // here); otherwise go straight to the paste box.
-      if (restoreImportedText()) return;
-      setStatus("timed-out");
-      return;
-    }
-    // Compact fallback: short selections arrive as URL params.
-    const compact = parseCompactFallbackParams(searchParams);
+    // Wave 37 Job C — URL params prefill FIRST, whether or not
+    // source=bookmarklet is present. The Dec 11 re-test opened
+    // /import?title=…&url=…&text=… and got "Nothing arrived… 0
+    // characters": this effect used to return through the
+    // direct-open branch before ever parsing the params, and the
+    // parser itself required the bookmarklet marker. A fresh
+    // title/url/text link also wins over the session's stored
+    // import — it is the newer import. window.location.search is
+    // the fallback source in case useSearchParams has not caught
+    // up at mount; the address bar is authoritative.
+    const compact =
+      parseCompactFallbackParams(searchParams) ??
+      parseCompactFallbackParams(window.location.search);
     if (compact) {
       acceptPayload(compact);
+      return;
+    }
+    if (!fromBookmarklet) {
+      // Opened directly with no text in the URL: restore the
+      // session's imported text when there is one (Wave 20 Job C —
+      // the student came back from a route and the text must still
+      // be here); otherwise go straight to the paste box.
+      if (restoreImportedText()) return;
+      setStatus("timed-out");
       return;
     }
     // Long captures arrive via postMessage from the opener. Tell the

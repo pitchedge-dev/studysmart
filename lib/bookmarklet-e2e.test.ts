@@ -203,9 +203,11 @@ function fakeStorage(): {
 }
 
 // --- The /import receiver, as it runs in app/import/page.tsx --------------
-// Mirrors the page's mount effect: compact params first, else the
-// postMessage listener + 1s ready resends + ack on accept, writing
-// the payload to the persistent session record (saveImportedText).
+// Mirrors the page's mount effect: title/url/text params first
+// (Wave 37 Job C — with or without source=bookmarklet), then the
+// session restore for a direct open, else the postMessage listener
+// + 1s ready resends + ack on accept, writing the payload to the
+// persistent session record (saveImportedText).
 
 class ImportReceiver {
   received: CapturedImport | null = null;
@@ -228,9 +230,26 @@ class ImportReceiver {
   }
 
   mount(url: string): void {
-    const compact = parseCompactFallbackParams(new URL(url).search);
+    const params = new URL(url).searchParams;
+    const compact = parseCompactFallbackParams(params);
     if (compact) {
       this.accept(compact);
+      return;
+    }
+    if (params.get("source") !== "bookmarklet") {
+      // Direct open, nothing in the URL: restore the session's
+      // import, else the honest paste-box state immediately.
+      const record = readImportedText(this.storage);
+      if (record && record.text.trim()) {
+        this.accept({
+          title: record.title,
+          url: record.url,
+          text: record.text,
+          source: "selection",
+        });
+        return;
+      }
+      this.status = "timed-out";
       return;
     }
     const onMessage = (event: FakeMessageEvent) => {
@@ -384,6 +403,80 @@ function runBookmarklet(opts: {
       text: "highlighted bit",
     },
   );
+}
+
+// --- 1b. Direct title/url/text link, NO source marker (Wave 37 Job C) ----
+// The Dec 11 re-test shape: /import?title=…&url=…&text=… showed
+// "Nothing arrived… 0 characters" because both the page and the
+// parser required source=bookmarklet. It must prefill the card and
+// persist to the session record (so it survives sign-in / routing),
+// and a fresh link must win over a stale stored import.
+
+{
+  const clock = new Clock();
+  const popup = makeWindow(SITE_ORIGIN, clock);
+  const storage = fakeStorage();
+  saveImportedText(storage, {
+    title: "Old import",
+    url: "https://example.org/old",
+    text: "stale stored text",
+    source: "selection",
+  });
+  const receiver = new ImportReceiver(popup, clock, storage);
+  receiver.mount(
+    `${SITE_ORIGIN}/import?title=Photosynthesis%20Basics&url=https%3A%2F%2Fexample.org%2Fphoto&text=Plants%20convert%20sunlight%20into%20energy.`,
+  );
+  assert.equal(receiver.status, "received");
+  assert.equal(receiver.received?.title, "Photosynthesis Basics");
+  assert.equal(receiver.received?.url, "https://example.org/photo");
+  assert.equal(
+    receiver.received?.text,
+    "Plants convert sunlight into energy.",
+  );
+  // Persisted for sign-in / destination routing, replacing the stale one.
+  assert.equal(
+    readImportedText(storage)?.text,
+    "Plants convert sunlight into energy.",
+  );
+}
+
+{
+  // Empty params, no marker, nothing stored: honest paste-box state,
+  // immediately — no waiting on a postMessage that will never come.
+  const clock = new Clock();
+  const popup = makeWindow(SITE_ORIGIN, clock);
+  const receiver = new ImportReceiver(popup, clock, fakeStorage());
+  receiver.mount(`${SITE_ORIGIN}/import`);
+  assert.equal(receiver.status, "timed-out");
+  assert.equal(receiver.received, null);
+  // Empty params with a stored import: the session restore still works.
+  const storage = fakeStorage();
+  saveImportedText(storage, {
+    title: "Kept",
+    url: "",
+    text: "kept across routes",
+    source: "selection",
+  });
+  const restored = new ImportReceiver(
+    makeWindow(SITE_ORIGIN, clock),
+    clock,
+    storage,
+  );
+  restored.mount(`${SITE_ORIGIN}/import`);
+  assert.equal(restored.status, "received");
+  assert.equal(restored.received?.text, "kept across routes");
+}
+
+{
+  // Static guard: the page parses the params BEFORE the
+  // direct-open branch, so the marker can never gate prefill again.
+  const importPage = readFileSync(
+    new URL("../app/import/page.tsx", import.meta.url),
+    "utf8",
+  );
+  const parseAt = importPage.indexOf("parseCompactFallbackParams(searchParams)");
+  const directAt = importPage.indexOf("if (!fromBookmarklet) {");
+  assert.ok(parseAt > -1 && directAt > -1 && parseAt < directAt);
 }
 
 // --- 2. Long capture: postMessage handshake, ready -> payload -> ack ------

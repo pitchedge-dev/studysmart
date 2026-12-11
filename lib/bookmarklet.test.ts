@@ -183,15 +183,66 @@ assert.equal(shouldUseCompactFallback("x".repeat(100000)), false);
   assert.equal(got.text, "short text");
   assert.equal(got.title, "T");
   assert.equal(got.url, "https://example.org/x");
-  // Not a bookmarklet import at all.
-  assert.equal(parseCompactFallbackParams(new URLSearchParams({ text: "x" })), null);
-  // Empty text is not a payload.
+  // Wave 37 Job C — no source marker is still an import. The Dec 11
+  // re-test opened exactly this shape and got "Nothing arrived… 0
+  // characters"; the marker only gates the postMessage wait.
+  const noSource = parseCompactFallbackParams(
+    "?title=Photosynthesis%20Basics&url=https%3A%2F%2Fexample.org%2Fphoto&text=Plants%20convert%20sunlight%20into%20energy.",
+  );
+  assert.ok(noSource);
+  assert.equal(noSource.title, "Photosynthesis Basics");
+  assert.equal(noSource.url, "https://example.org/photo");
+  assert.equal(noSource.text, "Plants convert sunlight into energy.");
+  // Text alone (no title/url, no marker) prefills too.
+  const textOnly = parseCompactFallbackParams(new URLSearchParams({ text: "x" }));
+  assert.ok(textOnly);
+  assert.equal(textOnly.text, "x");
+  assert.equal(textOnly.title, "");
+  assert.equal(textOnly.url, "");
+  // Any other source value does not block the params either.
+  assert.ok(
+    parseCompactFallbackParams(
+      new URLSearchParams({ source: "web", text: "shared link text" }),
+    ),
+  );
+  // Empty params / empty text are not a payload — honest paste box.
+  assert.equal(parseCompactFallbackParams(new URLSearchParams()), null);
+  assert.equal(parseCompactFallbackParams(""), null);
+  assert.equal(
+    parseCompactFallbackParams(
+      new URLSearchParams({ title: "T", url: "https://example.org/x" }),
+    ),
+    null,
+  );
   assert.equal(
     parseCompactFallbackParams(
       new URLSearchParams({ source: "bookmarklet", text: "  " }),
     ),
     null,
   );
+  assert.equal(
+    parseCompactFallbackParams(new URLSearchParams({ text: "  " })),
+    null,
+  );
+  // A crafted non-http(s) url is dropped, never rendered as a link;
+  // title and text still prefill.
+  const crafted = parseCompactFallbackParams(
+    new URLSearchParams({
+      title: "T",
+      url: "javascript:alert(1)",
+      text: "real text",
+    }),
+  );
+  assert.ok(crafted);
+  assert.equal(crafted.url, "");
+  assert.equal(crafted.text, "real text");
+  // Length is not gated at parse time (the receiver caps at
+  // MAX_IMPORT_TEXT_CHARS) — a long direct link still prefills.
+  const long = parseCompactFallbackParams(
+    new URLSearchParams({ text: "y".repeat(COMPACT_FALLBACK_MAX_CHARS + 500) }),
+  );
+  assert.ok(long);
+  assert.equal(long.text.length, COMPACT_FALLBACK_MAX_CHARS + 500);
 }
 
 {
