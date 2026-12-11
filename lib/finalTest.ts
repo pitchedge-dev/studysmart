@@ -441,8 +441,78 @@ export function missingGuideQuestionsForTest(
 
 export type CumulativeGuideInput = {
   title: string;
-  guide: GuideForFinalTest;
+  /** The real topic, when known separately from the display
+   *  title (a saved game row's topic is "the solar system"
+   *  while its title is "Solar System Race"). Top-up generation
+   *  for a thin/zero-question guide writes from this. */
+  topic?: string;
+  guide: GuideForFinalTest & {
+    guideTitle?: string;
+    summary?: string;
+    studyGuide?: string;
+  };
 };
+
+/**
+ * Normalise one saved study_guides row into a cumulative-test
+ * input (Wave 38 Job A).
+ *
+ * ROOT CAUSE of "seven thin game guides refused at 0" and of
+ * zero-question topics going unrepresented: a saved GAME row
+ * stores guide = { guideTitle, gameTitle } — no modules, no
+ * summary, no concepts — with its questions in the separate
+ * `quiz` column and the `game` JSON (components/BattleArena.tsx
+ * saveGameToAccount). Mega-Merge read only row.guide, so a
+ * 20-question game counted as a ZERO-question topic, and the
+ * top-up route then rejected it outright (400: modules is not
+ * an array) — generation for that topic never even ran. A
+ * normal guide row can likewise carry quiz-column questions
+ * the guide JSON does not repeat.
+ *
+ * This merges every question list the row actually holds into
+ * guide.quiz (the picker de-duplicates), guarantees modules is
+ * an array, and carries the row's real topic through so top-up
+ * generation has a subject even when the guide has no source
+ * material of its own.
+ */
+export function cumulativeInputFromSavedGuide(row: {
+  topic?: string | null;
+  guide?: Record<string, unknown> | null;
+  quiz?: unknown;
+  game?: Record<string, unknown> | null;
+}): CumulativeGuideInput {
+  const guide = { ...((row.guide ?? {}) as Record<string, unknown>) };
+  const game = (row.game ?? {}) as Record<string, unknown>;
+  const asQuestions = (value: unknown): TestQuestionSource[] =>
+    Array.isArray(value)
+      ? value.filter(
+          (q): q is TestQuestionSource =>
+            !!q && typeof q === "object" && typeof (q as { question?: unknown }).question === "string"
+        )
+      : [];
+  const quiz = [
+    ...asQuestions(guide.quiz),
+    ...asQuestions(row.quiz),
+    ...asQuestions(game.questions),
+  ];
+  if (!Array.isArray(guide.modules)) guide.modules = [];
+  guide.quiz = quiz;
+  const title =
+    (typeof guide.guideTitle === "string" && guide.guideTitle.trim()) ||
+    (typeof game.title === "string" && game.title.trim()) ||
+    (typeof row.topic === "string" && row.topic.trim()) ||
+    "Guide";
+  if (typeof guide.guideTitle !== "string" || !guide.guideTitle.trim()) {
+    guide.guideTitle = title;
+  }
+  const topic =
+    (typeof row.topic === "string" && row.topic.trim()) || title;
+  return {
+    title,
+    topic,
+    guide: guide as CumulativeGuideInput["guide"],
+  };
+}
 
 /**
  * Pick a cumulative test's questions round-robin across guides:
@@ -535,60 +605,302 @@ export function exactCumulativeQuestions(
   return out;
 }
 
-/** Most fresh questions one guide is asked to generate in one
+/** Base fresh questions one guide is asked to generate in one
  *  cumulative top-up pass. Small asks land reliably (the route
- *  batches at 6); the caller re-plans between passes. */
+ *  batches at 6); the caller re-plans between passes. A large
+ *  shortfall raises the per-guide cap toward the route's batch
+ *  size (see planCumulativeTopUp) so 34 missing does not need
+ *  a dozen sequential passes. */
 export const CUMULATIVE_TOPUP_PER_GUIDE_PER_PASS = 3;
+/** Hard per-guide, per-pass cap: one route batch. */
+export const CUMULATIVE_TOPUP_MAX_PER_GUIDE_PER_PASS = 6;
 /** Bounded cumulative top-up passes before an honest refusal. */
-export const CUMULATIVE_TOPUP_MAX_PASSES = 5;
+export const CUMULATIVE_TOPUP_MAX_PASSES = 10;
+/** Failed attempts per guide (since the last real progress)
+ *  before generation is declared genuinely not answering. */
+export const CUMULATIVE_TOPUP_MAX_FAILURES_PER_GUIDE = 2;
+
+export type CumulativeReadiness = {
+  target: number;
+  /** Unique questions the merged draw supplies right now. */
+  unique: number;
+  shortfall: number;
+  /** Questions each guide contributes to the draw, by index. */
+  contributions: number[];
+  /** Indices of selected topics contributing nothing. */
+  unrepresented: number[];
+  /** Exact target reached AND every topic represented. */
+  ready: boolean;
+};
 
 /**
- * Plan one cumulative top-up pass (Wave 37 Job A).
+ * Assess a cumulative draw (Wave 38 Job A): exact count is not
+ * enough — every selected topic must be represented. The
+ * Wave 37 re-test served 65 from a sufficient total pool with
+ * two zero-question game topics contributing nothing, because
+ * top-up only ran while the TOTAL was short. Contributions are
+ * counted from the draw itself (source = guide title), so a
+ * guide whose pool is entirely duplicates of earlier guides
+ * also reads as unrepresented.
+ */
+export function assessCumulativeReadiness(
+  guides: CumulativeGuideInput[]
+): CumulativeReadiness {
+  const capped = guides.slice(0, MAX_CUMULATIVE_TOPICS);
+  const payload = buildCumulativeTest(capped);
+  // Count contributions with index-tagged titles so two guides
+  // sharing a display title cannot mask each other's absence.
+  const tagged = buildCumulativeTest(
+    capped.map((g, i) => ({ ...g, title: `${i} ${g.title}` }))
+  );
+  const contributions = capped.map(
+    (_, i) =>
+      tagged.questions.filter((q) => q.source.startsWith(`${i} `)).length
+  );
+  const unrepresented = contributions
+    .map((n, i) => (n === 0 ? i : -1))
+    .filter((i) => i >= 0);
+  return {
+    target: payload.target,
+    unique: payload.questions.length,
+    shortfall: Math.max(0, payload.target - payload.questions.length),
+    contributions,
+    unrepresented,
+    ready: payload.questions.length >= payload.target && unrepresented.length === 0,
+  };
+}
+
+/**
+ * Plan one cumulative top-up pass (Wave 37 Job A; Wave 38 Job A
+ * rework after the re-test still refused shortfalls of 34, 21
+ * and even 5, and left zero-question topics unrepresented).
  *
  * `poolCounts[i]` is guide i's auto-gradeable pool,
  * `uniqueAvailable` is how many UNIQUE questions the merged
- * draw can actually supply right now, and `target` is the
- * formula count. Returns, per guide, how many FRESH questions
- * to generate for it this pass.
+ * draw can actually supply right now, `target` is the formula
+ * count, and `contributions[i]` (when given) is how many
+ * questions guide i currently contributes to the draw.
+ * Returns, per guide, how many FRESH questions to generate.
  *
- * The old Mega-Merge only topped up guides below the 20 floor,
- * once, to 20: a 7-guide merge whose pools were each >= 20 but
- * overlapped (56 unique of the 65 needed) generated nothing at
- * all and refused, and a guide whose one call added only some
- * questions was never retried. This planner instead sizes the
- * ask from the real unique shortfall — thin guides first, at
- * most CUMULATIVE_TOPUP_PER_GUIDE_PER_PASS each, guides in
- * `excluded` (their last call added nothing) skipped so a
- * failing guide cannot block the pass — and the caller loops
- * bounded passes, re-planning from the new shortfall each
- * time, until the draw is exact or generation genuinely fails.
- * The planned total never exceeds the shortfall, so top-up
- * cannot overshoot the target either.
+ * Wave 38 changes, each aimed at a measured failure:
+ *  - Representation: a topic contributing 0 is planned for
+ *    even when the total already reaches the target — exact
+ *    but missing a selected topic is not ready.
+ *  - Over-ask: generation yield is never 100% (duplicates and
+ *    unusable questions are filtered), so asking for exactly
+ *    the shortfall lands short almost every pass and burns the
+ *    bounded pass budget. The plan asks shortfall + a third
+ *    again (at least +2). The POOL may overshoot; the served
+ *    test never does — the picker cuts to the exact target.
+ *  - Spread + scale: unrepresented/thinnest-contribution
+ *    guides first; per-guide cap is 3 for small shortfalls
+ *    (several guides tried per pass, so one failing guide
+ *    cannot stall a needing-5 top-up) rising to the route's
+ *    6-question batch when the shortfall is large.
+ *  - `excluded` guides (recent failures) are skipped; if every
+ *    guide is excluded the plan is empty and the caller
+ *    decides whether a genuine retry round remains — the old
+ *    "plan for all anyway" hid the ping-pong between two
+ *    failing pairs that exhausted the pass budget.
  */
 export function planCumulativeTopUp(
   poolCounts: number[],
   uniqueAvailable: number,
   target: number,
-  excluded: ReadonlySet<number> = new Set()
+  excluded: ReadonlySet<number> = new Set(),
+  contributions?: number[]
 ): number[] {
   const increments = poolCounts.map(() => 0);
-  let missing = Math.max(0, Math.floor(target) - Math.floor(uniqueAvailable));
-  if (missing === 0 || poolCounts.length === 0) return increments;
+  if (poolCounts.length === 0) return increments;
+  const shortfall = Math.max(0, Math.floor(target) - Math.floor(uniqueAvailable));
+  const contrib = poolCounts.map((pool, i) =>
+    contributions ? Math.max(0, Math.floor(contributions[i]) || 0) : Math.max(0, Math.floor(pool) || 0)
+  );
+  const unrepresented = contrib.filter((n) => n === 0).length;
+  if (shortfall === 0 && unrepresented === 0) return increments;
+  // Ask enough that ordinary filtering loss still lands the
+  // shortfall, and enough per unrepresented topic that at
+  // least one question survives dedupe/filtering.
+  const askTotal = Math.max(
+    shortfall + Math.max(2, Math.ceil(shortfall / 3)),
+    unrepresented * CUMULATIVE_TOPUP_PER_GUIDE_PER_PASS,
+    shortfall
+  );
+  const perGuideCap = Math.min(
+    CUMULATIVE_TOPUP_MAX_PER_GUIDE_PER_PASS,
+    Math.max(
+      CUMULATIVE_TOPUP_PER_GUIDE_PER_PASS,
+      Math.ceil(askTotal / poolCounts.length)
+    )
+  );
   const order = poolCounts
-    .map((pool, i) => ({ pool: Math.max(0, Math.floor(pool) || 0), i }))
+    .map((pool, i) => ({
+      pool: Math.max(0, Math.floor(pool) || 0),
+      contrib: contrib[i],
+      i,
+    }))
     .filter(({ i }) => !excluded.has(i))
-    .sort((a, b) => a.pool - b.pool || a.i - b.i);
-  // If every guide is excluded, plan for all of them again —
-  // a bounded caller still terminates, and one more honest try
-  // beats refusing while guides remain untried this round.
-  const usable = order.length > 0 ? order : poolCounts.map((_, i) => ({ pool: 0, i }));
-  for (const { i } of usable) {
-    if (missing === 0) break;
-    const ask = Math.min(CUMULATIVE_TOPUP_PER_GUIDE_PER_PASS, missing);
+    .sort((a, b) => a.contrib - b.contrib || a.pool - b.pool || a.i - b.i);
+  let left = askTotal;
+  for (const { i, contrib: c } of order) {
+    if (left === 0) break;
+    // When the total is already exact, only unrepresented
+    // topics generate — richer guides are not padded.
+    if (shortfall === 0 && c > 0) continue;
+    const ask = Math.min(perGuideCap, left);
     increments[i] = ask;
-    missing -= ask;
+    left -= ask;
   }
   return increments;
+}
+
+/** One guide's top-up generation, injected so the orchestration
+ *  is testable with a simulated generator (production wires
+ *  this to /api/final-test-topup). Returns the guide with fresh
+ *  questions appended, or null when generation failed. */
+export type CumulativeTopUpGenerator = (args: {
+  index: number;
+  input: CumulativeGuideInput;
+  /** Fresh questions asked for this guide this pass. */
+  ask: number;
+  /** Auto-gradeable pool this guide should hold afterwards. */
+  targetPool: number;
+  /** Question stems already in the OTHER guides — fresh
+   *  questions must not duplicate these either (cross-topic
+   *  duplicates grow a pool without growing the unique draw). */
+  avoidQuestions: string[];
+}) => Promise<CumulativeGuideInput["guide"] | null>;
+
+export type CumulativeTopUpResult = {
+  inputs: CumulativeGuideInput[];
+  payload: CumulativeTestPayload;
+  readiness: CumulativeReadiness;
+  passes: number;
+  /** Generation calls made, per guide index. */
+  attempts: number[];
+};
+
+/**
+ * Drive cumulative top-up to the exact target with every topic
+ * represented (Wave 38 Job A) — the loop Mega-Merge runs.
+ *
+ * The Wave 37 client loop replaced its excluded set each pass,
+ * so two failing thin guides ping-ponged (pass 1 excludes A,B;
+ * pass 2 tries C,D and excludes them; pass 3 retries A,B…)
+ * and guides beyond the first pairs were never reached before
+ * the 5-pass budget ran out — a needing-5 top-up refused at
+ * 62 twice. Here exclusions ACCUMULATE, failure counts reset
+ * only on real progress (unique count up or an unrepresented
+ * topic represented), and refusal happens only after every
+ * guide has genuinely failed
+ * CUMULATIVE_TOPUP_MAX_FAILURES_PER_GUIDE attempts since the
+ * last progress (or the pass cap) — never silently fewer, and
+ * the picker keeps the served count exact however much the
+ * pools overshoot.
+ */
+export async function runCumulativeTopUp(
+  initialInputs: CumulativeGuideInput[],
+  generate: CumulativeTopUpGenerator,
+  opts?: {
+    maxPasses?: number;
+    onProgress?: (readiness: CumulativeReadiness) => void;
+  }
+): Promise<CumulativeTopUpResult> {
+  const inputs = initialInputs.slice(0, MAX_CUMULATIVE_TOPICS);
+  const maxPasses = opts?.maxPasses ?? CUMULATIVE_TOPUP_MAX_PASSES;
+  const attempts = inputs.map(() => 0);
+  const failures = inputs.map(() => 0);
+  let excluded = new Set<number>();
+  let readiness = assessCumulativeReadiness(inputs);
+  let passes = 0;
+  const progressKey = (r: CumulativeReadiness) =>
+    r.unique * 100 - r.unrepresented.length;
+  let bestProgress = progressKey(readiness);
+
+  while (!readiness.ready && passes < maxPasses) {
+    const poolCounts = inputs.map((input) =>
+      countAutoGradeableQuestions(input.guide)
+    );
+    const increments = planCumulativeTopUp(
+      poolCounts,
+      readiness.unique,
+      readiness.target,
+      excluded,
+      readiness.contributions
+    );
+    if (increments.every((n) => n === 0)) {
+      // Every guide is excluded. A genuine retry round remains
+      // only while some guide has not yet failed the full
+      // number of attempts since the last progress.
+      if (
+        failures.every(
+          (n) => n >= CUMULATIVE_TOPUP_MAX_FAILURES_PER_GUIDE
+        )
+      ) {
+        break;
+      }
+      excluded = new Set();
+      continue;
+    }
+    passes += 1;
+    opts?.onProgress?.(readiness);
+    for (let i = 0; i < inputs.length; i++) {
+      if (increments[i] === 0) continue;
+      if (readiness.ready) break;
+      const avoidQuestions = inputs
+        .filter((_, j) => j !== i)
+        .flatMap((input) =>
+          pickFinalTestQuestions(input.guide, Number.MAX_SAFE_INTEGER).map(
+            (q) => q.question
+          )
+        )
+        .slice(0, 90);
+      attempts[i] += 1;
+      let updated: CumulativeGuideInput["guide"] | null = null;
+      try {
+        updated = await generate({
+          index: i,
+          input: inputs[i],
+          ask: increments[i],
+          targetPool: poolCounts[i] + increments[i],
+          avoidQuestions,
+        });
+      } catch {
+        updated = null;
+      }
+      const before = readiness;
+      if (updated) {
+        inputs[i] = { ...inputs[i], guide: updated };
+        readiness = assessCumulativeReadiness(inputs);
+      }
+      if (progressKey(readiness) > progressKey(before)) {
+        // Real progress: failure counts reset, exclusions clear
+        // (a guide that failed against the old draw may fill
+        // the new, smaller gap).
+        failures.fill(0);
+        excluded = new Set();
+        bestProgress = progressKey(readiness);
+      } else {
+        // No unique/representation gain — provider failure,
+        // duplicates of other topics, or filtered questions.
+        // Exclude this guide until the others have had their
+        // turn; exclusions accumulate across passes.
+        failures[i] += 1;
+        excluded.add(i);
+      }
+    }
+    readiness = assessCumulativeReadiness(inputs);
+    if (progressKey(readiness) > bestProgress) {
+      bestProgress = progressKey(readiness);
+    }
+  }
+  return {
+    inputs,
+    payload: buildCumulativeTest(inputs),
+    readiness,
+    passes,
+    attempts,
+  };
 }
 
 export const FINAL_TEST_CUMULATIVE_PREFIX = "cumulative-";
