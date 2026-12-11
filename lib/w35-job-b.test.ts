@@ -42,7 +42,6 @@ import {
   pendingTeacherDisplayVersion,
   pendingTeacherWaitingMessage,
   shouldHoldVersionForMembershipCheck,
-  shouldMarkAdminRoutePending,
   shouldMountOnboardingWizard,
   teacherRequestsListState,
 } from "./accountModalUx";
@@ -71,26 +70,10 @@ assert.equal(
   "no setup owed, no wizard",
 );
 
-// A sign-in completed through the open modal never arms the
-// once-per-sign-in landing, so neither detection finishing nor
-// closing the auto-opened modal can navigate (A/B re-test). The
-// landing is armed only when sign-in completes with no modal
-// open, where it fires immediately.
-assert.equal(
-  shouldMarkAdminRoutePending({ genuineSignIn: true, authModalOpen: true }),
-  false,
-  "sign-in through the open modal: landing never armed, close never navigates",
-);
-assert.equal(
-  shouldMarkAdminRoutePending({ genuineSignIn: true, authModalOpen: false }),
-  true,
-  "sign-in with no modal open: immediate landing may be armed",
-);
-assert.equal(
-  shouldMarkAdminRoutePending({ genuineSignIn: false, authModalOpen: false }),
-  false,
-  "session recovery echo never arms the landing",
-);
+// Wave 37 Job B superseded the landing-flag predicate pinned
+// here: the flag machinery is removed entirely (no arming at
+// sign-in, detection never navigates, portal by explicit link
+// only) — pinned in lib/w37-job-b.test.ts.
 
 // ---------------------------------------------------------------------------
 // (3) Pending teacher: waiting state, never the Teacher version

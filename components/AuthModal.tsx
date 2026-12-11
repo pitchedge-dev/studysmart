@@ -162,7 +162,6 @@ export default function AuthModal({
   onboardingSetupOpen,
   pendingTeacher,
   pendingSchoolName,
-  onPortalNavigate,
 }: {
   open: boolean;
   onClose: () => void;
@@ -299,13 +298,10 @@ export default function AuthModal({
   pendingTeacher?: boolean;
   /** School the pending request is for, when known. */
   pendingSchoolName?: string | null;
-  /**
-   * Wave 35 Job B — called when a portal link is clicked, so the
-   * caller can spend its once-per-sign-in landing flag: the user
-   * is going to the portal by choice, and returning home must
-   * never bounce them back into it.
-   */
-  onPortalNavigate?: () => void;
+  // Wave 37 Job B — portal links below are plain explicit links:
+  // clicking one is the ONLY way from this modal to a portal.
+  // There is no landing flag for a click to spend, and closing
+  // the modal never navigates.
   /**
    * Wave 29 Job A — called exactly once when THIS modal session
    * creates an account that is signed in right away (a session
@@ -1504,7 +1500,6 @@ export default function AuthModal({
                 }) && (
                   <a
                     href="/school-admin"
-                    onClick={onPortalNavigate}
                     className="btn-secondary btn-sm"
                   >
                     <ShieldCheck className="h-4 w-4" /> Teacher Portal
@@ -1519,7 +1514,6 @@ export default function AuthModal({
                 {portalLinks.executive && (
                   <a
                     href="/school-admin/executive"
-                    onClick={onPortalNavigate}
                     className="btn-secondary btn-sm"
                   >
                     <ShieldCheck className="h-4 w-4" /> Executive portal
@@ -1528,7 +1522,6 @@ export default function AuthModal({
                 {portalLinks.tech && (
                   <a
                     href="/school-admin/tech"
-                    onClick={onPortalNavigate}
                     className="btn-secondary btn-sm"
                   >
                     <Wrench className="h-4 w-4" /> Tech portal

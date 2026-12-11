@@ -7,12 +7,10 @@
  * as the other lib/*.test.ts files. Relative imports only.)
  *
  * Covered:
- * (1) F5/F2 — shouldFireAdminRedirect: a decided admin route
- *     fires only immediately, with no Account modal open, no
- *     wizard showing, the account not just-created, and the flag
- *     still pending. (Wave 36 Job B: a false answer drops the
- *     route — it is never held to fire on modal close; see
- *     lib/w36-job-b.test.ts.)
+ * (1) F5/F2 — SUPERSEDED by Wave 37 Job B: the immediate-
+ *     landing predicate pinned here is removed with the whole
+ *     landing-flag machinery; detection never navigates and
+ *     closing a modal never redirects (lib/w37-job-b.test.ts).
  * (2) Version flash — the AuthModal sync effect's derivation
  *     (resolveDisplaySiteVersion with roleSourcesSettled=false)
  *     returns a per-account version or null, NEVER the shared
@@ -43,7 +41,6 @@ import {
   resolvePostAuthLinkedRole,
   saveTrialRoleLocally,
   saveVerifiedTrialCodeLocally,
-  shouldFireAdminRedirect,
   verifiedCodeForRole,
   type OnboardingChoiceStorage,
   type VerifiedTrialCode,
@@ -128,52 +125,6 @@ assert.equal(
   JUST_CREATED_PROFILE_WINDOW_MS,
   15 * 60 * 1000,
   "the just-created window is 15 minutes",
-);
-
-// ---------------------------------------------------------------------------
-// (1) shouldFireAdminRedirect — immediate landing only
-// ---------------------------------------------------------------------------
-
-const fireBase = {
-  authModalOpen: false,
-  wizardOpen: false,
-  justCreatedAccount: false,
-  routePending: true,
-};
-assert.equal(
-  shouldFireAdminRedirect(fireBase),
-  true,
-  "a pending route fires when nothing is in the way",
-);
-assert.equal(
-  shouldFireAdminRedirect({ ...fireBase, authModalOpen: true }),
-  false,
-  "F5: the route never fires while the Account modal is open — the caller drops it, closing the modal never navigates",
-);
-assert.equal(
-  shouldFireAdminRedirect({ ...fireBase, wizardOpen: true }),
-  false,
-  "the route never fires while the wizard is showing (dropped, not held)",
-);
-assert.equal(
-  shouldFireAdminRedirect({ ...fireBase, justCreatedAccount: true }),
-  false,
-  "the route never fires for a just-created account — the wizard, not the portal, is its next step",
-);
-assert.equal(
-  shouldFireAdminRedirect({ ...fireBase, routePending: false }),
-  false,
-  "no pending flag, no push — a reload or a return to the Hub never bounces the admin",
-);
-assert.equal(
-  shouldFireAdminRedirect({
-    authModalOpen: true,
-    wizardOpen: true,
-    justCreatedAccount: true,
-    routePending: true,
-  }),
-  false,
-  "every blocking condition at once still blocks",
 );
 
 // ---------------------------------------------------------------------------

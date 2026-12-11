@@ -147,14 +147,9 @@ import MessageTeacherCard from "@/components/MessageTeacherCard";
 import ExitTicketStudent from "@/components/ExitTicketStudent";
 import StudyModeStudent, { type ActiveStudyMode } from "@/components/StudyModeStudent";
 import {
-  ADMIN_ROUTE_PENDING_KEY,
-  clearAdminRoutePending,
-  consumeAdminRoutePending,
   detectSchoolAccess,
   emailDomain,
-  isGenuineSignIn,
   isSchoolPlanActive,
-  markAdminRoutePending,
   type RegisteredSchool,
   type SchoolDetectResult,
   type SchoolRole,
@@ -250,13 +245,11 @@ import {
   clearTrialRoleOnSessionLoss,
   clearVerifiedTrialCodeLocally,
   clearVerifiedTrialCodeOnSessionLoss,
-  earlyAdminRouteForPendingSignIn,
   earlyPanelSchoolId,
   effectiveSchoolRole,
   isApprovedMembershipStatus,
   isJustCreatedAccount,
   isRecentlyCreatedProfile,
-  isRejectedNonStudentMembership,
   localChoiceToCompleteBody,
   markOnboardingSkippedLocally,
   onboardingLocalStorage,
@@ -266,7 +259,6 @@ import {
   resolveSchoolDetectionSource,
   saveOnboardingChoice,
   saveTrialRoleLocally,
-  shouldFireAdminRedirect,
   shouldShowOnboarding,
   shouldWaitForWizardChoice,
   wasOnboardingSkippedLocally,
@@ -289,7 +281,6 @@ import {
   pendingTeacherDisplayVersion,
   pendingTeacherWaitingMessage,
   shouldHoldVersionForMembershipCheck,
-  shouldMarkAdminRoutePending,
   shouldMountOnboardingWizard,
 } from "@/lib/accountModalUx";
 import { sectionFromQueryParam, urlWithoutQueryParam } from "@/lib/homeDeepLinks";
@@ -712,11 +703,11 @@ export default function Home() {
   // matching the signed-in user's email domain, when one exists —
   // null for standard Free/Scholar users. Tasks / progress /
   // feedback / squads load only for a matched student.
-  // (The once-per-sign-in admin routing flag lives in sessionStorage
-  // — see markAdminRoutePending / consumeAdminRoutePending in
-  // lib/school.ts and the detection effect below. A useRef cannot do
-  // this job: it resets on every remount, so every reload bounced
-  // the admin away again — Dec 5, Wave 3 fix.)
+  // Wave 37 Job B — there is NO automatic portal landing and no
+  // routing flag: detection records role/membership state only,
+  // and the portal is reached solely by an explicit portal-link
+  // click. Closing any modal therefore can never navigate, on a
+  // first sign-in or any later one.
   const [matchedSchool, setMatchedSchool] = useState<RegisteredSchool | null>(null);
   // Wave 15 Job 1: the verified active school the detection effect
   // matched for this email while the user still has no membership
@@ -815,10 +806,9 @@ export default function Home() {
   // nudge; cleared by onSkip/onDone and by sign-out.
   const [forceShowOnboarding, setForceShowOnboarding] = useState(false);
   // School detection settlement: the wizard must never mount before
-  // the detection effect has decided this user's route (a School
-  // Admin pending a redirect to /school-admin must never be
-  // intercepted by the wizard). False at the start of every
-  // detection run, true in the run's finally.
+  // the detection effect has determined this user's membership
+  // (an approved member must never be intercepted by the wizard).
+  // False at the start of every detection run, true in the finally.
   const [schoolDetectionSettled, setSchoolDetectionSettled] = useState(false);
   // Wave 33 Job D — whether the membership role has actually been
   // DETERMINED for this user in this detection run (recorded, or
@@ -841,9 +831,6 @@ export default function Home() {
   // answer (hasMembership is definitive there), and each
   // fallback's membership read.
   const [membershipDetermined, setMembershipDetermined] = useState(false);
-  // True only when detection actually decided "/school-admin" for a
-  // pending admin sign-in (the redirect is about to fire).
-  const [adminRouteTaken, setAdminRouteTaken] = useState(false);
   // Scholar status for the navbar Upgrade button: null until the
   // own-subscription read resolves (the button stays hidden while
   // unknown, so a Scholar never sees it flash), false = Free.
@@ -1026,58 +1013,18 @@ export default function Home() {
       hasSchoolMembership: matchedSchool !== null,
       schoolMatched: matchedSchool !== null,
     });
-  // Peek (do NOT consume) the once-per-sign-in admin-route flag:
-  // the detection effect owns consuming it, and the wizard must
-  // stay unmounted while it is set for this user. The try/catch
-  // also covers server rendering, where sessionStorage does not exist.
-  function peekAdminRoutePending(userId: string): boolean {
-    try {
-      return window.sessionStorage.getItem(ADMIN_ROUTE_PENDING_KEY) === userId;
-    } catch {
-      return false;
-    }
-  }
-  // Wave 36 Job B — land a decided once-per-sign-in admin route
-  // IMMEDIATELY, or drop it. There is no held route any more.
-  //
-  // History: the redirect used to fire the moment detection
-  // decided it, navigating away underneath the open Account
-  // modal (the modal "closed by itself"); Wave 33 held it and
-  // fired it when the modal closed; Wave 35 scoped that held
-  // firing to the sign-in-flow session — and the Dec 11 re-test
-  // still saw closing the auto-opened post-sign-in modal
-  // redirect A/B to /school-admin. Closing a modal must NEVER
-  // navigate, so a route decided while the Account modal is
-  // open, while the wizard is up/pending, or for a just-created
-  // account is DROPPED here: the once-per-sign-in flag is
-  // consumed and nothing is stored for later. The landing only
-  // fires when nothing is in the way (shouldFireAdminRedirect,
-  // lib/onboarding.ts) — i.e. sign-in completed with no modal
-  // open; a sign-in through the modal never even arms the flag
-  // (shouldMarkAdminRoutePending in the auth listener below),
-  // and from inside the modal the portal is one explicit
-  // portal-link click away. The refs mirror the live values
-  // because the detection effect closes over its mount render.
-  function landOrDropAdminRoute(
-    route:
-      | "/school-admin"
-      | "/school-admin/executive"
-      | "/school-admin/tech",
-    userId: string,
-  ): void {
-    const landNow = shouldFireAdminRedirect({
-      authModalOpen: authOpenRef.current,
-      wizardOpen: showOnboardingWizardRef.current,
-      justCreatedAccount: justCreatedAccountRef.current,
-      routePending: true,
-    });
-    // Spent either way: a dropped landing must never resurrect
-    // on a later detection re-run, modal close, or reload.
-    consumeAdminRoutePending(window.sessionStorage, userId);
-    if (!landNow) return;
-    setAdminRouteTaken(true);
-    router.push(route);
-  }
+  // Wave 37 Job B — the immediate-landing machinery that used to
+  // live here (a sessionStorage flag armed at sign-in, peeked by
+  // the wizard gate, and a land-or-drop push when detection
+  // decided a portal route) is REMOVED ENTIRELY. Wave 36 kept an
+  // immediate landing for sign-ins completing with no modal open,
+  // and the re-test still saw Teacher B's FIRST sign-in redirect
+  // to /school-admin on closing the auto-opened modal (later
+  // sign-ins stayed home): any armed-flag + late-detection race
+  // can fire after a close. Now nothing arms, nothing is stored,
+  // and detection never navigates — an approved teacher/admin
+  // reaches the portal only by clicking its explicit link, and
+  // closing any modal never navigates, first sign-in or later.
   // Wave 29 Job A — the user id the Account modal just created in
   // this tab (AuthModal's onSignUpSuccess). It separates a fresh
   // sign-up — whose wizard is the next step once the user closes
@@ -1118,20 +1065,10 @@ export default function Home() {
   const justCreatedAccount =
     isJustCreatedAccount(signedUpUserId, user?.id ?? null) ||
     isRecentlyCreatedProfile(profile?.created_at, Date.now());
-  // Wave 33 Job D — ref mirrors for the detection effect's
-  // land-or-drop decision (shouldFireAdminRedirect): the effect
-  // closes over its mount render, so it reads these instead of
-  // stale state. Mirrored every render, like showTasksRef.
-  const justCreatedAccountRef = useRef(false);
-  const showOnboardingWizardRef = useRef(false);
-  useEffect(() => {
-    justCreatedAccountRef.current = justCreatedAccount;
-    showOnboardingWizardRef.current = showOnboardingWizard;
-  });
   // The wizard mounts only when every condition holds: signed in
   // with a loaded profile, onboarding not completed, school
-  // detection settled for this user, no admin redirect pending or
-  // taken, and not dismissed this session. Wave 12 Fix 7: an
+  // detection settled for this user, and not dismissed this
+  // session. Wave 12 Fix 7: an
   // approved school membership also hides it — a member is already
   // set up, even when onboarding_completed was never written
   // (legacy / pre-wizard accounts were nagged on every home visit).
@@ -1146,9 +1083,8 @@ export default function Home() {
   // through forceShowOnboarding.
   //
   // Wave 32 Job F — the just-created bypass: a JUST-CREATED
-  // account does not wait for school detection to settle (or for
-  // the once-per-sign-in admin flag to be consumed) before the
-  // wizard mounts. The Dec 10 re-test's signup59–67 never saw
+  // account does not wait for school detection to settle before
+  // the wizard mounts. The Dec 10 re-test's signup59–67 never saw
   // the wizard after creation — only on a later reload: the gate
   // waited for the /api/school/detect round trip, which
   // cold-starts for up to ~60s on the preview deployment, and the
@@ -1157,12 +1093,9 @@ export default function Home() {
   // for a brand-new account: no membership row can exist yet for
   // it (memberships are created only by the wizard's own
   // /complete or an explicit join, both after the wizard runs),
-  // so the Wave 12 Fix 7 suppression cannot apply; and no admin
-  // redirect can fire before the wizard completes either —
-  // detection has no membership and no onboarding role to route
-  // on for a fresh account (the detect route returns "standard"),
-  // and the redirect fires on the detection re-run after the
-  // wizard saves the role. The wizard therefore mounts as soon
+  // so the Wave 12 Fix 7 suppression cannot apply; and detection
+  // never navigates anyway (Wave 37 Job B). The wizard therefore
+  // mounts as soon
   // as the profile loads — one Supabase read after the modal
   // closes — on every role path, with no reload.
   const showOnboardingWizard =
@@ -1178,11 +1111,9 @@ export default function Home() {
       },
     ) &&
     (schoolDetectionSettled || justCreatedAccount) &&
-    !adminRouteTaken &&
     (!onboardingDismissed || forceShowOnboarding) &&
     (!wasOnboardingSkippedLocally(onboardingLocalStorage(), user?.id) ||
-      forceShowOnboarding) &&
-    (!peekAdminRoutePending(user.id) || justCreatedAccount);
+      forceShowOnboarding);
   // Wave 15 Job 1 — the unregistered-school banner (AuthModal,
   // Plan & billing): the signed-in user's email is school-style
   // but detection settled with no active School Plan behind it —
@@ -1206,19 +1137,10 @@ export default function Home() {
   // session behaves the same: nothing auto-closes the modal,
   // closing it never navigates, and the wizard / welcome popup
   // wait behind it until the user closes it.
-  // Ref mirror of authOpen for the detection effect's
-  // land-or-drop decision and the auth listener's flag-arming
-  // decision: both close over stale renders, so they read this.
-  // Mirrored every render, like showTasksRef above.
-  const authOpenRef = useRef(false);
-  useEffect(() => {
-    authOpenRef.current = authOpen;
-  });
   // Wave 36 Job B — the wizard MOUNTS only once the Account
   // modal is closed by the user (shouldMountOnboardingWizard,
   // lib/accountModalUx.ts). showOnboardingWizard above stays
-  // the setup-owed gate (detection / landing decisions read it
-  // through its ref); this is the render gate, so a fresh
+  // the setup-owed gate; this is the render gate, so a fresh
   // sign-up sees their account modal stay open, and the wizard
   // appears the moment they close it — never instead of it.
   const onboardingWizardVisible = shouldMountOnboardingWizard({
@@ -1301,23 +1223,14 @@ export default function Home() {
   // Open the account modal on a specific tab — "Sign in" for existing
   // users, "Make an account" for new ones. The mode resets on every
   // open, so a previous choice never leaks into the next one.
-  // Wave 36 Job B — opening Account by hand while signed in spends
-  // any once-per-sign-in admin landing: the user is home on
-  // purpose, and a detection result landing after they close the
-  // modal must not navigate them away (closing never navigates).
-  // The same spend runs when a portal link inside the modal is
-  // clicked (onPortalNavigate): that explicit click is the
-  // navigation, and returning home must never bounce back.
-  function spendAdminRoutePending() {
-    if (user?.id) consumeAdminRoutePending(window.sessionStorage, user.id);
-  }
+  // Wave 37 Job B — opening/closing Account touches no routing
+  // state: there is no landing flag to spend, and closing the
+  // modal never navigates (see the note above signedUpUserId).
   function openSignIn() {
-    if (user !== null) spendAdminRoutePending();
     setAuthInitialMode("signin");
     setAuthOpen(true);
   }
   function openSignUp() {
-    if (user !== null) spendAdminRoutePending();
     setAuthInitialMode("signup");
     setAuthOpen(true);
   }
@@ -1380,9 +1293,8 @@ export default function Home() {
   // Wave 31 Job F — whether this account's onboarding setup is
   // still OPEN (incomplete, not skipped/dismissed, no approved
   // membership standing in for it): the same gate as
-  // showOnboardingWizard above, minus the detection-settled and
-  // admin-route-flag conjuncts (those are timing, not setup
-  // state). The Account modal and the header badge use it to
+  // showOnboardingWizard above, minus the detection-settled
+  // conjunct (that is timing, not setup state). The Account modal and the header badge use it to
   // decide whether the shared device mirror may speak for this
   // account: while setup is open and no per-account version source
   // has reported, the version is unknown (loading), never the
@@ -1455,7 +1367,6 @@ export default function Home() {
   const [authAccountSection, setAuthAccountSection] =
     useState<AccountSection | null>(null);
   function openAccountTo(s: AccountSection) {
-    spendAdminRoutePending();
     setAuthAccountSection(s);
     setAuthOpen(true);
   }
@@ -2525,7 +2436,6 @@ export default function Home() {
     setPendingMembership(null);
       setMembershipSchoolName(null);
       setWizardSchoolHint(null);
-      setAdminRouteTaken(false);
       // Wave 33 Job D — the membership determination belongs to
       // the previous account too: a stale "determined" would let
       // the new account's version settle from the mirror before
@@ -2914,7 +2824,6 @@ export default function Home() {
     setForceShowOnboarding(false);
     setWizardResumeStep(null);
     setSchoolDetectionSettled(false);
-    setAdminRouteTaken(false);
     // Back to the landing view: the generate tab with no guide.
     // Wave 31 Job E — ONLY on a genuine sign-out (this tab saw a
     // session user). On a fresh signed-out load there is no
@@ -2937,54 +2846,17 @@ export default function Home() {
     refreshAuth();
     const sb = getSupabase();
     if (!sb) return;
-    // Wave 12 Fix 3 — ROOT CAUSE: the Dec 5 comment below was
-    // wrong for the installed auth-js (2.119.2). _recoverAndRefresh
-    // re-emits SIGNED_IN whenever a valid session is recovered
-    // from storage on client init — so a bare SIGNED_IN check
-    // re-marked the admin-route flag on EVERY page load and every
-    // return to the Hub, and detection consumed it and bounced the
-    // admin to /school-admin within ~1s, five times in the re-test
-    // (direct load, Back, and the portal's "Open the student
-    // home" link). The flag itself was fine; the event is not a
-    // sign-in signal on its own.
-    //
-    // The fix tracks the user id the client already knows about.
-    // INITIAL_SESSION is what auth-js sends every new subscriber
-    // after init, and the init SIGNED_IN echo is flushed before
-    // it — so an event that arrives before INITIAL_SESSION, or
-    // for the user INITIAL_SESSION already reported, is the
-    // recovery echo and never marks the flag. Only a SIGNED_IN for
-    // a user the client did not already have (signed out, or a
-    // different account) marks it — exactly once per sign-in
-    // (isGenuineSignIn in lib/school.ts, unit-tested). A sign-out
-    // clears the flag and resets the tracker, so the next sign-in
-    // in the same tab routes once again. TOKEN_REFRESHED still
-    // only refreshes auth, never marks.
-    let knownUserId: string | null | undefined = undefined;
+    // Wave 37 Job B — the auth listener records NO routing
+    // state. It used to arm a once-per-sign-in portal-landing
+    // flag on a genuine SIGNED_IN (with recovery-echo
+    // discrimination); that flag plus a late detection result
+    // could still navigate after the user closed the post-sign-in
+    // modal on a first sign-in. With the flag gone, every event
+    // here only refreshes auth (plus the sign-out cleanup below),
+    // and the portal is reached only by an explicit link click.
     const { data: listener } = sb.auth.onAuthStateChange((event, session) => {
-      if (event === "INITIAL_SESSION") {
-        knownUserId = session?.user?.id ?? null;
-      } else if (event === "SIGNED_IN" && session?.user?.id) {
-        // Wave 36 Job B — a sign-in that completes while the
-        // Account modal is open (the sign-in/sign-up form, the
-        // auto-opened post-sign-in account view) never arms the
-        // once-per-sign-in landing: detection finishing later, or
-        // the user closing the modal, must never navigate. The
-        // landing is armed only when sign-in completes with no
-        // modal open, so it can fire immediately; from inside
-        // the modal the portal is an explicit link click.
-        if (
-          shouldMarkAdminRoutePending({
-            genuineSignIn: isGenuineSignIn(session.user.id, knownUserId),
-            authModalOpen: authOpenRef.current,
-          })
-        ) {
-          markAdminRoutePending(window.sessionStorage, session.user.id);
-        }
-        knownUserId = session.user.id;
-      } else if (event === "SIGNED_OUT") {
-        knownUserId = null;
-        clearAdminRoutePending(window.sessionStorage);
+      void session;
+      if (event === "SIGNED_OUT") {
         // Wave 29 Job A — a stale just-signed-up id must never
         // survive into the next account on this device.
         setSignedUpUserId(null);
@@ -3240,15 +3112,14 @@ export default function Home() {
   // 500); it behaves exactly as the old effect did. This effect runs
   // on every sign-in AND sign-up (onAuthStateChange → refreshAuth →
   // setUser), so both paths are covered in this one place.
-  // Teachers/admins are routed to /school-admin once per sign-in,
-  // right after sign-in — never on a reload or a return to the Hub.
-  // The "already routed" state is a sessionStorage flag set ONLY by
-  // the SIGNED_IN branch of the auth listener above and consumed
-  // here the first time detection runs (see lib/school.ts:
-  // markAdminRoutePending / consumeAdminRoutePending). Wave 12
-  // Fix 1: NOBODY joins a school here any more — no auto-join by
-  // email domain, ever. A membership is created only by the
-  // wizard's verified-code school path (components/
+  // Wave 37 Job B — detection NEVER navigates: a teacher/admin
+  // route from the detect result only records membership state
+  // (role, pending, school name) for the badge/modal; the portal
+  // is reached solely by an explicit portal-link click, so
+  // closing a modal can never redirect, first sign-in or later.
+  // Wave 12 Fix 1: NOBODY joins a school here any more — no
+  // auto-join by email domain, ever. A membership is created only
+  // by the wizard's verified-code school path (components/
   // OnboardingWizard.tsx) or an explicit join in /school-admin.
   // Detection is read-only: it checks for an EXISTING membership
   // and otherwise waits for the wizard choice.
@@ -3281,7 +3152,6 @@ export default function Home() {
     setMembershipRole(null);
     setPendingMembership(null);
     setMembershipSchoolName(null);
-    setAdminRouteTaken(false);
     // Wave 15 Job 1: the wizard's verified-school hint is
     // re-derived every run too — a stale school name must never
     // survive into another user's wizard.
@@ -3429,80 +3299,48 @@ export default function Home() {
             // with the settled path instead.
           });
       }
-      // Wave 13 Fix 6 — fast path: a user whose onboarding already
-      // recorded a school + non-student role has their portal route
-      // determined already (the detect route itself falls back to
-      // the onboarding role when no membership exists), so push
-      // NOW, before the /api/school/detect round trip — that call
-      // cold-starts on the preview deployment, and the Dec 7
-      // re-test waited about a minute for the redirect (and never
-      // saw it before navigating away on three earlier sign-ins).
-      // Detection still runs below for the membership flags; this
-      // only moves the push earlier. A membership the school
-      // already rejected stays on the Hub (detect returns
-      // "standard" for it) — one direct Supabase read checks that
-      // first, so a rejected teacher/admin is never bounced to the
-      // decline screen on sign-in. A failed lookup reads as no
-      // membership and the push fails open; the portal gates access
-      // itself when the user gets there.
-      if (detectionSource.kind === "onboarded-school" && user?.id) {
-        const earlyRoute = earlyAdminRouteForPendingSignIn(
-          detectionSource.role,
-          peekAdminRoutePending(user.id),
+      // Wave 37 Job B — early membership read (record-only): a
+      // user whose onboarding recorded a school + non-student role
+      // gets their membership determined before the
+      // /api/school/detect round trip (which cold-starts on the
+      // preview deployment), so the version/badge and the pending
+      // waiting state settle early. This NEVER navigates — the
+      // fast-path portal push that used to live here is removed;
+      // the portal is an explicit link click only. Detection
+      // still runs below and re-records the same state.
+      if (
+        detectionSource.kind === "onboarded-school" &&
+        user?.id &&
+        detectionSource.role !== null &&
+        detectionSource.role !== "student"
+      ) {
+        const existing = await getMySchoolMembership(
+          detectionSource.schoolId,
+          user.id,
+          token,
         );
-        if (earlyRoute) {
-          const existing = await getMySchoolMembership(
-            detectionSource.schoolId,
-            user.id,
-            token,
-          );
-          if (cancelled) return;
-          // Wave 33 Job D — the membership read completed: the
-          // role is determined (an approved row, a pending /
-          // rejected row, or no row at all). The version may
-          // resolve from it at once, instead of waiting for the
-          // detect fetch — which is also why the "Loading your
-          // version…" stretch ends here, not at the redirect.
-          setMembershipDetermined(true);
-          // Wave 27 Job C — record the approved membership role
-          // for the version badge / Account modal (same rule as
-          // the API path below: approved only — a pending or
-          // rejected membership grants no school access yet).
-          // Wave 33 Job F — the approved-membership flag too: this
-          // path learns of the membership before the detect fetch
-          // returns, and the banner / wizard gates read the flag.
-          if (existing && isApprovedMembershipStatus(existing.status) && existing.role) {
-            setMembershipRole(existing.role);
-            setHasApprovedMembership(true);
-          }
-          // Wave 35 Job B — record a pending request (waiting
-          // message + standard version, not Teacher).
-          if (existing && existing.status === "pending" && existing.role) {
-            setPendingMembership({
-              role: existing.role,
-              schoolName: null,
-            });
-          }
-          if (
-            existing?.status === "pending" &&
-            existing.role === "teacher"
-          ) {
-            // Wave 35 Job B — a pending teacher is NOT landed in
-            // the portal: they stay home with the waiting message
-            // until approved. Spend the once-per-sign-in flag.
-            consumeAdminRoutePending(window.sessionStorage, user.id);
-          } else if (
-            !isRejectedNonStudentMembership(
-              existing
-                ? { role: existing.role, status: existing.status }
-                : null,
-            )
-          ) {
-            // Wave 36 Job B — land-or-drop: while the Account
-            // modal is open (or the wizard is up/pending) the
-            // route is dropped, never held for modal close.
-            landOrDropAdminRoute(earlyRoute, user.id);
-          }
+        if (cancelled) return;
+        // Wave 33 Job D — the membership read completed: the role
+        // is determined (an approved row, a pending / rejected
+        // row, or no row at all), so the version may resolve from
+        // it at once instead of waiting for the detect fetch.
+        setMembershipDetermined(true);
+        // Wave 27 Job C — record the approved membership role for
+        // the version badge / Account modal (approved only — a
+        // pending or rejected membership grants no school access
+        // yet). Wave 33 Job F — the approved-membership flag too.
+        if (existing && isApprovedMembershipStatus(existing.status) && existing.role) {
+          setMembershipRole(existing.role);
+          setHasApprovedMembership(true);
+        }
+        // Wave 35 Job B — record a pending request (waiting
+        // message + standard version, not Teacher, no portal
+        // landing — the user stays home until approved).
+        if (existing && existing.status === "pending" && existing.role) {
+          setPendingMembership({
+            role: existing.role,
+            schoolName: null,
+          });
         }
       }
       // Primary path: server-side detection (multi-domain aware).
@@ -3585,17 +3423,8 @@ export default function Home() {
             schoolName: api.school?.name ?? null,
           });
         }
-        // PEEK the once-per-sign-in flag here: the admin branch
-        // below hands it to landOrDropAdminRoute, which consumes
-        // it whether the landing fires immediately or is dropped
-        // (Wave 36 Job B — never held for a modal close). Every
-        // non-admin exit below consumes the flag too — the routing
-        // decision is spent either way, so a reload or a return to
-        // the Hub later can never bounce the admin away.
-        const routePending = peekAdminRoutePending(user.id);
         if (!api.matched || !api.school) {
           clearSchool();
-          consumeAdminRoutePending(window.sessionStorage, user.id);
           return;
         }
         // Wave 12 Fix 1 + Fix 6: onboarding is incomplete and this
@@ -3615,9 +3444,6 @@ export default function Home() {
           // No goes to Free (with the banner).
           if (api.school) setWizardSchoolHint(api.school.name);
           clearSchool();
-          // Wave 33 Job D — the routing decision is spent (no
-          // redirect for a waiting user): consume the flag.
-          consumeAdminRoutePending(window.sessionStorage, user.id);
           return;
         }
         if (api.route.startsWith("/school-admin")) {
@@ -3634,36 +3460,14 @@ export default function Home() {
           if (api.hasMembership && api.membershipStatus === "approved") {
             if (api.school) setMembershipSchoolName(api.school.name);
           }
-          if (
-            routePending &&
-            api.membershipStatus === "pending" &&
-            api.role === "teacher"
-          ) {
-            // Wave 35 Job B — pending teacher: no portal landing
-            // (see the early path). Spend the flag, stay home with
-            // the waiting message.
-            consumeAdminRoutePending(window.sessionStorage, user.id);
-          } else if (routePending) {
-            // The route is the portal for their role
-            // (/school-admin, /school-admin/executive,
-            // /school-admin/tech). Wave 36 Job B — land-or-drop:
-            // it fires only immediately with no modal/wizard in
-            // the way, otherwise it is dropped, never held.
-            if (
-              api.route === "/school-admin" ||
-              api.route === "/school-admin/executive" ||
-              api.route === "/school-admin/tech"
-            ) {
-              landOrDropAdminRoute(api.route, user.id);
-            }
-          }
+          // Wave 37 Job B — a portal route records state only
+          // (above); it NEVER navigates. Approved teacher/admin
+          // and pending teacher alike stay home until they click
+          // the explicit portal link.
           return;
         }
         if (api.route === "standard") {
           clearSchool();
-          // Wave 33 Job D — the routing decision is spent (no
-          // redirect for a standard route): consume the flag.
-          consumeAdminRoutePending(window.sessionStorage, user.id);
           return;
         }
         // Student route: load the school the user already belongs
@@ -3675,28 +3479,16 @@ export default function Home() {
         // a code, so their school loads even if the wizard's join
         // failed — the row is missing, not the entitlement.
         await loadStudentSchool(api.school, user.id);
-        // Wave 33 Job D — the routing decision is spent (a
-        // student never routes to a portal): consume the flag.
-        consumeAdminRoutePending(window.sessionStorage, user.id);
         return;
       } catch {
-        // API unreachable — the once-per-sign-in routing decision is
-        // spent: consume the flag so a later reload can never bounce
-        // the admin, then fall through to the client-side fallback
-        // (which never routes admins — they stay on the Hub and can
-        // reach the portal from the account menu). The early
-        // land-or-drop above already ran for onboarded-school
-        // admins before this fetch.
-        // Wave 36 Job B — no held route survives a failed fetch
-        // either: the flag is always consumed here, so a
-        // waiting-for-choice user is not left with the wizard
-        // hidden by a stale flag, and nothing can navigate on a
-        // later modal close.
-        consumeAdminRoutePending(window.sessionStorage, user.id);
+        // API unreachable — fall through to the client-side
+        // fallback below (record-only, like every detection path:
+        // teachers/admins stay on the Hub and reach the portal by
+        // its explicit link).
       }
       // FALLBACK (client-side detection, pre-Dec-5 behavior): only
-      // used when the API call itself failed. Teachers/admins stay on
-      // the standard Hub here — the API path is what routes them.
+      // used when the API call itself failed. Teachers/admins stay
+      // on the standard Hub here, as on every detection path.
       // Wave 11: an onboarded-school user falls back to the school
       // they joined with (by id), not the domain match — their
       // email domain may not match their school at all. Students
@@ -8120,11 +7912,8 @@ export default function Home() {
             return;
           }
           setFreeWelcomeDismissed(true);
-          // Landing in the portal by choice spends the
-          // once-per-sign-in flag, so returning home never bounces.
-          if (user?.id) {
-            consumeAdminRoutePending(window.sessionStorage, user.id);
-          }
+          // Explicit join action (not a modal close): land in the
+          // portal for the just-verified role.
           router.push(roleRoute(role));
           void refreshAuth();
         }}
@@ -8194,7 +7983,6 @@ export default function Home() {
         onboardingSetupOpen={onboardingSetupOpen}
         pendingTeacher={pendingTeacher}
         pendingSchoolName={pendingMembership?.schoolName ?? null}
-        onPortalNavigate={spendAdminRoutePending}
         // Wave 29 Job B — tri-state: undefined while school
         // detection is still in flight (the modal shows "Loading
         // your plan…" instead of the Free copy), null once
@@ -8277,13 +8065,8 @@ export default function Home() {
             }
           }}
           onDone={() => {
-            // Finishing setup is the landing decision (Enter
-            // your portal / Continue home): spend the
-            // once-per-sign-in flag so returning home from the
-            // portal never bounces back into it.
-            if (user?.id) {
-              consumeAdminRoutePending(window.sessionStorage, user.id);
-            }
+            // Finishing setup is the user's explicit choice (Enter
+            // your portal / Continue home inside the wizard).
             // Completion clears any persisted skip for this
             // account (Wave 16 Job D(d)): a finished setup must
             // not leave a stale skip behind.

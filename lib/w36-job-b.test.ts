@@ -23,10 +23,11 @@
  *     The wizard and Free welcome popup wait behind it and
  *     appear after the user's close (flows preserved).
  * (2) Closing any modal NEVER navigates — the held-redirect-
- *     on-close mechanism is removed entirely. The approved
- *     teacher/admin landing only fires immediately when sign-in
- *     completed with no modal open; otherwise the portal is
- *     reached by clicking its link inside the modal.
+ *     on-close mechanism is removed entirely. (Wave 37 Job B
+ *     went further: the immediate landing + flag Wave 36 kept
+ *     still redirected Teacher B on a first sign-in, so the
+ *     whole landing machinery is gone and the portal is reached
+ *     only by clicking its link — lib/w37-job-b.test.ts.)
  *
  * Root causes removed: the just-created-account auto-close
  * effect and the wizard-mount-hides-modal effect + render
@@ -40,11 +41,7 @@ import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  shouldMarkAdminRoutePending,
-  shouldMountOnboardingWizard,
-} from "./accountModalUx";
-import { shouldFireAdminRedirect } from "./onboarding";
+import { shouldMountOnboardingWizard } from "./accountModalUx";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PAGE = readFileSync(join(HERE, "..", "app", "page.tsx"), "utf8");
@@ -163,112 +160,32 @@ for (const gone of [
   assert.ok(!PAGE.includes(gone), `${gone} must be removed from app/page.tsx`);
 }
 
-// Manual close: opening Account by hand while signed in spends
-// the once-per-sign-in landing, so a detection result landing
-// after the close cannot navigate either.
-assert.ok(
-  /function openSignIn\(\) \{\s*\n\s*if \(user !== null\) spendAdminRoutePending\(\);/.test(
-    PAGE,
-  ),
-  "manual Account open must spend the admin landing",
-);
-assert.ok(
-  /function openAccountTo\(s: AccountSection\) \{\s*\n\s*spendAdminRoutePending\(\);/.test(
-    PAGE,
-  ),
-  "nav Account open must spend the admin landing",
-);
-
-// Auto-opened post-sign-in close: a genuine sign-in completing
-// while the modal is open never arms the landing flag, so
-// detection finishing — before or after the user closes — has
-// nothing to fire. Only a sign-in completed with no modal open
-// arms it, and then it fires immediately (below).
-assert.equal(
-  shouldMarkAdminRoutePending({ genuineSignIn: true, authModalOpen: true }),
-  false,
-  "auto-opened post-sign-in modal: landing never armed, close never navigates",
-);
-assert.equal(
-  shouldMarkAdminRoutePending({ genuineSignIn: true, authModalOpen: false }),
-  true,
-  "sign-in with no modal open: immediate landing may be armed",
-);
-assert.equal(
-  shouldMarkAdminRoutePending({ genuineSignIn: false, authModalOpen: false }),
-  false,
-  "recovery echo: never armed",
-);
-assert.ok(
-  PAGE.includes("shouldMarkAdminRoutePending({"),
-  "auth listener must gate flag-arming on the modal being closed",
-);
-
-// Immediate landing gate: fires only with no modal open, no
-// wizard up/pending, not just-created, flag pending. Every
-// other decided route is dropped by the caller (flag consumed,
-// nothing stored) — pinned by the landOrDrop source below.
-const landBase = {
-  authModalOpen: false,
-  wizardOpen: false,
-  justCreatedAccount: false,
-  routePending: true,
-};
-assert.equal(
-  shouldFireAdminRedirect(landBase),
-  true,
-  "approved teacher/admin, no modal open: lands immediately, once",
-);
-assert.equal(
-  shouldFireAdminRedirect({ ...landBase, authModalOpen: true }),
-  false,
-  "modal open (manual or auto-opened): never fires, route is dropped",
-);
-assert.equal(
-  shouldFireAdminRedirect({ ...landBase, wizardOpen: true }),
-  false,
-  "wizard up/pending: never fires underneath it",
-);
-assert.equal(
-  shouldFireAdminRedirect({ ...landBase, justCreatedAccount: true }),
-  false,
-  "just-created account: wizard next, not the portal",
-);
-assert.equal(
-  shouldFireAdminRedirect({ ...landBase, routePending: false }),
-  false,
-  "flag spent/absent: a reload or return home never bounces",
-);
-
-// landOrDropAdminRoute consumes the flag on BOTH paths and
-// pushes only on the immediate-landing path — a dropped route
-// leaves nothing behind for a later close to fire.
-const landOrDrop = /function landOrDropAdminRoute\([\s\S]*?\n  \}/.exec(PAGE);
-assert.ok(landOrDrop, "landOrDropAdminRoute must exist in app/page.tsx");
-assert.ok(
-  landOrDrop[0].includes(
-    "consumeAdminRoutePending(window.sessionStorage, userId);",
-  ),
-  "land-or-drop must consume the flag either way",
-);
-assert.ok(
-  landOrDrop[0].indexOf("consumeAdminRoutePending") <
-    landOrDrop[0].indexOf("router.push(route);"),
-  "flag is consumed before any push (once-per-sign-in)",
-);
-assert.ok(
-  /if \(!landNow\) return;/.test(landOrDrop[0]),
-  "a non-immediate route returns without navigating (dropped, not held)",
-);
+// Wave 37 Job B superseded the rest of this section: the
+// immediate landing + sessionStorage flag pinned here still
+// redirected Teacher B's FIRST sign-in on modal close, so the
+// machinery is removed entirely — no flag to spend/arm, no
+// land-or-drop, detection never navigates, portal by explicit
+// link only. Pinned in lib/w37-job-b.test.ts; the absence pins
+// below keep this file honest on its own.
+for (const gone of [
+  "AdminRoutePending",
+  "landOrDropAdminRoute",
+  "shouldMarkAdminRoutePending",
+  "shouldFireAdminRedirect",
+  "earlyAdminRouteForPendingSignIn",
+  "onPortalNavigate",
+]) {
+  assert.ok(!PAGE.includes(gone), `${gone} must be removed from app/page.tsx`);
+  assert.ok(
+    !AUTH_MODAL.includes(gone),
+    `${gone} must be removed from components/AuthModal.tsx`,
+  );
+}
 
 // From inside the modal the portal is an explicit link click.
 assert.ok(
   AUTH_MODAL.includes('href="/school-admin"'),
   "Teacher Portal link must remain in the Account modal",
-);
-assert.ok(
-  PAGE.includes("onPortalNavigate={spendAdminRoutePending}"),
-  "portal-link click spends the landing so returning home never bounces",
 );
 
 console.log("w36-job-b: all assertions passed");

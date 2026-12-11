@@ -97,9 +97,9 @@ export function isApprovedMembershipStatus(
  * ROOT CAUSE it fixes (Dec 9 re-test: signup48 teacher and
  * signup50 individual had the modal on top of the wizard;
  * signup49 student did not): the Wave 27 `wizardPending` effect
- * gates the close on the admin-route flag
- * (`!peekAdminRoutePending`), but that flag is set at EVERY
- * genuine sign-in and is consumed only by the school-detection
+ * gates the close on the then-existing admin-route flag,
+ * but that flag was set at EVERY genuine sign-in and was
+ * consumed only by the school-detection
  * round trip — after the /api/school/detect fetch resolves. On
  * the normal success path the consume and the settle land in the
  * same React batch, so `wizardPending` becomes true in the exact
@@ -285,38 +285,14 @@ export function isRecentlyCreatedProfile(
 }
 
 /**
- * Whether a decided once-per-sign-in admin route may fire RIGHT
- * NOW (immediately, with nothing in the way).
- *
- * Wave 36 Job B: a false answer means the caller DROPS the
- * route (consumes the once-per-sign-in flag, stores nothing) —
- * it is never held to fire when a modal closes. History: the
- * redirect once fired underneath the open Account modal (the
- * modal looked self-closing), then was held and fired on modal
- * close (closing the auto-opened post-sign-in modal redirected
- * A/B in the Dec 11 re-test). Closing a modal must never
- * navigate, so the only landing left is this immediate one —
- * sign-in completed with no modal open, no wizard up/pending,
- * not just-created, flag still pending. Pure and unit-tested
- * (lib/w33-job-d.test.ts, lib/w36-job-b.test.ts).
+ * Wave 37 Job B — there is deliberately NO admin-redirect
+ * predicate here any more. The immediate-landing gate that used
+ * to live at this spot (fire only with no modal open, flag
+ * pending) still allowed a first-sign-in redirect after a modal
+ * close when detection landed late. Detection now records
+ * membership state only and never navigates; the portal is an
+ * explicit link click. See lib/w37-job-b.test.ts.
  */
-export function shouldFireAdminRedirect(input: {
-  /** The Account modal is open right now. */
-  authModalOpen: boolean;
-  /** The onboarding wizard is mounted right now. */
-  wizardOpen: boolean;
-  /** This tab just created this account (in-memory id, or a
-   *  profile created minutes ago — see isRecentlyCreatedProfile). */
-  justCreatedAccount: boolean;
-  /** The once-per-sign-in admin-route flag is still pending. */
-  routePending: boolean;
-}): boolean {
-  if (!input.routePending) return false;
-  if (input.authModalOpen) return false;
-  if (input.wizardOpen) return false;
-  if (input.justCreatedAccount) return false;
-  return true;
-}
 
 /**
  * Wave 32 Job F — the school whose panel may load EARLY, without
@@ -329,8 +305,8 @@ export function shouldFireAdminRedirect(input: {
  * wizard has not chosen yet — the panel must wait for the choice,
  * never guess from the email domain), and every non-student role
  * (teachers / admins / tech never get the student panel — the
- * portal route is theirs). The caller still runs detection for
- * routing / flags / tasks; this only moves the panel's school
+ * portal link is theirs). The caller still runs detection for
+ * membership state / tasks; this only moves the panel's school
  * earlier, and it loads the same school the normal path would
  * (loadStudentSchool for an onboarded-school student), so an
  * early load can never show a school the settled path would not.
@@ -508,57 +484,6 @@ export function routeForOnboardedSchool(
   }
   if (membershipRole === "tech_department") return "/school-admin/tech";
   return "/school-admin";
-}
-
-/**
- * Wave 13 Fix 6 — the once-per-sign-in admin route, decided
- * WITHOUT waiting for /api/school/detect. The Dec 7 follow-up
- * re-test saw the redirect fire about a minute late (and not at
- * all before the tester navigated away on three earlier sign-ins):
- * the redirect waited on the full detection chain — refreshAuth's
- * sequential reads, then the /api/school/detect server round trip,
- * which cold-starts on the preview deployment. For a user whose
- * onboarding already recorded a school + non-student role, the
- * route is already determined by that role (the detect route
- * itself falls back to the onboarding role when no membership
- * exists), so the home page may push as soon as the flag is known
- * to be pending — no server round trip. Students never route
- * (they load the school home, not a portal), and a route that is
- * not pending (a reload, or a return to the Hub) never fires.
- * The caller still runs detection afterwards for the membership
- * flags; this only moves the push earlier. Returns null when no
- * early push should fire.
- */
-export function earlyAdminRouteForPendingSignIn(
-  onboardingRole: OnboardingRole | null,
-  routePending: boolean
-): "/school-admin" | "/school-admin/executive" | "/school-admin/tech" | null {
-  if (!routePending || !onboardingRole) return null;
-  const route = routeForOnboardedSchool(null, onboardingRole);
-  return route === "school-student" ? null : route;
-}
-
-/**
- * Wave 13 Fix 6 — the one case the early push must NOT fire for:
- * an existing membership the school already REJECTED (non-student
- * role). /api/school/detect returns "standard" for those users,
- * and the portal page itself tells them the request was declined —
- * bouncing them there on sign-in would strand them on the decline
- * screen instead of the Hub. A missing membership, a pending one,
- * or a student row never blocks the early push (the portal page
- * explains pending/declined states itself when the user gets
- * there). A lookup that errored reads as no membership — the push
- * fails open, and the portal gates access.
- */
-export function isRejectedNonStudentMembership(
-  membership: { role: SchoolRole | null; status: string | null } | null
-): boolean {
-  if (!membership) return false;
-  return (
-    membership.role !== null &&
-    membership.role !== "student" &&
-    membership.status === "rejected"
-  );
 }
 
 /** The membership-level role for an onboarded-school user: the
