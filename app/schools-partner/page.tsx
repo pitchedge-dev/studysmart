@@ -8,6 +8,7 @@ import {
 } from "@/lib/school";
 import { onboardingLinkForRole, TRIAL_ROLE_BUTTONS } from "@/lib/roleCodes";
 import SchoolsPartnerForms from "@/components/SchoolsPartnerForms";
+import PraiseForStudySMART from "@/components/PraiseForStudySMART";
 
 /**
  * /schools-partner — executive overview for school decision-makers
@@ -427,6 +428,14 @@ export default async function SchoolsPartnerPage() {
       </section>
 
       <SchoolsPartnerForms foundingRemaining={remaining} />
+
+      {/* 4b. PRAISE (Wave 38 Job B): the same real, curated
+          "Praise for StudySMART" wall as the main footer. Until
+          real reviews exist it shows its honest empty state —
+          no placeholder testimonials on a sales page, ever. */}
+      <div style={{ marginTop: 40 }}>
+        <PraiseForStudySMART />
+      </div>
 
       {/* 5. FAQ */}
       <section style={{ marginTop: 40 }}>

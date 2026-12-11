@@ -32,6 +32,7 @@ import {
   splitNarrationForSpeech,
 } from "@/lib/explainerVoice";
 import { humanizeNarration } from "@/lib/videoExplainer";
+import { announceReviewMilestone } from "@/lib/reviews";
 
 /**
  * In-guide slots, part 1 (Dec 1–3 mega-spec, item 19) — the top bar
@@ -348,6 +349,11 @@ export function BrainDump({
     const next = appendDumpToStorage(text.trim());
     setDumps(next);
     announceDumpSaved(next.length);
+    // Wave 38 Job B — a saved 60-Second Brain Dump is a review
+    // milestone. The host asks once per account, ever, after a
+    // delay; announcing here (dump finished + saved) can never
+    // interrupt the dump itself.
+    announceReviewMilestone("brain-dump");
     return next;
   }
 

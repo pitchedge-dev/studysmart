@@ -433,6 +433,34 @@ body {
   animation: arena-pop 0.3s ease-out;
 }
 
+/* ---------- Praise for StudySMART marquee (Wave 38 Job B) ----------
+   Desktop: the duplicated card track auto-scrolls and pauses on
+   hover/focus. Mobile: no animation — the row is a swipeable
+   snap scroller (overflow-x-auto in the component). Reduced
+   motion: no auto-scroll at any width. */
+@keyframes praise-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (min-width: 768px) {
+  .praise-marquee-track {
+    animation: praise-marquee 60s linear infinite;
+  }
+  .praise-marquee:hover .praise-marquee-track,
+  .praise-marquee:focus-within .praise-marquee-track {
+    animation-play-state: paused;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .praise-marquee-track {
+    animation: none;
+  }
+}
+
 /* ---------- Dark mode (first-class theme, works with every style) ----------
    The `dark` class lives on <html> (see lib/theme.ts). Shared component
    classes get dark surfaces here from the semantic theme variables, so

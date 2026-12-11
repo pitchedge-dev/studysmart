@@ -25,6 +25,7 @@ import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import MusicStudioExtras from "@/components/MusicStudioExtras";
 import { isSupabaseConfigured } from "@/lib/supabase";
+import { announceReviewMilestone } from "@/lib/reviews";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   processHomeworkFile,
@@ -963,6 +964,13 @@ export default function MusicStudio({
     };
     const { overall } = computeOverallScore(categories);
     setScorecard({ categories, overall, measurements });
+    // Wave 38 Job B — a real Music Studio score of 85+/100 is a
+    // review milestone (the host asks once per account, ever,
+    // after a delay so the scorecard is seen first). A null
+    // overall (not measured) never announces.
+    if (overall !== null && overall >= 85) {
+      announceReviewMilestone("music-studio");
+    }
     // One completion XP award per finished performance (the same
     // +15 "completed section" award the rest of the app uses).
     // Guarded so re-renders never double-award.

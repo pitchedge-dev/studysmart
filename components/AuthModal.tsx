@@ -77,6 +77,7 @@ import AiHealthStatus from "@/components/AiHealthStatus";
 import BookmarkletPanel from "@/components/BookmarkletPanel";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import ManageSubscriptionButton from "@/components/ManageSubscriptionButton";
+import LeaveReviewModal from "@/components/LeaveReviewModal";
 import type { StyleId } from "@/lib/style";
 
 function isValidUsername(value: string): boolean {
@@ -328,6 +329,9 @@ export default function AuthModal({
   const [ageTier, setAgeTier] = useState<AgeTierId>("middle");
   const [tierSaving, setTierSaving] = useState(false);
   const [tierMessage, setTierMessage] = useState<string | null>(null);
+  // Wave 38 Job B — the subtle Profile Settings "Leave a Review"
+  // link opens the review form over this modal (z-[70] > z-50).
+  const [leaveReviewOpen, setLeaveReviewOpen] = useState(false);
   // Custom avatar (Dec 5): built-in choices only, no photo upload.
   // Picking one saves immediately; null = no choice, initials shown.
   const [avatarChoice, setAvatarChoice] = useState<string | null>(null);
@@ -1940,6 +1944,24 @@ export default function AuthModal({
             <div id="account-bookmarklet">
               <BookmarkletPanel />
             </div>
+            {/* Leave a Review (Wave 38 Job B): a subtle manual link
+                in Profile Settings, always available — the
+                automatic milestone popup asks only once, ever. */}
+            <p className="text-sm text-ink-500">
+              Enjoying StudySMART?{" "}
+              <button
+                type="button"
+                onClick={() => setLeaveReviewOpen(true)}
+                className="font-semibold text-ink-600 underline decoration-amber-400 decoration-2 underline-offset-4 transition hover:text-ink-900"
+              >
+                Leave a Review
+              </button>
+            </p>
+            <LeaveReviewModal
+              open={leaveReviewOpen}
+              onClose={() => setLeaveReviewOpen(false)}
+              userId={user?.id ?? null}
+            />
             <button
               type="button"
               onClick={handleSignOut}
