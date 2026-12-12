@@ -7833,6 +7833,13 @@ export default function Home() {
             onOpenGuideDetail={openGuideDetail}
             onOpenGame={openGame}
             onGenerate={() => goToSection("generate")}
+            onGenerateWithTopic={(topic) => {
+              // Browse zero-results: prefill the generator's one
+              // input with the search text as the topic (same
+              // prefill mechanism as handleTurnIntoGuide).
+              if (topic) setInputText(topic);
+              goToSection("generate");
+            }}
           />
         </section>
       )}

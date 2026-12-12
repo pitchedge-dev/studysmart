@@ -1,27 +1,48 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  BadgeCheck,
   BookOpen,
+  Clock,
+  Copy,
   Globe,
+  GraduationCap,
   Heart,
+  HelpCircle,
   Loader2,
   Play,
+  Search,
+  SlidersHorizontal,
   Swords,
   UserPlus,
+  X,
 } from "lucide-react";
 import {
   addFavorite,
+  getMyProfile,
   isSupabaseConfigured,
   listFriendships,
   listMyFavoriteIds,
   listPublicGuides,
   removeFavorite,
+  saveGuideToAccount,
   type AppUser,
   type StudyGuideRow,
 } from "@/lib/supabase";
 import { recordOpenedAuthor, sendFriendRequestChecked } from "@/lib/friends";
 import { coverImageOf } from "@/lib/coverImage";
+import {
+  applyBrowseCriteria,
+  browseCriteriaActive,
+  browseMetaOf,
+  BROWSE_LEVELS,
+  BROWSE_SUBJECTS,
+  DEFAULT_BROWSE_CRITERIA,
+  updateBrowseCriteria,
+  type BrowseCreatorMeta,
+  type BrowseCriteria,
+} from "@/lib/browseSearch";
 import type { GameData } from "./BattleArena";
 import type { GenerateResult } from "@/app/page";
 import EmptyState from "./EmptyState";
@@ -38,13 +59,9 @@ function formatDate(value: string): string {
   }
 }
 
-function titleOf(row: StudyGuideRow): string {
-  const guide = row.guide as Record<string, unknown> | null;
-  const title =
-    (guide?.guideTitle as string | undefined) ||
-    (guide?.title as string | undefined);
-  return title || row.topic || (row.kind === "game" ? "Battle Arena game" : "Study guide");
-}
+const selectClass =
+  "w-full min-w-0 rounded-xl border border-ink-200 bg-white px-2.5 py-2 text-sm font-medium text-ink-800 shadow-sm outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 disabled:opacity-50";
+const labelClass = "mb-1 block text-xs font-bold text-ink-500";
 
 export default function Browse({
   user,
@@ -52,6 +69,7 @@ export default function Browse({
   onOpenGuideDetail,
   onOpenGame,
   onGenerate,
+  onGenerateWithTopic,
 }: {
   user: AppUser | null;
   /** The optional guideId keys this copy for per-user error tracking. */
@@ -61,6 +79,9 @@ export default function Browse({
   onOpenGame: (game: GameData, topic: string) => void;
   /** Sends the user to Generate (empty-state button). */
   onGenerate?: () => void;
+  /** Sends the user to Generate with the search text prefilled as
+   *  the topic (zero-results button). Falls back to onGenerate. */
+  onGenerateWithTopic?: (topic: string) => void;
 }) {
   const [items, setItems] = useState<StudyGuideRow[]>([]);
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
@@ -71,6 +92,44 @@ export default function Browse({
     Record<string, "friend" | "pending">
   >({});
   const [sentIds, setSentIds] = useState<Set<string>>(new Set());
+
+  // Search + filters (Wave 43 Job C). The input updates instantly;
+  // the applied query is debounced ~150ms so filtering runs against
+  // each item's prebuilt search text, not per keystroke.
+  const [queryInput, setQueryInput] = useState("");
+  const [criteria, setCriteria] = useState<BrowseCriteria>(
+    DEFAULT_BROWSE_CRITERIA
+  );
+  const [showFilters, setShowFilters] = useState(false);
+  // One-field updates preserve the search text and every other
+  // filter (Job I1); only Clear All Filters resets deliberately.
+  const updateCriteria = (patch: Partial<BrowseCriteria>) =>
+    setCriteria((c) => updateBrowseCriteria(c, patch));
+
+  // Server-derived metadata (real favorite counts + creator
+  // verification). "unavailable" disables the verified-only toggle
+  // and Most Popular sort honestly instead of guessing.
+  const [metaState, setMetaState] = useState<
+    "idle" | "loading" | "ok" | "unavailable"
+  >("idle");
+  const [creators, setCreators] = useState<Record<string, BrowseCreatorMeta>>(
+    {}
+  );
+  const [favoriteCounts, setFavoriteCounts] = useState<Record<string, number>>(
+    {}
+  );
+
+  const [cloningId, setCloningId] = useState<string | null>(null);
+  const [clonedIds, setClonedIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setCriteria((c) =>
+        c.query === queryInput ? c : updateBrowseCriteria(c, { query: queryInput })
+      );
+    }, 150);
+    return () => clearTimeout(t);
+  }, [queryInput]);
 
   async function refresh() {
     setLoading(true);
@@ -91,12 +150,68 @@ export default function Browse({
       setFriendStatus(byId);
     }
     setLoading(false);
+
+    // Favorite counts + creator verification come from the server
+    // (favorites/membership RLS hides other people's rows from the
+    // browser client). Best effort: failure disables those two
+    // controls with a plain note, everything else still works.
+    if (pub.length > 0) {
+      setMetaState("loading");
+      try {
+        const res = await fetch("/api/browse/meta", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ guideIds: pub.map((r) => r.id) }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          favoriteCounts?: Record<string, number>;
+          creators?: Record<string, BrowseCreatorMeta>;
+        } | null;
+        if (res.ok && data?.ok) {
+          setFavoriteCounts(data.favoriteCounts ?? {});
+          setCreators(data.creators ?? {});
+          setMetaState("ok");
+        } else {
+          setMetaState("unavailable");
+        }
+      } catch {
+        setMetaState("unavailable");
+      }
+    } else {
+      setMetaState("idle");
+    }
   }
 
   useEffect(() => {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  // Per-item metadata + prebuilt search text, rebuilt only when the
+  // items or the server metadata change — never per keystroke.
+  const withMeta = useMemo(
+    () =>
+      items.map((row) => ({
+        row,
+        meta: browseMetaOf(row, {
+          creator: creators[row.user_id] ?? null,
+          favoriteCount:
+            metaState === "ok" ? (favoriteCounts[row.id] ?? 0) : null,
+        }),
+      })),
+    [items, creators, favoriteCounts, metaState]
+  );
+  const visible = useMemo(
+    () => applyBrowseCriteria(withMeta, criteria),
+    [withMeta, criteria]
+  );
+  const criteriaActive = browseCriteriaActive(criteria) || queryInput !== "";
+
+  function clearAll() {
+    setQueryInput("");
+    setCriteria(DEFAULT_BROWSE_CRITERIA);
+  }
 
   function openItem(row: StudyGuideRow) {
     // Remember the author (id only) so Friends can suggest people
@@ -133,6 +248,49 @@ export default function Browse({
     }
   }
 
+  /**
+   * Clone to My Study Hub: a real copy saved to the signed-in
+   * user's own guides (private by default), reusing the same save
+   * path as saving a shared guide. Cloning uses no AI generation,
+   * so it does not consume the Free plan's weekly generation cap
+   * (that cap meters generation in the generate routes; there is
+   * no saved-guide count cap to respect). Signed out = plain
+   * sign-in prompt, never a fake success.
+   */
+  async function cloneItem(row: StudyGuideRow, title: string) {
+    if (!user) {
+      setNotice("Sign in to clone this into your Study Hub.");
+      return;
+    }
+    setCloningId(row.id);
+    try {
+      const profile = await getMyProfile(user.id);
+      const saved = await saveGuideToAccount({
+        user,
+        profile,
+        topic: row.topic,
+        educationLevel: row.education_level ?? "",
+        testTiming: row.test_timing ?? "",
+        guide: row.guide,
+        quiz: row.quiz,
+        kind: row.kind,
+        game: row.game ?? null,
+      });
+      if (saved) {
+        setClonedIds((prev) => new Set(prev).add(row.id));
+        setNotice(
+          `Cloned “${title}” to your Study Hub — find it under Your Study Guides.`
+        );
+      } else {
+        setNotice("Could not clone that just now. Try again.");
+      }
+    } catch {
+      setNotice("Could not clone that just now. Try again.");
+    } finally {
+      setCloningId(null);
+    }
+  }
+
   if (!isSupabaseConfigured()) {
     return (
       <div className="card p-5 sm:p-6">
@@ -148,6 +306,8 @@ export default function Browse({
     );
   }
 
+  const metaUnavailable = metaState === "unavailable";
+
   return (
     <div className="card p-5 sm:p-6">
       <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
@@ -157,6 +317,204 @@ export default function Browse({
         Study guides and Battle Arena games people chose to publish. Anyone can
         view them — nothing appears here unless its author published it.
       </p>
+
+      {/* Instant search */}
+      <div className="relative mt-4">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
+        <input
+          type="search"
+          value={queryInput}
+          onChange={(e) => setQueryInput(e.target.value)}
+          placeholder="Search study guides, topics, classes, or keywords..."
+          aria-label="Search study guides, topics, classes, or keywords"
+          className="input pl-10 pr-10"
+        />
+        {queryInput !== "" && (
+          <button
+            type="button"
+            onClick={() => setQueryInput("")}
+            aria-label="Clear search"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-ink-400 transition hover:bg-ink-50 hover:text-ink-700"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Filters: collapsed behind a toggle on phones, always shown
+          from sm up (Chromebook included). */}
+      <button
+        type="button"
+        onClick={() => setShowFilters((v) => !v)}
+        aria-expanded={showFilters}
+        className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-sm font-semibold text-ink-700 shadow-sm sm:hidden"
+      >
+        <SlidersHorizontal className="h-4 w-4" />
+        {showFilters ? "Hide filters" : "Show filters"}
+      </button>
+      <div
+        className={`mt-3 grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 ${
+          showFilters ? "grid" : "hidden sm:grid"
+        }`}
+      >
+        <div className="min-w-0">
+          <label htmlFor="browse-subject" className={labelClass}>
+            Subject
+          </label>
+          <select
+            id="browse-subject"
+            className={selectClass}
+            value={criteria.subject}
+            onChange={(e) =>
+              updateCriteria({ subject: e.target.value as BrowseCriteria["subject"] })
+            }
+          >
+            <option value="all">All Subjects</option>
+            {BROWSE_SUBJECTS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="browse-level" className={labelClass}>
+            Grade/Age
+          </label>
+          <select
+            id="browse-level"
+            className={selectClass}
+            value={criteria.level}
+            onChange={(e) =>
+              updateCriteria({ level: e.target.value as BrowseCriteria["level"] })
+            }
+          >
+            <option value="all">All Levels</option>
+            {BROWSE_LEVELS.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="browse-type" className={labelClass}>
+            Content Type
+          </label>
+          <select
+            id="browse-type"
+            className={selectClass}
+            value={criteria.contentType}
+            onChange={(e) =>
+              updateCriteria({ contentType: e.target.value as BrowseCriteria["contentType"] })
+            }
+          >
+            <option value="all">All Types</option>
+            <option value="guide">Full Study Guides</option>
+            <option value="game">Battle Arena Games</option>
+          </select>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="browse-duration" className={labelClass}>
+            Duration
+          </label>
+          <select
+            id="browse-duration"
+            className={selectClass}
+            value={criteria.duration}
+            onChange={(e) =>
+              updateCriteria({ duration: e.target.value as BrowseCriteria["duration"] })
+            }
+          >
+            <option value="all">Any Length</option>
+            <option value="quick">Quick Sprint (&lt;30 mins)</option>
+            <option value="medium">Medium (30–60 mins)</option>
+            <option value="deep">Deep Dive (1+ hours)</option>
+          </select>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="browse-min-questions" className={labelClass}>
+            Min Questions
+          </label>
+          <select
+            id="browse-min-questions"
+            className={selectClass}
+            value={criteria.minQuestions}
+            onChange={(e) =>
+              updateCriteria({
+                minQuestions: Number(
+                  e.target.value
+                ) as BrowseCriteria["minQuestions"],
+              })
+            }
+          >
+            <option value={0}>Any</option>
+            <option value={20}>20+</option>
+            <option value={30}>30+</option>
+          </select>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor="browse-sort" className={labelClass}>
+            Sort
+          </label>
+          <select
+            id="browse-sort"
+            className={selectClass}
+            value={criteria.sort}
+            onChange={(e) =>
+              updateCriteria({ sort: e.target.value as BrowseCriteria["sort"] })
+            }
+          >
+            <option value="popular" disabled={metaState !== "ok"}>
+              Most Popular
+            </option>
+            <option value="recent">Most Recent</option>
+            <option value="questions">Most Questions</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <label
+          className={`inline-flex items-center gap-2 text-sm font-semibold ${
+            metaUnavailable ? "text-ink-300" : "text-ink-700"
+          }`}
+        >
+          <input
+            type="checkbox"
+            checked={criteria.verifiedOnly}
+            disabled={metaState !== "ok"}
+            onChange={(e) =>
+              updateCriteria({ verifiedOnly: e.target.checked })
+            }
+            className="h-4 w-4 rounded border-ink-300 accent-brand-600"
+          />
+          Teacher-Created / School-Verified Only
+        </label>
+        {criteriaActive && (
+          <button
+            type="button"
+            onClick={clearAll}
+            className="inline-flex items-center gap-1 rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
+          >
+            <X className="h-4 w-4" /> Clear All Filters
+          </button>
+        )}
+        {!loading && items.length > 0 && (
+          <span className="text-xs font-medium text-ink-400">
+            {visible.length} of {items.length} published{" "}
+            {items.length === 1 ? "item" : "items"}
+          </span>
+        )}
+      </div>
+      {metaUnavailable && (
+        <p className="mt-2 text-xs leading-relaxed text-ink-400">
+          Creator verification and popularity counts aren&apos;t available
+          right now, so the verified-only filter and Most Popular sort are
+          turned off. Search and the other filters still work.
+        </p>
+      )}
+
       {notice && <p className="feedback-neutral mt-3">{notice}</p>}
       {loading && (
         <p className="mt-4 flex items-center gap-2 text-sm text-ink-400">
@@ -174,8 +532,42 @@ export default function Browse({
           />
         </div>
       )}
+      {!loading && items.length > 0 && visible.length === 0 && (
+        <div className="mt-4 rounded-2xl border border-dashed border-ink-200 bg-ink-50/50 p-5 text-center">
+          <p className="font-bold text-ink-900">No matching guides found</p>
+          <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-ink-500">
+            Nothing published matches
+            {criteria.query.trim()
+              ? ` “${criteria.query.trim()}”`
+              : " those filters"}
+            . Make your own instead — it starts from your search.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              const topic = criteria.query.trim() || queryInput.trim();
+              if (onGenerateWithTopic) onGenerateWithTopic(topic);
+              else onGenerate?.();
+            }}
+            className="btn-primary mt-3 px-4 py-2 text-sm"
+          >
+            Create this Study Guide with AI in 10 seconds
+          </button>
+          {criteriaActive && (
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={clearAll}
+                className="text-sm font-semibold text-brand-700 hover:underline"
+              >
+                Clear All Filters
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="mt-4 space-y-3">
-        {items.map((row) => (
+        {visible.map(({ row, meta }) => (
           <article
             key={row.id}
             className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm"
@@ -184,88 +576,146 @@ export default function Browse({
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={coverImageOf(row.guide) as string}
-                alt={`Cover for ${titleOf(row)}`}
+                alt={`Cover for ${meta.title}`}
                 className="h-40 w-full object-cover"
               />
             )}
             <div className="p-4">
-            <p className="flex items-center gap-2 font-bold text-ink-900">
-              {row.kind === "game" ? (
-                <Swords className="h-4 w-4 shrink-0 text-brand-600" />
-              ) : (
-                <BookOpen className="h-4 w-4 shrink-0 text-brand-600" />
-              )}
-              <span className="truncate">{titleOf(row)}</span>
-            </p>
-            <p className="mt-1 text-xs font-medium text-ink-400">
-              by {row.author_name} ·{" "}
-              {row.kind === "game" ? "Battle Arena game" : "Study guide"}
-              {row.education_level ? ` · ${row.education_level}` : ""}
-              {row.published_at ? ` · ${formatDate(row.published_at)}` : ""}
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => openItem(row)}
-                className="btn-primary px-3 py-1.5 text-sm"
-              >
-                <Play className="h-4 w-4" />
-                {row.kind === "game" ? "Play" : "View guide"}
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleFavorite(row)}
-                aria-label={favorites.has(row.id) ? "Unfavorite" : "Favorite"}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-semibold shadow-sm transition ${
-                  favorites.has(row.id)
-                    ? "bg-rose-500 text-white"
-                    : "border border-ink-200 bg-white text-ink-700 hover:border-rose-300 hover:text-rose-600"
-                }`}
-              >
-                <Heart
-                  className="h-4 w-4"
-                  fill={favorites.has(row.id) ? "currentColor" : "none"}
-                />
-                {favorites.has(row.id) ? "Favorited" : "Favorite"}
-              </button>
-              {user &&
-                row.user_id !== user.id &&
-                friendStatus[row.user_id] !== "friend" &&
-                (friendStatus[row.user_id] === "pending" ||
-                sentIds.has(row.user_id) ? (
-                  <span className="self-center text-xs font-semibold text-ink-400">
-                    Friend request sent
-                  </span>
+              <p className="flex items-center gap-2 font-bold text-ink-900">
+                {row.kind === "game" ? (
+                  <Swords className="h-4 w-4 shrink-0 text-brand-600" />
                 ) : (
+                  <BookOpen className="h-4 w-4 shrink-0 text-brand-600" />
+                )}
+                <span className="truncate">{meta.title}</span>
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <span className="chip">
+                  {row.kind === "game" ? "Battle Arena game" : "Study guide"}
+                </span>
+                {meta.subjectLabel && (
+                  <span className="chip">{meta.subjectLabel}</span>
+                )}
+                {meta.levelLabel && (
+                  <span className="chip">
+                    <GraduationCap className="h-3.5 w-3.5" />
+                    {meta.levelLabel}
+                  </span>
+                )}
+                <span className="chip">
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  {meta.questionCount}{" "}
+                  {meta.questionCount === 1 ? "question" : "questions"}
+                  {meta.cardCount > 0 ? ` · ${meta.cardCount} cards` : ""}
+                </span>
+                {meta.durationLabel && (
+                  <span className="chip">
+                    <Clock className="h-3.5 w-3.5" />
+                    {meta.durationLabel}
+                  </span>
+                )}
+                {meta.creator?.teacher ? (
+                  <span className="chip-amber">
+                    <BadgeCheck className="h-3.5 w-3.5" /> Teacher-created
+                  </span>
+                ) : meta.creator?.schoolVerified ? (
+                  <span className="chip-amber">
+                    <BadgeCheck className="h-3.5 w-3.5" /> School-verified
+                  </span>
+                ) : null}
+                {meta.favoriteCount !== null && meta.favoriteCount > 0 && (
+                  <span className="chip">
+                    <Heart className="h-3.5 w-3.5" fill="currentColor" />
+                    {meta.favoriteCount}{" "}
+                    {meta.favoriteCount === 1 ? "favorite" : "favorites"}
+                  </span>
+                )}
+              </div>
+              <p className="mt-2 text-xs font-medium text-ink-400">
+                by {row.author_name}
+                {row.course ? ` · ${row.course}` : ""}
+                {row.published_at ? ` · ${formatDate(row.published_at)}` : ""}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => openItem(row)}
+                  className="btn-primary px-3 py-1.5 text-sm"
+                >
+                  <Play className="h-4 w-4" />
+                  {row.kind === "game" ? "Play" : "View guide"}
+                </button>
+                {(!user || row.user_id !== user.id) && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      const res = await sendFriendRequestChecked(
-                        user.id,
-                        row.user_id
-                      );
-                      if (res.ok) {
-                        setSentIds((prev) => new Set(prev).add(row.user_id));
-                        setNotice(
-                          `Friend request sent to ${row.author_name}.`
-                        );
-                      } else {
-                        setNotice(
-                          res.message ?? "Could not send the request."
-                        );
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
+                    onClick={() => cloneItem(row, meta.title)}
+                    disabled={cloningId === row.id || clonedIds.has(row.id)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-60"
                   >
-                    <UserPlus className="h-4 w-4" /> Add friend
+                    {cloningId === row.id ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                    {clonedIds.has(row.id)
+                      ? "Cloned to My Study Hub"
+                      : "Clone to My Study Hub"}
                   </button>
-                ))}
-              {!user && (
-                <span className="self-center text-xs font-medium text-ink-400">
-                  Sign in to favorite
-                </span>
-              )}
-            </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => toggleFavorite(row)}
+                  aria-label={favorites.has(row.id) ? "Unfavorite" : "Favorite"}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-semibold shadow-sm transition ${
+                    favorites.has(row.id)
+                      ? "bg-rose-500 text-white"
+                      : "border border-ink-200 bg-white text-ink-700 hover:border-rose-300 hover:text-rose-600"
+                  }`}
+                >
+                  <Heart
+                    className="h-4 w-4"
+                    fill={favorites.has(row.id) ? "currentColor" : "none"}
+                  />
+                  {favorites.has(row.id) ? "Favorited" : "Favorite"}
+                </button>
+                {user &&
+                  row.user_id !== user.id &&
+                  friendStatus[row.user_id] !== "friend" &&
+                  (friendStatus[row.user_id] === "pending" ||
+                  sentIds.has(row.user_id) ? (
+                    <span className="self-center text-xs font-semibold text-ink-400">
+                      Friend request sent
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await sendFriendRequestChecked(
+                          user.id,
+                          row.user_id
+                        );
+                        if (res.ok) {
+                          setSentIds((prev) => new Set(prev).add(row.user_id));
+                          setNotice(
+                            `Friend request sent to ${row.author_name}.`
+                          );
+                        } else {
+                          setNotice(
+                            res.message ?? "Could not send the request."
+                          );
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 py-1.5 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
+                    >
+                      <UserPlus className="h-4 w-4" /> Add friend
+                    </button>
+                  ))}
+                {!user && (
+                  <span className="self-center text-xs font-medium text-ink-400">
+                    Sign in to favorite or clone
+                  </span>
+                )}
+              </div>
             </div>
           </article>
         ))}
