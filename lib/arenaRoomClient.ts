@@ -1,0 +1,493 @@
+/**
+ * Battle Arena live rooms — client transport (Wave 43 Job D1 + F1/F3).
+ *
+ * Fetch wrappers for /api/arena-room/* plus `subscribeArenaRoom()`:
+ * Supabase Realtime (postgres_changes on arena_live_rooms /
+ * arena_live_players + a presence channel `arena-live:<code>`) with
+ * automatic reconnect (exponential backoff + jitter), full snapshot
+ * resync on resubscribe / tab-visible / back-online, and a connection
+ * status callback — the UI is NEVER silently frozen: it always knows
+ * whether it is "live", "reconnecting" (polling fallback running), or
+ * "unavailable".
+ *
+ * F1: reconnect resync goes through join/state, which return the
+ * existing player row untouched — score, streak, current question, and
+ * own answered-state survive Wi-Fi flickers and 30s-late joins.
+ * F3 (30+ classroom): realtime row events never render directly; they
+ * schedule a COALESCED snapshot refetch (min interval + trailing edge)
+ * with sinceVersion, so 40 answers in a second become ~1 small fetch
+ * per client, and an unchanged room costs a ~60-byte reply. Heartbeat
+ * is throttled to 10s and returns no snapshot.
+ *
+ * Clock sync: every snapshot/heartbeat carries serverNowMs; the offset
+ * estimate from the fastest round trip is kept and exposed via
+ * getClockOffsetMs() so countdowns render from server timestamps
+ * (lib/arenaRoom.ts remainingMs) even on a device with a wrong clock.
+ */
+
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { getSupabase } from "./supabase";
+import { authedFetch, getAccessToken } from "./authedFetch";
+import {
+  estimateClockOffsetMs,
+  mergeResyncSnapshot,
+  parseArenaCode,
+  type ArenaAnswerEvent,
+  type ArenaPendingAnswer,
+  type ArenaPlayerBand,
+  type ArenaRealmId,
+  type ArenaRoomSettings,
+  type ArenaRoomSnapshot,
+} from "./arenaRoom";
+
+export type ArenaConnectionStatus = "live" | "reconnecting" | "unavailable";
+
+export class ArenaRoomClientError extends Error {
+  status: number;
+  needsMigration: boolean;
+  constructor(message: string, status: number, needsMigration = false) {
+    super(message);
+    this.status = status;
+    this.needsMigration = needsMigration;
+  }
+}
+
+// --- clock offset (module-level: one estimate serves every room) ----------
+let bestOffsetMs = 0;
+let bestRoundTripMs = Number.POSITIVE_INFINITY;
+
+function observeServerTime(serverNowMs: unknown, sentAtMs: number): void {
+  if (typeof serverNowMs !== "number" || !Number.isFinite(serverNowMs)) return;
+  const receivedAtMs = Date.now();
+  const roundTrip = receivedAtMs - sentAtMs;
+  if (roundTrip < bestRoundTripMs) {
+    bestRoundTripMs = roundTrip;
+    bestOffsetMs = estimateClockOffsetMs({
+      serverNowMs,
+      clientSentAtMs: sentAtMs,
+      clientReceivedAtMs: receivedAtMs,
+    });
+  }
+}
+
+/** Estimated (serverClock − clientClock) in ms; 0 until first sync. */
+export function getArenaClockOffsetMs(): number {
+  return bestOffsetMs;
+}
+
+// --- fetch wrappers --------------------------------------------------------
+
+async function arenaFetch<T>(
+  path: string,
+  init: { method: "GET" | "POST"; body?: Record<string, unknown> }
+): Promise<T> {
+  const sentAt = Date.now();
+  const token = await getAccessToken();
+  const res = await authedFetch(path, {
+    method: init.method,
+    headers: { "Content-Type": "application/json" },
+    body:
+      init.method === "POST"
+        ? JSON.stringify({ ...(init.body ?? {}), accessToken: token ?? undefined })
+        : undefined,
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const snapshot = data.snapshot as ArenaRoomSnapshot | undefined;
+  observeServerTime(snapshot?.serverNowMs ?? data.serverNowMs, sentAt);
+  if (!res.ok) {
+    throw new ArenaRoomClientError(
+      typeof data.error === "string"
+        ? data.error
+        : "The Arena room request failed. Try again.",
+      res.status,
+      data.needsMigration === true
+    );
+  }
+  return data as T;
+}
+
+export type CreateArenaRoomArgs = {
+  band: ArenaPlayerBand;
+  realm: ArenaRealmId;
+  /** 10–100 questions: {prompt, choices, correctIndex} or the
+   *  generation shape {question, options, correctAnswer}. */
+  questions: unknown[];
+  displayName?: string;
+  settings?: Partial<ArenaRoomSettings>;
+};
+
+export function createArenaRoom(
+  args: CreateArenaRoomArgs
+): Promise<{ snapshot: ArenaRoomSnapshot }> {
+  return arenaFetch("/api/arena-room/create", {
+    method: "POST",
+    body: { ...args },
+  });
+}
+
+/** Join or rejoin (F1: existing score/question preserved). */
+export function joinArenaRoom(args: {
+  code: string;
+  displayName?: string;
+}): Promise<{ snapshot: ArenaRoomSnapshot; rejoined: boolean; lateJoin: boolean }> {
+  return arenaFetch("/api/arena-room/join", { method: "POST", body: { ...args } });
+}
+
+export type ArenaStateResult =
+  | { unchanged: true; version: number; serverNowMs: number }
+  | { unchanged: false; snapshot: ArenaRoomSnapshot };
+
+export function fetchArenaRoomState(
+  code: string,
+  sinceVersion?: number
+): Promise<ArenaStateResult> {
+  const params = new URLSearchParams({ code });
+  if (typeof sinceVersion === "number") {
+    params.set("sinceVersion", String(sinceVersion));
+  }
+  return arenaFetch(`/api/arena-room/state?${params.toString()}`, {
+    method: "GET",
+  });
+}
+
+export type ArenaRoomActionName =
+  | "start"
+  | "advance"
+  | "sync"
+  | "finish"
+  | "realm-state";
+
+export function arenaRoomAction(args: {
+  code: string;
+  action: ArenaRoomActionName;
+  realmState?: Record<string, unknown>;
+  expectedVersion?: number;
+}): Promise<{ snapshot: ArenaRoomSnapshot; advanced: boolean }> {
+  return arenaFetch("/api/arena-room/action", {
+    method: "POST",
+    body: { ...args },
+  });
+}
+
+/** Idempotent: safe to resend after a reconnect (duplicate=true). */
+export function submitArenaAnswer(args: {
+  code: string;
+  questionIndex: number;
+  choiceIndex: number;
+}): Promise<{
+  event: ArenaAnswerEvent;
+  duplicate: boolean;
+  snapshot: ArenaRoomSnapshot;
+}> {
+  return arenaFetch("/api/arena-room/answer", {
+    method: "POST",
+    body: { ...args },
+  });
+}
+
+export function heartbeatArenaRoom(code: string): Promise<{
+  serverNowMs: number;
+  version: number;
+  phase: ArenaRoomSnapshot["phase"];
+  hostId: string;
+  isHost: boolean;
+}> {
+  return arenaFetch("/api/arena-room/heartbeat", {
+    method: "POST",
+    body: { code },
+  });
+}
+
+export function leaveArenaRoom(code: string): Promise<{ ok: true; hostId: string }> {
+  return arenaFetch("/api/arena-room/leave", { method: "POST", body: { code } });
+}
+
+// --- live subscription -----------------------------------------------------
+
+export type ArenaRoomSubscription = {
+  /** Stop realtime, polling, heartbeat, and listeners. */
+  unsubscribe: () => void;
+  /** Force a full snapshot resync now (e.g. after answering). */
+  resync: () => Promise<void>;
+  /** Latest snapshot seen, or null before the first sync. */
+  getSnapshot: () => ArenaRoomSnapshot | null;
+  getStatus: () => ArenaConnectionStatus;
+  getClockOffsetMs: () => number;
+};
+
+export type SubscribeArenaRoomOptions = {
+  code: string;
+  /** Initial snapshot (from create/join) to avoid a first-fetch flash. */
+  initialSnapshot?: ArenaRoomSnapshot | null;
+  onSnapshot: (snapshot: ArenaRoomSnapshot) => void;
+  onStatus?: (status: ArenaConnectionStatus) => void;
+  /** Presence roster changed (userIds currently on the channel). */
+  onPresence?: (userIds: string[]) => void;
+  /** Own unconfirmed answer, reconciled on every resync (F1). */
+  getPendingAnswer?: () => ArenaPendingAnswer | null;
+  onPendingReconciled?: (
+    result: "confirmed" | "still-pending" | "dropped"
+  ) => void;
+  /** Heartbeat cadence; default 10s (F3 throttle). 0 disables. */
+  heartbeatMs?: number;
+  /** Poll fallback cadence while reconnecting; default 3s. */
+  pollMs?: number;
+  /** Min interval between coalesced refetches; default 750ms (F3). */
+  refetchMinIntervalMs?: number;
+};
+
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
+
+/**
+ * Subscribe to a live room. Flow: initial state fetch (full resync) →
+ * realtime channel (rooms/players postgres_changes + presence) →
+ * coalesced sinceVersion refetches on events. On channel error/close:
+ * status "reconnecting", polling fallback, resubscribe with backoff;
+ * on resubscribe: full resync (server snapshot wins, own pending
+ * answer reconciled). Tab-visible and browser-online also resync.
+ * If Supabase realtime is not configured at all: status "unavailable"
+ * and polling still runs — honest, never silently frozen.
+ */
+export function subscribeArenaRoom(
+  options: SubscribeArenaRoomOptions
+): ArenaRoomSubscription {
+  const code = parseArenaCode(options.code) ?? options.code.trim().toUpperCase();
+  const heartbeatMs = options.heartbeatMs ?? 10_000;
+  const pollMs = options.pollMs ?? 3_000;
+  const refetchMinIntervalMs = options.refetchMinIntervalMs ?? 750;
+
+  let snapshot: ArenaRoomSnapshot | null = options.initialSnapshot ?? null;
+  let status: ArenaConnectionStatus = "reconnecting";
+  let disposed = false;
+  let channel: RealtimeChannel | null = null;
+  let reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let refetchTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastRefetchAt = 0;
+  let refetchInFlight = false;
+  let refetchQueued = false;
+
+  const setStatus = (next: ArenaConnectionStatus) => {
+    if (disposed || status === next) return;
+    status = next;
+    options.onStatus?.(next);
+  };
+
+  const deliver = (next: ArenaRoomSnapshot) => {
+    const pending = options.getPendingAnswer?.() ?? null;
+    const merged = mergeResyncSnapshot({
+      local: snapshot,
+      server: next,
+      pendingAnswer: pending,
+    });
+    snapshot = merged.snapshot;
+    options.onSnapshot(merged.snapshot);
+    if (pending && merged.pending !== "none") {
+      options.onPendingReconciled?.(merged.pending);
+    }
+  };
+
+  const resync = async (forceFull = false): Promise<void> => {
+    if (disposed) return;
+    if (refetchInFlight) {
+      refetchQueued = true;
+      return;
+    }
+    refetchInFlight = true;
+    lastRefetchAt = Date.now();
+    try {
+      const result = await fetchArenaRoomState(
+        code,
+        forceFull ? undefined : snapshot?.version
+      );
+      if (disposed) return;
+      if (!result.unchanged) deliver(result.snapshot);
+    } catch {
+      // A failed resync while realtime is down keeps the polling
+      // fallback + reconnect loop running; status already says
+      // "reconnecting", so nothing is silently frozen.
+      if (status === "live") setStatus("reconnecting");
+      startPolling();
+    } finally {
+      refetchInFlight = false;
+      if (refetchQueued && !disposed) {
+        refetchQueued = false;
+        scheduleRefetch();
+      }
+    }
+  };
+
+  /** Coalesced refetch (F3): many row events → one fetch, trailing edge. */
+  const scheduleRefetch = () => {
+    if (disposed || refetchTimer) return;
+    const wait = Math.max(0, refetchMinIntervalMs - (Date.now() - lastRefetchAt));
+    refetchTimer = setTimeout(() => {
+      refetchTimer = null;
+      void resync();
+    }, wait);
+  };
+
+  const startPolling = () => {
+    if (pollTimer || disposed) return;
+    pollTimer = setInterval(() => void resync(), pollMs);
+  };
+  const stopPolling = () => {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+  };
+
+  const scheduleReconnect = () => {
+    if (disposed || reconnectTimer) return;
+    reconnectAttempt += 1;
+    const backoff = Math.min(
+      RECONNECT_MAX_MS,
+      RECONNECT_BASE_MS * 2 ** Math.min(reconnectAttempt - 1, 5)
+    );
+    const jitter = Math.random() * 500;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connect();
+    }, backoff + jitter);
+  };
+
+  const connect = async (): Promise<void> => {
+    if (disposed) return;
+    const sb = getSupabase();
+    if (!sb) {
+      setStatus("unavailable");
+      startPolling();
+      return;
+    }
+    // Room id is needed to filter player-row events; the initial full
+    // resync also guarantees we never render a stale pre-disconnect
+    // snapshot as if it were live (F1).
+    if (!snapshot) {
+      try {
+        const result = await fetchArenaRoomState(code);
+        if (!result.unchanged) deliver(result.snapshot);
+      } catch {
+        setStatus("reconnecting");
+        startPolling();
+        scheduleReconnect();
+        return;
+      }
+    }
+    if (disposed) return;
+    const roomId = snapshot?.roomId;
+    if (channel) {
+      await sb.removeChannel(channel).catch(() => undefined);
+      channel = null;
+    }
+    const next = sb.channel(`arena-live:${code}`, {
+      config: { presence: { key: snapshot?.own.userId ?? "player" } },
+    });
+    next.on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "arena_live_rooms",
+        filter: `code=eq.${code}`,
+      },
+      () => scheduleRefetch()
+    );
+    if (roomId) {
+      next.on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "arena_live_players",
+          filter: `room_id=eq.${roomId}`,
+        },
+        () => scheduleRefetch()
+      );
+    }
+    next.on("presence", { event: "sync" }, () => {
+      const state = next.presenceState();
+      options.onPresence?.(Object.keys(state));
+    });
+    channel = next;
+    next.subscribe((subscribeStatus) => {
+      if (disposed) return;
+      if (subscribeStatus === "SUBSCRIBED") {
+        reconnectAttempt = 0;
+        setStatus("live");
+        stopPolling();
+        void next
+          .track({ onlineAt: new Date().toISOString() })
+          .catch(() => undefined);
+        // Full resync on (re)subscribe: anything missed while the
+        // socket was down is healed from the server snapshot (F1).
+        void resync(true);
+      } else if (
+        subscribeStatus === "CHANNEL_ERROR" ||
+        subscribeStatus === "TIMED_OUT" ||
+        subscribeStatus === "CLOSED"
+      ) {
+        setStatus("reconnecting");
+        startPolling();
+        scheduleReconnect();
+      }
+    });
+  };
+
+  const onVisible = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      void resync(true);
+    }
+  };
+  const onOnline = () => {
+    void resync(true);
+    if (status !== "live") void connect();
+  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisible);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", onOnline);
+  }
+
+  if (heartbeatMs > 0) {
+    heartbeatTimer = setInterval(() => {
+      void heartbeatArenaRoom(code)
+        .then((hb) => {
+          // Version moved (phase/host/answer) → pull the snapshot;
+          // otherwise the heartbeat alone kept us present (F3).
+          if (!snapshot || hb.version !== snapshot.version) scheduleRefetch();
+        })
+        .catch(() => {
+          if (status === "live") setStatus("reconnecting");
+          startPolling();
+        });
+    }, heartbeatMs);
+  }
+
+  void connect();
+
+  return {
+    unsubscribe: () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (refetchTimer) clearTimeout(refetchTimer);
+      stopPolling();
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisible);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", onOnline);
+      }
+      const sb = getSupabase();
+      if (sb && channel) void sb.removeChannel(channel).catch(() => undefined);
+      channel = null;
+    },
+    resync: () => resync(true),
+    getSnapshot: () => snapshot,
+    getStatus: () => status,
+    getClockOffsetMs: getArenaClockOffsetMs,
+  };
+}
