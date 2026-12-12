@@ -40,6 +40,7 @@ import {
   saveBlindSpots,
   type BlindSpot,
 } from "@/lib/studySignals";
+import { PocketCramSheetButton } from "./PocketCramSheet";
 
 /**
  * In-guide slots, part 1 (Dec 1–3 mega-spec, item 19) — the top bar
@@ -608,6 +609,18 @@ export function BrainDump({
               </ul>
             </div>
           )}
+
+          {/* Pocket Cram Sheet (Wave 43 Job M): compiles ONLY the
+              yellow blind spots above + the top 3 pinned formulas.
+              Tiny isolated insertion — the button/sheet live in
+              components/PocketCramSheet.tsx. */}
+          <PocketCramSheetButton
+            guideKey={guideKey}
+            guideTitle={guideTitle}
+            missingPoints={gradeResult.missingPoints}
+            keyPointsCovered={gradeResult.keyPointsCovered}
+            concepts={usableConcepts}
+          />
         </div>
       )}
     </div>
