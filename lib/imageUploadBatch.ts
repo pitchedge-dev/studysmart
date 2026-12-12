@@ -142,6 +142,15 @@ export async function processFilesInBatch<F extends { name: string }, R>(
       percent: batchProgressPercent(i + 1, total),
       currentName: files[i + 1]?.name ?? null,
     });
+    // Yield a frame so the progress bar actually paints between
+    // files — without this, fast batches finish before React
+    // renders any intermediate progress (Wave 39 check: bar
+    // never observed even with 12 large photos).
+    if (i + 1 < files.length && typeof requestAnimationFrame === "function") {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    }
   }
   return { values, errors };
 }
