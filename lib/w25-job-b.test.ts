@@ -593,7 +593,7 @@ function fnBody(source: string, startMarker: string, endMarker: string): string 
   // must not arrive with a sub-15s timer).
   const cacheServe = fnBody(
     routeSource,
-    "if (!cachedShort) {",
+    "if (!cachedShort && !cachedSpecStale && !cachedConceptsStale) {",
     "slot = await acquireServiceSlot"
   );
   assert.ok(
