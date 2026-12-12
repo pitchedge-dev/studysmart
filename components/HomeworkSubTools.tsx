@@ -21,6 +21,7 @@ import {
   XCircle,
 } from "lucide-react";
 import Calculator from "./Calculator";
+import ExplainStepVisually from "./ExplainStepVisually";
 import { formatCitation, CITATION_STYLES, type CitationSource, type CitationStyle } from "@/lib/citationBuilder";
 import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
 import { formatNumber, lineOfBestFit } from "@/lib/calculator";
@@ -219,6 +220,23 @@ function ScratchpadTool({ ageTier }: { ageTier?: AgeTierId }) {
               <span className="flex-1">
                 <span className="font-mono">Line {i + 1}: {l.line}</span>
                 {l.note && <span className="mt-0.5 block text-ink-600">{l.note}</span>}
+                {/* Wave 43 Job P: the flagged step gets a ~15s
+                    hook→teach→recap micro-video of the exact rule,
+                    beside the checker's hint. Isolated component;
+                    the checker flow above is unchanged. */}
+                {l.verdict === "wrong" && (
+                  <ExplainStepVisually
+                    key={`${i}-${l.line}-${l.note}`}
+                    ageTier={ageTier}
+                    context={{
+                      problem: problem.trim() || undefined,
+                      previousLine: i > 0 ? lines[i - 1].line : undefined,
+                      flaggedLine: l.line,
+                      lineNumber: i + 1,
+                      checkerNote: l.note,
+                    }}
+                  />
+                )}
                 {l.verdict === "unchecked" && <span className="mt-0.5 block text-xs text-ink-400">Not checked — fix the step above first.</span>}
               </span>
             </li>
