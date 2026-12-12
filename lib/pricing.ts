@@ -71,7 +71,7 @@ export const SCHOLAR_REMINDER_STORAGE_KEY = "studysmart-scholar-reminder-v1";
 
 /** ISO week key for a date (Monday-start weeks). */
 export function isoWeekKey(date: Date): string {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
   const day = d.getUTCDay() || 7; // Monday=1 … Sunday=7
   d.setUTCDate(d.getUTCDate() + 4 - day); // Thursday of this week
   const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
