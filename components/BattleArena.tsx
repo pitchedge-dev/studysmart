@@ -213,6 +213,7 @@ import {
   withLoadTimeout,
 } from "@/lib/arenaSavedGames";
 import Avatar from "./Avatar";
+import { dispatchUpgradeModal } from "@/lib/scholarUpgrade";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
 export type GameQuestion = {
@@ -1696,7 +1697,7 @@ export default function BattleArena({
         ),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to dream up game ideas.");
+      if (!res.ok) { if (res.status === 429 || data.upgrade === "scholar") dispatchUpgradeModal("arena-limit"); throw new Error(data.error || "Failed to dream up game ideas."); }
       const list = data.templates as GameTemplate[];
       if (!Array.isArray(list) || list.length === 0) {
         throw new Error("No game ideas came back — try again.");
@@ -1791,7 +1792,7 @@ export default function BattleArena({
         ),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to dream up game concepts.");
+      if (!res.ok) { if (res.status === 429 || data.upgrade === "scholar") dispatchUpgradeModal("arena-limit"); throw new Error(data.error || "Failed to dream up game concepts."); }
       const { concepts: list, problems } = validateConcepts(data);
       if (!list) {
         throw new Error(

@@ -10,8 +10,11 @@ import {
   verifyCheckoutSession,
   type SchoolBillingInterval,
 } from "@/lib/checkout";
-import { getSupabaseWithToken, isSupabaseConfigured } from "@/lib/supabase";
+import { getSupabaseServiceRole, getSupabaseWithToken, isSupabaseConfigured } from "@/lib/supabase";
 import { registerSchool } from "@/lib/schoolSupabase";
+import { verifyParentLinkToken } from "@/lib/parentLink";
+import { issueScholarCodeForSubscription, type ScholarCodeIssueClient } from "@/lib/scholarCodes";
+import { scholarPriceIdForInterval, type ScholarBillingInterval } from "@/lib/checkout";
 
 export const maxDuration = 30;
 
@@ -96,6 +99,42 @@ export async function POST(req: NextRequest) {
       { status: 503 }
     );
   }
+  // Wave 44 Scholar interval + parent link: a valid signed parent
+  // token binds checkout to that student without parent sign-in.
+  const scholarInterval: ScholarBillingInterval =
+    body?.interval === "annual" ? "annual" : "monthly";
+  if (plan === "scholar" && !scholarPriceIdForInterval(scholarInterval)) {
+    return NextResponse.json(
+      { error: "annual_not_connected", message: "Annual Scholar checkout isn't connected yet — monthly checkout still works. Nothing has been charged." },
+      { status: 503 }
+    );
+  }
+  const parentPayload =
+    plan === "scholar" && typeof body?.parentToken === "string"
+      ? verifyParentLinkToken(body.parentToken)
+      : null;
+  if (plan === "scholar" && body?.parentToken && !parentPayload) {
+    return NextResponse.json(
+      { error: "invalid_parent_link", message: "This parent link is invalid or expired — ask your student for a fresh one." },
+      { status: 400 }
+    );
+  }
+  if (parentPayload) {
+    const stripe = await getStripe();
+    if (!stripe)
+      return NextResponse.json({ error: "checkout_not_connected", message: CHECKOUT_NOT_CONNECTED_MESSAGE }, { status: 503 });
+    try {
+      const params = scholarSessionParams(originOf(req), parentPayload.studentId, null, "/upgrade-scholar", {
+        interval: scholarInterval,
+        parentLink: true,
+      });
+      const { url } = await createCheckoutSession(stripe, params);
+      return NextResponse.json({ url });
+    } catch (err) {
+      console.error("[checkout] parent session create failed:", err);
+      return NextResponse.json({ error: "checkout_failed", message: "Checkout could not be started. Please try again." }, { status: 502 });
+    }
+  }
   // Signed-in user required: the Checkout session is tied to them
   // (metadata.user_id) so the success page can verify it is theirs.
   const token = bearerToken(req);
@@ -139,7 +178,7 @@ export async function POST(req: NextRequest) {
             email: user.email ?? null,
             returnTo,
           })
-        : scholarSessionParams(origin, user.id, user.email ?? null, returnTo);
+        : scholarSessionParams(origin, user.id, user.email ?? null, returnTo, { interval: scholarInterval });
     const { url } = await createCheckoutSession(stripe, params);
     return NextResponse.json({ url });
   } catch (err) {
@@ -189,6 +228,49 @@ export async function GET(req: NextRequest) {
       verified: false,
       message:
         "That checkout could not be confirmed as paid — nothing has been marked as a plan. If you completed a payment, try again in a moment.",
+    });
+  }
+  // Wave 44: verified Scholar payment (incl. parent checkout where
+  // payer != student) auto-activates the bound student account and
+  // returns their receipt code. The Stripe session id from the
+  // success redirect is the proof; grant is idempotent upsert and
+  // code issuance is one-per-subscription.
+  if (verified.plan === "scholar") {
+    const serviceRole = getSupabaseServiceRole();
+    let scholarCode: string | null = null;
+    let subscriptionSaved = false;
+    if (serviceRole && verified.subscriptionId) {
+      const { error: grantError } = await serviceRole.from("subscriptions").upsert(
+        {
+          user_id: verified.userId,
+          plan: "scholar",
+          status: "active",
+          stripe_customer_id: verified.customerId,
+          stripe_subscription_id: verified.subscriptionId,
+        },
+        { onConflict: "user_id" }
+      );
+      subscriptionSaved = !grantError;
+      await issueScholarCodeForSubscription(
+        serviceRole as unknown as ScholarCodeIssueClient,
+        { subscriptionId: verified.subscriptionId }
+      );
+      const { data: codeRow } = await serviceRole
+        .from("scholar_access_codes")
+        .select("code")
+        .eq("stripe_subscription_id", verified.subscriptionId)
+        .maybeSingle();
+      scholarCode = (codeRow as { code?: string } | null)?.code ?? null;
+    }
+    return NextResponse.json({
+      verified: true,
+      paid: true,
+      plan: "scholar",
+      subscriptionSaved,
+      scholarCode,
+      message: subscriptionSaved
+        ? "Scholar is active on the student's account — no code typing needed."
+        : "Payment confirmed with Stripe; activation will complete when subscription records are ready.",
     });
   }
   // The session must belong to the signed-in caller — a session id

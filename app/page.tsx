@@ -260,6 +260,8 @@ import {
 import { isLimitError, streamGenerate } from "@/lib/generationStream";
 import { authedFetch } from "@/lib/authedFetch";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
+import UpgradeScholarModal from "@/components/UpgradeScholarModal";
+import { dispatchUpgradeModal } from "@/lib/scholarUpgrade";
 import {
   clearOnboardingChoiceLocally,
   clearOnboardingSkippedLocally,
@@ -4730,6 +4732,7 @@ export default function Home() {
       // lib/generationStream.ts — the banner then offers the Scholar
       // upgrade button next to the message.
       setLimitError(isLimitError(e));
+      if (isLimitError(e)) dispatchUpgradeModal("guide-limit");
       return null;
     } finally {
       setLoading(false);
@@ -4870,7 +4873,7 @@ export default function Home() {
       if (!res.ok) {
         // Free-plan limit refusal (HTTP 429, upgrade: "scholar") —
         // the banner offers the Scholar upgrade button next to it.
-        if (data.upgrade === "scholar") setLimitError(true);
+        if (data.upgrade === "scholar") { setLimitError(true); dispatchUpgradeModal("homework-limit"); }
         throw new Error(data.error || "The edit could not be applied.");
       }
       setResult({ ...result, studyGuide: data.reply });
@@ -5536,10 +5539,9 @@ export default function Home() {
                 ScholarCheckoutButton (real Stripe Checkout). */}
             {showUpgradeButton && (
               <span className="hidden sm:inline-flex">
-                <ScholarCheckoutButton
-                  label="Upgrade to Scholar"
-                  className="btn-primary btn-sm"
-                />
+                <button type="button" onClick={() => dispatchUpgradeModal("upgrade-badge")} className="btn-primary btn-sm">
+                  Upgrade to Scholar
+                </button>
               </span>
             )}
             {!user && (
@@ -8274,6 +8276,7 @@ export default function Home() {
           the wizard and the generic welcome are both closed.
           onCodeJoined refreshes auth and routes to the portal
           for the just-verified role. */}
+      <UpgradeScholarModal isScholarOrSchool={isScholar === true || matchedSchool !== null} />
       <FreeWelcomePopup
         open={showFreeWelcomePopup}
         userId={user?.id ?? null}

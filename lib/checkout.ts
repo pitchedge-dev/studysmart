@@ -102,20 +102,44 @@ export type StripeClientLike = {
  * the success page verifies the session server-side before showing
  * any "welcome to Scholar" state.
  */
+export type ScholarBillingInterval = "monthly" | "annual";
+/** Annual Scholar price ($49.99/yr) — created in Stripe by parent,
+ *  id supplied via env; unset = annual honestly unavailable. */
+export function scholarAnnualPriceId(): string | null {
+  return process.env.STRIPE_SCHOLAR_ANNUAL_PRICE_ID || null;
+}
+export function scholarPriceIdForInterval(
+  interval: ScholarBillingInterval
+): string | null {
+  return interval === "annual" ? scholarAnnualPriceId() : SCHOLAR_PRICE_ID;
+}
+
 export function scholarSessionParams(
   origin: string,
   userId: string,
   userEmail?: string | null,
-  returnTo: string = "/"
+  returnTo: string = "/",
+  opts: { interval?: ScholarBillingInterval; parentLink?: boolean } = {}
 ): Stripe.Checkout.SessionCreateParams {
   const base = origin.replace(/\/$/, "");
   const path = returnTo.startsWith("/") ? returnTo : "/";
+  const interval = opts.interval ?? "monthly";
+  const price = scholarPriceIdForInterval(interval);
+  if (!price) throw new Error("annual_price_not_configured");
   return {
     mode: "subscription",
-    line_items: [{ price: SCHOLAR_PRICE_ID, quantity: 1 }],
+    line_items: [{ price, quantity: 1 }],
     success_url: `${base}${path}?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${base}${path}?checkout=cancelled`,
-    metadata: { user_id: userId, plan: "scholar" },
+    metadata: {
+      user_id: userId,
+      plan: "scholar",
+      billing_interval: interval,
+      ...(opts.parentLink ? { parent_link: "1" } : {}),
+    },
+    subscription_data: {
+      metadata: { user_id: userId, plan: "scholar", billing_interval: interval },
+    },
     ...(userEmail ? { customer_email: userEmail } : {}),
   };
 }

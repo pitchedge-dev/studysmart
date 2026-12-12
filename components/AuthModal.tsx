@@ -2300,6 +2300,7 @@ export default function AuthModal({
                 </p>
               )}
               <div className="mt-2 flex flex-wrap items-start gap-2">
+                <a href="/upgrade-scholar" className="btn-primary btn-sm">Explore Scholar Benefits &amp; Upgrade →</a>
                 <ScholarCheckoutButton />
                 <ManageSubscriptionButton />
               </div>
