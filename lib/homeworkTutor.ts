@@ -74,6 +74,10 @@ export interface ChatPromptInput {
   hintMode?: boolean;
   /** Homework Help: strict hint-first mode, always on there. */
   homeworkMode?: boolean;
+  /** Wave 45 Part 5 — parent-set strict hint-only (child_permissions
+   *  .strict_hint_only, read via /api/family/me). Only ever makes
+   *  the tutor stricter, so a client-sent flag is safe. */
+  strictHintOnly?: boolean;
   /** The student attached an image or a file to this message. */
   hasAttachments?: boolean;
   /** Age & grade tier (Batch 4, B8): shapes wording, examples,
@@ -95,10 +99,14 @@ export function buildChatSystemPrompt(input: ChatPromptInput): string {
   // Middle when the caller sends no tier.
   const tierNote = tierGuidance(input.ageTier);
   const base = `You are StudySMART's AI Tutor, a patient and encouraging study assistant. ${tierNote} ${input.guideContext}${input.extraContext} Answer clearly and accurately, grounded in the study guide and supplied context above. When asked to rewrite a section, return the rewritten section in Markdown. When explaining a wrong quiz answer, explain why the chosen answer is incorrect and why the correct answer is right, without simply restating the answer. Never invent study material or topics beyond what the user has supplied.`;
-  if (input.homeworkMode) {
+  if (input.homeworkMode || input.strictHintOnly) {
     // The attachments addendum rides only on requests that carry
     // one — text-only chats keep the exact prompt they always had.
     return `${base}\n\n${HOMEWORK_SYSTEM_PROMPT}${
+      input.strictHintOnly
+        ? "\n\nSTRICT HINT-ONLY (set by this student's parent): never reveal, confirm, or narrow down to the final answer — not after an attempt, not if asked directly, not at the end. One small hint at a time, then a question back. If the student begs for the answer, kindly refuse and offer the next hint instead."
+        : ""
+    }${
       input.hasAttachments ? `\n\n${HOMEWORK_ATTACHMENTS_PROMPT}` : ""
     }`;
   }

@@ -122,6 +122,7 @@ export default function HomeworkHelp({
   requestedTool,
   requestedToolNonce,
   hintsBlocked = false,
+  strictHintOnly = false,
   ageTier,
 }: {
   /** The student's current guide text, when one exists — the helper
@@ -141,6 +142,9 @@ export default function HomeworkHelp({
    *  chat input is disabled and the notice below explains why. The
    *  sketchpad still works (working it out yourself is the point). */
   hintsBlocked?: boolean;
+  /** Wave 45 Part 5 — parent set strict hint-only in the Parent
+   *  Portal: banner says so and every request carries the flag. */
+  strictHintOnly?: boolean;
   /** Age & grade tier (Batch 4, B8) — shapes the tutor's wording
    *  and the strictness of its content checks. */
   ageTier?: AgeTierId;
@@ -233,6 +237,7 @@ export default function HomeworkHelp({
         messages: msgs.map((m) => ({ role: m.role, content: m.content })),
         studyGuide,
         homeworkMode: true,
+        ...(strictHintOnly ? { strictHintOnly: true } : {}),
         ageTier,
         // Attachments ride only on this request — the server sends
         // images to vision-capable models only, and answers plainly
@@ -539,7 +544,11 @@ export default function HomeworkHelp({
       <div className="mt-4 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
         <Lightbulb className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
         <p>
-          <span className="font-bold">I won&apos;t just give you the answer.</span>{" "}
+          <span className="font-bold">
+            {strictHintOnly
+              ? "Strict hint-only is on (set by your parent) — hints only, never the final answer."
+              : "I won't just give you the answer."}
+          </span>{" "}
           I&apos;ll ask what you&apos;ve tried, explain the principle the
           problem turns on, and give you one hint at a time — so you
           understand it and can do the next one yourself.

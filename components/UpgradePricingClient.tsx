@@ -55,7 +55,7 @@ export default function UpgradePricingClient() {
           <Crown className="h-3.5 w-3.5" /> UPGRADE &amp; PRICING
         </span>
         <h1 className="mt-4 text-4xl font-extrabold tracking-tight text-ink-900">
-          Unlock unlimited learning for you — or the whole family
+          Unlock Your Full Brainpower — Zero Limits, Zero Cheating Shortcuts
         </h1>
         <p className="mx-auto mt-3 max-w-2xl text-sm text-ink-500">
           Free forever with weekly allowances, Scholar for one learner at
