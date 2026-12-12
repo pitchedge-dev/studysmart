@@ -27,6 +27,10 @@ import {
 
 type AuthState = "loading" | "unconfigured" | "locked" | "authed";
 type School = { id: string; name: string; domain: string };
+type PilotSet = { setId: string; schoolName: string; status: string;
+  daysRemaining: number | null; expiresAt: string | null;
+  codes: { type: string; code: string; linked: number;
+           max: number | null; status: string }[] };
 
 const inputCls =
   "w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900";
@@ -40,6 +44,7 @@ export default function AdminCodesPage() {
   const [passcode, setPasscode] = useState("");
   const [authError, setAuthError] = useState("");
   const [rows, setRows] = useState<AdminCodeRow[]>([]);
+  const [pilotSets, setPilotSets] = useState<PilotSet[]>([]);
   const [schools, setSchools] = useState<School[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
@@ -68,6 +73,7 @@ export default function AdminCodesPage() {
         return;
       }
       setRows(body.rows ?? []);
+      setPilotSets(body.pilotSets ?? []);
       setSchools(body.schools ?? []);
       setWarnings(body.warnings ?? []);
     } catch {
@@ -113,6 +119,23 @@ export default function AdminCodesPage() {
     } catch {
       setAuthError("Couldn't check the passcode. Try again.");
     }
+  }
+
+  async function pilotAction(action: string, setId?: string) {
+    setBusyId(setId ?? action);
+    try {
+      const res = await fetch("/api/admin/codes", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, setId }) });
+      const body = await res.json().catch(() => null);
+      setNotice(body?.ok
+        ? action === "generate-outreach"
+          ? `Pilot sets ready for ${body.schools} outreach schools (${body.created} new).`
+          : `Done: ${action}.`
+        : body?.error ?? "That didn't work.");
+      if (body?.ok) void load();
+    } catch { setNotice("That didn't work — check your connection."); }
+    setBusyId(null);
   }
 
   const visible = useMemo(
@@ -293,6 +316,64 @@ export default function AdminCodesPage() {
           {notice}
         </p>
       )}
+
+      <section className="mt-6 rounded-xl border border-indigo-200 p-4">
+        <h2 className="text-base font-bold">Master pilot code sets (30-day)</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Every school&apos;s 4 codes (STU/TCH/ADM/TECH). The 30 days start
+          when the first code is activated and end together. Teachers cap
+          at 5 during pilot; paid schools have no limit.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button className={btnPrimary} disabled={busyId !== null}
+            onClick={() => pilotAction("generate-outreach")}>
+            Generate sets for all outreach schools
+          </button>
+          <button className={btnSmall} disabled={busyId !== null}
+            onClick={() => pilotAction("expire-sweep")}>
+            Run expiry sweep
+          </button>
+        </div>
+        {pilotSets.length === 0 ? (
+          <p className="mt-3 text-sm text-gray-500">
+            No pilot sets yet — generate them above (needs migration 0078 live).
+          </p>
+        ) : (
+          <div className="mt-4 space-y-3">
+            {pilotSets.map((set) => (
+              <div key={set.setId} className="rounded-lg border border-gray-200 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-sm">{set.schoolName}</strong>
+                  <span className="text-xs font-semibold uppercase">{set.status}</span>
+                  <span className="text-xs text-gray-500">
+                    {set.status === "paid" ? "Paid — no expiry"
+                      : set.daysRemaining === null ? "Not activated yet (30 days on first use)"
+                      : `${set.daysRemaining} days remaining`}
+                  </span>
+                  <span className="ml-auto flex gap-1">
+                    <button className={btnSmall} disabled={busyId !== null}
+                      onClick={() => pilotAction("extend", set.setId)}>Extend +30d</button>
+                    <button className={btnSmall} disabled={busyId !== null}
+                      onClick={() => pilotAction("renew", set.setId)}>Renew</button>
+                    <button className={btnSmall} disabled={busyId !== null}
+                      onClick={() => pilotAction("revoke-set", set.setId)}>Revoke</button>
+                  </span>
+                </div>
+                <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+                  {set.codes.map((c) => (
+                    <li key={c.code} className="flex justify-between gap-2">
+                      <code>{c.code}</code>
+                      <span className="text-xs text-gray-500">
+                        {c.linked} linked{c.max ? ` / ${c.max}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <section className="mt-6 rounded-xl border border-gray-200 p-4">
         <h2 className="text-base font-bold">Create a code</h2>

@@ -371,6 +371,11 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
       "I am emailing to pitch StudySMART as the only subscription {{SchoolName}} will ever need. We are currently offering a free 30-day test run for up to 5 teachers—I hope you will use the school code below and have a few of your teachers test it out before making a decision:",
       "",
       "Your School's 30-Day VIP Pilot Code: {{VIPCode}}",
+      "Your school's 4 role codes (each person uses their own — the 30 days start when the first code is activated):",
+      "Your School's Administration Code: {{AdminCode}}",
+      "Your School's Tech Department Code: {{TechCode}}",
+      "Your School's Teacher Code: {{TeacherCode}}",
+      "Your School's Student Code: {{StudentCode}}",
       "Private School Partner & Activation Page: {{SchoolsPartnerURL}}",
       "Full Walkthrough Demo Video: {{DemoVideoURL}}",
       "",
@@ -403,6 +408,12 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
       "",
       "Or activate your school's free 30-day pilot right away at {{SchoolsPartnerURL}} using code: {{VIPCode}}",
       "",
+      "Your school's 4 role codes (the 30 days start when the first code is activated):",
+      "Your School's Administration Code: {{AdminCode}}",
+      "Your School's Tech Department Code: {{TechCode}}",
+      "Your School's Teacher Code: {{TeacherCode}}",
+      "Your School's Student Code: {{StudentCode}}",
+      "",
       "Let me know what you think!",
       "",
       "Best,",
@@ -427,6 +438,12 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
       "One quick thing I forgot to mention: because StudySMART replaces separate tools for core academics (math, science, languages, essays) AND performing arts (band, orchestra, and choir in Music Studio), your Academic Dean and Performing Arts Chair can split the $299/month Founding Schools rate ($149.50/mo each) for unlimited building-wide access.",
       "",
       "Your free 30-day pilot code ({{VIPCode}}) is still active whenever a few teachers at {{SchoolName}} want to give it a test run: {{SchoolsPartnerURL}}",
+      "",
+      "Your school's 4 role codes (the 30 days start when the first code is activated):",
+      "Your School's Administration Code: {{AdminCode}}",
+      "Your School's Tech Department Code: {{TechCode}}",
+      "Your School's Teacher Code: {{TeacherCode}}",
+      "Your School's Student Code: {{StudentCode}}",
       "",
       "Thanks again for everything you do for your students!",
       "",
@@ -479,10 +496,11 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
 //   - Drip sends stay blocked as before: nothing goes out until the
 //     founder's demo email is saved AND OUTREACH_DEMO_VIDEO_URL is
 //     set AND the user clicks Start Campaign.
-// The DRIP_TEMPLATES steps 1–3 above are deliberately UNCHANGED:
-// the cold-pitch drip goes out BEFORE a school has role codes
-// (codes are generated on activation), so the codes must never
-// appear in the drip.
+// Wave 47 (Dec 12): founder directive — every outreach email now
+// carries the school's 4 pre-generated pilot codes (access_codes,
+// migration 0078). The rest of the verbatim wording is unchanged;
+// only the code block was added. The 30-day clock starts at first
+// activation, never at send.
 //
 // MECHANISM (one, pinned by lib/outreach.test.ts): each template
 // body is built by calling roleCodesBlock() with the four tag
@@ -766,7 +784,8 @@ export function renderDripTemplate(
           (line) =>
             !ROLE_CODE_BLOCK_LABELS.some((label) =>
               line.trimStart().startsWith(label)
-            )
+            ) &&
+            !line.trimStart().startsWith("Your school's 4 role codes")
         )
         .join("\n");
     }

@@ -12,6 +12,10 @@ import {
   ROLE_LABELS,
 } from "@/lib/roleCodes";
 import { classCodeFromName } from "@/lib/classCodes";
+import { groupPilotSets, type AccessCodeRow } from "@/lib/masterAccessCodes";
+import {
+  ensureOutreachPilotSets, expireAccessCodes,
+} from "@/lib/masterAccessCodesServer";
 
 /**
  * /api/admin/codes — Founder Master Code & QR Manager backend
@@ -205,7 +209,22 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, rows, schools, warnings });
+  // Wave 47 master pilot sets + linked counts (pre-0078: warning).
+  let pilotSets: ReturnType<typeof groupPilotSets> = [];
+  const access = await sb.from("access_codes").select("*")
+    .in("type", ["stu", "tch", "adm", "tech"]).limit(2000);
+  if (access.error) {
+    warnings.push(`access_codes unreadable (migration 0078?): ${access.error.message}`);
+  } else {
+    const { data: reds } = await sb.from("code_redemptions")
+      .select("code_id").limit(10000);
+    const counts = new Map<string, number>();
+    for (const r of reds ?? [])
+      counts.set(r.code_id, (counts.get(r.code_id) ?? 0) + 1);
+    pilotSets = groupPilotSets(((access.data ?? []) as AccessCodeRow[])
+      .map((r) => ({ ...r, linked_count: counts.get(r.id) ?? 0 })));
+  }
+  return NextResponse.json({ ok: true, rows, schools, warnings, pilotSets });
 }
 
 async function readBody(req: NextRequest): Promise<Record<string, unknown>> {
@@ -234,6 +253,32 @@ export async function POST(req: NextRequest) {
     );
   }
   const body = await readBody(req);
+  // Wave 47 pilot-set controls.
+  const action = typeof body.action === "string" ? body.action : "";
+  if (action === "generate-outreach") {
+    const r = await ensureOutreachPilotSets(sb);
+    return r.ok ? NextResponse.json({ ...r, ok: true })
+      : fail("access_codes isn't live yet — apply migration 0078 first.", 503);
+  }
+  if (action === "expire-sweep") {
+    const r = await expireAccessCodes(sb);
+    return NextResponse.json({ ok: r.ok, expired: r.expired });
+  }
+  if (["extend", "renew", "revoke-set"].includes(action)) {
+    const setId = typeof body.setId === "string" ? body.setId : "";
+    if (!setId) return fail("Say which school set.");
+    const patch = action === "revoke-set"
+      ? { status: "revoked" }
+      : action === "extend"
+        ? { status: "active",
+            expires_at: new Date(Date.now() + 30 * 864e5).toISOString() }
+        : { status: "active", activated_at: null, expires_at: null };
+    const { error } = await sb.from("access_codes")
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq("set_id", setId);
+    if (error) return fail(error.message, 500);
+    return NextResponse.json({ ok: true, action });
+  }
   const kind = body.kind;
   if (!isAdminCodeKind(kind)) return fail("Choose a code type to create.");
 
@@ -366,6 +411,32 @@ export async function DELETE(req: NextRequest) {
     );
   }
   const body = await readBody(req);
+  // Wave 47 pilot-set controls.
+  const action = typeof body.action === "string" ? body.action : "";
+  if (action === "generate-outreach") {
+    const r = await ensureOutreachPilotSets(sb);
+    return r.ok ? NextResponse.json({ ...r, ok: true })
+      : fail("access_codes isn't live yet — apply migration 0078 first.", 503);
+  }
+  if (action === "expire-sweep") {
+    const r = await expireAccessCodes(sb);
+    return NextResponse.json({ ok: r.ok, expired: r.expired });
+  }
+  if (["extend", "renew", "revoke-set"].includes(action)) {
+    const setId = typeof body.setId === "string" ? body.setId : "";
+    if (!setId) return fail("Say which school set.");
+    const patch = action === "revoke-set"
+      ? { status: "revoked" }
+      : action === "extend"
+        ? { status: "active",
+            expires_at: new Date(Date.now() + 30 * 864e5).toISOString() }
+        : { status: "active", activated_at: null, expires_at: null };
+    const { error } = await sb.from("access_codes")
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq("set_id", setId);
+    if (error) return fail(error.message, 500);
+    return NextResponse.json({ ok: true, action });
+  }
   const kind = body.kind;
   const id = typeof body.id === "string" ? body.id : "";
   if (!isAdminCodeKind(kind) || !id) {

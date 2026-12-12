@@ -46,6 +46,7 @@ import {
   runScheduledCronJobs,
 } from "@/lib/ai/dailyRun";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { ensurePilotSet, expireAccessCodes } from "@/lib/masterAccessCodesServer";
 
 /**
  * /api/outreach/drip — 3-step email drip: dry-run list + send engine.
@@ -282,7 +283,13 @@ async function dueDrafts(
     if (await alreadySentStep(sb, row.id, step)) continue; // dedup guard
     const template = templates.find((t) => t.step === step);
     if (!template) continue;
-    const rendered = renderDripTemplate(template, row, {
+    // Wave 47: every email carries the school's 4 pilot codes.
+    // Ensure the set exists (idempotent); pre-0078 the block is
+    // omitted by the renderer rather than faked.
+    const pilot = await ensurePilotSet(sb, { schoolName: row.name,
+      outreachSchoolId: row.id, domain: row.domain || null });
+    const rendered = renderDripTemplate(template,
+      { ...row, roleCodes: pilot.codes }, {
       demoVideoUrl: demoVideoUrl(),
       partnerLink: partnerLink(),
     });
@@ -585,7 +592,13 @@ export async function GET(req: NextRequest) {
   if (scheduled) {
     const { templates, saved } = await loadTemplates(sb);
     return runScheduledCronJobs({
-      runHealthCheck: () => runDailyHealthCheckSafe("cron"),
+      runHealthCheck: async () => {
+        // Wave 47: daily pilot-expiry sweep rides the one Hobby
+        // cron (hourly sweep impossible on Hobby; redeem/read
+        // checks enforce the exact 30-day boundary regardless).
+        await expireAccessCodes(sb).catch(() => null);
+        return runDailyHealthCheckSafe("cron");
+      },
       sendDrip: () => executeSend(sb, templates, saved, new Date(), false, false),
     });
   }

@@ -517,6 +517,8 @@ export type AuditContact = {
   region: string;
   vipCode: string;
   sourceUrl: string;
+  roleCodes?: { student: string; teacher: string;
+                admin: string; tech: string };
 };
 
 export type ContactAudit = {
@@ -657,6 +659,7 @@ export function auditRenderedTemplates(
           first_name: contact.firstName,
           role: contact.role,
           vip_code: contact.vipCode,
+          roleCodes: contact.roleCodes,
         },
         { partnerLink: urls.partnerLink, demoVideoUrl: urls.demoVideoUrl }
       );

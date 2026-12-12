@@ -14,6 +14,7 @@ import {
 } from "@/lib/scholarCodes";
 import { getSupabase, getSupabaseServiceRole } from "@/lib/supabase";
 import { ensureFamilyGroup, type FamilyGroupClient } from "@/lib/familyGroupServer";
+import { markSchoolPaid } from "@/lib/masterAccessCodesServer";
 
 export const maxDuration = 30;
 
@@ -191,7 +192,13 @@ export async function POST(req: NextRequest) {
         p_user_id: userId,
         p_extra_domains: domains.slice(1),
       });
-      if (!error) return { ok: true };
+      if (!error) {
+        // Wave 47: paid school — ensure its 4-code set and lift
+        // the 30-day pilot limit permanently (best-effort).
+        if (serviceRole) await markSchoolPaid(serviceRole, schoolName,
+          null, domains[0]).catch(() => null);
+        return { ok: true };
+      }
       console.error("[checkout webhook] school registration rpc failed:", error.message);
       return { ok: false, reason: error.message };
     },

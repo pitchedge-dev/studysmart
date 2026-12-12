@@ -414,14 +414,24 @@ function sqlLiterals(file: string): string[] {
   }
   return literals;
 }
+// Wave 47: founder directive adds ONLY the 4-code block to each
+// email; stripping those lines must reproduce 0033/0036 verbatim.
+const stripCodeBlock = (body: string) => body.split("\n").filter((l) =>
+  !l.startsWith("Your school's 4 role codes") &&
+  !/^Your School's (Administration|Tech Department|Teacher|Student) Code:/.test(l))
+  .join("\n").replace(/\n{3,}/g, "\n\n");
+for (const t of DRIP_TEMPLATES)
+  assert.ok(t.body.includes("{{StudentCode}}") &&
+            t.body.includes("{{TeacherCode}}"));
 const step1Literals = sqlLiterals("supabase/migrations/0033_outreach_step1_template.sql");
-assert.deepEqual(step1Literals, [DRIP_TEMPLATES[0].subject, DRIP_TEMPLATES[0].body]);
+assert.deepEqual(step1Literals,
+  [DRIP_TEMPLATES[0].subject, stripCodeBlock(DRIP_TEMPLATES[0].body)]);
 const step23Literals = sqlLiterals("supabase/migrations/0036_outreach_templates_steps_2_3.sql");
 assert.deepEqual(step23Literals, [
   DRIP_TEMPLATES[1].subject,
-  DRIP_TEMPLATES[1].body,
+  stripCodeBlock(DRIP_TEMPLATES[1].body),
   DRIP_TEMPLATES[2].subject,
-  DRIP_TEMPLATES[2].body,
+  stripCodeBlock(DRIP_TEMPLATES[2].body),
 ]);
 
 console.log("lib/outreachLaunch.test.ts: all assertions passed");

@@ -130,6 +130,44 @@ export async function POST(req: NextRequest) {
       SCHOLAR_REDEEM_MESSAGES[reason] ?? SCHOLAR_REDEEM_MESSAGES["redeem-failed"] });
   }
 
+  // Wave 47: master access_codes first (pilot sets + SCH mirrors).
+  // not-recognised / pre-0078 falls through to legacy tables so
+  // TEST-* and older codes keep working.
+  {
+    const { data, error } = await sb.rpc("redeem_access_code",
+      { p_code: detected.code });
+    const r = (data ?? {}) as { ok?: unknown; reason?: unknown;
+      role?: unknown; school_id?: unknown; school_name?: unknown };
+    if (!error && r.ok === true) {
+      if (typeof r.school_id === "string" && r.school_id) {
+        const service = getSupabaseServiceRole();
+        const outcome = await createMembershipForVerifiedCode(
+          rpcCallerFor(sb), service ? rpcCallerFor(service) : null,
+          user.id, r.school_id, (r.role as OnboardingRole) ?? "student",
+          detected.code, service ? directStoreFor(service) : null);
+        if (!outcome.created) {
+          return NextResponse.json({ ok: false,
+            message: membershipFailureMessage(outcome.reason) });
+        }
+        const redirect = detected.kind === "school-teacher" ? "/teacher"
+          : detected.kind === "school-admin" ? "/school-admin"
+          : detected.kind === "school-tech" ? "/tech" : "/";
+        return NextResponse.json({ ok: true, kind: detected.kind, redirect,
+          message: `You're connected to ${typeof r.school_name === "string" ? r.school_name : "your school"} — welcome in.` });
+      }
+    } else if (!error && r.reason === "pilot-expired") {
+      return NextResponse.json({ ok: false, kind: detected.kind,
+        redirect: "/pilot-ended",
+        message: "Your 30-Day School Pilot Has Ended — Upgrade to the $299/mo ($2,999/yr) Founding School Plan to Continue" });
+    } else if (!error && r.reason === "seat-cap-reached") {
+      return NextResponse.json({ ok: false,
+        message: "This pilot already has 5 teachers linked — the pilot allowance is full. Upgrading to the paid school plan removes the cap." });
+    } else if (!error && r.reason === "revoked") {
+      return NextResponse.json({ ok: false,
+        message: "That code has been revoked — ask your school for a current code." });
+    }
+  }
+
   // School role codes: verify, then reuse membership creation.
   const { data, error } = await sb.rpc("verify_school_role_code", { p_code: detected.code });
   if (error) {

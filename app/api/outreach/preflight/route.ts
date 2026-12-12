@@ -25,6 +25,7 @@ import {
   loadSuppressions,
   serviceRoleClient,
 } from "@/lib/outreachServer";
+import { ensurePilotSet } from "@/lib/masterAccessCodesServer";
 
 /**
  * /api/outreach/preflight — launch pre-flight banner data + the
@@ -82,6 +83,14 @@ export async function GET(req: NextRequest) {
   const { schools, error } = await loadAllSchools(sb);
   const { templates: savedTemplates, saved } = await loadSavedTemplates(sb);
   const templates = saved && savedTemplates ? savedTemplates : DRIP_TEMPLATES;
+  // Wave 47: ensure each school's pilot set, render with real codes.
+  const pilotBySchool = new Map<string, AuditContact["roleCodes"]>();
+  for (const row of schools) {
+    if (pilotBySchool.has(row.name)) continue;
+    const pilot = await ensurePilotSet(sb, { schoolName: row.name,
+      outreachSchoolId: row.id, domain: row.domain || null });
+    pilotBySchool.set(row.name, pilot.codes);
+  }
   const contacts: AuditContact[] = schools.map((row) => ({
     schoolName: row.name,
     contactName: row.contact_name,
@@ -92,6 +101,7 @@ export async function GET(req: NextRequest) {
     region: row.region,
     vipCode: row.vip_code,
     sourceUrl: row.source_url,
+    roleCodes: pilotBySchool.get(row.name),
   }));
   const audit = auditContacts(contacts, []);
   const renderAudit = auditRenderedTemplates(contacts, templates, {
