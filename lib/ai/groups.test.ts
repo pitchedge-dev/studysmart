@@ -68,11 +68,11 @@ function main() {
   // one group, no unknown ids. ---
   assert.deepEqual(validateGroupMapping(), []);
 
-  // --- All 24 services are covered, each exactly once. ---
+  // --- All 25 services are covered, each exactly once. ---
   const mapped = SECTION_GROUPS.flatMap((g) => g.serviceIds);
   assert.equal(mapped.length, AI_SERVICES.length);
-  assert.equal(mapped.length, 24);
-  assert.equal(new Set(mapped).size, 24);
+  assert.equal(mapped.length, 25);
+  assert.equal(new Set(mapped).size, 25);
   for (const service of AI_SERVICES) {
     assert.ok(mapped.includes(service.id), `${service.id} is unmapped`);
     assert.ok(groupForService(service.id) !== null);
@@ -80,7 +80,7 @@ function main() {
 
   // --- Group sizes match the documented mapping. ---
   const sizes = new Map(SECTION_GROUPS.map((g) => [g.id, g.serviceIds.length]));
-  assert.equal(sizes.get("study-guide"), 6);
+  assert.equal(sizes.get("study-guide"), 7);
   assert.equal(sizes.get("homework-hints"), 5);
   assert.equal(sizes.get("essay-grader"), 3);
   assert.equal(sizes.get("arena"), 4);
@@ -124,7 +124,7 @@ function main() {
   ]);
   assert.equal(summaries.length, 8);
   const studyGuide = summaries.find((s) => s.groupId === "study-guide")!;
-  assert.equal(studyGuide.totalServices, 6);
+  assert.equal(studyGuide.totalServices, 7);
   assert.equal(studyGuide.readyCount, 1);
   const speed = studyGuide.gates.find((g) => g.gate === "speed")!;
   assert.equal(speed.status, "fail");

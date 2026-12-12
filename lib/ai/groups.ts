@@ -59,10 +59,11 @@ export type SectionGroup = {
 };
 
 /**
- * The 24 services mapped onto the 8 sections (user spec, Dec 7):
+ * The 25 services mapped onto the 8 sections (user spec, Dec 7; image-extraction added Wave 41):
  *
- *  Study Guide AI (6): guide-generation, builder-bot,
- *    guide-extras, concept-map, panic-mode, syllabus-scan.
+ *  Study Guide AI (7): guide-generation, builder-bot,
+ *    guide-extras, concept-map, panic-mode, syllabus-scan,
+ *    image-extraction.
  *  Hint-Only Homework & Math Scratchpad AI (5): tutor-chat,
  *    homework-tools, check-lines, check-reasoning, snap-to-solve.
  *  Essay Rubric Grader AI (3): feedback, teach-back, debate.
@@ -87,6 +88,7 @@ export const SECTION_GROUPS: SectionGroup[] = [
       "concept-map",
       "panic-mode",
       "syllabus-scan",
+      "image-extraction",
     ],
   },
   {

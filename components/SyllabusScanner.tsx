@@ -3,6 +3,22 @@
 import { useRef, useState } from "react";
 import { CalendarDays, Camera, Loader2 } from "lucide-react";
 import { daysUntil, type SyllabusDate } from "@/lib/syllabus";
+import {
+  processHomeworkFile,
+  type PreparedAttachment,
+} from "@/lib/homeworkUploads";
+import {
+  batchErrorMessage,
+  processFilesInBatch,
+  type BatchProgress,
+} from "@/lib/imageUploadBatch";
+import UploadProgressBar from "./UploadProgressBar";
+import { ExtractionProgressBar } from "./ImageBatchStatus";
+import {
+  extractImagesInChunks,
+  type ExtractionProgress,
+} from "@/lib/extractImagesClient";
+import { includedImagesCopy } from "@/lib/imageBatch100";
 
 /**
  * Syllabus Scanner (Batch 3, item 3).
@@ -27,6 +43,10 @@ export default function SyllabusScanner({
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
+  const [extractionProgress, setExtractionProgress] =
+    useState<ExtractionProgress | null>(null);
+  const [imageNote, setImageNote] = useState<string | null>(null);
 
   async function scan(payload: { text?: string; image?: string }) {
     setLoading(true);
@@ -55,15 +75,60 @@ export default function SyllabusScanner({
     }
   }
 
-  function handlePhoto(file: File | undefined) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result ?? "");
-      void scan({ image: dataUrl });
-    };
-    reader.onerror = () => setError("Could not read that photo.");
-    reader.readAsDataURL(file);
+  /** Photos of the syllabus — one page or 100+. One photo keeps the
+   *  direct vision scan; many are read in chunks first and the
+   *  combined transcription is scanned for dates, so every page
+   *  contributes and unread pages are named. */
+  async function handlePhotos(files: FileList | null) {
+    if (!files || files.length === 0 || loading) return;
+    setError(null);
+    setImageNote(null);
+    const incoming = Array.from(files);
+    const { values, errors } = await processFilesInBatch<
+      File,
+      PreparedAttachment
+    >(
+      incoming,
+      async (file) => {
+        const result = await processHomeworkFile(file, incoming.length);
+        if ("error" in result) return { error: result.error };
+        if (result.attachment.kind !== "image" || !result.attachment.dataUrl) {
+          return { error: `"${file.name}" is not an image — photograph the syllabus instead.` };
+        }
+        return { value: result.attachment };
+      },
+      setUploadProgress,
+    );
+    setUploadProgress(null);
+    const notice = batchErrorMessage(errors);
+    if (notice) setError(notice);
+    const staged = values.map((a) => ({
+      name: a.name,
+      dataUrl: a.dataUrl as string,
+    }));
+    if (staged.length === 0) return;
+    if (staged.length === 1) {
+      void scan({ image: staged[0].dataUrl });
+      return;
+    }
+    setLoading(true);
+    try {
+      const extracted = await extractImagesInChunks(staged, {
+        purpose: "syllabus",
+        onProgress: setExtractionProgress,
+      });
+      setExtractionProgress(null);
+      setImageNote(includedImagesCopy(extracted.accounting, "Read"));
+      if (extracted.accounting.included === 0) {
+        setError(includedImagesCopy(extracted.accounting, "Read"));
+        setLoading(false);
+        return;
+      }
+      setLoading(false);
+      void scan({ text: extracted.text });
+    } finally {
+      setExtractionProgress(null);
+    }
   }
 
   return (
@@ -72,19 +137,23 @@ export default function SyllabusScanner({
         <CalendarDays className="h-5 w-5 text-brand-600" /> Syllabus Scanner
       </p>
       <p className="mt-1 text-sm font-medium text-ink-500">
-        Upload a photo of your syllabus or paste its text — every quiz, test and project date comes out with a
+        Upload photos of your syllabus (every page is read) or paste its text — every quiz, test and project date comes out with a
         countdown. Dates are only ever read from your syllabus, never guessed.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" onClick={() => fileInputRef.current?.click()} className="btn-secondary text-xs">
-          <Camera className="h-4 w-4" /> Upload syllabus photo
+          <Camera className="h-4 w-4" /> Upload syllabus photos (100+ OK)
         </button>
         <input
           ref={fileInputRef}
           type="file"
           accept="image/*"
+          multiple
           className="hidden"
-          onChange={(e) => handlePhoto(e.target.files?.[0])}
+          onChange={(e) => {
+            void handlePhotos(e.target.files);
+            e.target.value = "";
+          }}
         />
       </div>
       <textarea
@@ -103,6 +172,11 @@ export default function SyllabusScanner({
         {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarDays className="h-4 w-4" />}
         Scan for dates
       </button>
+      <UploadProgressBar progress={uploadProgress} />
+      <ExtractionProgressBar progress={extractionProgress} />
+      {imageNote && (
+        <p className="mt-2 text-xs font-semibold text-ink-600" role="status">{imageNote}</p>
+      )}
       {loading && <p className="mt-2 text-sm font-medium text-ink-500">Reading your syllabus…</p>}
       {error && <p className="mt-2 text-sm font-medium text-red-600">{error}</p>}
       {note && <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">{note}</p>}

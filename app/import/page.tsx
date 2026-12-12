@@ -29,6 +29,22 @@ import {
   type ImportDestination,
   type ImportReceiveStatus,
 } from "@/lib/bookmarklet";
+import {
+  processHomeworkFile,
+  type PreparedAttachment,
+} from "@/lib/homeworkUploads";
+import {
+  batchErrorMessage,
+  processFilesInBatch,
+  type BatchProgress,
+} from "@/lib/imageUploadBatch";
+import UploadProgressBar from "@/components/UploadProgressBar";
+import { ExtractionProgressBar } from "@/components/ImageBatchStatus";
+import {
+  extractImagesInChunks,
+  type ExtractionProgress,
+} from "@/lib/extractImagesClient";
+import { includedImagesCopy } from "@/lib/imageBatch100";
 
 /**
  * /import — the bookmarklet receiver (Wave 15 Job 4).
@@ -88,6 +104,14 @@ function ImportReceiver() {
   const [text, setText] = useState("");
   const [truncated, setTruncated] = useState(false);
   const [isBookmarklet, setIsBookmarklet] = useState(false);
+  // Wave 41 Job A — 100+ photos imported here are read in chunks
+  // and their text joins the import text below.
+  const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
+  const [extractionProgress, setExtractionProgress] =
+    useState<ExtractionProgress | null>(null);
+  const [imageNote, setImageNote] = useState<string | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const receivedRef = useRef(false);
   const mountedAtRef = useRef(Date.now());
   const readyIntervalRef = useRef<number | null>(null);
@@ -244,6 +268,80 @@ function ImportReceiver() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** Pick photos (100+ welcome): compress in a batch, read in
+   *  chunks, append the extracted text to the import text. Every
+   *  photo is read or plainly named as unread. The import text cap
+   *  (100,000 chars) still applies and is stated when it bites. */
+  async function onPickImages(files: FileList | null) {
+    if (!files || files.length === 0 || imageBusy) return;
+    setImageBusy(true);
+    setImageNote(null);
+    try {
+      const incoming = Array.from(files);
+      const { values, errors } = await processFilesInBatch<
+        File,
+        PreparedAttachment
+      >(
+        incoming,
+        async (file) => {
+          const result = await processHomeworkFile(file, incoming.length);
+          if ("error" in result) return { error: result.error };
+          if (result.attachment.kind !== "image" || !result.attachment.dataUrl) {
+            return {
+              error: `"${file.name}" is not an image — import photos here, or paste text above.`,
+            };
+          }
+          return { value: result.attachment };
+        },
+        setUploadProgress,
+      );
+      setUploadProgress(null);
+      const staged = values.map((a) => ({
+        name: a.name,
+        dataUrl: a.dataUrl as string,
+      }));
+      const notes: string[] = [];
+      const stagingNotice = batchErrorMessage(errors);
+      if (stagingNotice) notes.push(stagingNotice);
+      if (staged.length > 0) {
+        const extracted = await extractImagesInChunks(staged, {
+          purpose: "notes",
+          onProgress: setExtractionProgress,
+        });
+        setExtractionProgress(null);
+        notes.push(includedImagesCopy(extracted.accounting, "Read"));
+        if (extracted.text) {
+          const combined = [text.trim(), extracted.text]
+            .filter(Boolean)
+            .join("\n\n--- Read from your photos ---\n");
+          const capped = capImportText(combined);
+          setText(capped.text);
+          setTruncated(capped.truncated);
+          if (capped.truncated) {
+            notes.push(
+              "The import text is capped at 100,000 characters, so the end of the read text was cut — split very large photo sets into two imports to use it all.",
+            );
+          }
+          try {
+            saveImportedText(window.sessionStorage, {
+              title: payload?.title ?? "",
+              url: payload?.url ?? "",
+              text: capped.text,
+              source: payload?.source ?? "selection",
+            });
+          } catch {
+            // Storage unavailable — the box still works.
+          }
+        }
+      }
+      if (notes.length > 0) setImageNote(notes.join(" "));
+    } finally {
+      setUploadProgress(null);
+      setExtractionProgress(null);
+      setImageBusy(false);
+    }
+  }
+
   function go(destination: ImportDestination) {
     const body = text.trim();
     if (!body) return;
@@ -361,6 +459,34 @@ function ImportReceiver() {
                 ? " — this page was longer than we keep, so the text was capped; the start is intact."
                 : ""}
             </p>
+            <div className="mt-3">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={imageBusy}
+                onClick={() => imageInputRef.current?.click()}
+              >
+                {imageBusy ? "Reading your photos…" : "Add photos of notes (100+ OK)"}
+              </button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  void onPickImages(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <UploadProgressBar progress={uploadProgress} />
+              <ExtractionProgressBar progress={extractionProgress} />
+              {imageNote && (
+                <p className="mt-2 text-xs font-semibold text-ink-600" role="status">
+                  {imageNote}
+                </p>
+              )}
+            </div>
           </div>
 
           <div>

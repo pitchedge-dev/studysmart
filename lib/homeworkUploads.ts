@@ -33,9 +33,9 @@
  */
 
 import {
-  IMAGE_COMPRESSION_STEPS,
-  IMAGE_TARGET_DATA_URL_CHARS,
-} from "./imageUploadBatch";
+  compressionStepsForBatch,
+  perImageBudgetChars,
+} from "./imageBatch100";
 
 export type ChatAttachmentKind = "image" | "text" | "pdf";
 
@@ -400,14 +400,21 @@ function loadImage(file: File): Promise<HTMLImageElement> {
  *  still of its first frame, and PNG transparency is flattened —
  *  both are fine for a photo of homework, and the payload stays
  *  small enough to send with the chat message. */
-export async function resizeImageToDataUrl(file: File): Promise<string> {
+export async function resizeImageToDataUrl(
+  file: File,
+  batchCount: number = 1,
+): Promise<string> {
   const img = await loadImage(file);
-  // Compression ladder (Wave 38 Job C): step size/quality down
-  // until the data URL fits the per-image target, so even a huge
-  // original photo sends. The last step's output is returned
-  // as-is; the server cap error then names the file plainly.
+  // Compression ladder (Wave 38 Job C, scaled Wave 41 Job A): step
+  // size/quality down until the data URL fits the per-image budget
+  // for this batch size — a 100-photo batch compresses each photo
+  // harder than a single upload, so the staged payload and every
+  // chunk request stay bounded (lib/imageBatch100.ts). The last
+  // step's output is returned as-is; the server cap error then
+  // names the file plainly.
+  const targetChars = perImageBudgetChars(batchCount);
   let last = "";
-  for (const step of IMAGE_COMPRESSION_STEPS) {
+  for (const step of compressionStepsForBatch(batchCount)) {
     const longest = Math.max(img.naturalWidth, img.naturalHeight);
     const scale = longest > step.maxLongEdge ? step.maxLongEdge / longest : 1;
     const width = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -419,7 +426,7 @@ export async function resizeImageToDataUrl(file: File): Promise<string> {
     if (!ctx) throw new Error("That image couldn't be opened.");
     ctx.drawImage(img, 0, 0, width, height);
     last = canvas.toDataURL("image/jpeg", step.quality);
-    if (last.length <= IMAGE_TARGET_DATA_URL_CHARS) return last;
+    if (last.length <= targetChars) return last;
   }
   return last;
 }
@@ -455,14 +462,15 @@ export async function resizeImageToThumbnailDataUrl(file: File): Promise<string>
  *  error, not an empty attachment — the UI tells the student to
  *  take a photo of the page instead. */
 export async function processHomeworkFile(
-  file: File
+  file: File,
+  batchCount: number = 1
 ): Promise<{ attachment: PreparedAttachment } | { error: string }> {
   const invalid = validateAttachmentFile(file);
   if (invalid) return { error: invalid };
   const lower = file.name.toLowerCase();
   try {
     if (SUPPORTED_IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-      const dataUrl = await resizeImageToDataUrl(file);
+      const dataUrl = await resizeImageToDataUrl(file, batchCount);
       return { attachment: { kind: "image", name: file.name, dataUrl } };
     }
     if (lower.endsWith(".pdf")) {

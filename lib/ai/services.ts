@@ -261,6 +261,16 @@ export const AI_SERVICES: AiServiceDefinition[] = [
     description: "Guide extras: relevel, spot-the-lie, career links, what-if, compare, hints.",
   },
   {
+    id: "image-extraction",
+    name: "Image Extraction AI",
+    category: "reasoning",
+    weight: "heavy",
+    concurrency: 3,
+    cacheable: false,
+    description:
+      "Reads uploaded photos in chunks (100+ image batches) and transcribes them for generation.",
+  },
+  {
     id: "default",
     name: "Study AI",
     category: "chat",
@@ -323,6 +333,7 @@ export const ROUTE_SERVICE_MAP: Record<string, AiServiceId> = {
   "/api/panic": "panic-mode",
   "/api/personalized-practice": "personalized-practice",
   "/api/transcribe": "transcribe",
+  "/api/extract-images": "image-extraction",
 };
 
 /** Service for a route path, or "default" when the route has no dedicated service. */

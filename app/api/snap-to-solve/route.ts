@@ -69,8 +69,19 @@ export async function POST(req: NextRequest) {
   let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
-    const { image, topic, ageTier } = body as { image?: string; topic?: string; ageTier?: string };
-    if (typeof image !== "string" || !image.startsWith("data:image/")) {
+    const { image, extractedText, topic, ageTier } = body as {
+      image?: string;
+      /** Wave 41 Job A: many photos read in chunks client-side via
+       *  /api/extract-images; their combined transcription (questions,
+       *  student work, teacher marks) arrives as text instead. */
+      extractedText?: string;
+      topic?: string;
+      ageTier?: string;
+    };
+    const hasImage = typeof image === "string" && image.startsWith("data:image/");
+    const hasText =
+      typeof extractedText === "string" && extractedText.trim().length > 0;
+    if (!hasImage && !hasText) {
       return NextResponse.json({ error: "Send a photo of your graded work as an image." }, { status: 400 });
     }
     // Snap-to-Solve reads a photo of graded work — vision plus
@@ -78,12 +89,12 @@ export async function POST(req: NextRequest) {
     // Complex with vision models first.
     const serviceTier = dispatch({
       serviceId: "snap-to-solve",
-      hasImage: true,
+      hasImage,
       needsMultiStep: true,
     }).tier;
     const models = serviceModels("snap-to-solve", {
       tier: serviceTier,
-      needsVision: true,
+      needsVision: hasImage,
     });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
@@ -115,10 +126,17 @@ export async function POST(req: NextRequest) {
               messages: [
                 {
                   role: "user",
-                  content: [
-                    { type: "text", text: "This is my graded work — which questions did I get wrong, and why?" },
-                    { type: "image", image },
-                  ],
+                  content: hasImage
+                    ? [
+                        { type: "text" as const, text: "This is my graded work — which questions did I get wrong, and why?" },
+                        { type: "image" as const, image: image as string },
+                      ]
+                    : [
+                        {
+                          type: "text" as const,
+                          text: `This is a transcription of my graded work, read from my photos (questions, my written work, and my teacher's marks). Which questions did I get wrong, and why?\n\n${(extractedText as string).slice(0, 200000)}`,
+                        },
+                      ],
                 },
               ],
               maxTokens: 4096,

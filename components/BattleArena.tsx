@@ -106,6 +106,18 @@ import {
   type BatchProgress,
 } from "@/lib/imageUploadBatch";
 import UploadProgressBar from "@/components/UploadProgressBar";
+import {
+  ExtractionProgressBar,
+  StagedImagesSummary,
+} from "@/components/ImageBatchStatus";
+import {
+  extractImagesInChunks,
+  type ExtractionProgress,
+} from "@/lib/extractImagesClient";
+import {
+  includedImagesCopy,
+  needsChunkedExtraction,
+} from "@/lib/imageBatch100";
 import { safeDisplayName } from "@/lib/nameFilter";
 import {
   processHomeworkFile,
@@ -660,6 +672,17 @@ export default function BattleArena({
   >([]);
   const [arenaFileNotice, setArenaFileNotice] = useState<string | null>(null);
   const [arenaUploadProgress, setArenaUploadProgress] = useState<BatchProgress | null>(null);
+  // Wave 41 Job A — 100+ photos: chunked-read progress + accounting;
+  // cache so concepts -> full game doesn't re-read the same photos.
+  const [extractionProgress, setExtractionProgress] =
+    useState<ExtractionProgress | null>(null);
+  const [imageIncludedNote, setImageIncludedNote] = useState<string | null>(null);
+  const extractionCacheRef = useRef<{
+    key: string;
+    text: string;
+    note: string;
+    included: number;
+  } | null>(null);
   // Publishing: the saved row id for the game on screen (set when a
   // generated game is auto-saved), and whether that game is published.
   const [savedGameRowId, setSavedGameRowId] = useState<string | null>(null);
@@ -1304,6 +1327,78 @@ export default function BattleArena({
     return `${source}${extra}`.slice(0, 200000);
   }
 
+  /**
+   * Wave 41 Job A — the image parts of one Arena request. Small
+   * sets ride inline as before (the route's vision read). A large
+   * set (100+ photos, or over the body budget) is read in chunks
+   * first and the combined extracted text joins the source, so
+   * every photo contributes to templates, concepts and the full
+   * game alike. The extraction is cached: concepts -> full game
+   * reuses it instead of re-reading 100 photos. Throws plainly
+   * when no photo could be read and there is no other material.
+   */
+  async function arenaRequestParts(source: string): Promise<{
+    source: string;
+    images?: string[];
+    imageThumbs?: string[];
+  }> {
+    const base = sourceWithUploads(source);
+    if (!needsChunkedExtraction(arenaImages)) {
+      if (arenaImages.length > 0) {
+        setImageIncludedNote(
+          includedImagesCopy({
+            picked: arenaImages.length,
+            included: arenaImages.length,
+            errors: [],
+          }),
+        );
+      }
+      return {
+        source: base,
+        images:
+          arenaImages.length > 0
+            ? arenaImages.map((i) => i.dataUrl)
+            : undefined,
+        imageThumbs: arenaImages.some((i) => i.thumbUrl)
+          ? arenaImages.map((i) => i.thumbUrl)
+          : undefined,
+      };
+    }
+    const cacheKey = arenaImages
+      .map((i) => `${i.name}:${i.dataUrl.length}`)
+      .join("|");
+    let cached = extractionCacheRef.current;
+    if (cached?.key !== cacheKey) {
+      const extracted = await extractImagesInChunks(arenaImages, {
+        purpose: "notes",
+        onProgress: setExtractionProgress,
+      });
+      setExtractionProgress(null);
+      cached = {
+        key: cacheKey,
+        text: extracted.text,
+        note: includedImagesCopy(extracted.accounting),
+        included: extracted.accounting.included,
+      };
+      extractionCacheRef.current = cached;
+    }
+    setImageIncludedNote(cached.note);
+    if (cached.included === 0 && !base.trim()) {
+      throw new Error(cached.note);
+    }
+    const combined = [base, cached.text]
+      .filter(Boolean)
+      .join("\n\n--- Read from your photos ---\n");
+    if (combined.length > 200000) {
+      // Honest ceiling: the game source is capped at 200k chars —
+      // say so instead of silently truncating the last pages.
+      setImageIncludedNote(
+        `${cached.note} The read text was very long, so the game uses the first 200,000 characters of it.`,
+      );
+    }
+    return { source: combined.slice(0, 200000) };
+  }
+
   /** Start the Arena from a guide export: carry the guide's options over
    *  (level, timing, study time → length), then ask how many people
    *  are playing (Wave 9, item 4d) BEFORE building — the game is
@@ -1378,14 +1473,18 @@ export default function BattleArena({
     // Wave 38 Job C — no image-count cap, no total-size rejection:
     // batch with progress, images compressed, every file staged
     // or plainly errored (all errors shown).
+    const incoming = Array.from(files);
+    const batchCount =
+      arenaImages.length +
+      incoming.filter((f) => f.type.startsWith("image/")).length;
     const { values, errors } = await processFilesInBatch<
       File,
       { image?: { name: string; dataUrl: string; thumbUrl: string }; file?: ArenaUploadedFile }
     >(
-      Array.from(files),
+      incoming,
       async (file) => {
         if (file.type.startsWith("image/")) {
-          const result = await processHomeworkFile(file);
+          const result = await processHomeworkFile(file, batchCount);
           if ("error" in result) return { error: result.error };
           if (result.attachment.kind === "image" && result.attachment.dataUrl) {
             let thumbUrl = "";
@@ -1465,12 +1564,13 @@ export default function BattleArena({
     setGameShortfall(null);
     setTemplatesSource(source.trim());
     try {
+      const parts = await arenaRequestParts(source.trim());
       const res = await authedFetch("/api/generate-game", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           buildTemplatesRequest({
-            source: sourceWithUploads(source.trim()),
+            source: parts.source,
             topicType: o.topicType ?? topicType,
             educationLevel: o.educationLevel,
             // ageTier (Wave 10): the player's profile tier when no
@@ -1481,14 +1581,8 @@ export default function BattleArena({
             studyHours: o.studyHours,
             includeQuiz: o.includeQuiz,
             includeConcepts: o.includeConcepts,
-            images:
-              arenaImages.length > 0
-                ? arenaImages.map((i) => i.dataUrl)
-                : undefined,
-            imageThumbs:
-              arenaImages.some((i) => i.thumbUrl)
-                ? arenaImages.map((i) => i.thumbUrl)
-                : undefined,
+            images: parts.images,
+            imageThumbs: parts.imageThumbs,
           })
         ),
       });
@@ -1552,12 +1646,13 @@ export default function BattleArena({
     setGameShortfall(null);
     setConceptsSource(source.trim());
     try {
+      const parts = await arenaRequestParts(source.trim());
       const res = await authedFetch("/api/generate-game", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           buildConceptsRequest({
-            source: sourceWithUploads(source.trim()),
+            source: parts.source,
             topicType: o.topicType ?? topicType,
             educationLevel: o.educationLevel,
             // ageTier (Wave 10): the player's profile tier when no
@@ -1568,14 +1663,8 @@ export default function BattleArena({
             studyHours: o.studyHours,
             includeQuiz: o.includeQuiz,
             includeConcepts: o.includeConcepts,
-            images:
-              arenaImages.length > 0
-                ? arenaImages.map((i) => i.dataUrl)
-                : undefined,
-            imageThumbs:
-              arenaImages.some((i) => i.thumbUrl)
-                ? arenaImages.map((i) => i.thumbUrl)
-                : undefined,
+            images: parts.images,
+            imageThumbs: parts.imageThumbs,
             // Wave 27 Job D — "New ideas" is a regenerate: skip
             // the cache read and name the current set, so the
             // route generates (and only accepts) a fresh one.
@@ -1621,9 +1710,16 @@ export default function BattleArena({
   async function chooseConcept(concept: ArenaConcept) {
     setChosenConcept(concept);
     realmAfterGenerateRef.current = true;
+    let parts;
+    try {
+      parts = await arenaRequestParts(conceptsSource);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Those photos couldn't be read.");
+      return;
+    }
     await runFullGame(
       buildFullGameRequest({
-        source: sourceWithUploads(conceptsSource),
+        source: parts.source,
         gameLength,
         playerCount,
         topicType,
@@ -1636,14 +1732,8 @@ export default function BattleArena({
         studyHours: arenaStudyHours,
         includeQuiz,
         includeConcepts,
-        images:
-          arenaImages.length > 0
-            ? arenaImages.map((i) => i.dataUrl)
-            : undefined,
-        imageThumbs:
-          arenaImages.some((i) => i.thumbUrl)
-            ? arenaImages.map((i) => i.thumbUrl)
-            : undefined,
+        images: parts.images,
+        imageThumbs: parts.imageThumbs,
         chosenConcept: concept,
       }),
       conceptsSource
@@ -1882,9 +1972,16 @@ export default function BattleArena({
     setConcepts(null);
     setChosenConcept(null);
     setTemplatesSource(source.trim());
+    let parts;
+    try {
+      parts = await arenaRequestParts(source.trim());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Those photos couldn't be read.");
+      return;
+    }
     await runFullGame(
       buildFullGameRequest({
-        source: sourceWithUploads(source.trim()),
+        source: parts.source,
         gameLength,
         playerCount: resolvedPlayers,
         topicType: o.topicType ?? topicType,
@@ -1897,14 +1994,8 @@ export default function BattleArena({
         studyHours: o.studyHours,
         includeQuiz: o.includeQuiz,
         includeConcepts: o.includeConcepts,
-        images:
-          arenaImages.length > 0
-            ? arenaImages.map((i) => i.dataUrl)
-            : undefined,
-        imageThumbs:
-          arenaImages.some((i) => i.thumbUrl)
-            ? arenaImages.map((i) => i.thumbUrl)
-            : undefined,
+        images: parts.images,
+        imageThumbs: parts.imageThumbs,
       }),
       source.trim(),
       false,
@@ -1917,9 +2008,16 @@ export default function BattleArena({
   // type uses them), through the same runFullGame as the direct path.
   async function chooseTemplate(template: GameTemplate, publishAfter = false) {
     setChosenTemplate(template);
+    let parts;
+    try {
+      parts = await arenaRequestParts(templatesSource);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Those photos couldn't be read.");
+      return;
+    }
     await runFullGame(
       buildFullGameRequest({
-        source: sourceWithUploads(templatesSource),
+        source: parts.source,
         gameLength,
         playerCount,
         topicType,
@@ -1932,14 +2030,8 @@ export default function BattleArena({
         studyHours: arenaStudyHours,
         includeQuiz,
         includeConcepts,
-        images:
-          arenaImages.length > 0
-            ? arenaImages.map((i) => i.dataUrl)
-            : undefined,
-        imageThumbs:
-          arenaImages.some((i) => i.thumbUrl)
-            ? arenaImages.map((i) => i.thumbUrl)
-            : undefined,
+        images: parts.images,
+        imageThumbs: parts.imageThumbs,
         chosenTemplate: template,
       }),
       templatesSource,
@@ -3529,11 +3621,18 @@ export default function BattleArena({
               }}
             />
             <span className="ml-2 text-xs leading-relaxed text-ink-400">
-              .pdf, .txt, .md, .csv, or up to 6 images — the game is built from your files too, and vision models read the images.
+              .pdf, .txt, .md, .csv, or images — 100+ photos welcome, every one is read and used to build the game.
               A photo alone is enough — you don't need to type a topic.
               Your files are never published.
             </span>
             <UploadProgressBar progress={arenaUploadProgress} />
+            <ExtractionProgressBar progress={extractionProgress} />
+            <StagedImagesSummary images={arenaImages} />
+            {imageIncludedNote && (
+              <p className="mt-2 text-xs font-semibold text-ink-600" role="status">
+                {imageIncludedNote}
+              </p>
+            )}
             {arenaFileNotice && (
               <p className="feedback-wrong mt-2">{arenaFileNotice}</p>
             )}
@@ -4126,6 +4225,9 @@ export default function BattleArena({
       {conceptsError && (
         <div className="feedback-wrong mt-3 font-medium">{conceptsError}</div>
       )}
+      {/* Wave 41 Job A: chunked photo-read progress stays visible
+          outside the setup form too (concepts/templates/full). */}
+      <ExtractionProgressBar progress={extractionProgress} />
 
       {/* Wave 31 Job F — the full-page "Dreaming up game ideas…"
           loader shows only when there are no ideas yet (a first

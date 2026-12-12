@@ -9,12 +9,12 @@
  * WHY: the honest depth is 5 models across 4 working providers
  * (Gemini, Pollinations, Sarvam, Cohere) + cache as the final safety
  * net — Groq is key-gated with no key, GitHub Models has no token,
- * OpenRouter is parked. This test proves every one of the 24
+ * OpenRouter is parked. This test proves every one of the 25
  * services × 2 tiers actually resolves that chain when the working
  * keys are present, and proves the keyless fallback (Pollinations
  * only) when they are not. It also pins the ONE honest exception:
- * the 5 heavy/vision Complex tiers (music, syllabus-scan,
- * snap-to-solve, check-reasoning, transcribe) resolve 4 deep / 3
+ * the 6 heavy/vision Complex tiers (music, syllabus-scan,
+ * snap-to-solve, check-reasoning, transcribe, image-extraction) resolve 4 deep / 3
  * providers, because Sarvam is text-only and no other vision model
  * in the working pool has a key — a 5th vision slot needs a key for
  * Groq / GitHub Models / OpenRouter / NVIDIA (a providers.ts +
@@ -40,6 +40,7 @@ const HEAVY_VISION_COMPLEX: string[] = [
   "snap-to-solve",
   "check-reasoning",
   "transcribe",
+  "image-extraction",
 ];
 
 async function main() {
@@ -62,7 +63,7 @@ async function main() {
     }
 
     // 2. Working pool: every text chain is 5 deep across 4
-    // providers; every Easy tier is 5 deep; the 5 heavy/vision
+    // providers; every Easy tier is 5 deep; the 6 heavy/vision
     // Complex tiers are honestly 4 deep / 3 providers (see header).
     for (const k of WORKING_KEYS) process.env[k] = "dummy-test-key";
     resetAllBreakers();

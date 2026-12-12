@@ -115,8 +115,13 @@ mustContain(
 );
 mustContain(
   "components/SnapToSolve.tsx",
-  "body: JSON.stringify({ image: photo, topic, ageTier })",
+  "payload = { extractedText: extracted.text, topic, ageTier }",
   "snap-to-solve body must carry ageTier"
+);
+mustContain(
+  "components/SnapToSolve.tsx",
+  "payload = { image: photos[0].dataUrl, topic, ageTier }",
+  "snap-to-solve single-photo body must carry ageTier"
 );
 
 // VideoResearchHub → /api/video-summary (body + authedFetch) and its

@@ -104,6 +104,18 @@ import {
 import { resizeImageToDataUrl } from "@/lib/homeworkUploads";
 import UploadProgressBar from "@/components/UploadProgressBar";
 import {
+  ExtractionProgressBar,
+  StagedImagesSummary,
+} from "@/components/ImageBatchStatus";
+import {
+  extractImagesInChunks,
+  type ExtractionProgress,
+} from "@/lib/extractImagesClient";
+import {
+  includedImagesCopy,
+  needsChunkedExtraction,
+} from "@/lib/imageBatch100";
+import {
   hasEnrichment,
   requestEnrichment,
   type EnrichmentFields,
@@ -477,6 +489,11 @@ export default function Home() {
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
   const [fileNotice, setFileNotice] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
+  // Wave 41 Job A — 100+ photos: chunked-read progress + the plain
+  // "Built from your N photos" accounting after generation.
+  const [extractionProgress, setExtractionProgress] =
+    useState<ExtractionProgress | null>(null);
+  const [imageIncludedNote, setImageIncludedNote] = useState<string | null>(null);
   const [includeQuiz, setIncludeQuiz] = useState(true);
   const [extractConcepts, setExtractConcepts] = useState(true);
   const [educationLevel, setEducationLevel] = useState("");
@@ -3771,12 +3788,22 @@ export default function Home() {
     // be read gets a plain per-file error (all of them shown,
     // none silently dropped).
     const incoming = Array.from(files);
+    // Wave 41 Job A: compression budget scales with the whole batch
+    // (already-staged + incoming images), so 100+ photos stage at a
+    // bounded total size. See lib/imageBatch100.ts.
+    const batchCount =
+      images.length +
+      incoming.filter(
+        (f) =>
+          /\.(png|jpe?g|webp|gif)$/.test(f.name.toLowerCase()) ||
+          f.type.startsWith("image/"),
+      ).length;
     const { values, errors } = await processFilesInBatch<File, UploadedFile>(
       incoming,
       async (file) => {
         const lower = file.name.toLowerCase();
         if (/\.(png|jpe?g|webp|gif)$/.test(lower) || file.type.startsWith("image/")) {
-          const dataUrl = await resizeImageToDataUrl(file);
+          const dataUrl = await resizeImageToDataUrl(file, batchCount);
           return {
             value: { name: file.name, size: file.size, kind: "image" as const, dataUrl },
           };
@@ -4250,18 +4277,12 @@ export default function Home() {
     notesOverride?: string,
     opts?: { dedupeTopicWindowMs?: number }
   ): Promise<string | null> {
-    const notes = notesOverride ?? combinedNotes;
-    if ((!notes && images.length === 0) || loading) return null;
-    // Honest payload limit (Wave 38): images are compressed and
-    // uncapped in count, but one generate request still has a
-    // body limit — say so plainly instead of failing silently.
-    const imageChars = images.reduce((n, i) => n + i.length, 0);
-    if (imageChars > 3_800_000) {
-      setError(
-        "Those images are too large to send in one batch — remove a few photos and generate again. Every image you keep will be read."
-      );
-      return null;
-    }
+    const baseNotes = notesOverride ?? combinedNotes;
+    if ((!baseNotes && images.length === 0) || loading) return null;
+    let notes = baseNotes;
+    let effectiveImages = images;
+    let includedNote: string | null = null;
+    setImageIncludedNote(null);
     // Wave 13 Fix 4 — the sign-out count at the start of this run:
     // if the user signs out while the stream is still awaiting,
     // the guide below must never land on the signed-out view.
@@ -4283,6 +4304,41 @@ export default function Home() {
     setGuideFromCache(null);
     setSavedGuideId(null);
     try {
+      // Wave 41 Job A — 100+ photos: a large set never rides inline in
+      // one request (body limit) or one vision call (provider caps).
+      // It is read in chunks first and the combined extracted text
+      // feeds generation, so every photo contributes. Small sets keep
+      // the direct inline path. No silent drops: the accounting copy
+      // names any photo that could not be read.
+      const staged = images.map((dataUrl, i) => ({
+        name:
+          uploadedFiles.find((f) => f.kind === "image" && f.dataUrl === dataUrl)
+            ?.name ?? `Photo ${i + 1}`,
+        dataUrl,
+      }));
+      if (needsChunkedExtraction(staged)) {
+        setError(null);
+        const extracted = await extractImagesInChunks(staged, {
+          purpose: "notes",
+          onProgress: setExtractionProgress,
+        });
+        setExtractionProgress(null);
+        includedNote = includedImagesCopy(extracted.accounting);
+        if (extracted.accounting.included === 0 && !baseNotes) {
+          setError(includedImagesCopy(extracted.accounting));
+          return null;
+        }
+        notes = [baseNotes, extracted.text]
+          .filter(Boolean)
+          .join("\n\n--- Read from your photos ---\n");
+        effectiveImages = [];
+      } else if (images.length > 0) {
+        includedNote = includedImagesCopy({
+          picked: images.length,
+          included: images.length,
+          errors: [],
+        });
+    }
       // Streamed generation: the route sends one event per real step
       // and ends with the finished guide. The bar moves only on
       // those events (see lib/generationProgress.ts); the stage
@@ -4294,7 +4350,7 @@ export default function Home() {
       const rawGenerated = (await streamGenerate({
         body: {
           text: notes,
-          images,
+          images: effectiveImages,
           includeQuiz,
           extractConcepts,
           educationLevel: educationLevel || undefined,
@@ -4330,6 +4386,7 @@ export default function Home() {
       // day-by-day plan can use the real calendar date instead of a
       // timing bucket. It is client-side metadata, like studyHours.
       const generated: GenerateResult = testDate ? { ...rawGenerated, testDate } : rawGenerated;
+      if (includedNote) setImageIncludedNote(includedNote);
       // "Generating" popup: the core guide arrived — the request is no
       // longer waiting on providers; the guide is now being checked
       // (and saved, when signed in) before it is shown.
@@ -4481,7 +4538,7 @@ export default function Home() {
       // held run failed or was discarded as stale.
       const enrichPromise = enrichGuideInBackground({
         notes,
-        images,
+        images: effectiveImages,
         generated: guideToShow,
         savedId,
         generation,
@@ -6121,7 +6178,7 @@ export default function Home() {
               <FileUp className="h-4 w-4 text-brand-600" /> Upload files
             </button>
             <span className="text-xs font-medium text-ink-400">
-              .pdf, .txt, .md, .csv, or images — as many as you like; text is read from your files and photos are compressed
+              .pdf, .txt, .md, .csv, or images — 100+ photos welcome; text is read from your files and every photo is read and used
             </span>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50">
               <input
@@ -6160,6 +6217,15 @@ export default function Home() {
           </div>
 
           <UploadProgressBar progress={uploadProgress} />
+          <ExtractionProgressBar progress={extractionProgress} />
+          <StagedImagesSummary
+            images={images.map((dataUrl) => ({ dataUrl }))}
+          />
+          {imageIncludedNote && (
+            <p className="mt-2 text-xs font-semibold text-ink-600" role="status">
+              {imageIncludedNote}
+            </p>
+          )}
           {/* YouTube / Google Docs paste + audio lectures (Dec 1–3
               mega-spec, item 20). A Doc's text is read in; a YouTube
               link is verified and added as its real topic (no
@@ -6312,6 +6378,9 @@ export default function Home() {
             first, then the cheat sheet, FAQ, and final review. Nothing
             pre-made, everything fresh.
           </p>
+          <div className="w-full max-w-sm">
+            <ExtractionProgressBar progress={extractionProgress} />
+          </div>
           <div className="shimmer-bar mt-1 h-2 w-56 rounded-full" />
           <div className="flex gap-2">
             {[0, 1, 2].map((i) => (

@@ -7,6 +7,25 @@ import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import { syncMyMetricsToSupabase } from "@/lib/schoolSupabase";
 import {
+  processHomeworkFile,
+  type PreparedAttachment,
+} from "@/lib/homeworkUploads";
+import {
+  batchErrorMessage,
+  processFilesInBatch,
+  type BatchProgress,
+} from "@/lib/imageUploadBatch";
+import UploadProgressBar from "./UploadProgressBar";
+import {
+  ExtractionProgressBar,
+  StagedImagesSummary,
+} from "./ImageBatchStatus";
+import {
+  extractImagesInChunks,
+  type ExtractionProgress,
+} from "@/lib/extractImagesClient";
+import { includedImagesCopy } from "@/lib/imageBatch100";
+import {
   loadSnapMistakes,
   recordSnapMistakes,
   type SnapMistake,
@@ -48,7 +67,13 @@ export default function SnapToSolve({
   ageTier?: AgeTierId;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [photo, setPhoto] = useState<string | null>(null);
+  // Wave 41 Job A — many pages of graded work (100+): staged
+  // compressed, read in chunks, analysed from the transcription.
+  const [photos, setPhotos] = useState<Array<{ name: string; dataUrl: string }>>([]);
+  const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
+  const [extractionProgress, setExtractionProgress] =
+    useState<ExtractionProgress | null>(null);
+  const [imageNote, setImageNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mistakes, setMistakes] = useState<Mistake[] | null>(null);
@@ -76,46 +101,81 @@ export default function SnapToSolve({
     })();
   }, []);
 
-  function onPickFile(file: File | undefined) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPhoto(reader.result as string);
+  async function onPickFiles(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setError(null);
+    const incoming = Array.from(files);
+    const batchCount = photos.length + incoming.length;
+    const { values, errors } = await processFilesInBatch<
+      File,
+      PreparedAttachment
+    >(
+      incoming,
+      async (file) => {
+        const result = await processHomeworkFile(file, batchCount);
+        if ("error" in result) return { error: result.error };
+        if (result.attachment.kind !== "image" || !result.attachment.dataUrl) {
+          return { error: `"${file.name}" is not an image — photograph the graded work instead.` };
+        }
+        return { value: result.attachment };
+      },
+      setUploadProgress,
+    );
+    setUploadProgress(null);
+    if (values.length > 0) {
+      setPhotos((prev) => [
+        ...prev,
+        ...values.map((a) => ({ name: a.name, dataUrl: a.dataUrl as string })),
+      ]);
       setMistakes(null);
       setUnreadableNote(null);
-      setError(null);
-    };
-    reader.onerror = () => setError("Couldn't read that photo — try another file.");
-    reader.readAsDataURL(file);
+    }
+    const notice = batchErrorMessage(errors);
+    if (notice) setError(notice);
   }
 
   async function analyze() {
-    if (!photo) return;
+    if (photos.length === 0 || busy) return;
     setBusy(true);
     setError(null);
+    setImageNote(null);
     try {
-      // authedFetch (Wave 10): the route reads ageTier from the
-      // body first, then the signed-in profile — so the new problems
-      // are worded for this student even before an owner threads
-      // the prop down. Signed out, a plain fetch and the default.
+      // One photo: direct vision read, as before. Many photos:
+      // read in chunks first (questions + work + teacher marks
+      // transcribed), then analyse the combined transcription —
+      // every page contributes, failures named.
+      let payload: Record<string, unknown>;
+      if (photos.length === 1) {
+        payload = { image: photos[0].dataUrl, topic, ageTier };
+      } else {
+        const extracted = await extractImagesInChunks(photos, {
+          purpose: "snap",
+          onProgress: setExtractionProgress,
+        });
+        setExtractionProgress(null);
+        setImageNote(includedImagesCopy(extracted.accounting, "Read"));
+        if (extracted.accounting.included === 0) {
+          setError(includedImagesCopy(extracted.accounting, "Read"));
+          return;
+        }
+        payload = { extractedText: extracted.text, topic, ageTier };
+      }
       const res = await authedFetch("/api/snap-to-solve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: photo, topic, ageTier }),
+        body: JSON.stringify(payload),
       });
       const data = (await res.json()) as { mistakes?: Mistake[]; unreadableNote?: string; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't read that photo.");
       setMistakes(data.mistakes ?? []);
       setUnreadableNote(data.unreadableNote ?? null);
-      // Persist what was found — locally and (best-effort, signed-in)
-      // in Supabase — so Wrong Answer Autopsy can see these mistakes
-      // in later sessions instead of them vanishing on refresh.
       if ((data.mistakes ?? []).length > 0) {
         setSavedMistakes(await recordSnapMistakes(data.mistakes ?? [], userId, topic));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't read that photo.");
     } finally {
+      setExtractionProgress(null);
       setBusy(false);
     }
   }
@@ -126,7 +186,7 @@ export default function SnapToSolve({
         <Camera className="h-5 w-5 text-brand-600" /> Snap-to-Solve — photograph your graded work
       </h3>
       <p className="mt-1 text-sm leading-relaxed text-ink-600">
-        Snap a photo of work your teacher already marked. The AI reads the marks and tells you which questions look
+        Snap photos of work your teacher already marked — a whole test, 100+ pages if you have them; every page is read. The AI reads the marks and tells you which questions look
         wrong, what the misconception probably is, and gives you 3 new problems per mistake.{" "}
         <strong>AI-assisted best-effort:</strong> it reads handwriting from a photo and can misread messy work —
         low-confidence results say so, and you should always check them yourself.
@@ -135,27 +195,49 @@ export default function SnapToSolve({
         ref={fileRef}
         type="file"
         accept="image/*"
-        capture="environment"
+        multiple
         className="hidden"
         onChange={(e) => {
-          onPickFile(e.target.files?.[0]);
+          void onPickFiles(e.target.files);
           e.target.value = "";
         }}
       />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => fileRef.current?.click()} className="btn-secondary px-3 py-1.5 text-sm">
-          <Camera className="h-4 w-4" /> Take / choose a photo
+          <Camera className="h-4 w-4" /> Take / choose photos (100+ OK)
         </button>
-        {photo && (
+        {photos.length > 0 && (
           <button type="button" onClick={() => void analyze()} disabled={busy} className="btn-primary px-3 py-1.5 text-sm">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <TriangleAlert className="h-4 w-4" />}
-            {busy ? "Reading the photo…" : "Find my mistakes"}
+            {busy ? "Reading your photos…" : "Find my mistakes"}
           </button>
         )}
       </div>
-      {photo && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={photo} alt="Your graded work" className="mt-3 max-h-64 rounded-xl border border-ink-200 object-contain" />
+      <UploadProgressBar progress={uploadProgress} />
+      <ExtractionProgressBar progress={extractionProgress} />
+      <StagedImagesSummary images={photos} />
+      {photos.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {photos.slice(0, 12).map((p, i) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={`${p.name}-${i}`} src={p.dataUrl} alt={p.name} className="h-16 w-16 rounded-xl border border-ink-200 object-cover" />
+          ))}
+          {photos.length > 12 && (
+            <span className="self-center text-xs font-semibold text-ink-500">
+              +{photos.length - 12} more
+            </span>
+          )}
+          <button
+            type="button"
+            className="self-center text-xs font-bold text-brand-700 underline-offset-2 hover:underline"
+            onClick={() => setPhotos([])}
+          >
+            remove all
+          </button>
+        </div>
+      )}
+      {imageNote && (
+        <p className="mt-2 text-xs font-semibold text-ink-600" role="status">{imageNote}</p>
       )}
       {error && <p className="mt-2 text-sm font-medium text-rose-700">{error}</p>}
       {unreadableNote && <p className="mt-2 text-sm text-ink-600">{unreadableNote}</p>}

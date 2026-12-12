@@ -38,6 +38,19 @@ import {
 } from "@/lib/imageUploadBatch";
 import UploadProgressBar from "@/components/UploadProgressBar";
 import {
+  ExtractionProgressBar,
+  StagedImagesSummary,
+} from "@/components/ImageBatchStatus";
+import {
+  extractImagesInChunks,
+  type ExtractionProgress,
+} from "@/lib/extractImagesClient";
+import {
+  includedImagesCopy,
+  needsChunkedExtraction,
+  splitExtractedTextAttachments,
+} from "@/lib/imageBatch100";
+import {
   buildScorecardSummary,
   centsBetween,
   centsToDirection,
@@ -319,6 +332,16 @@ export default function MusicStudio({
    *  between picking the file and the attachment appearing. */
   const [attachBusy, setAttachBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
+  // Wave 41 Job A — 100+ sheet-music photos: chunked-read progress
+  // + accounting; cache so regenerating doesn't re-read them.
+  const [extractionProgress, setExtractionProgress] =
+    useState<ExtractionProgress | null>(null);
+  const [imageIncludedNote, setImageIncludedNote] = useState<string | null>(null);
+  const extractionCacheRef = useRef<{
+    key: string;
+    textAttachments: { kind: "text"; name: string; text: string }[];
+    note: string;
+  } | null>(null);
   const [instrument, setInstrument] = useState<MusicInstrument | "">("");
   const [part, setPart] = useState<MusicPart | "">("");
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -486,10 +509,14 @@ export default function MusicStudio({
     setAttachError(null);
     setAttachBusy(true);
     try {
+      const incoming = Array.from(files);
+      const batchCount =
+        attachments.filter((a) => a.kind === "image").length +
+        incoming.filter((f) => f.type.startsWith("image/")).length;
       const { values, errors } = await processFilesInBatch<File, PreparedAttachment>(
-        Array.from(files),
+        incoming,
         async (file) => {
-          const result = await processHomeworkFile(file);
+          const result = await processHomeworkFile(file, batchCount);
           return "error" in result
             ? { error: result.error }
             : { value: result.attachment };
@@ -539,8 +566,62 @@ export default function MusicStudio({
     setTestIndex(0);
     setXpAwarded(false);
     try {
+      // Wave 41 Job A: 100+ sheet-music photos are read in chunks
+      // first (notation transcribed per chunk) and the combined
+      // text feeds ONE part breakdown — every page contributes.
+      // Small sets keep the direct vision path.
+      let effectiveAttachments = attachments;
+      const imageAttachments = attachments.filter(
+        (a) => a.kind === "image" && a.dataUrl,
+      );
+      if (
+        needsChunkedExtraction(
+          imageAttachments.map((a) => ({ dataUrl: a.dataUrl as string })),
+        )
+      ) {
+        const cacheKey = imageAttachments
+          .map((a) => `${a.name}:${(a.dataUrl as string).length}`)
+          .join("|");
+        let textAttachments;
+        if (extractionCacheRef.current?.key === cacheKey) {
+          textAttachments = extractionCacheRef.current.textAttachments;
+          setImageIncludedNote(extractionCacheRef.current.note);
+        } else {
+          const extracted = await extractImagesInChunks(
+            imageAttachments.map((a) => ({
+              name: a.name,
+              dataUrl: a.dataUrl as string,
+            })),
+            { purpose: "music", onProgress: setExtractionProgress },
+          );
+          setExtractionProgress(null);
+          const note = includedImagesCopy(extracted.accounting);
+          setImageIncludedNote(note);
+          if (extracted.accounting.included === 0) {
+            setGenError(note);
+            return;
+          }
+          textAttachments = splitExtractedTextAttachments(
+            extracted.text,
+            `Read from your ${extracted.accounting.included} sheet-music photos`,
+          );
+          extractionCacheRef.current = { key: cacheKey, textAttachments, note };
+        }
+        effectiveAttachments = [
+          ...attachments.filter((a) => a.kind !== "image"),
+          ...textAttachments,
+        ];
+      } else if (imageAttachments.length > 0) {
+        setImageIncludedNote(
+          includedImagesCopy({
+            picked: imageAttachments.length,
+            included: imageAttachments.length,
+            errors: [],
+          }),
+        );
+      }
       const bodyAttachments = [
-        ...attachments.map((a) => ({
+        ...effectiveAttachments.map((a) => ({
           kind: a.kind,
           name: a.name,
           ...(a.dataUrl ? { dataUrl: a.dataUrl } : {}),
@@ -1179,8 +1260,10 @@ export default function MusicStudio({
           <div>
             <p className="text-sm font-semibold">Sheet music or notes</p>
             <p className="text-xs text-ink-500">
-              Add at least one source. Photos are resized in the browser
-              before sending; PDFs are read as text here, on your device.
+              Add at least one source — 100+ sheet-music photos welcome,
+              every page is read and used. Photos are resized in the
+              browser before sending; PDFs are read as text here, on
+              your device.
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button
@@ -1189,7 +1272,7 @@ export default function MusicStudio({
                 disabled={attachBusy}
                 onClick={() => imageInputRef.current?.click()}
               >
-                <ImagePlus className="h-4 w-4" /> Photo of sheet music
+                <ImagePlus className="h-4 w-4" /> Photos of sheet music (100+ OK)
               </button>
               <button
                 type="button"
@@ -1252,6 +1335,17 @@ export default function MusicStudio({
               </ul>
             )}
             <UploadProgressBar progress={uploadProgress} />
+            <ExtractionProgressBar progress={extractionProgress} />
+            <StagedImagesSummary
+              images={attachments
+                .filter((a) => a.kind === "image" && a.dataUrl)
+                .map((a) => ({ dataUrl: a.dataUrl as string }))}
+            />
+            {imageIncludedNote && (
+              <p className="mt-2 text-xs font-semibold text-ink-600" role="status">
+                {imageIncludedNote}
+              </p>
+            )}
             {attachBusy && !uploadProgress && (
               <p className="mt-2 text-sm text-ink-500">
                 Reading your file…

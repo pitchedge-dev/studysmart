@@ -4,7 +4,25 @@ import { useEffect, useRef, useState } from "react";
 import { BookOpen, Clapperboard, Download, Loader2, Play, Swords, Upload } from "lucide-react";
 import type { AgeTierId } from "@/lib/ageTier";
 import ExplainerPlayer from "@/components/ExplainerPlayer";
-import { processHomeworkFile } from "@/lib/homeworkUploads";
+import {
+  processHomeworkFile,
+  type PreparedAttachment,
+} from "@/lib/homeworkUploads";
+import {
+  batchErrorMessage,
+  processFilesInBatch,
+  type BatchProgress,
+} from "@/lib/imageUploadBatch";
+import UploadProgressBar from "@/components/UploadProgressBar";
+import {
+  ExtractionProgressBar,
+  StagedImagesSummary,
+} from "@/components/ImageBatchStatus";
+import {
+  extractImagesInChunks,
+  type ExtractionProgress,
+} from "@/lib/extractImagesClient";
+import { includedImagesCopy } from "@/lib/imageBatch100";
 import {
   downloadFrameAt,
   EXPLAINER_STYLES,
@@ -21,10 +39,9 @@ import {
 /**
  * Video Studio (Batch 3, item 10) — standalone nav section.
  *
- * Import notes / a topic / PDF text / photos (photos are read by the
- * syllabus/vision path only when the student pastes text — the
- * explainer itself is built from text), pick an education level and
- * a style, and generate a playable narrated animated explainer:
+ * Import notes / a topic / PDF text / photos (photos are read in
+ * chunks and their extracted text joins the notes), pick an
+ * education level and a style, and generate a playable narrated animated explainer:
  * animated scenes, kinetic text, callouts, synced AI voiceover via
  * the browser's speech synthesis (live TTS), Chromebook-friendly
  * (no install, no heavy files).
@@ -35,9 +52,10 @@ import {
  * 20,000 chars), a .txt / .md file is read as text, and a PDF with
  * no extractable text (e.g. a scanned page) is refused with a plain
  * message telling the student to take a photo of the page instead.
- * Photos cannot be read into a video — the explainer is built from
- * text — so an image picked here is refused with a plain message
- * rather than silently ignored.
+ * Photos ARE read into a video (Wave 41 Job A): 100+ images are
+ * staged, read in chunks via /api/extract-images, and the combined
+ * extracted text joins the notes the explainer is built from —
+ * every photo contributes, failures are named.
  * (Wave 11 Job 3): each concept scene is drawn step by step with
  * a labeled visual, narration uses the browser's most natural
  * voice (with a picker in the player when the browser offers a
@@ -153,11 +171,26 @@ export default function VideoStudio({
   }, [initialTopic, initialNotes]);
   /** A picked file is being read (PDF text extraction is async). */
   const [importBusy, setImportBusy] = useState(false);
+  // Wave 41 Job A — staged photos (100+), read in chunks at
+  // generate time; progress + accounting shown plainly.
+  const [stagedImages, setStagedImages] = useState<
+    Array<{ name: string; dataUrl: string }>
+  >([]);
+  const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
+  const [extractionProgress, setExtractionProgress] =
+    useState<ExtractionProgress | null>(null);
+  const [imageIncludedNote, setImageIncludedNote] = useState<string | null>(null);
+  const extractionCacheRef = useRef<{
+    key: string;
+    text: string;
+    note: string;
+    included: number;
+  } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   async function generate() {
-    if ((!topic.trim() && !notes.trim()) || loading) return;
+    if ((!topic.trim() && !notes.trim() && stagedImages.length === 0) || loading) return;
     setLoading(true);
     setError(null);
     setScenes(null);
@@ -165,10 +198,42 @@ export default function VideoStudio({
     setDownloadUrl(null);
     setDownloadNote(null);
     try {
+      // Wave 41 Job A: read every staged photo in chunks; the
+      // combined text joins the notes. Cached so regenerating the
+      // same set doesn't re-read 100 photos.
+      let effectiveNotes = notes.trim();
+      if (stagedImages.length > 0) {
+        const cacheKey = stagedImages
+          .map((i) => `${i.name}:${i.dataUrl.length}`)
+          .join("|");
+        let cached = extractionCacheRef.current;
+        if (cached?.key !== cacheKey) {
+          const extracted = await extractImagesInChunks(stagedImages, {
+            purpose: "notes",
+            onProgress: setExtractionProgress,
+          });
+          setExtractionProgress(null);
+          cached = {
+            key: cacheKey,
+            text: extracted.text,
+            note: includedImagesCopy(extracted.accounting),
+            included: extracted.accounting.included,
+          };
+          extractionCacheRef.current = cached;
+        }
+        setImageIncludedNote(cached.note);
+        if (cached.included === 0 && !topic.trim() && !effectiveNotes) {
+          setError(cached.note);
+          return;
+        }
+        effectiveNotes = [effectiveNotes, cached.text]
+          .filter(Boolean)
+          .join("\n\n--- Read from your photos ---\n");
+      }
       const res = await fetch("/api/video-explainer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic: topic.trim(), notes: notes.trim(), educationLevel: educationLevel || undefined, style, ageTier }),
+        body: JSON.stringify({ topic: topic.trim(), notes: effectiveNotes, educationLevel: educationLevel || undefined, style, ageTier }),
       });
       const data = (await res.json()) as { title?: string; scenes?: ExplainerScene[]; notesOnly?: boolean; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't make the video.");
@@ -182,39 +247,52 @@ export default function VideoStudio({
     }
   }
 
-  /** Import a notes file: PDF text is extracted in the browser via
-   *  the homework-file path (lib/homeworkUploads.ts —
-   *  processHomeworkFile), .txt / .md are read as text. A PDF with
-   *  no extractable text is refused with a plain message, and a
-   *  photo is refused too — the explainer is built from text, so
-   *  an image has nothing to contribute here. */
-  async function handleFile(file: File | undefined) {
-    if (!file || importBusy) return;
+  /** Import notes files and/or photos (Wave 41 Job A): PDF/.txt/.md
+   *  text joins the notes; photos (100+ welcome) are staged and read
+   *  in chunks at generate time. Every picked file is staged or
+   *  plainly errored — none silently dropped. */
+  async function handleFiles(files: FileList | null) {
+    if (!files || files.length === 0 || importBusy) return;
     setImportBusy(true);
     setError(null);
     try {
-      const result = await processHomeworkFile(file);
-      if ("error" in result) {
-        setError(result.error);
-        return;
-      }
-      const attachment = result.attachment;
-      if (attachment.kind === "image") {
-        setError(
-          "Photos can't be read into a video — the explainer is built from text. Attach a PDF or a .txt / .md file, or paste the text."
-        );
-        return;
-      }
-      const text = attachment.text ?? "";
-      setNotes((prev) =>
-        [
-          prev.trim(),
-          `--- From file: ${attachment.name}${attachment.truncated ? " (text trimmed to the first 20,000 characters)" : ""} ---\n${text}`,
-        ]
-          .filter(Boolean)
-          .join("\n\n")
+      const incoming = Array.from(files);
+      const batchCount =
+        stagedImages.length +
+        incoming.filter((f) => f.type.startsWith("image/")).length;
+      const { values, errors } = await processFilesInBatch<
+        File,
+        PreparedAttachment
+      >(
+        incoming,
+        async (file) => {
+          const result = await processHomeworkFile(file, batchCount);
+          return "error" in result
+            ? { error: result.error }
+            : { value: result.attachment };
+        },
+        setUploadProgress,
       );
+      setUploadProgress(null);
+      const newImages = values
+        .filter((a) => a.kind === "image" && a.dataUrl)
+        .map((a) => ({ name: a.name, dataUrl: a.dataUrl as string }));
+      if (newImages.length > 0) {
+        setStagedImages((prev) => [...prev, ...newImages]);
+      }
+      const textParts = values
+        .filter((a) => a.kind !== "image" && a.text)
+        .map(
+          (a) =>
+            `--- From file: ${a.name}${a.truncated ? " (text trimmed to the first 20,000 characters)" : ""} ---\n${a.text}`,
+        );
+      if (textParts.length > 0) {
+        setNotes((prev) => [prev.trim(), ...textParts].filter(Boolean).join("\n\n"));
+      }
+      const notice = batchErrorMessage(errors);
+      if (notice) setError(notice);
     } finally {
+      setUploadProgress(null);
       setImportBusy(false);
     }
   }
@@ -540,24 +618,46 @@ export default function VideoStudio({
           {EXPLAINER_STYLES.find((s) => s.id === style)?.description}
         </p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={generate} disabled={loading || (!topic.trim() && !notes.trim())} className="btn-primary">
+          <button type="button" onClick={generate} disabled={loading || (!topic.trim() && !notes.trim() && stagedImages.length === 0)} className="btn-primary">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
             {loading ? "Making your video…" : "Generate explainer video"}
           </button>
           <button type="button" onClick={() => fileInputRef.current?.click()} className="btn-secondary" disabled={importBusy}>
-            <Upload className="h-4 w-4" /> {importBusy ? "Reading file…" : "Import notes file (.txt / .md / .pdf)"}
+            <Upload className="h-4 w-4" /> {importBusy ? "Reading files…" : "Import notes or photos (.txt / .md / .pdf / images, 100+ OK)"}
           </button>
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md,.pdf"
+            accept=".txt,.md,.pdf,image/*"
+            multiple
             className="hidden"
             onChange={(e) => {
-              void handleFile(e.target.files?.[0]);
+              void handleFiles(e.target.files);
               e.target.value = "";
             }}
           />
         </div>
+        <UploadProgressBar progress={uploadProgress} />
+        <ExtractionProgressBar progress={extractionProgress} />
+        <StagedImagesSummary images={stagedImages} />
+        {stagedImages.length > 0 && (
+          <p className="text-xs font-medium text-ink-500">
+            {stagedImages.length} photo{stagedImages.length === 1 ? "" : "s"} staged
+            {" — "}
+            <button
+              type="button"
+              className="font-bold text-brand-700 underline-offset-2 hover:underline"
+              onClick={() => setStagedImages([])}
+            >
+              remove all
+            </button>
+          </p>
+        )}
+        {imageIncludedNote && (
+          <p className="text-xs font-semibold text-ink-600" role="status">
+            {imageIncludedNote}
+          </p>
+        )}
         {error && <p className="text-sm font-medium text-red-600">{error}</p>}
       </div>
 

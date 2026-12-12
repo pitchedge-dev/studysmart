@@ -40,6 +40,19 @@ import {
   type BatchProgress,
 } from "@/lib/imageUploadBatch";
 import UploadProgressBar from "./UploadProgressBar";
+import {
+  ExtractionProgressBar,
+  StagedImagesSummary,
+} from "./ImageBatchStatus";
+import {
+  extractImagesInChunks,
+  type ExtractionProgress,
+} from "@/lib/extractImagesClient";
+import {
+  includedImagesCopy,
+  needsChunkedExtraction,
+  splitExtractedTextAttachments,
+} from "@/lib/imageBatch100";
 
 /** A message's attachments, for display only: name + kind, and the
  *  image thumbnail while this session lasts. The image data and the
@@ -143,6 +156,17 @@ export default function HomeworkHelp({
   /** Plain error for a file that could not be attached. */
   const [attachError, setAttachError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
+  // Wave 41 Job A — 100+ photos: chunked-read progress + accounting.
+  const [extractionProgress, setExtractionProgress] =
+    useState<ExtractionProgress | null>(null);
+  const [imageIncludedNote, setImageIncludedNote] = useState<string | null>(null);
+  // Extraction cache: the auto-retry re-sends the same attachments —
+  // it must not re-read 100 photos (provider quota) to do so.
+  const extractionCacheRef = useRef<{
+    key: string;
+    effective: PreparedAttachment[];
+    note: string;
+  } | null>(null);
   /** The attach menu (upload image / take photo / upload file). */
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   /** Bumping this remounts the sketchpad blank for a new problem. */
@@ -230,17 +254,79 @@ export default function HomeworkHelp({
     return { reply: data.reply as string, cached: data.cached === true };
   }
 
-  /** Chunked send (Wave 38): however many attachments, they go
-   *  in request batches under the body budget; each batch is read
-   *  by the tutor and the replies are joined — no image dropped. */
+  /** Chunked send (Wave 38; extraction Wave 41 Job A): a large
+   *  photo set is read in chunks first and the combined extracted
+   *  text goes to the tutor in ONE message, so 100+ photos all
+   *  contribute to one coherent answer. Smaller sends keep the
+   *  direct path; text/PDF attachments still chunk by body budget.
+   *  No image dropped: failures are named in the accounting note. */
   async function postChat(
     msgs: Message[],
     attachments: PreparedAttachment[]
   ): Promise<{ reply: string; cached: boolean }> {
-    const batches = chunkByCharBudget(attachments, (a) =>
+    const imageAttachments = attachments.filter(
+      (a) => a.kind === "image" && a.dataUrl,
+    );
+    let effective = attachments;
+    if (
+      needsChunkedExtraction(
+        imageAttachments.map((a) => ({ dataUrl: a.dataUrl as string })),
+      )
+    ) {
+      const cacheKey = imageAttachments
+        .map((a) => `${a.name}:${(a.dataUrl as string).length}`)
+        .join("|");
+      if (extractionCacheRef.current?.key === cacheKey) {
+        setImageIncludedNote(extractionCacheRef.current.note);
+        effective = [
+          ...attachments.filter((a) => a.kind !== "image"),
+          ...extractionCacheRef.current.effective,
+        ];
+      } else {
+        const extracted = await extractImagesInChunks(
+          imageAttachments.map((a) => ({
+            name: a.name,
+            dataUrl: a.dataUrl as string,
+          })),
+          { purpose: "homework", onProgress: setExtractionProgress },
+        );
+        setExtractionProgress(null);
+        setImageIncludedNote(
+          includedImagesCopy(extracted.accounting, "Read"),
+        );
+        if (extracted.accounting.included === 0) {
+          throw new Error(includedImagesCopy(extracted.accounting, "Read"));
+        }
+        const textAttachments = splitExtractedTextAttachments(
+          extracted.text,
+          `Read from your ${extracted.accounting.included} photos`,
+        );
+        extractionCacheRef.current = {
+          key: cacheKey,
+          effective: textAttachments,
+          note: includedImagesCopy(extracted.accounting, "Read"),
+        };
+        effective = [
+          ...attachments.filter((a) => a.kind !== "image"),
+          ...textAttachments,
+        ];
+      }
+    } else if (imageAttachments.length > 0) {
+      setImageIncludedNote(
+        includedImagesCopy(
+          {
+            picked: imageAttachments.length,
+            included: imageAttachments.length,
+            errors: [],
+          },
+          "Read",
+        ),
+      );
+    }
+    const batches = chunkByCharBudget(effective, (a) =>
       (a.dataUrl?.length ?? 0) + (a.text?.length ?? 0),
     );
-    if (batches.length <= 1) return postChatOnce(msgs, attachments);
+    if (batches.length <= 1) return postChatOnce(msgs, effective);
     const replies: string[] = [];
     let cached = false;
     for (let i = 0; i < batches.length; i++) {
@@ -265,10 +351,14 @@ export default function HomeworkHelp({
     // Wave 38 Job C — no count cap: process the whole batch with
     // progress; every file is staged or plainly errored.
     setAttachError(null);
+    const incoming = Array.from(files);
+    const batchCount =
+      pending.filter((a) => a.kind === "image").length +
+      incoming.filter((f) => f.type.startsWith("image/")).length;
     const { values, errors } = await processFilesInBatch<File, PreparedAttachment>(
-      Array.from(files),
+      incoming,
       async (file) => {
-        const result = await processHomeworkFile(file);
+        const result = await processHomeworkFile(file, batchCount);
         return "error" in result
           ? { error: result.error }
           : { value: result.attachment };
@@ -640,6 +730,17 @@ export default function HomeworkHelp({
               </div>
             )}
             <UploadProgressBar progress={uploadProgress} />
+            <ExtractionProgressBar progress={extractionProgress} />
+            <StagedImagesSummary
+              images={pending
+                .filter((a) => a.kind === "image" && a.dataUrl)
+                .map((a) => ({ dataUrl: a.dataUrl as string }))}
+            />
+            {imageIncludedNote && (
+              <p className="mt-1 text-xs font-semibold text-ink-600" role="status">
+                {imageIncludedNote}
+              </p>
+            )}
             {attachError && (
               <div className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
                 {attachError}
@@ -664,8 +765,8 @@ export default function HomeworkHelp({
                       onClick={() => imageInputRef.current?.click()}
                       className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
                     >
-                      <ImagePlus className="h-4 w-4 shrink-0" /> Upload an
-                      image
+                      <ImagePlus className="h-4 w-4 shrink-0" /> Upload
+                      images (100+ OK)
                     </button>
                     <button
                       type="button"
@@ -683,8 +784,8 @@ export default function HomeworkHelp({
                       (.txt, .md, .pdf)
                     </button>
                     <p className="border-t border-ink-100 px-3 py-2 text-xs text-ink-400 dark:border-ink-700">
-                      As many files as you like. Photos are compressed
-                      before sending and never stored.
+                      100+ photos welcome — every one is read and used.
+                      Photos are compressed before sending and never stored.
                     </p>
                   </div>
                 )}

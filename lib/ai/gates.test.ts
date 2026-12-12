@@ -194,9 +194,9 @@ function main() {
   // No applicable gates at all: locked, not ready.
   assert.equal(readyToPublish([notApplicableGate("anti-cheat", "n/a")]), false);
 
-  // --- Per-service probe config: 24 services, hint/question sets as designed. ---
+  // --- Per-service probe config: 25 services, hint/question sets as designed. ---
   const configs = serviceProbeConfigs();
-  assert.equal(configs.length, 24);
+  assert.equal(configs.length, 25);
   const hintIds = configs.filter((c) => c.hintService).map((c) => c.serviceId);
   assert.deepEqual(hintIds.sort(), [
     "check-lines",

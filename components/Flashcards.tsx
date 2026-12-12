@@ -226,7 +226,7 @@ export default function Flashcards({ userId }: { userId: string | null }) {
           <Layers className="mx-auto h-8 w-8 text-brand-600" />
           <p className="mt-3 text-lg font-bold tracking-tight">No flashcards yet</p>
           <p className="mt-1 text-sm leading-relaxed text-ink-600">
-            Flashcards come from your study guides — generate a guide first, and its key terms and concepts become cards here.
+            Flashcards come from your study guides — generate a guide first (100+ photos of notes welcome there; every photo is read), and its key terms and concepts become cards here.
           </p>
           {loadError && <p className="mt-2 text-sm text-rose-600">{loadError}</p>}
           {/* 60-Second Blitz (Dec 5 fix) — same entry point as the
