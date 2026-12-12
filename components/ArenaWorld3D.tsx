@@ -45,6 +45,7 @@ import {
   NUDGE_HOP_MS,
   TILE_HOP_MS,
 } from "@/lib/arenaWorldRoam";
+import ArenaOverlay from "./ArenaOverlay";
 import ArenaQuestionPanel from "./ArenaQuestionPanel";
 import type { ArenaRealmQuestion } from "./ArenaRealm";
 
@@ -1267,15 +1268,8 @@ export default function ArenaWorld3D({
     return () => keysRef.current.delete(key);
   }
 
-  return (
-    <div
-      className={
-        stageFull && sceneConfig
-          ? "fixed inset-0 z-50 overflow-y-auto bg-white p-2"
-          : "arena-slide-in mt-4 space-y-4"
-      }
-      style={stageFull && sceneConfig ? { width: "100vw", height: "100dvh" } : undefined}
-    >
+  const stage = (
+    <div className={stageFull && sceneConfig ? "space-y-4" : "arena-slide-in mt-4 space-y-4"}>
       {/* The 3D world. */}
       <div className="overflow-hidden rounded-2xl border border-ink-100 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 bg-ink-900 px-4 py-2.5 text-white">
@@ -1510,5 +1504,15 @@ export default function ArenaWorld3D({
         />
       </div>
     </div>
+  );
+  // Wave 43.2: full-screen stage portals to body — an in-tree
+  // fixed overlay is trapped by the transformed Arena section
+  // ancestor (animate-fade-up fill both) under the site header.
+  return stageFull && sceneConfig ? (
+    <ArenaOverlay label={`${gameSpec?.title ?? "Battle Realm"} 3D game`}>
+      {stage}
+    </ArenaOverlay>
+  ) : (
+    stage
   );
 }

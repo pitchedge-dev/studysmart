@@ -461,7 +461,12 @@ export function creationRoute(
   return choice.realm && !choice.brainstorm ? "realm" : "concepts";
 }
 
-export type SoloShopEffect = "hint" | "extra-time" | "streak-shield" | "second-chance";
+export type SoloShopEffect =
+  | "hint"
+  | "extra-time"
+  | "streak-shield"
+  | "second-chance"
+  | "bonus-points";
 export type SoloShopItem = {
   name: string;
   description: string;
@@ -470,18 +475,69 @@ export type SoloShopItem = {
   effectLabel: string;
 };
 
-const SOLO_SHOP_EFFECTS: Array<{ effect: SoloShopEffect; label: string }> = [
-  { effect: "hint", label: "Removes two wrong answers on this question" },
-  { effect: "extra-time", label: "Adds 15 seconds to this question" },
-  { effect: "streak-shield", label: "Your streak survives your next miss" },
-  { effect: "second-chance", label: "A wrong pick once doesn't lock — try again" },
-];
+/**
+ * Wave 43.2 — shop label/effect alignment. The solo shop used to
+ * keep each themed upgrade's name + description but assign effects
+ * by INDEX (hint, extra-time, shield, second-chance), so e.g.
+ * "Gem Magnet — +50% gems this question" actually removed two
+ * wrong answers. Now every item is derived from the upgrade's
+ * declared spec effect, the description IS the exact effect text,
+ * and the themed name is kept only when it semantically matches
+ * that effect (otherwise the plain effect name is used). Label,
+ * description, and actual behaviour can never disagree.
+ */
+const SOLO_EFFECT_LABEL: Record<SoloShopEffect, string> = {
+  hint: "Removes two wrong answers on this question",
+  "extra-time": "Adds 15 seconds to this question",
+  "streak-shield": "Your streak survives your next miss",
+  "second-chance": "A wrong pick once doesn't lock — try again",
+  "bonus-points": "+50% points on your next correct answer",
+};
+
+const SOLO_EFFECT_NAME: Record<SoloShopEffect, string> = {
+  hint: "Hint Reveal",
+  "extra-time": "Extra Time",
+  "streak-shield": "Streak Shield",
+  "second-chance": "Second Chance",
+  "bonus-points": "Points Boost",
+};
+
+/** Spec upgrade effect -> the real solo-wrapper effect it performs. */
+function soloEffectForSpecEffect(specEffect: string): SoloShopEffect {
+  switch (specEffect) {
+    case "extra_time":
+      return "extra-time";
+    case "shield":
+    case "steal_guard":
+      return "streak-shield";
+    case "score_multiplier":
+    case "currency_generator":
+    case "boss_damage":
+    case "climb_boost":
+      return "bonus-points";
+    default:
+      return "hint";
+  }
+}
+
+/** Themed names that honestly describe each solo effect. */
+const SOLO_NAME_MATCH: Record<SoloShopEffect, RegExp> = {
+  hint: /hint|reveal|clue|insight/i,
+  "extra-time": /clock|time|hourglass|sand/i,
+  "streak-shield": /shield|guard|armor|armour|barrier/i,
+  "second-chance": /second|retry|revive|phoenix/i,
+  "bonus-points":
+    /magnet|amplifier|multiplier|generator|overclock|blade|banner|boost|boots|surge|gem|coin|damage/i,
+};
 
 /**
- * Solo realm shop: the spec's themed shop upgrades, each mapped to
- * a real wrapper-level effect (hint / time / streak shield / second
- * chance), bought with realm points earned from score gains. Falls
- * back to the realm blueprint flavour when no spec flavour exists.
+ * Solo realm shop: the spec's themed shop upgrades, each mapped by
+ * its declared effect to a real wrapper-level effect, bought with
+ * realm points earned from score gains. Falls back to the realm
+ * blueprint flavour when no spec flavour exists. Duplicate effects
+ * are de-duplicated (first wins) and the shop is topped up with
+ * plainly-named hint/second-chance items so there are always
+ * distinct, honestly-labelled choices.
  */
 export function soloShopItems(
   spec: BattleArenaGameSpec | null | undefined,
@@ -491,13 +547,37 @@ export function soloShopItems(
     spec?.customFlavorText?.shopUpgrades?.length
       ? spec.customFlavorText.shopUpgrades
       : realmFlavorText(realm, REALM_BY_ID[realm].name).shopUpgrades;
-  return upgrades.slice(0, 4).map((u, i) => ({
-    name: u.name,
-    description: u.description,
-    cost: Math.max(10, Math.round(u.cost) || 100),
-    effect: SOLO_SHOP_EFFECTS[i % SOLO_SHOP_EFFECTS.length].effect,
-    effectLabel: SOLO_SHOP_EFFECTS[i % SOLO_SHOP_EFFECTS.length].label,
-  }));
+  const items: SoloShopItem[] = [];
+  const used = new Set<SoloShopEffect>();
+  for (const u of upgrades) {
+    if (items.length >= 4) break;
+    const effect = soloEffectForSpecEffect(u.effect);
+    if (used.has(effect)) continue;
+    used.add(effect);
+    const label = SOLO_EFFECT_LABEL[effect];
+    items.push({
+      name: SOLO_NAME_MATCH[effect].test(u.name)
+        ? u.name
+        : SOLO_EFFECT_NAME[effect],
+      description: label,
+      cost: Math.max(10, Math.round(u.cost) || 100),
+      effect,
+      effectLabel: label,
+    });
+  }
+  for (const effect of ["hint", "second-chance"] as SoloShopEffect[]) {
+    if (items.length >= 4) break;
+    if (used.has(effect)) continue;
+    used.add(effect);
+    items.push({
+      name: SOLO_EFFECT_NAME[effect],
+      description: SOLO_EFFECT_LABEL[effect],
+      cost: 100,
+      effect,
+      effectLabel: SOLO_EFFECT_LABEL[effect],
+    });
+  }
+  return items;
 }
 
 export function soloShopCurrencyName(

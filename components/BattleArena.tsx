@@ -51,6 +51,7 @@ import {
   parseBattleCodeInput,
   realmForConceptSpec,
 } from "@/lib/arenaIntegration";
+import ArenaOverlay from "./ArenaOverlay";
 import ArenaRealm from "./ArenaRealm";
 import { InfinitePracticeQuickStart } from "./InfinitePractice";
 /** The 3D world (Wave 17, Job 4) loads LAZILY — dynamic import,
@@ -594,6 +595,7 @@ export default function BattleArena({
   /** Wave 43 S/F: the 3D stage pause button actually pauses the
    *  per-question timer (read inside the timer interval). */
   const arenaPausedRef = useRef(false);
+  const [realmPaused, setRealmPaused] = useState(false);
   /** Honest shortfall for the game on screen: how many questions
    *  short of the requested length the generator managed (0/null =
    *  the full game). Shown as a plain notice — a 17-question game
@@ -3398,6 +3400,8 @@ export default function BattleArena({
   }
 
   function restart() {
+    arenaPausedRef.current = false;
+    setRealmPaused(false);
     setLiveLaunch(null);
     setLiveJoin(null);
     setRoyaleSoloOpen(false);
@@ -5554,8 +5558,28 @@ export default function BattleArena({
               onQuestionPanelReady={handleRealmPanelReady}
                 />
               ) : arenaWorldMode === "2d-fallback" ? (
-                <>
-                  <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
+                <ArenaOverlay label="Battle Realm game" className="space-y-4">
+                  <div className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center gap-2 rounded-2xl bg-white/95 px-2 py-2 shadow-sm backdrop-blur">
+                    <h3 className="text-lg font-extrabold tracking-tight">
+                      {gameSpec ? gameSpec.title : "Battle Realm"}
+                    </h3>
+                    <button
+                      type="button"
+                      className="btn-secondary ml-auto px-3 py-1.5 text-sm"
+                      aria-pressed={realmPaused}
+                      onClick={() => {
+                        const next = !realmPaused;
+                        setRealmPaused(next);
+                        arenaPausedRef.current = next;
+                      }}
+                    >
+                      {realmPaused ? "Resume" : "Pause"}
+                    </button>
+                    <button type="button" onClick={restart} className="btn-ghost">
+                      Leave game
+                    </button>
+                  </div>
+                  <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
                     2D fallback — this browser doesn&apos;t support WebGL 3D,
                     so you&apos;re playing the 2D realm instead. Everything
                     else is the same: the same questions, tiles, and
@@ -5596,7 +5620,7 @@ export default function BattleArena({
               onAskTutor={openTutorForCurrentMiss}
               onQuestionPanelReady={handleRealmPanelReady}
                   />
-                </>
+                </ArenaOverlay>
               ) : (
                 <div className="mt-4 rounded-2xl border border-ink-100 bg-white p-6 text-center text-sm font-medium text-ink-400">
                   <Loader2 className="mx-auto h-5 w-5 animate-spin text-brand-600" />

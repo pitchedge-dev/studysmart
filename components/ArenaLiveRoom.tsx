@@ -51,6 +51,7 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
+import ArenaOverlay from "./ArenaOverlay";
 import ArenaRealmPicker from "./ArenaRealmPicker";
 import ArenaRealmStage from "./ArenaRealmStage";
 import { ArenaRoyale } from "./ArenaRoyale";
@@ -1052,14 +1053,8 @@ export function ArenaLiveRoom({
       : null;
 
   const inGame = snapshot.phase !== "lobby";
-  return (
-    <div
-      className={
-        inGame
-          ? "fixed inset-0 z-[70] space-y-4 overflow-y-auto bg-gradient-to-b from-brand-50 to-white p-3 sm:p-5"
-          : "mt-4 space-y-4"
-      }
-    >
+  const roomStage = (
+    <div className={inGame ? "space-y-4" : "mt-4 space-y-4"}>
       {/* Sticky battle-code banner (lobby) / pinned corner code (game) */}
       <div className="sticky top-2 z-20 flex flex-wrap items-center gap-3 rounded-2xl border-2 border-brand-300 bg-white/95 p-3 shadow-lift backdrop-blur">
         <div className="min-w-0">
@@ -1487,6 +1482,16 @@ export function ArenaLiveRoom({
       )}
     </div>
   );
+  // Wave 43.2: in-game stage must escape the transformed Arena
+  // section ancestor (animate-fade-up retains a transform, which
+  // traps fixed descendants) — portal to body, above page chrome.
+  return inGame ? (
+    <ArenaOverlay label={`${snapshot.displayCode} live battle game`}>
+      {roomStage}
+    </ArenaOverlay>
+  ) : (
+    roomStage
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1516,6 +1521,7 @@ export function ArenaSoloRealm({
   const [removed, setRemoved] = useState<string[]>([]);
   const [streakShield, setStreakShield] = useState(false);
   const [secondChance, setSecondChance] = useState(false);
+  const [bonusPoints, setBonusPoints] = useState(false);
   const [displayStreak, setDisplayStreak] = useState(0);
   const secondsPerQuestion = pacingForBand("solo", launch.subMode).questionSeconds;
   const [timeLeft, setTimeLeft] = useState(secondsPerQuestion);
@@ -1584,6 +1590,23 @@ export function ArenaSoloRealm({
       correct,
       speedMs,
     }).state;
+    if (bonusPoints && correct) {
+      // Shop "bonus-points" effect: +50% of the points this answer
+      // actually earned, exactly as the item label promises.
+      const gained = Math.max(
+        0,
+        (next.score.you ?? 0) - (state.score.you ?? 0)
+      );
+      const bonus = Math.round(gained * 0.5);
+      if (bonus > 0) {
+        next = {
+          ...next,
+          score: { ...next.score, you: (next.score.you ?? 0) + bonus },
+        };
+        setNote(`Points boost: +${bonus} bonus points on that answer.`);
+      }
+      setBonusPoints(false);
+    }
     if (next.realm === "cyber-factory") {
       next = applyRealmTick(next, { playerId: "you" }).state;
     }
@@ -1617,13 +1640,18 @@ export function ArenaSoloRealm({
       setStreakShield(true);
     } else if (item.effect === "second-chance") {
       setSecondChance(true);
+    } else if (item.effect === "bonus-points") {
+      setBonusPoints(true);
     }
     setNote(`${item.name} bought — ${item.effectLabel}.`);
     setShopOpen(false);
   }
   return (
-    <div className="fixed inset-0 z-[70] space-y-4 overflow-y-auto bg-gradient-to-b from-brand-50 to-white p-3 sm:p-5">
-      <div className="flex flex-wrap items-center gap-2">
+    <ArenaOverlay
+      label={`${launch.title} — ${REALM_BY_ID[launch.realm].name} game`}
+      className="space-y-4"
+    >
+      <div className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center gap-2 rounded-2xl bg-white/95 px-2 py-2 shadow-sm backdrop-blur">
         <h3 className="text-lg font-extrabold tracking-tight">
           {launch.title} — {REALM_BY_ID[launch.realm].name}
         </h3>
@@ -1788,7 +1816,7 @@ export function ArenaSoloRealm({
           )}
         </div>
       ) : null}
-    </div>
+    </ArenaOverlay>
   );
 }
 

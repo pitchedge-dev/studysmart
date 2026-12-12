@@ -299,10 +299,13 @@ check("direct realm spec: idea lock, exact count, realm title, blueprint flavour
 check("solo shop items themed with real effects", () => {
   const items = soloShopItems(null, "crystal-vault");
   assert.strictEqual(items.length, 4);
+  // Wave 43.2: effects derive from each upgrade's declared spec
+  // effect (Gem Magnet = bonus-points), never by index.
   assert.deepStrictEqual(
     items.map((i) => i.effect),
-    ["hint", "extra-time", "streak-shield", "second-chance"]
+    ["bonus-points", "streak-shield", "hint", "second-chance"]
   );
+  assert.ok(items.every((i) => i.description === i.effectLabel));
   assert.ok(items.every((i) => i.cost >= 10 && i.effectLabel.length > 0));
   assert.strictEqual(soloShopCurrencyName(null, "crystal-vault"), "Vault Gems");
 });
@@ -326,7 +329,10 @@ check("magma realm named per spec", () => {
 });
 check("solo realm full-screen + streak + shop; live in-game overlay (source pin)", () => {
   const live = read("components/ArenaLiveRoom.tsx");
-  assert.ok(live.includes("fixed inset-0 z-[70]"));
+  // Wave 43.2: full-screen stage portals to body (ArenaOverlay);
+  // the in-tree fixed stage was trapped by the transformed
+  // animate-fade-up section ancestor.
+  assert.ok(live.includes("<ArenaOverlay"));
   assert.ok(live.includes("Streak {displayStreak}"));
   assert.ok(live.includes("Power-up shop") || live.includes("power-up shop"));
   assert.ok(live.includes("Solo game — no join code needed"));
