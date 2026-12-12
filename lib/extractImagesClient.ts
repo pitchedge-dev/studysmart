@@ -15,6 +15,7 @@
  */
 
 import { authedFetch } from "./authedFetch";
+import { dedupeDuplicateParagraphs } from "./imageHardening";
 import {
   planExtractionChunks,
   type ExtractionPurpose,
@@ -37,6 +38,10 @@ export type ExtractionResult = {
   text: string;
   accounting: ImageAccounting;
   chunks: number;
+  /** Duplicate paragraphs stripped from the combined text (Wave 43 Job T):
+   *  the same page photographed twice must not double-weight generation.
+   *  First occurrence + its citation is always kept. */
+  duplicateParagraphsRemoved: number;
 };
 
 /** One chunk POST. Injectable so tests can simulate provider
@@ -138,9 +143,11 @@ export async function extractImagesInChunks(
     report(i + 1);
   }
 
+  const deduped = dedupeDuplicateParagraphs(texts.filter(Boolean).join("\n\n"));
   return {
-    text: texts.filter(Boolean).join("\n\n"),
+    text: deduped.text,
     accounting: { picked: images.length, included, errors },
     chunks: chunks.length,
+    duplicateParagraphsRemoved: deduped.removedCount,
   };
 }
