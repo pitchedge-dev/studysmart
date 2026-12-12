@@ -23,12 +23,24 @@ import {
 } from "@/lib/outreachSchedule";
 import { missingMailConfig, sendOutreachEmail } from "@/lib/outreachMail";
 import {
+  checkLinkLive,
   isOutreachAuthorized,
+  launchGateReport,
   loadCampaignState,
   loadAllSchools,
   loadSavedTemplates,
+  loadSuppressions,
   serviceRoleClient,
 } from "@/lib/outreachServer";
+import {
+  clampSlotToLaunchFloor,
+  followUpSlot,
+  isBeforeLaunchFloor,
+  isSuppressed,
+  LAUNCH_LABEL,
+  threadingHeaders,
+  type Suppression,
+} from "@/lib/outreachLaunch";
 import {
   runDailyHealthCheckSafe,
   runScheduledCronJobs,
@@ -44,7 +56,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  *         founder has edited them; otherwise the repo defaults.
  *         Auth: founder cookie, or the cron secret.
  *         GET ?scheduled=1 → runs the send engine (Vercel Cron can
- *         only issue GET requests, so the hourly cron hits this URL).
+ *         only issue GET requests, so the daily cron hits this URL).
  *
  * POST → sends the due drafts. Auth: founder cookie (manual send
  *         from the dashboard) or the cron secret (scheduled send).
@@ -79,8 +91,20 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  *   weekdays only) has passed, the drip isn't finished, and the
  *   campaign isn't terminal for that row.
  * - Step 1 slots are assigned when the campaign starts (and lazily
- *   for rows added later); step 2 is 4 days after step 1, step 3 is
- *   5 days after step 2, each at 7:30 AM local, pushed past weekends.
+ *   for rows added later); step 2 is the Day-4 bump (step-1 + 3:
+ *   Tue Jan 12 2027 cohort -> Fri Jan 15) and step 3 the Day-9 final
+ *   (step-1 + 9: Thu Jan 21), each 7:30 AM local, weekend-rolled.
+ *
+ * LAUNCH GATES + DATE FLOOR (Wave 43 Job U) — no campaign email
+ * sends, manual or scheduled, unless ALL of: (a) custom domain
+ * wired, (b) owner clicked Start Campaign (running), (c) sender
+ * configured — and never before Tue Jan 12 2027 7:30 AM
+ * recipient-local. The scheduler stays armed gated: a run before
+ * the floor or with a gate unmet sends nothing and names the
+ * blocker. Dry-run is the default until every gate passes. The
+ * partner + demo-video links are live-checked at send time; a
+ * failed link blocks the run. Bounce/unsubscribe suppressions
+ * (migration 0063) are honoured alongside the blocklist.
  * - Sends are staggered 4 minutes apart (the slot assignment adds
  *   the offset) and capped at 45/day (the campaign's daily_cap).
  * - The scheduled run sends NOTHING while the campaign is paused
@@ -210,6 +234,7 @@ async function dueDrafts(
   const { schools, error } = await loadAllSchools(sb);
   if (error) return { drafts: [], error, status: 503 };
   const blocklist = await loadBlocklist(sb);
+  const { suppressions } = await loadSuppressions(sb);
   const existingSlots = schools
     .map((s) => (s.next_send_at ? new Date(s.next_send_at) : null))
     .filter((d): d is Date => d !== null && !Number.isNaN(d.getTime()));
@@ -224,8 +249,11 @@ async function dueDrafts(
         continue;
       }
       if (isBlocked(row, blocklist)) continue;
+      if (isSuppressed(row.contact_email, suppressions)) continue;
       const tz = row.timezone || "EST";
-      const base = nextWeekday730(now, tz);
+      // Never schedule before Tue Jan 12 2027 7:30 AM recipient-local:
+      // a pre-launch run arms January slots, it does not send early.
+      const base = clampSlotToLaunchFloor(nextWeekday730(now, tz), tz);
       const slot = new Date(base.getTime() + staggerMinutes(existingSlots, base) * 60 * 1000);
       existingSlots.push(slot);
       await sb
@@ -237,6 +265,7 @@ async function dueDrafts(
   }
   for (const row of schools) {
     if (isBlocked(row, blocklist)) continue;
+    if (isSuppressed(row.contact_email, suppressions)) continue;
     const step = nextDripStep(row.drip_step);
     // Auto-stop guard (shared rule — see canSendDripStep): a
     // replied / pilot-activated / paid row never gets a draft, and
@@ -246,6 +275,10 @@ async function dueDrafts(
     if (!row.next_send_at) continue; // slot not assigned yet; next run assigns it
     const at = new Date(row.next_send_at).getTime();
     if (Number.isNaN(at) || at > now.getTime()) continue;
+    // Hard date floor, re-checked per row: a slot somehow stamped
+    // before Jan 12 7:30 AM recipient-local is never due early.
+    if (isBeforeLaunchFloor(new Date(at), row.timezone || "EST")) continue;
+    if (isBeforeLaunchFloor(now, row.timezone || "EST")) continue;
     if (await alreadySentStep(sb, row.id, step)) continue; // dedup guard
     const template = templates.find((t) => t.step === step);
     if (!template) continue;
@@ -306,16 +339,23 @@ async function executeSend(
   templatesOverride: boolean
 ) {
   const { state } = await loadCampaignState(sb);
-  const scheduled = !isManual;
-  if (scheduled && !state.running) {
+  // LAUNCH GATES (Wave 43 Job U): manual sends no longer bypass the
+  // gates. Gate (b) is the owner's Start Campaign click itself, so
+  // "Send due now" while paused sends nothing — same as the cron.
+  const gates = launchGateReport(state.running);
+  if (!gates.canSend) {
     return NextResponse.json({
       ok: true,
       sent: 0,
       queued: 0,
-      paused: true,
-      note: "Campaign is paused — the scheduled sender did nothing. Press Start Campaign in the dashboard to resume.",
+      paused: !state.running,
+      dryRun: true,
+      gates: gates.gates,
+      blockingGates: gates.blocking.map((g) => g.id),
+      note: `${gates.summary} Scheduled launch: ${LAUNCH_LABEL}. Nothing was sent.`,
     });
   }
+  void isManual;
   if (!templatesSaved && !templatesOverride) {
     // No founder wording yet: the defaults are preview-only, so
     // the engine sends nothing — not one email — until the demo
@@ -352,6 +392,22 @@ async function executeSend(
       ...(videoBlock ?? {}),
       error:
         `No mail provider configured — set ${missing.join(" and ")} in Vercel to enable live sending. ${drafts.length} email${drafts.length === 1 ? " is" : "s are"} queued, none sent.`,
+    });
+  }
+  // Live-at-send-time link preflight: partner page + demo video must
+  // both answer right now, or nothing sends pointing at a dead link.
+  const [partnerCheck, videoCheck] = await Promise.all([
+    checkLinkLive(partnerLink()),
+    checkLinkLive(demoVideoUrl()),
+  ]);
+  if (!partnerCheck.passed || !videoCheck.passed) {
+    return NextResponse.json({
+      ok: true,
+      sent: 0,
+      queued: drafts.length,
+      blocked: "link-check-failed",
+      links: { partner: partnerCheck, demoVideo: videoCheck },
+      note: `Link preflight failed — partner page: ${partnerCheck.detail} Demo video: ${videoCheck.detail} Nothing was sent.`,
     });
   }
   const sentToday = await sentTodayCount(sb, now);
@@ -414,14 +470,11 @@ async function executeSend(
       });
       continue;
     }
-    const threadId = row.thread_message_id ?? undefined;
     const result = await sendOutreachEmail({
       to: draft.to,
       subject: draft.subject,
       body: draft.body,
-      ...(draft.step > 1 && threadId
-        ? { inReplyTo: threadId, references: threadId }
-        : {}),
+      ...threadingHeaders(draft.step, row.thread_message_id),
     });
     if (!result.sent) {
       // Provider refused (or vanished mid-run): log the failure,
@@ -455,8 +508,19 @@ async function executeSend(
       thread_message_id: row.thread_message_id ?? result.messageId,
     };
     if (nextStep !== null) {
-      const slot = nextStepSlot(now, daysUntilStep(nextStep as 2 | 3), tz);
-      updates.next_send_at = slot.toISOString();
+      // Anchor Day-4/Day-9 on the step-1 send so cohort dates stay
+      // exact (Jan 12 -> Jan 15 -> Jan 21) even if a sweep ran late.
+      const step1At =
+        draft.step === 1
+          ? now
+          : row.step1_sent_at
+            ? new Date(row.step1_sent_at)
+            : null;
+      const slot =
+        step1At && !Number.isNaN(step1At.getTime())
+          ? followUpSlot(step1At, nextStep as 2 | 3, tz)
+          : nextStepSlot(now, daysUntilStep(nextStep as 2 | 3), tz);
+      updates.next_send_at = clampSlotToLaunchFloor(slot, tz).toISOString();
     } else {
       updates.next_send_at = null;
     }

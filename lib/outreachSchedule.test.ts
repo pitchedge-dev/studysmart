@@ -82,9 +82,11 @@ assert.equal(
   "2026-12-16T12:30:00.000Z"
 );
 
-// Drip gaps: step 2 is 4 days after step 1, step 3 is 5 days after step 2.
-assert.equal(daysUntilStep(2), 4);
-assert.equal(daysUntilStep(3), 5);
+// Drip gaps (Wave 43 Job U owner dates): Day-4 bump is step-1 + 3
+// (Tue Jan 12 2027 -> Fri Jan 15), Day-9 final is step-2 + 6
+// (Fri Jan 15 -> Thu Jan 21).
+assert.equal(daysUntilStep(2), 3);
+assert.equal(daysUntilStep(3), 6);
 
 // Pacing: 4 minutes per already-scheduled slot inside the 3-hour window.
 const base = new Date("2026-12-07T12:30:00Z");

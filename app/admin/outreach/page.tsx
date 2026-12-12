@@ -36,7 +36,7 @@ import { generateVipCodeBatch } from "@/lib/schoolCodes";
  * table as if there were no schools.
  *
  * The campaign engine: the master Start/Pause switch lives here.
- * The hourly sender (Vercel Cron → GET /api/outreach/drip?
+ * The daily sender (Vercel Cron, Hobby one-cron limit → GET /api/outreach/drip?
  * scheduled=1) sends at 7:30 AM in each recipient's local time
  * zone, weekdays only, 4 minutes apart, capped at 45/day. The
  * app has NO mail sender until RESEND_API_KEY +
@@ -99,6 +99,41 @@ type MailStatus = {
   configured: boolean;
   missing: string[];
   demoVideoSet: boolean;
+};
+
+type Preflight = {
+  launch: { label: string; earliestUtc: string; msUntilLaunch: number; running: boolean };
+  gates: { id: string; label: string; passed: boolean; detail: string }[];
+  blockingGates: string[];
+  canSend: boolean;
+  dryRun: boolean;
+  gateSummary: string;
+  contacts: {
+    total: number;
+    verified: number;
+    schoolsCovered: number;
+    distinctVipCodes: number;
+    duplicateEmails: number;
+    invalidEmail: number;
+    invalidTimezone: number;
+    blankRegion: number;
+    riversPresent: boolean;
+  };
+  templates: {
+    saved: boolean;
+    status: string;
+    rendersChecked: number;
+    rendersWithPlaceholders: number;
+    placeholderTags: string[];
+    rendersWithBlankRequired: number;
+  };
+  links: {
+    partner: { url: string; passed: boolean; detail: string };
+    demoVideo: { url: string; passed: boolean; detail: string };
+  };
+  sender: { configured: boolean; missing: string[] };
+  suppressions: { tableReady: boolean; count: number; note: string };
+  platformLimit: string;
 };
 
 async function readJson(res: Response): Promise<Record<string, unknown>> {
@@ -235,6 +270,13 @@ export default function OutreachDashboardPage() {
   const [blockReason, setBlockReason] = useState("");
   const [blockMessage, setBlockMessage] = useState("");
 
+  const [preflight, setPreflight] = useState<Preflight | null>(null);
+  const [preflightError, setPreflightError] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [ownerEmail, setOwnerEmail] = useState("");
+  const [testMessage, setTestMessage] = useState("");
+  const [testBusy, setTestBusy] = useState(false);
+
   const [vipCount, setVipCount] = useState(10);
   const [vipPrefix, setVipPrefix] = useState("SCHOOL");
   const [vipCodes, setVipCodes] = useState<string[]>([]);
@@ -330,14 +372,39 @@ export default function OutreachDashboardPage() {
     };
   }, []);
 
+  const loadPreflight = useCallback(async () => {
+    try {
+      const res = await fetch("/api/outreach/preflight");
+      const body = await readJson(res);
+      if (!res.ok || body.ok !== true) {
+        setPreflightError(
+          typeof body.error === "string" ? body.error : "Couldn't load the launch pre-flight."
+        );
+        return;
+      }
+      setPreflightError("");
+      setPreflight(body as unknown as Preflight);
+    } catch {
+      setPreflightError("Couldn't reach the launch pre-flight — check your connection and try again.");
+    }
+  }, []);
+
   useEffect(() => {
     if (auth.phase === "authed") {
       void loadSchools();
       void loadCampaign();
       void loadTemplates();
       void loadBlocklist();
+      void loadPreflight();
     }
-  }, [auth.phase, loadSchools, loadCampaign, loadTemplates, loadBlocklist]);
+  }, [auth.phase, loadSchools, loadCampaign, loadTemplates, loadBlocklist, loadPreflight]);
+
+  // Countdown tick for the pre-flight banner (display only — the
+  // server enforces the Jan 12 floor on every run).
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   async function submitPasscode(e: React.FormEvent) {
     e.preventDefault();
@@ -495,6 +562,50 @@ export default function OutreachDashboardPage() {
   async function importCsv(file: File) {
     setCsvMessage("");
     const text = await file.text();
+    // Campaign CSV (school_name,…,vip_code,…) and tracker CSV share
+    // this picker — detect by header so the 353-contact campaign
+    // file imports through the same path as a tracker export.
+    const headerLine = (text.split(/\r?\n/)[0] ?? "").toLowerCase();
+    if (headerLine.includes("school_name") || headerLine.includes("vip_code")) {
+      const { rows, errors } = parseCampaignCsv(text);
+      const messages: string[] = [...errors];
+      let added = 0;
+      let skipped = 0;
+      for (const row of rows) {
+        const res = await fetch("/api/outreach/schools", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: row.name,
+            city: row.city,
+            state: row.state,
+            contact_name: row.contact_name,
+            first_name: row.first_name,
+            role: row.role,
+            contact_email: row.contact_email,
+            timezone: row.timezone,
+            region: row.region,
+            vip_code: row.vip_code,
+            campaign_status: row.campaign_status || undefined,
+            source_url: row.source_url,
+          }),
+        });
+        const body = await readJson(res);
+        if (res.ok && body.ok === true) added++;
+        else {
+          skipped++;
+          messages.push(`"${row.name}": ${typeof body.error === "string" ? body.error : "couldn't be added."}`);
+        }
+      }
+      setCsvMessage(
+        `Campaign CSV import: ${added} added, ${skipped} skipped of ${rows.length} parsed row${rows.length === 1 ? "" : "s"}` +
+          (messages.length > 0 ? ` — ${messages.join(" ")}` : ".")
+      );
+      await loadSchools();
+      await loadCampaign();
+      await loadPreflight();
+      return;
+    }
     const { rows, errors } = parseOutreachCsv(text);
     const messages: string[] = [];
     let added = 0;
@@ -689,6 +800,26 @@ export default function OutreachDashboardPage() {
     await loadCampaign();
   }
 
+  async function sendTestToMyself(dryRun: boolean) {
+    setTestBusy(true);
+    setTestMessage("");
+    try {
+      const res = await fetch("/api/outreach/preflight", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerEmail: ownerEmail.trim(), dryRun }),
+      });
+      const body = await readJson(res);
+      if (typeof body.note === "string" && body.note) setTestMessage(body.note);
+      else if (typeof body.error === "string" && body.error) setTestMessage(body.error);
+      else setTestMessage(res.ok ? "Done." : "Couldn't run the test email.");
+    } catch {
+      setTestMessage("Couldn't reach the test-email endpoint — check your connection and try again.");
+    } finally {
+      setTestBusy(false);
+    }
+  }
+
   function generateCodes() {
     setVipError("");
     setCopied(false);
@@ -790,8 +921,8 @@ export default function OutreachDashboardPage() {
             <p className="text-sm text-gray-600">
               {campaign
                 ? campaign.running
-                  ? "Running — the hourly sender picks up each school at 7:30 AM in its own time zone, weekdays only."
-                  : "Paused — the scheduled sender is sending nothing. Manual sends from below still work."
+                  ? "Armed — Email 1 is scheduled from Tue Jan 12, 2027, 7:30 AM recipient-local, and sends only while every launch gate below passes."
+                  : "Paused — nothing sends, manual or scheduled, until Start Campaign is clicked and every launch gate below passes."
                 : "Campaign state is loading…"}
             </p>
           </div>
@@ -845,6 +976,107 @@ export default function OutreachDashboardPage() {
             {!mail.demoVideoSet &&
               " The demo video link isn't set yet (OUTREACH_DEMO_VIDEO_URL) — step-1 emails are held until the video link is set; steps 2–3 are unaffected."}
           </p>
+        )}
+      </section>
+
+      {/* Launch pre-flight (Wave 43 Job U) */}
+      <section className="mt-6 rounded-lg border border-indigo-200 bg-indigo-50 p-4">
+        <h2 className="text-lg font-semibold text-gray-900">Launch pre-flight</h2>
+        {preflightError && <p className="mt-2 text-sm text-red-700">{preflightError}</p>}
+        {!preflight && !preflightError && (
+          <p className="mt-2 text-sm text-gray-600">Checking gates, contacts, templates and links…</p>
+        )}
+        {preflight && (
+          <div className="mt-2 space-y-3 text-sm text-gray-800">
+            <p>
+              <strong>Scheduled: {preflight.launch.label}.</strong>{" "}
+              {(() => {
+                const ms = new Date(preflight.launch.earliestUtc).getTime() - nowMs;
+                if (ms <= 0) return "The launch date has arrived — sends still need every gate below to pass.";
+                const days = Math.floor(ms / 86_400_000);
+                const hours = Math.floor((ms % 86_400_000) / 3_600_000);
+                return `Countdown: ${days} day${days === 1 ? "" : "s"}, ${hours} hour${hours === 1 ? "" : "s"} until the first (EST) wave.`;
+              })()}{" "}
+              {preflight.dryRun
+                ? "Dry-run is ON — nothing sends until every gate passes."
+                : "All gates pass — sends may go out on schedule."}
+            </p>
+            <ul className="space-y-1">
+              {preflight.gates.map((gate) => (
+                <li key={gate.id}>
+                  <strong>{gate.passed ? "Passed" : "Blocking"} — {gate.label}:</strong> {gate.detail}
+                </li>
+              ))}
+            </ul>
+            <p>{preflight.gateSummary}</p>
+            <p>
+              Verified contacts: <strong>{preflight.contacts.verified}</strong> of{" "}
+              {preflight.contacts.total} in the tracker, covering{" "}
+              {preflight.contacts.schoolsCovered} schools,{" "}
+              {preflight.contacts.distinctVipCodes} distinct VIP codes
+              {preflight.contacts.duplicateEmails > 0
+                ? `, ${preflight.contacts.duplicateEmails} duplicate email(s)`
+                : ", no duplicate emails"}
+              {preflight.contacts.invalidTimezone > 0
+                ? `, ${preflight.contacts.invalidTimezone} invalid time zone(s)`
+                : ""}
+              {preflight.contacts.riversPresent ? " — WARNING: a Rivers contact is in the tracker." : "."}
+            </p>
+            <p>
+              Templates: {preflight.templates.status} Dry-run rendered{" "}
+              {preflight.templates.rendersChecked} emails;{" "}
+              {preflight.templates.rendersWithPlaceholders} with unresolved placeholders
+              {preflight.templates.placeholderTags.length > 0
+                ? ` (${preflight.templates.placeholderTags.join(", ")})`
+                : ""}
+              , {preflight.templates.rendersWithBlankRequired} with a blank required value.
+            </p>
+            <p>
+              Partner link:{" "}
+              <strong>{preflight.links.partner.passed ? "Passed" : "Failed"}</strong> —{" "}
+              {preflight.links.partner.url} ({preflight.links.partner.detail}) Demo video:{" "}
+              <strong>{preflight.links.demoVideo.passed ? "Passed" : "Failed"}</strong> —{" "}
+              {preflight.links.demoVideo.url} ({preflight.links.demoVideo.detail}) Links are
+              live-checked when this page loads and again at send time.
+            </p>
+            <p>{preflight.suppressions.note}</p>
+            <p className="text-gray-600">{preflight.platformLimit}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="email"
+                value={ownerEmail}
+                onChange={(e) => setOwnerEmail(e.target.value)}
+                placeholder="Your own email address"
+                className="w-72 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={testBusy || !ownerEmail.trim()}
+                onClick={() => void sendTestToMyself(false)}
+              >
+                {testBusy ? "Working…" : "Send Test Email to Myself"}
+              </button>
+              <button
+                type="button"
+                className={btnSecondary}
+                disabled={testBusy || !ownerEmail.trim()}
+                onClick={() => void sendTestToMyself(true)}
+              >
+                Preview test (dry-run)
+              </button>
+              <button type="button" className={btnSecondary} onClick={() => void loadPreflight()}>
+                Re-check pre-flight
+              </button>
+            </div>
+            <p className="text-gray-600">
+              The test renders Email 1 for a sample tracker contact and goes only to the address
+              you enter — never to a school.
+              {!preflight.sender.configured &&
+                ` Sender is not configured yet (set ${preflight.sender.missing.join(" and ")} in Vercel), so the test will explain that and send nothing.`}
+            </p>
+            {testMessage && <p>{testMessage}</p>}
+          </div>
         )}
       </section>
 
