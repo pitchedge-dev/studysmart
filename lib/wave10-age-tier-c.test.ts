@@ -340,6 +340,24 @@ describe("age-tier vocabulary in the prompt (Wave 10, group 2)", () => {
       );
       // Full guidance, not promptModifier alone: the tutor tone is in.
       assert.ok(prompt.includes(ageTierById("high").tutorTone));
+      // Wave 41 Psychology-of-People shape: hook → teach (gag each)
+      // → recap → closing question, topic-true, practice only
+      // after teach scenes.
+      assert.ok(prompt.includes('role "hook"'), "prompt asks for a hook scene first");
+      assert.ok(prompt.includes('role "teach"'), "prompt asks for teach scenes");
+      assert.ok(prompt.includes('role "recap"'), "prompt asks for a recap scene");
+      assert.ok(prompt.includes('role "closing"'), "prompt asks for a closing question");
+      assert.ok(prompt.includes("visual-gag"), "prompt asks for a visual gag per key idea");
+      assert.ok(prompt.includes("dressed set"), "prompt asks for dressed sets, never empty rooms");
+      assert.ok(prompt.includes("Which one surprised you most?"), "closing question style is named");
+      assert.ok(
+        prompt.includes("never after the hook, recap or closing"),
+        "practice scenes follow teach scenes only"
+      );
+      assert.ok(
+        prompt.includes("never invent a fact, study, number or example"),
+        "topic-truth rule stands"
+      );
     });
 
     it("video-summary: vocabulary definitions are written for the tier", () => {

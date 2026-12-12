@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Captions, Check, Pause, Play, SkipForward, X } from "lucide-react";
+import { Captions, Check, Pause, Play, SkipForward, Volume2, VolumeX, X } from "lucide-react";
 import {
   describeVoiceChoice,
   naturalVoiceSettings,
@@ -15,6 +15,7 @@ import {
   EXPLAINER_SPEEDS,
   isPracticeScene,
   revealedStepsForProgress,
+  roleOf,
   sceneCaptions,
   sceneDurationSeconds,
   totalVideoSeconds,
@@ -22,6 +23,9 @@ import {
   visualStepsForScene,
   type ExplainerScene,
 } from "@/lib/videoExplainer";
+import { styledFrameAt } from "@/lib/videoStyle";
+import { VideoAudioEngine } from "@/lib/videoAudio";
+import { ExplainerCharacterArt, ExplainerSetArt } from "@/components/ExplainerArt";
 
 /**
  * ExplainerPlayer — shared player for the Video Studio (Batch 3,
@@ -89,6 +93,22 @@ import {
  * Play/Pause, speeds 0.75×/1×/1.25×/1.5×, clickable scene
  * chapters. Download (MediaRecorder canvas capture) lives in
  * VideoStudio; this player is playback-only.
+ *
+ * (e) PSYCHOLOGY-OF-PEOPLE STYLE (Wave 41 Job B, user Dec 12):
+ * the script shape is hook → teach → recap → closing question
+ * (lib/videoStyle.ts ensureScriptStructure, applied in the
+ * route); frame 1 is a scroll-stopper (bold key phrase + big
+ * shocked character at full opacity — a cut, never a fade from
+ * blank); every scene plays on a DRESSED set with the big
+ * expressive character reacting, one visual gag per key idea
+ * (gag chip + burst), punch-in zooms, crossfade-or-cut
+ * transitions only (the outgoing scene shows underneath the
+ * 300ms crossfade — never a flash frame), bold burned-in
+ * captions synced sentence by sentence, and generated music bed
+ * + SFX (lib/videoAudio.ts — oscillators only, no copyrighted
+ * audio; mute toggle in the controls). Both surfaces share this
+ * player, so Video Studio and the in-guide popup get the style
+ * together. prefers-reduced-motion disables the zoom.
  */
 export default function ExplainerPlayer({
   title,
@@ -118,6 +138,27 @@ export default function ExplainerPlayer({
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [answered, setAnswered] = useState(false);
   const [revealed, setRevealed] = useState(false);
+  /** Music bed + SFX on/off (Wave 41). On by default — the style
+   *  includes sound — with a mute toggle in the controls. */
+  const [soundOn, setSoundOn] = useState(true);
+  const soundOnRef = useRef(true);
+  soundOnRef.current = soundOn;
+  /** Generated-audio engine (music bed + SFX), created lazily on
+   *  the first Play press so the browser's autoplay rules allow it. */
+  const audioRef = useRef<VideoAudioEngine | null>(null);
+  /** Outgoing scene kept under the 300ms crossfade (Wave 41) —
+   *  the screen never flashes blank between scenes. */
+  const [prevScene, setPrevScene] = useState<{ scene: ExplainerScene; index: number } | null>(null);
+  const prevSceneTimerRef = useRef<number | null>(null);
+  /** Step count at last render, for the step-reveal pop SFX. */
+  const prevRevealedRef = useRef(0);
+  /** Punch-in zooms off for students who prefer reduced motion. */
+  const [reducedMotion] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
   const sceneTimerRef = useRef<number | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   /** Speaking session: bumped every time speech is stopped, so
@@ -248,9 +289,30 @@ export default function ExplainerPlayer({
     return null;
   }
 
+  /** The generated-audio engine, created on first use (a Play
+   *  press is the user gesture WebAudio needs to start). */
+  function audio(): VideoAudioEngine {
+    if (!audioRef.current) audioRef.current = new VideoAudioEngine();
+    audioRef.current.setMuted(!soundOnRef.current);
+    return audioRef.current;
+  }
+
+  /** Music bed + the beat's SFX for a scene starting now. */
+  function startSceneAudio(index: number) {
+    const engine = audio();
+    engine.startMusic();
+    const s = scenes[index];
+    const frame = styledFrameAt(s, index, 0);
+    if (frame.role === "hook") engine.playSfx("pop");
+    else if (frame.role === "recap") engine.playSfx("confetti");
+    else if (frame.role === "closing") engine.playSfx("ding");
+    else if (frame.transition === "crossfade") engine.playSfx("whoosh");
+  }
+
   function finishVideo() {
     stopTimers();
     stopSpeech();
+    audioRef.current?.stopMusic();
     setPlaying(false);
     if (!doneRef.current) {
       doneRef.current = true;
@@ -261,6 +323,18 @@ export default function ExplainerPlayer({
   function playFrom(index: number) {
     if (scenes.length === 0) return;
     doneRef.current = false;
+    // Crossfade: keep the outgoing scene under the incoming one
+    // for 300ms (cuts — hook, practice — swap instantly). The
+    // screen never flashes blank between scenes.
+    if (index !== sceneIndex && styledFrameAt(scenes[index], index, 0).transition === "crossfade") {
+      setPrevScene({ scene: scenes[sceneIndex], index: sceneIndex });
+      if (prevSceneTimerRef.current !== null) window.clearTimeout(prevSceneTimerRef.current);
+      prevSceneTimerRef.current = window.setTimeout(() => setPrevScene(null), 400);
+    } else {
+      setPrevScene(null);
+    }
+    prevRevealedRef.current = 1;
+    startSceneAudio(index);
     setSceneIndex(index);
     setSelectedOption(null);
     setAnswered(false);
@@ -274,11 +348,13 @@ export default function ExplainerPlayer({
     // auto-advance timer and no progress ticking while they think.
     if (isPracticeScene(scenes[index])) return;
     const startedAt = Date.now();
+    // 100ms ticks: captions, crossfade and zoom stay smooth
+    // (CSS transitions interpolate between ticks).
     progressTimerRef.current = window.setInterval(() => {
       const elapsed = startElapsed + (Date.now() - startedAt) / 1000;
       setProgress(Math.min(total, elapsed));
       if (elapsed >= total) finishVideo();
-    }, 250);
+    }, 100);
     const dur = sceneDurationSeconds(scenes[index].narration, scenes[index]) * 1000;
     sceneTimerRef.current = window.setTimeout(() => {
       if (index + 1 < scenes.length) playFrom(index + 1);
@@ -296,6 +372,7 @@ export default function ExplainerPlayer({
   function pause() {
     stopTimers();
     stopSpeech();
+    audioRef.current?.stopMusic();
     setPlaying(false);
   }
 
@@ -303,6 +380,9 @@ export default function ExplainerPlayer({
     return () => {
       stopTimers();
       stopSpeech();
+      if (prevSceneTimerRef.current !== null) window.clearTimeout(prevSceneTimerRef.current);
+      audioRef.current?.dispose();
+      audioRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -319,11 +399,6 @@ export default function ExplainerPlayer({
   const sceneDur = sceneDurationSeconds(scene.narration, scene);
   const sceneElapsed = isPractice ? 0 : Math.max(0, progress - currentCaption.start);
   const revealedSteps = revealedStepsForProgress(sceneElapsed, sceneDur, steps.length);
-  /** 0–100 across this scene — drives the backdrop drift and the
-   *  speaking equalizer, both of which move only while the video
-   *  plays (the progress clock stops when the student pauses). */
-  const sceneProgressPct =
-    isPractice || sceneDur <= 0 ? 0 : Math.min(100, (sceneElapsed / sceneDur) * 100);
   const conceptTitle = isPractice ? conceptBefore(sceneIndex)?.title : null;
   const correct = selectedOption !== null && selectedOption === scene.correctAnswer;
   const voiceLabel = describeVoiceChoice(chosenVoice);
@@ -331,60 +406,145 @@ export default function ExplainerPlayer({
    *  — a real picker when there is a choice, never a silently
    *  missing row. */
   const voiceRow = voiceRowState(speechSupported, voicesReady, voices);
+  /** The Wave 41 styled frame for this instant: dressed set,
+   *  expression, gag, punch-in zoom, crossfade alpha, and the
+   *  burned-in caption sentence synced to the narration. */
+  const frame = styledFrameAt(scene, sceneIndex, sceneElapsed * 1000);
+  const role = isPractice ? "practice" : roleOf(scene);
+  const roleLabel =
+    role === "hook"
+      ? "Wait — really?"
+      : role === "recap"
+        ? "The big ideas"
+        : role === "closing"
+          ? "Your turn"
+          : null;
+  const burnedCaption = isPractice
+    ? practiceDone
+      ? scene.explanation ?? frame.caption
+      : "Take your time — answer the question above, then continue."
+    : frame.caption;
+
+  // Step-reveal pop SFX (one laugh-beat per idea landing).
+  useEffect(() => {
+    if (playing && !isPractice && revealedSteps > prevRevealedRef.current) {
+      audioRef.current?.playSfx("pop");
+    }
+    prevRevealedRef.current = revealedSteps;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealedSteps, playing, isPractice]);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-ink-200 bg-ink-900 text-white dark:border-ink-700">
-      {/* Animated scene slide — a fade-up on every scene change,
-          then the scene itself keeps moving while it plays: the
-          backdrop drifts across the scene, an accent glow sweeps
-          across it every 2.4s (Wave 19 Job D — the live player had
-          no sweep at all before this wave, and the drift alone is
-          too slow to see in stills), the key phrase pops in, steps
-          slide + fade in one at a time with the current step
-          pulsing, and the equalizer moves while the narration
-          speaks. (Wave 17 Job 3 — before this wave the fade-up was
-          the ONLY motion and the step reveal was an instant colour
-          swap.) */}
-      <div
-        key={sceneIndex}
-        className="animate-fade-up relative flex min-h-[280px] items-center justify-center overflow-hidden px-6 py-8 text-center"
-        style={{
-          backgroundImage: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 100%)",
-          backgroundSize: "200% 200%",
-          backgroundPosition: `${sceneProgressPct}% 50%`,
-          transition: "background-position 0.5s linear",
-        }}
-      >
-        {/* Sweeping accent glow (Wave 19 Job D) — the element that
-            keeps moving for the whole scene, looping every 2.4s,
-            exactly like the download canvas's accent sweep
-            (lib/videoExplainer.ts accentX). The live player had no
-            sweep at all, and its gradient drift is a slow shift of
-            a smooth blend — invisible in stills — so the motion
-            read as absent. Runs only while playing (paused with
-            the video, like the equalizer); pointer-events-none and
-            under the content, so it never covers the words. */}
+      {/* Wave 41 stage: dressed set + big expressive character +
+          visual gag + punch-in zoom, crossfade-or-cut only. The
+          outgoing scene stays underneath the 300ms crossfade so
+          the screen never flashes; the hook cuts in at full
+          opacity (scroll-stopper frame 1). The burned-in caption
+          bar sits inside the stage, synced sentence by sentence. */}
+      <div className="relative min-h-[360px] overflow-hidden bg-ink-900 text-center">
+        <style>{`@keyframes explainer-confetti { 0% { transform: translateY(-12%) rotate(0deg); } 100% { transform: translateY(430px) rotate(560deg); } } @keyframes explainer-qbounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-16px); } }`}</style>
+        {prevScene && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{ opacity: 1 - frame.alpha, transition: "opacity 100ms linear" }}
+          >
+            <ExplainerSetArt set={styledFrameAt(prevScene.scene, prevScene.index, 0).set} />
+            <div className="relative z-10 flex h-full items-center justify-center px-6">
+              <p className="max-w-lg text-3xl font-extrabold leading-tight text-white">
+                {prevScene.scene.onScreenText || prevScene.scene.title}
+              </p>
+            </div>
+          </div>
+        )}
         <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+          key={sceneIndex}
+          className="relative"
+          style={{ opacity: frame.alpha, transition: "opacity 100ms linear" }}
         >
           <div
-            className="absolute top-0 h-full w-[320px] animate-explainer-sweep"
+            className="relative"
             style={{
-              background:
-                "radial-gradient(ellipse 320px 320px at center, rgba(255,255,255,0.14), rgba(255,255,255,0))",
-              animationPlayState: playing ? "running" : "paused",
+              transform: `scale(${reducedMotion ? 1 : frame.zoom})`,
+              transition: "transform 100ms linear",
             }}
-          />
-        </div>
-        <div className="relative z-10 flex w-full flex-col items-center justify-center gap-4 text-center">
+          >
+            <ExplainerSetArt set={frame.set} />
+            {/* Sweeping accent glow (Wave 19 Job D), kept: the
+                element that keeps moving for the whole scene. */}
+            <div aria-hidden className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+              <div
+                className="absolute top-0 h-full w-[320px] animate-explainer-sweep"
+                style={{
+                  background:
+                    "radial-gradient(ellipse 320px 320px at center, rgba(255,255,255,0.14), rgba(255,255,255,0))",
+                  animationPlayState: playing ? "running" : "paused",
+                }}
+              />
+            </div>
+            {/* Gag bursts: starburst behind the hook character,
+                confetti on the recap, bouncing question mark on
+                the closing / practice. */}
+            {frame.gag.kind === "starburst" && (
+              <svg aria-hidden viewBox="0 0 200 200" className="pointer-events-none absolute bottom-16 right-0 z-0 h-56 w-56 opacity-60 sm:right-4">
+                {Array.from({ length: 12 }).map((_, i) => {
+                  const a = (i / 12) * Math.PI * 2;
+                  return (
+                    <path
+                      key={i}
+                      d={`M100 100 L${100 + Math.cos(a - 0.09) * 98} ${100 + Math.sin(a - 0.09) * 98} L${100 + Math.cos(a + 0.09) * 98} ${100 + Math.sin(a + 0.09) * 98} Z`}
+                      fill="#fde047"
+                    />
+                  );
+                })}
+              </svg>
+            )}
+            {frame.gag.kind === "confetti" && playing && (
+              <div aria-hidden className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+                {Array.from({ length: 28 }).map((_, i) => (
+                  <span
+                    key={i}
+                    className="absolute top-0 block h-2.5 w-1.5 rounded-[2px]"
+                    style={{
+                      left: `${(i * 137) % 100}%`,
+                      backgroundColor: ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#ec4899", "#fde047"][i % 6],
+                      animation: `explainer-confetti ${2.2 + ((i * 29) % 10) / 6}s linear ${((i * 53) % 100) / 60}s infinite`,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {frame.gag.kind === "question-bounce" && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute bottom-44 right-24 z-10 text-7xl font-black text-yellow-300 drop-shadow-[0_3px_0_rgba(0,0,0,0.4)] sm:right-36"
+                style={playing && !reducedMotion ? { animation: "explainer-qbounce 0.85s ease-in-out infinite" } : undefined}
+              >
+                ?
+              </span>
+            )}
+            {/* The big expressive character, reacting on the set. */}
+            <ExplainerCharacterArt
+              expression={frame.expression}
+              playing={playing && !reducedMotion}
+              className={`pointer-events-none absolute bottom-10 right-1 z-10 sm:right-5 ${
+                role === "hook" || role === "closing" || role === "recap"
+                  ? "h-44 w-36 sm:h-56 sm:w-48"
+                  : "h-36 w-28 sm:h-44 sm:w-36"
+              }`}
+            />
+            <div className="relative z-10 flex min-h-[360px] w-full flex-col items-center justify-center gap-4 px-6 py-8 pb-24 pr-28 text-center sm:pr-44">
         {isPractice ? (
           <>
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-200">
               Quick check · after “{conceptTitle ?? scene.title}”
             </p>
-            <p className="max-w-lg text-2xl font-extrabold leading-tight sm:text-3xl">
+            <p className="max-w-lg text-2xl font-extrabold leading-tight drop-shadow-[0_3px_0_rgba(0,0,0,0.4)] sm:text-3xl">
               {scene.question ?? scene.onScreenText}
+            </p>
+            <p className="animate-pop max-w-md rounded-full bg-amber-400 px-4 py-1.5 text-sm font-extrabold text-amber-950 shadow">
+              {frame.gag.label}
             </p>
             {scene.options && scene.options.length > 0 ? (
               <div className="flex w-full max-w-md flex-col gap-2">
@@ -400,6 +560,7 @@ export default function ExplainerPlayer({
                         setSelectedOption(option);
                         setAnswered(true);
                         const right = option === scene.correctAnswer;
+                        audio().playSfx(right ? "ding" : "boing");
                         speakText(
                           right
                             ? `Correct! ${scene.explanation ?? ""}`
@@ -484,7 +645,7 @@ export default function ExplainerPlayer({
           <>
             <div className="flex items-center gap-2">
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/70">
-                Scene {sceneIndex + 1} of {scenes.length} · {scene.title}
+                {roleLabel ?? `Scene ${sceneIndex + 1} of ${scenes.length}`} · {scene.title}
               </p>
               {/* Speaking equalizer — moves while the narration
                   plays, frozen while paused (it is driven by the
@@ -502,15 +663,25 @@ export default function ExplainerPlayer({
               )}
             </div>
             <p
-              className="animate-pop max-w-lg text-3xl font-extrabold leading-tight sm:text-4xl"
-              style={{ animationDelay: "80ms" }}
+              className={
+                role === "hook"
+                  ? "max-w-lg text-4xl font-black uppercase leading-tight tracking-tight drop-shadow-[0_4px_0_rgba(0,0,0,0.45)] sm:text-5xl"
+                  : "animate-pop max-w-lg text-3xl font-extrabold leading-tight drop-shadow-[0_3px_0_rgba(0,0,0,0.4)] sm:text-4xl"
+              }
+              style={role === "hook" ? undefined : { animationDelay: "80ms" }}
             >
               {scene.onScreenText}
+            </p>
+            {/* The visual gag, labelled (FUN RULE: one laugh per
+                key idea, tied to the concept). */}
+            <p className="animate-pop max-w-md rounded-full bg-amber-400 px-4 py-1.5 text-sm font-extrabold text-amber-950 shadow">
+              {frame.gag.label}
             </p>
             {/* Labeled visual: the steps as numbered nodes joined by
                 arrows, revealed one at a time, current step lit up.
                 The shape follows the visual direction — cycle,
                 comparison, worked example, or labeled diagram. */}
+            {(role === "teach" || role === "recap") && (
             <div className="w-full max-w-lg rounded-2xl bg-black/25 p-4 text-left">
               <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-white/70">
                 {kind === "cycle"
@@ -579,21 +750,22 @@ export default function ExplainerPlayer({
                 </p>
               )}
             </div>
+            )}
           </>
         )}
+            </div>
+          </div>
         </div>
+        {/* Burned-in captions (Wave 41): bold, inside the stage,
+            synced to the narration sentence by sentence — readable
+            sound-off, like the channel. The Captions toggle hides
+            the bar; it never moves or flickers between cues. */}
+        {showCaptions && burnedCaption && (
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-30 rounded-2xl bg-black/80 px-4 py-2.5 text-center text-base font-extrabold leading-snug text-white sm:inset-x-8 sm:text-lg">
+            {burnedCaption}
+          </div>
+        )}
       </div>
-
-      {/* Captions */}
-      {showCaptions && (
-        <div className="bg-black/80 px-4 py-3 text-center text-sm font-medium leading-relaxed text-white">
-          {isPractice
-            ? practiceDone
-              ? scene.explanation ?? currentCaption.text
-              : "Take your time — answer the question above, then continue."
-            : currentCaption.text}
-        </div>
-      )}
       {voiceNote && <p className="bg-amber-500/20 px-4 py-2 text-center text-xs font-medium text-amber-200">{voiceNote}</p>}
 
       {/* Controls */}
@@ -637,8 +809,23 @@ export default function ExplainerPlayer({
         </div>
         <button
           type="button"
+          onClick={() => {
+            const next = !soundOn;
+            setSoundOn(next);
+            soundOnRef.current = next;
+            audioRef.current?.setMuted(!next);
+            if (next && playing) audio().startMusic();
+          }}
+          className={`ml-auto rounded-full px-3 py-1.5 text-xs font-bold ${soundOn ? "bg-white text-ink-900" : "bg-white/10 text-white"}`}
+          aria-pressed={soundOn}
+          aria-label={soundOn ? "Mute music and sound effects" : "Unmute music and sound effects"}
+        >
+          {soundOn ? <Volume2 className="inline h-4 w-4" /> : <VolumeX className="inline h-4 w-4" />} Sound
+        </button>
+        <button
+          type="button"
           onClick={() => setShowCaptions((v) => !v)}
-          className={`ml-auto rounded-full px-3 py-1.5 text-xs font-bold ${showCaptions ? "bg-white text-ink-900" : "bg-white/10 text-white"}`}
+          className={`rounded-full px-3 py-1.5 text-xs font-bold ${showCaptions ? "bg-white text-ink-900" : "bg-white/10 text-white"}`}
           aria-pressed={showCaptions}
         >
           <Captions className="inline h-4 w-4" /> Captions
@@ -708,7 +895,15 @@ export default function ExplainerPlayer({
                 i === sceneIndex ? "bg-white text-ink-900" : "bg-white/10 text-white hover:bg-white/20"
               }`}
             >
-              {isPracticeScene(s) ? `Practice: ${conceptBefore(i)?.title ?? s.title}` : `${i + 1}. ${s.title}`}
+              {isPracticeScene(s)
+                ? `Practice: ${conceptBefore(i)?.title ?? s.title}`
+                : roleOf(s) === "hook"
+                  ? `Hook: ${s.title}`
+                  : roleOf(s) === "recap"
+                    ? `Recap: ${s.title}`
+                    : roleOf(s) === "closing"
+                      ? `Your turn: ${s.title}`
+                      : `${i + 1}. ${s.title}`}
             </button>
           ))}
         </div>

@@ -199,9 +199,9 @@ export function buildSnapToSolveSystemPrompt(input: {
 }
 
 const EXPLAINER_STYLE_GUIDANCE: Record<ExplainerStyle, string> = {
-  quick: "A quick 60-second recap: 3 concept scenes, the essentials only, no worked examples.",
-  "deep-dive": "A deep-dive whiteboard explainer: 5–6 concept scenes, step by step, with one worked example.",
-  story: "Story-analogy mode: 4–5 concept scenes that teach the idea through one everyday story analogy, then name the real concept at the end of each scene.",
+  quick: "A quick recap: 2 teach scenes, the essentials only, no worked examples.",
+  "deep-dive": "A deep-dive explainer: 5–6 teach scenes, step by step, with one worked example.",
+  story: "Story-analogy mode: 4–5 teach scenes that teach the idea through one everyday story analogy, then name the real concept at the end of each scene.",
 };
 
 /** The script-writer's system prompt, built from the resolved tier.
@@ -219,11 +219,14 @@ export function buildVideoExplainerSystemPrompt(input: {
   tierId: AgeTierId;
 }): string {
   return (
-    `You write scripts for short animated explainer videos for a ${input.level} student. ${tierGuidance(input.tierId)} ` +
+    `You write scripts for short animated explainer videos for a ${input.level} student, in a punchy narrated-listicle style: a scroll-stopper hook, key ideas taught one at a time with a visual gag each, a recap, and a closing question. ${tierGuidance(input.tierId)} ` +
     `${EXPLAINER_STYLE_GUIDANCE[input.style]} ` +
-    `Every concept scene has: kind "concept", a conceptId ("concept-1", "concept-2", … in order), a short title, narration (spoken aloud, in the vocabulary for this student's age tier, 25–60 words), on-screen text (at most 8 words — the key phrase only), and a visual direction (what the animation shows: simple shapes, arrows, a whiteboard sketch, a character acting it out — one clear visual per concept, drawn step by step, never decoration for its own sake). ` +
-    `After EACH concept scene, add one practice scene (kind "practice", the SAME conceptId as the concept right before it): a small question about that same concept only — never about a different concept — with question, exactly 3 options, correctAnswer (one of the options), and a one-sentence explanation of why it is right, all in the vocabulary for this student's age tier. The practice scene's narration reads the question aloud (15 words or fewer). ` +
-    `Teach ONLY what is in the topic and notes below — never invent a fact, study, number or example beyond them. If the notes are thin, keep the video short and say so in the first scene's narration. ` +
+    `SCRIPT SHAPE — exactly this order: (1) ONE hook scene first (kind "concept", role "hook"): a surprising question or claim about THIS topic that makes the student stop and watch, 10–20 words of narration, on-screen text at most 6 bold words readable with the sound off, and a visual direction with a big expressive character reacting with a shocked face on a dressed set (never an empty room). The hook's claim must come from the topic/notes — never invent a shocking fact. ` +
+    `(2) The teach scenes (kind "concept", role "teach", conceptId "concept-1", "concept-2", … in order): each has a short title, narration (spoken aloud, in the vocabulary for this student's age tier, 25–60 words), on-screen text (at most 8 words — the key phrase only), a visual direction (a dressed set — classroom, garden, lab, space, library or stage, with props — where a big expressive character acts the idea out step by step), and a gag: ONE visual-gag moment tied to this exact idea that would get a laugh while it teaches (the character's face, a prop doing something silly — the gag must illustrate the concept, never mock the student). ` +
+    `(3) ONE recap scene (kind "concept", role "recap"): 15–30 words restating ONLY the key phrases already taught, as a visual-gag recap (confetti, the character celebrating on a stage set). ` +
+    `(4) ONE closing scene last (kind "concept", role "closing"): 10–20 words asking the student a question in the style of "Which one surprised you most?" — age-appropriate, inviting them to say it out loud or tell a friend. ` +
+    `After EACH teach scene (never after the hook, recap or closing), add one practice scene (kind "practice", the SAME conceptId as the teach scene right before it): a small question about that same concept only — never about a different concept — with question, exactly 3 options, correctAnswer (one of the options), and a one-sentence explanation of why it is right, all in the vocabulary for this student's age tier. The practice scene's narration reads the question aloud (15 words or fewer). ` +
+    `Teach ONLY what is in the topic and notes below — never invent a fact, study, number or example beyond them. If the notes are thin, keep the video short and say so in the hook scene's narration. ` +
     `Topic: ${input.topic || "(none — use the notes)"}\nNotes:\n${input.notes || "(no notes supplied — explain the topic at a general level and keep it short)"}`
   );
 }
