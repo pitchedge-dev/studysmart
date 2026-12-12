@@ -105,7 +105,12 @@ export default function SchoolsPage() {
           checkout on this page. If your school is already registered, sign in with your school email and you&apos;ll
           land in the school version automatically.
         </p>
-        <Link href="/school-admin" className="btn-primary mt-4 inline-flex">
+        {/* Wave 39 Job B — explicit join intent: this deliberate
+            entry point keeps the register / join /
+            request-teacher-access flow reachable, while a bare
+            direct visit to /school-admin by a student account
+            redirects to the Study Hub. */}
+        <Link href="/school-admin?join=1" className="btn-primary mt-4 inline-flex">
           Go to the school admin portal →
         </Link>
       </div>

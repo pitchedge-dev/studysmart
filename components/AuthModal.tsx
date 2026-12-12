@@ -87,7 +87,7 @@ import {
 import { saveVerifiedTrialCodeLocally } from "@/lib/onboarding";
 import {
   canSeeFounderAdminLink,
-  isStudentRole,
+  classifyPortalAccount,
   visibleVersionSwitchOptions,
 } from "@/lib/portalGuard";
 import ThemePicker from "@/components/ThemePicker";
@@ -764,6 +764,70 @@ export default function AuthModal({
   // worked by direct URL but no UI link reached them from the Hub.
   const portalLinks = portalLinksForRole(membershipRole ?? null);
 
+  // Wave 39 Job B — the one shared account classification
+  // (lib/portalGuard.ts) for everything staff-portal-shaped in
+  // this modal: the Teacher / Classroom section, the Teacher
+  // version switch, and the version-code switch into Teacher.
+  // The Wave 38 checks only recognised a student whose approved
+  // membership or onboarding role literally said "student", so a
+  // fresh student account (no membership row, onboarding skipped
+  // or completed as an individual, no stored version) still saw
+  // the section and an enabled Teacher switch in the Dec 11
+  // preview check. Now a settled account with no staff source
+  // classifies as a student/learner and sees none of it; approved
+  // staff and staff-intent accounts keep theirs, and a pending
+  // teacher keeps the waiting message with no Teacher switch.
+  const portalAccountSignals = {
+    signedIn: user !== null,
+    signalsSettled: versionSettled,
+    membershipRole: membershipRole ?? null,
+    pendingTeacher: pendingTeacher ?? false,
+    onboardingRole: modalRole,
+    storedSiteVersion: profile?.site_version ?? null,
+    onboardingCompleted: profile?.onboarding_completed ?? null,
+  };
+  const portalAccountKind = classifyPortalAccount(portalAccountSignals);
+  const canSwitchToTeacherVersion =
+    portalAccountKind === "approved-staff" ||
+    portalAccountKind === "staff-intent";
+  const showTeacherPortalLink =
+    !pendingTeacher &&
+    // Wave 39 Job B — the classification vetoes too:
+    // shouldShowTeacherPortalLink alone would offer the link to a
+    // student-onboarding account whose stored version says
+    // Teacher; classifyPortalAccount reads that account as a
+    // settled student.
+    canSwitchToTeacherVersion &&
+    shouldShowTeacherPortalLink({
+      membershipRole: membershipRole ?? null,
+      onboardingRole: modalRole,
+      // Wave 32 Job F — the stored per-account choice, never
+      // displayVersion: the resolved version falls back to the
+      // shared device mirror for a decided account with no
+      // per-account source, and a "teacher" mirror left by an
+      // earlier teacher on this device would offer the link to
+      // a student.
+      storedSiteVersion: profile?.site_version ?? null,
+      versionSettled,
+    });
+  const showFounderAdminLink = canSeeFounderAdminLink({
+    membershipRole: membershipRole ?? null,
+    onboardingRole: modalRole,
+    storedSiteVersion: profile?.site_version ?? null,
+    versionSettled,
+    pendingTeacher,
+  });
+  // The section exists only when it has a staff portal link to
+  // offer. A student/learner (or pending teacher, or still-
+  // loading account) sees no "Teacher / Classroom" heading and no
+  // lone Classroom button — /schools stays reachable from the
+  // nav's For Schools item and the pricing page.
+  const showTeacherClassroomSection =
+    showTeacherPortalLink ||
+    portalLinks.executive ||
+    portalLinks.tech ||
+    showFounderAdminLink;
+
   async function handleSignOut() {
     if (!sb) return;
     setBusy(true);
@@ -874,12 +938,9 @@ export default function AuthModal({
 
   async function handleSwitchVersion(version: SiteVersion) {
     if (!user || versionSaving || version === displayVersion) return;
-    // Wave 38: a student account never switches into Teacher.
-    if (
-      version === "teacher" &&
-      (isStudentRole(membershipRole) ||
-        (!membershipRole && isStudentRole(modalRole)))
-    ) {
+    // Wave 38 + Wave 39 Job B: only an account with a staff
+    // source switches into Teacher (see portalAccountKind above).
+    if (version === "teacher" && !canSwitchToTeacherVersion) {
       setVersionMessage("The Teacher version is for school staff accounts.");
       return;
     }
@@ -952,12 +1013,9 @@ export default function AuthModal({
       onAuthChanged();
       return;
     }
-    // Wave 38: a student account cannot code-switch into Teacher.
-    if (
-      entered.version === "teacher" &&
-      (isStudentRole(membershipRole) ||
-        (!membershipRole && isStudentRole(modalRole)))
-    ) {
+    // Wave 38 + Wave 39 Job B: a version code cannot switch a
+    // student/learner (or pending/unsettled) account into Teacher.
+    if (entered.version === "teacher" && !canSwitchToTeacherVersion) {
       setVersionCodeBusy(false);
       setVersionCodeMessage("The Teacher version is for school staff accounts.");
       return;
@@ -1694,88 +1752,57 @@ export default function AuthModal({
             {/* Teacher / Classroom switcher (Dec 3 nav restructure):
                 the same account can switch between the Teacher Portal
                 (live classroom controls, assignments, Study Mode) and
-                the Classroom / Schools page (join a school, see the
-                national school list). Wave 30 Job C — the Teacher
-                Portal link is hidden for student accounts: students
-                are routed to the Custom School Student Version and
-                the portal blocks them, so offering the link on the
-                student site was the way in. Wave 31 Job F — the gate
-                is shouldShowTeacherPortalLink: the old
-                `membershipRole !== "student"` check was true whenever
-                the role was merely ABSENT (still loading, or no
-                membership at all), so students saw the link flash in
-                the auto-opened modal until detection landed their
-                "student" role, and individual learners saw it
-                permanently. The link shows only once the version is
-                settled AND a per-account source actually says
-                teacher (approved membership, onboarding role, or an
-                explicit Teacher version) — a teacher previewing the
-                student version keeps the link. The portal's own role
-                gate is the real enforcement; this just stops
-                advertising a door students cannot use. */}
-            <div>
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
-                Teacher / Classroom
-              </p>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                {!pendingTeacher &&
-                  shouldShowTeacherPortalLink({
-                  membershipRole: membershipRole ?? null,
-                  onboardingRole: modalRole,
-                  // Wave 32 Job F — the stored per-account choice,
-                  // never displayVersion: the resolved version falls
-                  // back to the shared device mirror for a decided
-                  // account with no per-account source, and a
-                  // "teacher" mirror left by an earlier teacher on
-                  // this device would offer the link to a student.
-                  storedSiteVersion: profile?.site_version ?? null,
-                  versionSettled,
-                }) && (
-                  <a
-                    href="/school-admin"
-                    className="btn-secondary btn-sm"
-                  >
-                    <ShieldCheck className="h-4 w-4" /> Teacher Portal
+                the Classroom / Schools page. Wave 30/31/32 gated the
+                Teacher Portal link itself (shouldShowTeacherPortalLink
+                above); Wave 39 Job B gates the WHOLE section: it
+                renders only when a staff portal link is actually on
+                offer (showTeacherClassroomSection), so a student /
+                learner account — including the fresh account with no
+                membership or onboarding role, which the Dec 11 preview
+                check caught seeing this heading plus a lone Classroom
+                button — sees no Teacher/Classroom section at all. The
+                portals' own role gates remain the real enforcement. */}
+            {showTeacherClassroomSection && (
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
+                  Teacher / Classroom
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {showTeacherPortalLink && (
+                    <a href="/school-admin" className="btn-secondary btn-sm">
+                      <ShieldCheck className="h-4 w-4" /> Teacher Portal
+                    </a>
+                  )}
+                  {/* Wave 33 Job F — Executive / Tech portals, same
+                      section, same approved-membership gate
+                      (portalLinks above): an admin reaches both
+                      portals from the Hub without knowing the URLs,
+                      tech staff reach the Tech portal, and teachers /
+                      students see neither link at all. */}
+                  {portalLinks.executive && (
+                    <a
+                      href="/school-admin/executive"
+                      className="btn-secondary btn-sm"
+                    >
+                      <ShieldCheck className="h-4 w-4" /> Executive portal
+                    </a>
+                  )}
+                  {portalLinks.tech && (
+                    <a href="/school-admin/tech" className="btn-secondary btn-sm">
+                      <Wrench className="h-4 w-4" /> Tech portal
+                    </a>
+                  )}
+                  {showFounderAdminLink && (
+                    <a href="/admin/outreach" className="btn-secondary btn-sm">
+                      <Mail className="h-4 w-4" /> Founder Outreach
+                    </a>
+                  )}
+                  <a href="/schools" className="btn-secondary btn-sm">
+                    <User className="h-4 w-4" /> Classroom
                   </a>
-                )}
-                {/* Wave 33 Job F — Executive / Tech portals, same
-                    section, same approved-membership gate
-                    (portalLinks above): an admin reaches both
-                    portals from the Hub without knowing the URLs,
-                    tech staff reach the Tech portal, and teachers /
-                    students see neither link at all. */}
-                {portalLinks.executive && (
-                  <a
-                    href="/school-admin/executive"
-                    className="btn-secondary btn-sm"
-                  >
-                    <ShieldCheck className="h-4 w-4" /> Executive portal
-                  </a>
-                )}
-                {portalLinks.tech && (
-                  <a
-                    href="/school-admin/tech"
-                    className="btn-secondary btn-sm"
-                  >
-                    <Wrench className="h-4 w-4" /> Tech portal
-                  </a>
-                )}
-                {canSeeFounderAdminLink({
-                  membershipRole: membershipRole ?? null,
-                  onboardingRole: modalRole,
-                  storedSiteVersion: profile?.site_version ?? null,
-                  versionSettled,
-                  pendingTeacher,
-                }) && (
-                  <a href="/admin/outreach" className="btn-secondary btn-sm">
-                    <Mail className="h-4 w-4" /> Founder Outreach
-                  </a>
-                )}
-                <a href="/schools" className="btn-secondary btn-sm">
-                  <User className="h-4 w-4" /> Classroom
-                </a>
+                </div>
               </div>
-            </div>
+            )}
             {/* Site version (Wave 6, Dec 5): Student / Teacher / Free.
                 The switcher is locked until a code is entered — the
                 unlock code reveals it, and a version code switches
@@ -1817,7 +1844,7 @@ export default function AuthModal({
               {toggleUnlocked ? (
                 <>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    {visibleVersionSwitchOptions(SITE_VERSIONS, { membershipRole: membershipRole ?? null, onboardingRole: modalRole }).map((v) => (
+                    {visibleVersionSwitchOptions(SITE_VERSIONS, portalAccountSignals).map((v) => (
                       <button
                         key={v}
                         type="button"

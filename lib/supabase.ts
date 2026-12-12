@@ -380,6 +380,13 @@ export type Profile = {
    *  with no stored site_version reads Teacher from this, stably
    *  across sessions, instead of the per-device mirror. */
   onboarding_school_role?: OnboardingRole | null;
+  /** Onboarding completion + chosen school (migration 0037).
+   *  PROFILE_COLUMNS already selects both; the type just never
+   *  declared them. Undefined on a narrow fallback select (the
+   *  columns not applied live yet) or a pre-migration row. Read by
+   *  the portal account classification (lib/portalGuard.ts). */
+  onboarding_completed?: boolean | null;
+  onboarding_school_id?: string | null;
   created_at?: string;
 };
 
