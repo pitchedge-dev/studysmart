@@ -17,6 +17,7 @@ import {
   type ArenaPowerUpKind,
 } from "@/lib/arenaConcepts";
 import ArenaQuestionPanel from "./ArenaQuestionPanel";
+import { powerUpLabelFor, type BattleArenaGameSpec } from "@/lib/arenaGameSpec";
 
 /**
  * The Arena Realm (Wave 9, item 4): the full world built for the
@@ -72,6 +73,7 @@ function powerUpTileIcon(kind: ArenaPowerUpKind) {
 
 export default function ArenaRealm({
   concept,
+  gameSpec = null,
   questions,
   current,
   turn,
@@ -106,6 +108,8 @@ export default function ArenaRealm({
   /** The concept this realm was built for (null = a plain game opened
    *  in the realm from the play-mode toggle). */
   concept: ArenaConcept | null;
+  /** Wave 43 Job S locked spec: labels/currency derive from flavour. */
+  gameSpec?: BattleArenaGameSpec | null;
   /** The generated game's questions — the realm plays through them
    *  in order, one tile per question. */
   questions: ArenaRealmQuestion[];
@@ -315,7 +319,7 @@ export default function ArenaRealm({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {shieldActive && (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 ring-1 ring-inset ring-emerald-200">
-                <Shield className="h-3.5 w-3.5" /> Double Points Shield armed
+                <Shield className="h-3.5 w-3.5" /> {powerUpLabelFor(gameSpec, "shield", "Double Points Shield")} armed
                 — next correct answer scores double
               </span>
             )}
@@ -338,11 +342,7 @@ export default function ArenaRealm({
                     }
                     className="inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3 py-1.5 text-xs font-bold text-violet-800 ring-1 ring-inset ring-violet-200 transition hover:bg-violet-200 disabled:opacity-50"
                   >
-                    {kind === "fifty"
-                      ? "🎁 50/50"
-                      : kind === "shield"
-                        ? "🎁 Double Points Shield"
-                        : "🎁 Freeze Opponent's Timer 3s"}
+                    {powerUpLabelFor(gameSpec, kind, POWER_UP_LABELS[kind])}
                     {count > 1 ? ` ×${count}` : ""}
                   </button>
                 );

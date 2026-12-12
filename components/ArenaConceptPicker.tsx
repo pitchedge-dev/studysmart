@@ -65,7 +65,11 @@ export default function ArenaConceptPicker({
    *  instead of looking idle. A failed refresh leaves the old
    *  ideas up with the error under them, ready to retry. */
   regenerating?: boolean;
-  /** The student picked this concept — build the full realm for it. */
+  /** The student picked this concept — build the full realm for
+   *  it. Wave 43 Job S callback contract: the concept carries its
+   *  FULL blueprint (ideaId/theme/mechanic/currency/shop/win);
+   *  the caller locks it via lockConceptSelection() and the
+   *  launch gate asserts spec.ideaId === blueprint.ideaId. */
   onPick: (concept: ArenaConcept) => void;
   /** "New ideas": regenerate a fresh set. Receives the names of
    *  the set currently DISPLAYED — the button and the cards render
@@ -113,7 +117,7 @@ export default function ArenaConceptPicker({
         {concepts.map((c, i) => {
           const Icon = mechanicIcon(c.mechanic);
           return (
-            <article key={`${c.name}-${i}`} className="card flex flex-col p-4">
+            <article key={`${c.name}-${i}`} data-idea-id={c.blueprint?.ideaId ?? c.ideaId ?? ""} className="card flex flex-col p-4">
               <div className="flex items-start gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-600 text-white shadow-glow">
                   <Icon className="h-5 w-5" />
@@ -137,6 +141,16 @@ export default function ArenaConceptPicker({
                 <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900 ring-1 ring-inset ring-amber-100">
                   <span className="font-bold">Points, power-ups &amp; strategy: </span>
                   {c.pointsAndPowerUps}
+                </p>
+              )}
+              {c.blueprint && (
+                <p className="mt-2 rounded-xl bg-violet-50 px-3 py-2 text-xs leading-relaxed text-violet-900 ring-1 ring-inset ring-violet-100">
+                  <span className="font-bold">Win: </span>
+                  {c.blueprint.winCondition}{" "}
+                  <span className="font-bold">Currency: </span>
+                  {c.blueprint.currencyName}.{" "}
+                  <span className="font-bold">Shop: </span>
+                  {c.blueprint.upgradeShopItems.map((u) => u.name).join(" · ")}
                 </p>
               )}
               {c.realmLook && (

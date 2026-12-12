@@ -296,8 +296,11 @@ const goodConcept = (over: Partial<ArenaConcept> = {}): ArenaConcept => ({
   // full-game build instruction — and the build keeps the real
   // power-up tiles (every 5th question) behind it.
   const instruction = conceptGameInstruction(goodConcept());
-  assert.ok(instruction.includes("Double Points Shield"));
-  assert.ok(instruction.includes("every 5th question is a power-up tile"));
+  // Wave 43 Job S: the instruction carries the concept's own
+  // points/power-ups text but no longer injects generic
+  // Freeze/50/50/Double Points Shield labels that contradict
+  // the picked idea.
+  assert.ok(instruction.includes("Points, power-ups, and strategy"));
   // A concept from before Wave 15 (no such field) still builds —
   // the instruction just omits that line.
   const legacy = conceptGameInstruction({
