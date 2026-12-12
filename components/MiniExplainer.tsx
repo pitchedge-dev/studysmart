@@ -23,10 +23,12 @@ import {
  * once covering the Check button.
  *
  * LENGTH: the fetched script is capped to 20–45s here (see
- * capMiniVideoScenes) — a "quick" script can come back up to 72s,
- * and the cap drops whole trailing scenes until it fits. The
- * heading shows the real length, never "30 seconds" when the video
- * is shorter or longer than that.
+ * capMiniVideoScenes) — a "quick" script can come back longer,
+ * and the cap drops whole scenes (recap first, then teach+practice
+ * pairs) until it fits, keeping the hook → teach → closing shape
+ * whenever it can (Wave 41 style, shared with Video Studio via
+ * ExplainerPlayer). The heading shows the real length, never
+ * "30 seconds" when the video is shorter or longer than that.
  */
 export default function MiniExplainer({
   open,

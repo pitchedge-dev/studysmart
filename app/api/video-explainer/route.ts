@@ -21,6 +21,7 @@ import {
   HUMAN_NARRATION_TONE_INSTRUCTION,
   humanizeExplainerScenes,
 } from "@/lib/videoExplainer";
+import { ensureScriptStructure } from "@/lib/videoStyle";
 import { moderateText, type AgeTierId } from "@/lib/ageTier";
 import {
   buildVideoExplainerSystemPrompt,
@@ -51,6 +52,12 @@ const SceneSchema = z.object({
   /** "concept" teaches one idea; "practice" is the small check
    *  after it (Wave 11 Job 3). Absent means "concept". */
   kind: z.enum(["concept", "practice"]).optional(),
+  /** Script-shape role (Wave 41): hook first, teach scenes, recap,
+   *  closing question last. Absent means "teach". */
+  role: z.enum(["hook", "teach", "recap", "closing"]).optional(),
+  /** One visual-gag direction tied to the scene's idea (Wave 41
+   *  FUN RULE) — what the character does that gets a laugh. */
+  gag: z.string().optional(),
   /** Which concept this scene belongs to ("concept-1", …). A
    *  practice scene's conceptId must match the concept scene
    *  right before it. */
@@ -66,9 +73,10 @@ const SceneSchema = z.object({
 
 const ExplainerSchema = z.object({
   title: z.string(),
-  // Concept scenes plus one practice scene after each — a
-  // deep-dive is 5–6 concepts, so up to 12 scenes in total.
-  scenes: z.array(SceneSchema).min(2).max(12),
+  // Hook + teach scenes (each with a practice scene after it) +
+  // recap + closing — a deep-dive is 5–6 teach scenes, so up to
+  // 6 + 6 + 3 = 15 scenes; 16 leaves one spare.
+  scenes: z.array(SceneSchema).min(2).max(16),
 });
 
 export async function POST(req: NextRequest) {
@@ -131,12 +139,17 @@ export async function POST(req: NextRequest) {
     let lastErr: unknown = null;
     // Identical script requests (600 students, same topic) are
     // served from the Video Explainer AI's cache — no provider call.
-    const cacheKeyInput = `style=${chosenStyle} level=${level} ageTier=${tier} topic=${cleanTopic} notes=${cleanNotes}`;
+    // popstyle-v1 (Wave 41): scripts cached before the
+    // hook/teach/recap/closing shape must not be served as the
+    // new style — the version prefix orphans them.
+    const cacheKeyInput = `popstyle-v1 style=${chosenStyle} level=${level} ageTier=${tier} topic=${cleanTopic} notes=${cleanNotes}`;
     const cached = await getCached("video-explainer", serviceTier, cacheKeyInput);
     if (cached) {
       const cachedScenes = humanizeExplainerScenes(
         ensurePracticeAfterEachConcept(
-          (cached as { title: string; scenes: ExplainerScene[] }).scenes ?? []
+          ensureScriptStructure(
+            (cached as { title: string; scenes: ExplainerScene[] }).scenes ?? []
+          )
         )
       );
       return NextResponse.json({
@@ -178,7 +191,13 @@ export async function POST(req: NextRequest) {
         // Wave 17 Job 2 — humanise the narration (contractions,
         // no stiff openers) before moderation and caching, so the
         // cached script already speaks human.
-        const scenes = humanizeExplainerScenes(ensurePracticeAfterEachConcept(object.scenes));
+        // Wave 41 — script shape: hook → teach → recap → closing,
+        // guaranteed even when the model drops a framing scene
+        // (built only from the teach scenes' own words — see
+        // lib/videoStyle.ts ensureScriptStructure).
+        const scenes = humanizeExplainerScenes(
+          ensurePracticeAfterEachConcept(ensureScriptStructure(object.scenes))
+        );
         if (!moderateText(JSON.stringify({ title: object.title, scenes }), tier).ok) {
           return NextResponse.json(
             { error: "This explainer couldn't be written as asked — please try a different topic or wording." },

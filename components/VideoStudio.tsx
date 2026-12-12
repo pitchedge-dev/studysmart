@@ -24,17 +24,17 @@ import {
 } from "@/lib/extractImagesClient";
 import { includedImagesCopy } from "@/lib/imageBatch100";
 import {
-  downloadFrameAt,
   EXPLAINER_STYLES,
-  isConceptScene,
   isPracticeScene,
+  isTeachScene,
   sceneDurationSeconds,
   totalVideoSeconds,
-  visualStepsForScene,
-  type DownloadFrame,
   type ExplainerScene,
   type ExplainerStyle,
 } from "@/lib/videoExplainer";
+import { styledFrameAt } from "@/lib/videoStyle";
+import { drawExplainerFrame } from "@/lib/videoCanvas";
+import { VideoAudioEngine } from "@/lib/videoAudio";
 
 /**
  * Video Studio (Batch 3, item 10) — standalone nav section.
@@ -64,17 +64,16 @@ import {
  * the next concept begins.
  *
  * Download Video (.webm): MediaRecorder captures the animated
- * canvas. Honest limit, stated in the UI: the download captures the
- * ANIMATION only — the spoken narration cannot be recorded from
- * speech synthesis by the browser, so the downloaded video is
- * silent — and it saves as .webm only: the browser cannot convert
- * the recording to .mp4, so no .mp4 download is offered or
- * promised anywhere in this file. (Wave 17 Job 3: before this
- * wave the canvas loop redrew the IDENTICAL static frame every
- * 100ms, so the downloaded video was a static slide per scene —
- * now each tick draws a real frame from downloadFrameAt(): the
- * key phrase slides in, steps fade in one at a time, an accent
- * glow sweeps across, and a progress bar fills.)
+ * canvas with the generated music bed + SFX mixed in (Wave 41).
+ * Honest limits, stated in the UI: the spoken narration cannot be
+ * recorded from speech synthesis by the browser, so the download
+ * has music/SFX + burned-in captions but no voice — and it saves
+ * as .webm only: the browser cannot convert the recording to
+ * .mp4, so no .mp4 download is offered or promised anywhere in
+ * this file. (Wave 41 style: hook → teach → recap → closing
+ * question, dressed sets, big expressive character, visual gags,
+ * punch-in zooms, crossfade-or-cut only — lib/videoStyle.ts +
+ * lib/videoCanvas.ts, shared with the live player.)
  *
  * (Wave 17 Job 2): the narration speaks human — the script is
  * written and rewritten for spoken delivery (contractions,
@@ -303,83 +302,44 @@ export default function VideoStudio({
   function turnIntoFlashcards() {
     if (!scenes) return;
     setFlashcards(
-      scenes.filter(isConceptScene).map((s) => ({ front: s.title, back: s.onScreenText || s.narration }))
+      scenes.filter(isTeachScene).map((s) => ({ front: s.title, back: s.onScreenText || s.narration }))
     );
   }
 
-  /** Draw one animated frame of a scene onto the download canvas
-   *  (Wave 17 Job 3). The frame comes from downloadFrameAt() in
-   *  lib/videoExplainer.ts — the key phrase slides in from the
-   *  right, steps fade in one at a time, an accent glow sweeps
-   *  across the scene, and a progress bar fills along the bottom.
-   *  Before this wave the loop redrew the identical static frame
-   *  every 100ms, so the downloaded .webm was a static slide per
-   *  scene; now the pixels genuinely change every tick. */
+  /** Draw one styled frame of a scene onto the download canvas
+   *  (Wave 41): dressed set, big expressive character, visual
+   *  gag, punch-in zoom and bold burned-in captions from
+   *  lib/videoCanvas.ts + lib/videoStyle.ts — the same style the
+   *  live player shows. During a crossfade the outgoing scene's
+   *  final frame is drawn underneath and the incoming scene
+   *  fades over it, so the recording never flashes. */
   function drawSceneFrame(
     ctx: CanvasRenderingContext2D,
     scene: ExplainerScene,
-    frame: DownloadFrame,
-    sceneLabel: string
+    sceneIndex: number,
+    elapsedMs: number,
+    sceneLabel: string,
+    prev: { scene: ExplainerScene; index: number; label: string } | null
   ) {
-    const W = ctx.canvas.width;
-    const H = ctx.canvas.height;
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, "#4f46e5");
-    grad.addColorStop(0.55, "#7c3aed");
-    grad.addColorStop(1, "#db2777");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-    // Sweeping accent glow — the element that keeps moving for
-    // the whole scene, looping every 2.4s.
-    const glowX = frame.accentX * W;
-    const glow = ctx.createRadialGradient(glowX, H * 0.45, 0, glowX, H * 0.45, 320);
-    glow.addColorStop(0, "rgba(255,255,255,0.14)");
-    glow.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, W, H);
-    // Scene label.
+    const frame = styledFrameAt(scene, sceneIndex, elapsedMs);
+    if (prev && frame.transition === "crossfade" && frame.alpha < 1) {
+      const prevDurMs = sceneDurationSeconds(prev.scene.narration, prev.scene) * 1000;
+      ctx.globalAlpha = 1;
+      drawExplainerFrame(ctx, prev.scene, styledFrameAt(prev.scene, prev.index, prevDurMs), prev.label, prevDurMs);
+      ctx.globalAlpha = frame.alpha;
+      drawExplainerFrame(ctx, scene, frame, sceneLabel, elapsedMs);
+      ctx.globalAlpha = 1;
+      return;
+    }
     ctx.globalAlpha = 1;
-    ctx.fillStyle = "rgba(255,255,255,0.7)";
-    ctx.textAlign = "center";
-    ctx.font = "bold 20px sans-serif";
-    ctx.fillText(sceneLabel, W / 2, 84);
-    // Key phrase — slides in from the right and fades in over
-    // the first 600ms. A practice scene shows its question.
-    const keyText = isPracticeScene(scene)
-      ? scene.question ?? scene.onScreenText
-      : scene.onScreenText || scene.title;
-    ctx.globalAlpha = frame.keyPhraseAlpha;
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 40px sans-serif";
-    wrapText(ctx, keyText, W / 2 + frame.keyPhraseSlideX, H / 2 - 90, W - 160, 48);
-    // Steps — one idea at a time, each fading in as it is
-    // revealed, paced exactly like the player.
-    const steps = isPracticeScene(scene) ? [] : visualStepsForScene(scene);
-    ctx.font = "600 24px sans-serif";
-    ctx.textAlign = "center";
-    steps.slice(0, frame.visibleSteps).forEach((step, i) => {
-      ctx.globalAlpha = frame.stepAlphas[i] ?? 0;
-      ctx.fillStyle = "#ffffff";
-      wrapText(ctx, `${i + 1}. ${step}`, W / 2, H / 2 + 10 + i * 64, W - 240, 32);
-    });
-    // Scene title, fading in just after the key phrase.
-    ctx.globalAlpha = frame.titleAlpha;
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
-    ctx.font = "20px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(scene.title, W / 2, H - 76);
-    // Progress bar across the scene.
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = "rgba(255,255,255,0.25)";
-    ctx.fillRect(80, H - 48, W - 160, 8);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(80, H - 48, (W - 160) * frame.progress, 8);
-    ctx.globalAlpha = 1;
+    drawExplainerFrame(ctx, scene, frame, sceneLabel, elapsedMs);
   }
 
-  /** Download the animation as a silent .webm (MediaRecorder canvas
-   *  capture). Narration cannot be captured from speech synthesis —
-   *  the UI says so, honestly.
+  /** Download the animation as a .webm (MediaRecorder canvas
+   *  capture) with the generated music bed + SFX mixed in and
+   *  captions burned in (Wave 41). The spoken narration still
+   *  cannot be captured from speech synthesis — the UI says so,
+   *  honestly — and it saves as .webm only, never .mp4.
    *
    *  Wave 21 Job C — the recording FINISHES instead of running out
    *  a fixed clock (see the refs above): the draw loop aborts the
@@ -392,8 +352,28 @@ export default function VideoStudio({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const stream = canvas.captureStream(30);
-    let mime = "video/webm";
-    if (typeof MediaRecorder !== "undefined" && !MediaRecorder.isTypeSupported(mime)) mime = "";
+    // Wave 41: mix the generated music bed + SFX into the
+    // recording (its own engine, speakers off so it never doubles
+    // the player's sound). No WebAudio = silent download, and the
+    // note below says which one happened.
+    const audioEngine = new VideoAudioEngine({ toSpeakers: false });
+    const audioStream = audioEngine.stream();
+    if (audioStream) {
+      for (const track of audioStream.getAudioTracks()) stream.addTrack(track);
+    }
+    let mime = "";
+    if (typeof MediaRecorder !== "undefined") {
+      for (const candidate of [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm",
+      ]) {
+        if (MediaRecorder.isTypeSupported(candidate)) {
+          mime = candidate;
+          break;
+        }
+      }
+    }
     let recorder: MediaRecorder;
     try {
       recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
@@ -417,11 +397,16 @@ export default function VideoStudio({
         const blob = new Blob(chunks, { type: "video/webm" });
         const url = URL.createObjectURL(blob);
         setDownloadUrl(url);
-        setDownloadNote("Downloaded video is silent — the browser can't record the spoken narration. Captions are baked into the animation. It saves as .webm only — the browser can't convert the recording to .mp4.");
+        setDownloadNote(
+          audioStream
+            ? "Downloaded video has the music + sound effects and captions baked in — but no spoken narration, because the browser can't record speech synthesis. It saves as .webm only — the browser can't convert the recording to .mp4."
+            : "Downloaded video is silent — this browser couldn't mix in the music, and it can't record the spoken narration either. Captions are baked into the animation. It saves as .webm only — the browser can't convert the recording to .mp4."
+        );
       }
       setRecording(false);
     };
     recorder.onerror = () => {
+      audioEngine.dispose();
       // A recorder error must never strand the button on
       // "Recording…": abort the loop and clear the state; the
       // finally in the draw loop below stops the recorder.
@@ -444,6 +429,7 @@ export default function VideoStudio({
     } catch {
       // start() itself refused (e.g. the stream ended) — clear
       // the state at once instead of stranding "Recording…".
+      audioEngine.dispose();
       recorderRef.current = null;
       recordingRef.current = false;
       setRecording(false);
@@ -461,20 +447,45 @@ export default function VideoStudio({
       if (!ctx) return;
       const conceptTitleBefore = (index: number): string => {
         for (let i = index - 1; i >= 0; i -= 1) {
-          if (!isPracticeScene(scenes[i])) return scenes[i].title;
+          if (isTeachScene(scenes[i])) return scenes[i].title;
         }
         return title;
       };
+      const labelFor = (index: number): string => {
+        const scene = scenes[index];
+        if (isPracticeScene(scene)) return `Quick check · after "${conceptTitleBefore(index)}"`;
+        const role = scene.role ?? "teach";
+        if (role === "hook") return scene.title === "Wait — really?" ? scene.title : `Wait — really? · ${scene.title}`;
+        if (role === "recap") return scene.title === "The big ideas" ? scene.title : `The big ideas · ${scene.title}`;
+        if (role === "closing") return scene.title === "Your turn" ? scene.title : `Your turn · ${scene.title}`;
+        return `Scene ${index + 1} of ${scenes.length} · ${scene.title}`;
+      };
+      audioEngine.startMusic();
       for (let s = 0; s < scenes.length && !stopRecordingRef.current; s += 1) {
         const scene = scenes[s];
         const dur = sceneDurationSeconds(scene.narration, scene) * 1000;
         const started = Date.now();
-        const label = isPracticeScene(scene)
-          ? `Quick check · after "${conceptTitleBefore(s)}"`
-          : `Scene ${s + 1} of ${scenes.length} · ${scene.title}`;
+        const label = labelFor(s);
+        const prev =
+          s > 0
+            ? { scene: scenes[s - 1], index: s - 1, label: labelFor(s - 1) }
+            : null;
+        // Beat SFX for this scene, same schedule as the player.
+        const startFrame = styledFrameAt(scene, s, 0);
+        if (startFrame.role === "hook") audioEngine.playSfx("pop");
+        else if (startFrame.role === "recap") audioEngine.playSfx("confetti");
+        else if (startFrame.role === "closing") audioEngine.playSfx("ding");
+        else if (startFrame.transition === "crossfade") audioEngine.playSfx("whoosh");
+        let lastVisibleSteps = 1;
         while (!stopRecordingRef.current && Date.now() - started < dur) {
-          drawSceneFrame(ctx, scene, downloadFrameAt(scene, Date.now() - started), label);
-          await new Promise((r) => window.setTimeout(r, 100));
+          const elapsedMs = Date.now() - started;
+          const frame = styledFrameAt(scene, s, elapsedMs);
+          if (frame.visibleSteps > lastVisibleSteps) {
+            audioEngine.playSfx("pop");
+            lastVisibleSteps = frame.visibleSteps;
+          }
+          drawSceneFrame(ctx, scene, s, elapsedMs, label, prev);
+          await new Promise((r) => window.setTimeout(r, 50));
         }
       }
     } finally {
@@ -484,6 +495,9 @@ export default function VideoStudio({
       // stick. stopRecorderSafely is a no-op when another finish
       // path already stopped it.
       stopRecorderSafely();
+      // Let the recorder flush the last audio before closing the
+      // context that feeds it.
+      window.setTimeout(() => audioEngine.dispose(), 600);
     }
   }
 
@@ -524,23 +538,6 @@ export default function VideoStudio({
     onWatchComplete?.();
   }
 
-  function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth: number, lineHeight: number) {
-    const words = text.split(/\s+/);
-    const lines: string[] = [];
-    let line = "";
-    for (const w of words) {
-      const test = line ? `${line} ${w}` : w;
-      if (ctx.measureText(test).width > maxWidth && line) {
-        lines.push(line);
-        line = w;
-      } else {
-        line = test;
-      }
-    }
-    if (line) lines.push(line);
-    lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineHeight));
-  }
-
   // Hidden render canvas for the download capture.
   useEffect(() => {
     aliveRef.current = true;
@@ -562,7 +559,8 @@ export default function VideoStudio({
           <Clapperboard className="h-6 w-6 text-brand-600" /> Video Studio
         </h2>
         <p className="mt-1 text-sm font-medium text-ink-500">
-          Turn your notes into a narrated animated explainer — Quick 60-Second Recap, Deep-Dive Whiteboard, or
+          Turn your notes into a narrated animated explainer — a scroll-stopper hook, key ideas with visual
+          gags, a recap and a closing question, with music and sound effects. Quick Recap, Deep-Dive, or
           Story-Analogy. Everything is generated fresh from your own notes; nothing is premade.
         </p>
       </div>
@@ -676,9 +674,10 @@ export default function VideoStudio({
               own clock. */}
           <ExplainerPlayer title={title} scenes={scenes} onWatchComplete={handleWatchComplete} />
           <p className="text-xs font-medium text-ink-400">
-            About {Math.round(totalVideoSeconds(scenes))}s · {scenes.filter(isConceptScene).length} concepts, each
-            followed by a quick practice question · Voice: your browser's most natural voice (change it in the
-            player, when your browser offers a choice) · Watch to the end to earn XP.
+            About {Math.round(totalVideoSeconds(scenes))}s · hook, {scenes.filter(isTeachScene).length} key ideas
+            each followed by a quick practice question, recap, closing question · Voice: your browser's most
+            natural voice (change it in the player, when your browser offers a choice) · Music + sound effects
+            included (mute in the player) · Watch to the end to earn XP.
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={turnIntoFlashcards} className="btn-secondary text-xs">

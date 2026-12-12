@@ -33,18 +33,40 @@
 export type ExplainerStyle = "quick" | "deep-dive" | "story";
 
 export const EXPLAINER_STYLES: Array<{ id: ExplainerStyle; label: string; description: string }> = [
-  { id: "quick", label: "Quick 60-Second Recap", description: "The essentials in about a minute." },
-  { id: "deep-dive", label: "Deep-Dive Whiteboard Explainer", description: "Step by step, with worked examples." },
-  { id: "story", label: "Story-Analogy Mode", description: "The idea as a story you can picture." },
+  { id: "quick", label: "Quick 60-Second Recap", description: "Hook, the essentials with visual gags, recap — about a minute." },
+  { id: "deep-dive", label: "Deep-Dive Explainer", description: "Hook, step by step with worked examples, recap and closing question." },
+  { id: "story", label: "Story-Analogy Mode", description: "The idea as a story you can picture, hook to closing question." },
 ];
 
 export type ExplainerSceneKind = "concept" | "practice";
+
+/**
+ * The scene's job in the Psychology-of-People-style script shape
+ * (Wave 41 Job B, user Dec 12): a scroll-stopper HOOK first
+ * (surprising question/claim from the topic itself), TEACH scenes
+ * (one key idea each, with a visual gag), a visual-gag RECAP, and
+ * a CLOSING question for the student. Absent means "teach" —
+ * scripts written before roles existed are all teach scenes, and
+ * ensureScriptStructure() in lib/videoStyle.ts wraps them with a
+ * hook/recap/closing built only from their own words.
+ */
+export type SceneRole = "hook" | "teach" | "recap" | "closing";
 
 export type ExplainerScene = {
   title: string;
   narration: string;
   onScreenText: string;
   visual: string;
+  /** Script-shape role (Wave 41). Only "teach" scenes get a
+   *  practice check after them — the hook, recap and closing
+   *  never do. Absent means "teach". */
+  role?: SceneRole;
+  /** One visual-gag direction tied to this scene's idea (Wave 41
+   *  FUN RULE): what the big expressive character does that gets
+   *  a laugh while it teaches. Shown as a gag chip / burst label
+   *  in the player and the download. Absent = the player derives
+   *  a generic reaction gag from the role (lib/videoStyle.ts). */
+  gag?: string;
   /** "concept" teaches one idea; "practice" is the small check
    *  after a concept (Wave 11 Job 3). Absent means "concept" —
    *  scripts written before practice scenes still play. */
@@ -119,6 +141,24 @@ export function conceptScenes(scenes: ExplainerScene[]): ExplainerScene[] {
   return scenes.filter(isConceptScene);
 }
 
+/** The scene's script-shape role. Practice scenes have no role;
+ *  a concept scene with no role is a teach scene (older scripts). */
+export function roleOf(scene: ExplainerScene): SceneRole {
+  return scene.role ?? "teach";
+}
+
+/** True when this scene teaches one key idea — the only scenes
+ *  that get a practice check after them (Wave 41: the hook,
+ *  recap and closing are framing, not new concepts to test). */
+export function isTeachScene(scene: ExplainerScene): boolean {
+  return isConceptScene(scene) && roleOf(scene) === "teach";
+}
+
+/** The teach scenes of a script, in order. */
+export function teachScenes(scenes: ExplainerScene[]): ExplainerScene[] {
+  return scenes.filter(isTeachScene);
+}
+
 /** The practice scenes of a script, in order. */
 export function practiceScenes(scenes: ExplainerScene[]): ExplainerScene[] {
   return scenes.filter(isPracticeScene);
@@ -169,19 +209,22 @@ export function fallbackPracticeForConcept(concept: ExplainerScene): ExplainerSc
 
 /**
  * Guarantee the invariant every player relies on: after every
- * concept scene there is exactly one practice scene, tied to that
+ * TEACH scene there is exactly one practice scene, tied to that
  * same concept, and no practice scene appears before the first
- * concept or after a concept it does not belong to.
+ * teach scene or after a concept it does not belong to.
+ * (Wave 41: hook/recap/closing scenes are framing — they never
+ * get a practice check, and a practice scene the model put after
+ * one of them is dropped, not shown.)
  *
- * - Concept scenes keep their order and get ids (concept-1, …)
+ * - Teach scenes keep their order and get ids (concept-1, …)
  *   when they have none.
  * - A practice scene is kept only when its conceptId matches the
- *   concept right before it (a practice with no id matches by
+ *   teach scene right before it (a practice with no id matches by
  *   position); a mismatched one is replaced by the fallback recall
  *   check for that concept, so a wrong-concept question can never
  *   reach the student.
  * - A missing practice is filled with the fallback recall check.
- * - Practice scenes before the first concept are dropped.
+ * - Practice scenes before the first teach scene are dropped.
  * Returns a new array; the input is never mutated.
  */
 export function ensurePracticeAfterEachConcept(scenes: ExplainerScene[]): ExplainerScene[] {
@@ -200,10 +243,18 @@ export function ensurePracticeAfterEachConcept(scenes: ExplainerScene[]): Explai
   for (const raw of scenes) {
     if (isConceptScene(raw)) {
       flushPending();
+      if (!isTeachScene(raw)) {
+        // Hook / recap / closing: framing, no practice after it.
+        out.push({ ...raw, kind: "concept", role: roleOf(raw) });
+        lastConcept = null;
+        practicePendingFor = null;
+        continue;
+      }
       conceptCount += 1;
       const concept: ExplainerScene = {
         ...raw,
         kind: "concept",
+        role: "teach",
         conceptId: raw.conceptId || conceptIdFor(conceptCount),
       };
       out.push(concept);
@@ -236,16 +287,17 @@ export function ensurePracticeAfterEachConcept(scenes: ExplainerScene[]): Explai
 /**
  * Check the practice invariant on a finished script. Returns a
  * list of problems (empty = the script is good): a practice scene
- * before the first concept, a concept with no practice after it,
- * or a practice whose conceptId does not match the concept right
- * before it.
+ * before the first teach scene, a teach scene with no practice
+ * after it, or a practice whose conceptId does not match the
+ * teach scene right before it. Hook/recap/closing scenes need no
+ * practice (Wave 41).
  */
 export function validatePracticePlacement(scenes: ExplainerScene[]): string[] {
   const problems: string[] = [];
   let seenConcept = false;
   for (let i = 0; i < scenes.length; i += 1) {
     const s = scenes[i];
-    if (isConceptScene(s)) {
+    if (isTeachScene(s)) {
       seenConcept = true;
       const next = scenes[i + 1];
       if (!next || !isPracticeScene(next)) {
@@ -259,8 +311,15 @@ export function validatePracticePlacement(scenes: ExplainerScene[]): string[] {
           `practice after "${s.title}" belongs to "${next.conceptId}", not "${s.conceptId}"`
         );
       }
-    } else if (!seenConcept) {
+    } else if (isPracticeScene(s) && !seenConcept) {
       problems.push("a practice scene appears before the first concept scene");
+    } else if (
+      isPracticeScene(s) &&
+      !(i > 0 && isTeachScene(scenes[i - 1]))
+    ) {
+      problems.push(
+        `practice scene "${s.title}" does not follow a teach scene`
+      );
     }
   }
   return problems;
@@ -594,21 +653,38 @@ export function downloadFrameAt(scene: ExplainerScene, elapsedMs: number): Downl
 export const MINI_VIDEO_MIN_SECONDS = 20;
 export const MINI_VIDEO_MAX_SECONDS = 45;
 
+/** Thinking time counted per practice scene inside a mini-video
+ *  (the player still waits indefinitely for the answer). */
+export const MINI_PRACTICE_PAUSE_SECONDS = 6;
+
 /**
  * Cap a mini-video's scenes to MINI_VIDEO_MAX_SECONDS by dropping
- * trailing scenes, whole, until the total fits. At least one scene
- * is always kept (a single scene is at most 45s — see
- * sceneDurationSeconds — so one scene always fits). Returns the
- * kept scenes, their total, and how many were dropped. A video
- * that is already within range comes back unchanged; a video under
- * the minimum is NOT lengthened — there is nothing honest to pad
- * it with, so the UI shows its real (shorter) length.
+ * whole scenes until the total fits — narration is never cut
+ * mid-sentence. At least one scene is always kept (a single scene
+ * is at most 45s — see sceneDurationSeconds — so one scene always
+ * fits). Returns the kept scenes, their total, and how many were
+ * dropped. A video already within range comes back unchanged; a
+ * video under the minimum is NOT lengthened — there is nothing
+ * honest to pad it with, so the UI shows its real length.
  *
- * Practice scenes (Wave 11 Job 3): the cap drops whole trailing
- * scenes, so a practice scene is always dropped BEFORE the
- * concept it belongs to — a capped video can lose a concept's
- * practice check, but never keeps a practice whose concept was
- * dropped. The practice invariant still holds on what remains.
+ * First, practice thinking time is counted as
+ * MINI_PRACTICE_PAUSE_SECONDS instead of the full
+ * PRACTICE_ANSWER_SECONDS: the player waits for the student's
+ * answer as long as they need either way (there is no
+ * auto-advance timer), so the 20s is only duration bookkeeping —
+ * and at 20s a popup could never fit hook + teach + check +
+ * closing inside 45s. The heading still shows the real counted
+ * length.
+ *
+ * Drop order (Wave 41 — the popup keeps the hook → teach → recap
+ * → closing shape whenever it can): the recap goes first (its key
+ * phrases were just taught), then whole teach+practice pairs from
+ * the end (a practice is never orphaned from its teach scene, so
+ * the practice invariant still holds), then the closing, and only
+ * as a last resort trailing scenes. The hook — frame 1, the
+ * scroll-stopper — is dropped only if it is the last scene left.
+ * Role-less scripts (all teach, no practice) behave exactly as
+ * before: trailing scenes drop one by one.
  */
 export function capMiniVideoScenes(scenes: ExplainerScene[]): {
   scenes: ExplainerScene[];
@@ -617,9 +693,62 @@ export function capMiniVideoScenes(scenes: ExplainerScene[]): {
 } {
   let kept = [...scenes];
   let total = totalVideoSeconds(kept);
-  while (kept.length > 1 && total > MINI_VIDEO_MAX_SECONDS) {
-    kept = kept.slice(0, -1);
+  if (total > MINI_VIDEO_MAX_SECONDS) {
+    kept = kept.map((s) =>
+      isPracticeScene(s) && (s.pauseSeconds ?? PRACTICE_ANSWER_SECONDS) > MINI_PRACTICE_PAUSE_SECONDS
+        ? { ...s, pauseSeconds: MINI_PRACTICE_PAUSE_SECONDS }
+        : s
+    );
     total = totalVideoSeconds(kept);
+  }
+  const dropAt = (indices: number[]) => {
+    const drop = new Set(indices);
+    kept = kept.filter((_, i) => !drop.has(i));
+    total = totalVideoSeconds(kept);
+  };
+  while (kept.length > 1 && total > MINI_VIDEO_MAX_SECONDS) {
+    const recapIdx = kept.findIndex(
+      (s) => isConceptScene(s) && roleOf(s) === "recap"
+    );
+    const teachIdxs = kept
+      .map((s, i) => (isTeachScene(s) ? i : -1))
+      .filter((i) => i >= 0);
+    if (recapIdx >= 0 && teachIdxs.length >= 1) {
+      dropAt([recapIdx]);
+      continue;
+    }
+    if (teachIdxs.length > 1) {
+      // Drop the last teach scene together with its practice.
+      const lastTeach = teachIdxs[teachIdxs.length - 1];
+      const pair = [lastTeach];
+      if (kept[lastTeach + 1] && isPracticeScene(kept[lastTeach + 1])) {
+        pair.push(lastTeach + 1);
+      }
+      dropAt(pair);
+      continue;
+    }
+    const closingIdx = kept.findIndex(
+      (s) => isConceptScene(s) && roleOf(s) === "closing"
+    );
+    if (closingIdx >= 0) {
+      dropAt([closingIdx]);
+      continue;
+    }
+    if (teachIdxs.length === 1 && kept.length > 2) {
+      // One teach pair left plus framing: the pair goes before
+      // the hook does (the recap, if it survived this far, still
+      // carries the key phrases).
+      const onlyTeach = teachIdxs[0];
+      const pair = [onlyTeach];
+      if (kept[onlyTeach + 1] && isPracticeScene(kept[onlyTeach + 1])) {
+        pair.push(onlyTeach + 1);
+      }
+      if (pair.length < kept.length) {
+        dropAt(pair);
+        continue;
+      }
+    }
+    dropAt([kept.length - 1]);
   }
   return { scenes: kept, totalSeconds: total, dropped: scenes.length - kept.length };
 }
