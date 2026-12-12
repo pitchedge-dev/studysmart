@@ -24,6 +24,10 @@ export type DayPlanDay = {
   isReviewDay: boolean;
   /** Suggested minutes for this day (total study time / days). */
   minutes: number | null;
+  /** Wave 43 Job E — Still-confused section titles (Confidence
+   *  Pulse) to start this day with. Set only on the next study day
+   *  (tomorrow when the plan has one), never invented. */
+  priority?: string[];
 };
 
 export type DayPlan = {
@@ -62,7 +66,8 @@ export function buildDayPlan(
   testDate: string | undefined,
   modules: DayPlanModule[],
   totalStudyMinutes: number | null = null,
-  today: Date = new Date()
+  today: Date = new Date(),
+  opts?: { priorityTitles?: string[] }
 ): DayPlan | null {
   if (!testDate || modules.length === 0) return null;
   const daysLeft = daysUntilTest(testDate, today);
@@ -71,13 +76,23 @@ export function buildDayPlan(
   const titles = modules.map((m) => m.title).filter((t) => t.trim().length > 0);
   if (titles.length === 0) return null;
 
+  // Wave 43 Job E — Still-confused sections (Confidence Pulse)
+  // lead the NEXT study day: tomorrow when the plan spans one,
+  // otherwise the only day there is. Deduped, real titles only.
+  const priorityTitles = [...new Set((opts?.priorityTitles ?? []).map((t) => t.trim()).filter(Boolean))].slice(0, 5);
+  const withPriority = (days: DayPlanDay[]): DayPlanDay[] => {
+    if (priorityTitles.length === 0 || days.length === 0) return days;
+    const idx = days.length > 1 ? 1 : 0;
+    return days.map((d, i) => (i === idx ? { ...d, priority: priorityTitles } : d));
+  };
+
   // Test today: everything is today's review — no multi-day plan.
   if (daysLeft === 0) {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12, 0, 0);
     return {
       testDate,
       totalDays: 1,
-      days: [
+      days: withPriority([
         {
           date: isoDate(d),
           label: dayLabel(d),
@@ -85,7 +100,7 @@ export function buildDayPlan(
           isReviewDay: true,
           minutes: totalStudyMinutes,
         },
-      ],
+      ]),
     };
   }
 
@@ -120,5 +135,5 @@ export function buildDayPlan(
     const last = days[days.length - 1];
     if (last) last.modules = [...leftover];
   }
-  return { testDate, days, totalDays: days.length };
+  return { testDate, days: withPriority(days), totalDays: days.length };
 }

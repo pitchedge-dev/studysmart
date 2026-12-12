@@ -210,6 +210,11 @@ export default function TargetedPractice({
           question: seed.question,
           existingQuestions: allQuestions,
           ageTier: tier,
+          // Wave 43 Job E: the seed's answer/options/working, so the
+          // route can validate exact difficulty + symbol formatting.
+          originalAnswer: seed.correctAnswer,
+          originalOptions: seed.options,
+          originalExplanation: seed.explanation,
         }),
       });
       const data = (await res.json()) as {

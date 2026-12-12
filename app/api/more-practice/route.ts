@@ -27,6 +27,7 @@ import {
   countAutoGradeableQuestions,
   missingGuideQuestionsForTest,
 } from "@/lib/finalTest";
+import { validateSimilarProblem } from "@/lib/similarProblem";
 
 export const maxDuration = 60;
 
@@ -70,11 +71,27 @@ export async function POST(req: NextRequest) {
   let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
-    const { concept, topic, question, existingQuestions, ageTier } = body as {
+    const {
+      concept,
+      topic,
+      question,
+      existingQuestions,
+      ageTier,
+      originalAnswer,
+      originalOptions,
+      originalExplanation,
+    } = body as {
       concept?: string;
       topic?: string;
       question?: string;
       existingQuestions?: string[];
+      /** Wave 43 Job E — the seed problem's answer/options/working,
+       *  so the variant can be validated for exact difficulty and
+       *  symbol formatting (lib/similarProblem.ts). Optional for
+       *  older callers: validation then covers what it can. */
+      originalAnswer?: string;
+      originalOptions?: string[];
+      originalExplanation?: string;
       /** Age & grade tier (Wave 10) — the student's own profile tier,
        *  sent by the client when it has one. */
       ageTier?: string;
@@ -266,10 +283,34 @@ export async function POST(req: NextRequest) {
       (seen.length > 0
         ? `Do NOT repeat or closely paraphrase any of these already-shown questions: ${seen.map((q) => `"${q}"`).join("; ")}. `
         : "") +
-      `Return exactly 1 problem: question, correctAnswer, explanation (one or two sentences saying how to solve it), and options (3–4) when it suits multiple choice. Never invent facts beyond the topic.`;
+      `Keep the EXACT same difficulty and symbol formatting as the original: fractions stay fractions, exponents stay exponents, subscripts stay subscripts, and the answer keeps the same unit and significant figures. Change only the numbers and scenario. ` +
+      (typeof originalAnswer === "string" && originalAnswer.trim()
+        ? `The original answer is "${originalAnswer.trim()}" — your answer must be in the same format. `
+        : "") +
+      `Return exactly 1 problem: question, correctAnswer, explanation (one or two sentences saying how to solve it, showing the working with = steps when it is a calculation), and options (3–4) when it suits multiple choice. Never invent facts beyond the topic.`;
+    // Wave 43 Job E — validate every variant before it reaches the
+    // student (exact difficulty/format, no repeats, no impossible
+    // values, answer recomputed where feasible). A rejected variant
+    // retries the next model with the reasons named; if every model
+    // is rejected the failure is honest, never a broken problem.
+    const original = {
+      question,
+      correctAnswer:
+        typeof originalAnswer === "string" ? originalAnswer : undefined,
+      options: Array.isArray(originalOptions)
+        ? originalOptions.filter((o): o is string => typeof o === "string")
+        : undefined,
+      explanation:
+        typeof originalExplanation === "string" ? originalExplanation : undefined,
+    };
     let lastErr: unknown = null;
+    let lastRejection: string[] = [];
     for (const model of models) {
       try {
+        const retryNote =
+          lastRejection.length > 0
+            ? ` A previous attempt was rejected because: ${lastRejection.join("; ")}. Fix exactly that.`
+            : "";
         const { object } = await attemptWithService(
           "personalized-practice",
           serviceTier,
@@ -278,7 +319,7 @@ export async function POST(req: NextRequest) {
             generateObjectSafe({
               model,
               zodSchema: MorePracticeSchema,
-              system,
+              system: system + retryNote,
               messages: [{ role: "user", content: "Write the new similar problem." }],
               maxTokens: 1024,
               maxRetries: 0,
@@ -286,7 +327,23 @@ export async function POST(req: NextRequest) {
             }),
           { isRetryable: isRetryableProviderError }
         );
-        return NextResponse.json({ problems: object.problems });
+        const valid = (object.problems ?? []).filter(
+          (problem) =>
+            validateSimilarProblem(original, problem, seen).ok
+        );
+        if (valid.length > 0) {
+          return NextResponse.json({ problems: valid.slice(0, 1) });
+        }
+        const first = (object.problems ?? [])[0];
+        lastRejection = first
+          ? validateSimilarProblem(original, first, seen).reasons
+          : ["it returned no problem"];
+        console.error(
+          "[/api/more-practice] variant rejected:",
+          lastRejection.join("; ")
+        );
+        // Try the next model in the chain with the reasons named.
+        continue;
       } catch (err) {
         lastErr = err;
         if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
@@ -295,7 +352,12 @@ export async function POST(req: NextRequest) {
     }
     console.error("[/api/more-practice] all attempts failed:", lastErr);
     return NextResponse.json(
-      { error: "Couldn't generate a new problem right now — the AI providers didn't answer. Try again in a moment." },
+      {
+        error:
+          lastRejection.length > 0
+            ? "Couldn't make a problem at exactly the same difficulty and format this time — try again in a moment."
+            : "Couldn't generate a new problem right now — the AI providers didn't answer. Try again in a moment.",
+      },
       { status: 502 }
     );
   } catch (err) {

@@ -19,6 +19,13 @@
 
 import { checkWorksheetArithmetic } from "./worksheet";
 import { countGuideQuestions, MIN_GUIDE_QUESTIONS } from "./questionCount";
+import {
+  selectWeightedQuestions,
+  type BlindSpotAllocation,
+} from "./blindSpotWeighting";
+import type { BlindSpot } from "./studySignals";
+
+export type { BlindSpotAllocation };
 
 // ---------------------------------------------------------------------------
 // Test-length scaling (Wave 34 Job D, Dec 10 2026; formula
@@ -242,6 +249,12 @@ export type FinalTestQuestion = {
    * test itself: the note next to an option would leak the answer.
    */
   keyNote?: "repaired" | "mismatch";
+  /** Wave 43 Job E — practice-group concept this question tests,
+   *  when known; blind-spot weighting matches against it. */
+  conceptTitle?: string;
+  /** Wave 43 Job E — guide section the question came from; the
+   *  difficulty heuristic in lib/blindSpotWeighting.ts ranks by it. */
+  origin?: "practice" | "checkpoint" | "quiz" | "final-review" | "curveball";
 };
 
 type TestQuestionSource = {
@@ -283,7 +296,7 @@ export function pickFinalTestQuestions(
   guide: {
     modules?: Array<{
       title?: string;
-      practice?: Array<{ problems?: TestQuestionSource[] }>;
+      practice?: Array<{ conceptTitle?: string; problems?: TestQuestionSource[] }>;
       checkpoint?: { questions?: TestQuestionSource[] };
       quiz?: { questions?: TestQuestionSource[] };
     }>;
@@ -291,15 +304,37 @@ export function pickFinalTestQuestions(
     finalReview?: { questions?: TestQuestionSource[] };
     curveballQuestions?: TestQuestionSource[];
   },
-  count?: number
+  count?: number,
+  blindSpots?: BlindSpot[]
 ): FinalTestQuestion[] {
+  return pickFinalTestQuestionsWeighted(guide, count, blindSpots).questions;
+}
+
+/**
+ * pickFinalTestQuestions plus the blind-spot allocation (Wave 43
+ * Job E), so the test page's intro can honestly say how many of the
+ * toughest questions target the student's yellow Brain Dump blind
+ * spots — only when real spots matched real questions. Counts are
+ * untouched: weighting chooses WHICH pool questions fill the exact
+ * target, capped at 40% so the test still covers the guide
+ * (lib/blindSpotWeighting.ts). No blind spots = today's pick.
+ */
+export function pickFinalTestQuestionsWeighted(
+  guide: Parameters<typeof pickFinalTestQuestions>[0],
+  count?: number,
+  blindSpots?: BlindSpot[]
+): { questions: FinalTestQuestion[]; allocation: BlindSpotAllocation } {
   // No count passed means the single-topic target (exactly 20;
   // see finalTestTargetCount above). Cumulative callers pass
   // their formula count explicitly via the cumulative picker.
   const wanted = count ?? finalTestTargetCount(guide);
   const pool: FinalTestQuestion[] = [];
   const seen = new Set<string>();
-  const push = (q: TestQuestionSource | undefined, source: string) => {
+  const push = (
+    q: TestQuestionSource | undefined,
+    source: string,
+    extra?: { conceptTitle?: string; origin?: FinalTestQuestion["origin"] }
+  ) => {
     if (!q) return;
     const text = (q.question ?? "").trim();
     if (!text || seen.has(text.toLowerCase())) return;
@@ -330,6 +365,8 @@ export function pickFinalTestQuestions(
           : repair.status === "mismatch"
             ? "mismatch"
             : undefined,
+      conceptTitle: extra?.conceptTitle,
+      origin: extra?.origin,
     });
   };
   // Spread across modules first: one pass over every module in order.
@@ -345,8 +382,19 @@ export function pickFinalTestQuestions(
   // stays spread across modules instead of front-loading module 1.
   const modulePools = modules.map((mod) => ({
     label: mod.title ? `Module: ${mod.title}` : "Module practice",
-    problems: (mod.practice ?? []).flatMap((g) => g.problems ?? []),
-    checks: [...(mod.checkpoint?.questions ?? []), ...(mod.quiz?.questions ?? [])],
+    problems: (mod.practice ?? []).flatMap((g) =>
+      (g.problems ?? []).map((q) => ({ q, conceptTitle: g.conceptTitle }))
+    ),
+    checks: [
+      ...(mod.checkpoint?.questions ?? []).map((q) => ({
+        q,
+        origin: "checkpoint" as const,
+      })),
+      ...(mod.quiz?.questions ?? []).map((q) => ({
+        q,
+        origin: "quiz" as const,
+      })),
+    ],
   }));
   const maxRounds = Math.max(
     1,
@@ -354,14 +402,27 @@ export function pickFinalTestQuestions(
   );
   for (let round = 0; round < maxRounds; round++) {
     for (const mod of modulePools) {
-      push(mod.problems[round], mod.label);
-      push(mod.checks[round], mod.label);
+      const problem = mod.problems[round];
+      if (problem) {
+        push(problem.q, mod.label, {
+          conceptTitle: problem.conceptTitle,
+          origin: "practice",
+        });
+      }
+      const check = mod.checks[round];
+      if (check) push(check.q, mod.label, { origin: check.origin });
     }
   }
-  for (const q of guide.quiz ?? []) push(q, "Practice quiz");
-  for (const q of guide.finalReview?.questions ?? []) push(q, "Final review");
-  for (const q of guide.curveballQuestions ?? []) push(q, "Curveball");
-  return pool.slice(0, wanted);
+  for (const q of guide.quiz ?? []) push(q, "Practice quiz", { origin: "quiz" });
+  for (const q of guide.finalReview?.questions ?? [])
+    push(q, "Final review", { origin: "final-review" });
+  for (const q of guide.curveballQuestions ?? [])
+    push(q, "Curveball", { origin: "curveball" });
+  // Wave 43 Job E — blind-spot weighting over the FULL pool (the
+  // toughest matching questions may sit past the plain slice).
+  // selectWeightedQuestions returns pool.slice(0, wanted) untouched
+  // when there are no blind spots or none match.
+  return selectWeightedQuestions(pool, wanted, blindSpots ?? []);
 }
 
 
@@ -441,6 +502,10 @@ export function missingGuideQuestionsForTest(
 
 export type CumulativeGuideInput = {
   title: string;
+  /** Wave 43 Job E — this guide's yellow Brain Dump blind spots;
+   *  its share of the cumulative draw weights toughest questions
+   *  toward them. Optional: absent = today's round-robin pool. */
+  blindSpots?: BlindSpot[];
   /** The real topic, when known separately from the display
    *  title (a saved game row's topic is "the solar system"
    *  while its title is "Solar System Race"). Top-up generation
@@ -530,12 +595,26 @@ export function pickCumulativeFinalTestQuestions(
 ): FinalTestQuestion[] {
   const capped = guides.slice(0, MAX_CUMULATIVE_TOPICS);
   const wanted = count ?? cumulativeTestQuestionCount(capped.length);
-  const pools = capped.map((g) =>
-    pickFinalTestQuestions(g.guide, Number.MAX_SAFE_INTEGER).map((q) => ({
-      ...q,
-      source: g.title,
-    }))
-  );
+  const pools = capped.map((g) => {
+    // Wave 43 Job E — weight this guide's own pool toward its blind
+    // spots before the round-robin draw. The guide's eventual share
+    // is roughly wanted/guides; weighting the pool head to that
+    // share (capped inside selectWeightedQuestions) puts its
+    // toughest blind-spot questions where the draw reaches first.
+    // Exact cumulative count is unchanged — the draw still stops
+    // at `wanted`.
+    const full = pickFinalTestQuestions(g.guide, Number.MAX_SAFE_INTEGER);
+    const share = Math.max(1, Math.ceil(wanted / Math.max(1, capped.length)));
+    const weighted = g.blindSpots?.length
+      ? selectWeightedQuestions(full, share, g.blindSpots).questions
+      : [];
+    const head = new Set(weighted.map((q) => q.question.trim().toLowerCase()));
+    const ordered = [
+      ...weighted,
+      ...full.filter((q) => !head.has(q.question.trim().toLowerCase())),
+    ];
+    return ordered.map((q) => ({ ...q, source: g.title }));
+  });
   const out: FinalTestQuestion[] = [];
   const seen = new Set<string>();
   const maxRounds = Math.max(0, ...pools.map((pool) => pool.length));

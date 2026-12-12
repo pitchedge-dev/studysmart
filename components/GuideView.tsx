@@ -78,6 +78,7 @@ import {
 import { recordActivityNow } from "@/lib/activity";
 import { MasteryBadge, MasterySummary } from "./MasteryBadge";
 import StudyPlan from "./StudyPlan";
+import ConfidencePulse from "./ConfidencePulse";
 import ExplainButtons from "./ExplainButtons";
 import TeachBack, { type TeachBackResult } from "./TeachBack";
 import Confetti from "./Confetti";
@@ -1502,6 +1503,8 @@ export default function GuideView({
           testDate={result.testDate}
           modules={modules}
           studyHours={result.studyHours}
+          guideKey={guideKey}
+          userId={userId}
         />
       </div>
 
@@ -1938,6 +1941,16 @@ export default function GuideView({
                         progressRestoredKey={progressRestoredKey}
                       />
                     )}
+                    {/* Wave 43 Job E — end-of-section Confidence
+                        Pulse: moves the readiness gauge live and
+                        prioritises Still-confused sections in
+                        tomorrow's countdown plan. */}
+                    <ConfidencePulse
+                      guideKey={guideKey}
+                      userId={userId}
+                      sectionKey={`module-${mod.moduleNumber}`}
+                      sectionTitle={`Module ${mod.moduleNumber}: ${mod.title}`}
+                    />
                   </>
                 )}
               </section>
