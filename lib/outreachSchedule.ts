@@ -4,8 +4,12 @@
  * The founder's rules, as pure functions with no network or database:
  * - every drip email goes out at 7:30 AM in the RECIPIENT's local
  *   time zone (EST/CST/MST/PST), weekdays only;
- * - step 2 goes 4 days after step 1, step 3 goes 5 days after step 2
- *   (day 9 from the start);
+ * - step 2 is the Day-4 bump (step-1 local date + 3: the Tue
+ *   Jan 12 2027 cohort gets it Fri Jan 15) and step 3 is the Day-9
+ *   final (step-1 local date + 9: Thu Jan 21) — owner dates, Wave 43
+ *   Job U. followUpSlot in lib/outreachLaunch.ts anchors both on
+ *   step 1; daysUntilStep below is the step-to-step gap the drip
+ *   route uses when only the previous send is known;
  * - sends are paced 3–5 minutes apart (4 minutes) and capped at
  *   40–50 per day (45).
  *
@@ -179,7 +183,13 @@ export function remainingDailyCap(sentToday: number, cap: number = DAILY_SEND_CA
   return Math.max(0, cap - sentToday);
 }
 
-/** Days between drip steps: step 1 → step 2 is 4 days, step 2 → step 3 is 5 days. */
+/**
+ * Days between drip steps (Wave 43 Job U owner dates): step 1 →
+ * step 2 is +3 calendar days (Day 4: Tue Jan 12 → Fri Jan 15) and
+ * step 2 → step 3 is +6 (Day 9: Fri Jan 15 → Thu Jan 21). The drip
+ * route prefers anchoring on step1_sent_at via followUpSlot; this
+ * gap is the fallback when that stamp is missing.
+ */
 export function daysUntilStep(step: 2 | 3): number {
-  return step === 2 ? 4 : 5;
+  return step === 2 ? 3 : 6;
 }

@@ -16,6 +16,13 @@ import type { NextRequest } from "next/server";
 import { isOutreachAuthed } from "./outreachAuth";
 import { validDripTemplates } from "./outreach";
 import type { CampaignStatus, DripTemplate, OutreachSchool } from "./outreach";
+import { missingMailConfig } from "./outreachMail";
+import {
+  customDomainFromEnv,
+  evaluateLaunchGates,
+  type LaunchGateReport,
+  type Suppression,
+} from "./outreachLaunch";
 
 export function serviceRoleClient(): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -186,4 +193,102 @@ export async function loadAllSchools(
     };
   }
   return { schools: (data ?? []) as OutreachSchool[] };
+}
+
+// ---------------------------------------------------------------------------
+// Launch gates + pre-flight link checks (Wave 43 Job U).
+// ---------------------------------------------------------------------------
+
+/** The three launch gates, evaluated from live env + campaign state.
+ *  Recomputed on every call — Jan 12 arriving with a gate unmet
+ *  yields canSend=false and a summary naming the blocking gate. */
+export function launchGateReport(ownerStarted: boolean): LaunchGateReport {
+  return evaluateLaunchGates({
+    customDomain: customDomainFromEnv(process.env),
+    ownerStarted,
+    missingMailConfig: missingMailConfig(),
+  });
+}
+
+/**
+ * Bounce/unsubscribe suppressions (migration 0063). When the table
+ * does not exist yet the read fails and this returns
+ * { suppressions: [], tableReady: false } — the pre-flight banner
+ * reports that plainly, and the existing blocklist + do_not_contact
+ * checks still guard every send in the meantime.
+ */
+export async function loadSuppressions(
+  sb: SupabaseClient
+): Promise<{ suppressions: Suppression[]; tableReady: boolean }> {
+  const { data, error } = await sb
+    .from("outreach_suppressions")
+    .select("email, reason");
+  if (error || !data) return { suppressions: [], tableReady: false };
+  return {
+    suppressions: (data as { email?: string; reason?: string }[])
+      .filter((r) => r.email)
+      .map((r) => ({
+        email: String(r.email),
+        reason: (r.reason as Suppression["reason"]) ?? "blocklist",
+      })),
+    tableReady: true,
+  };
+}
+
+export type LinkCheck = {
+  url: string;
+  /** true = Passed (2xx/3xx), false = Failed. Never hardcoded —
+   *  always the result of a live fetch at check time. */
+  passed: boolean;
+  status: number | null;
+  detail: string;
+};
+
+/**
+ * Live-check one URL at pre-flight / send time. HEAD first, GET
+ * fallback (some hosts refuse HEAD); 8s timeout. A blank URL fails
+ * plainly. The result is reported as Passed/Failed in the banner
+ * and blocks campaign sends while either link fails, so an email
+ * can never go out pointing at a dead partner page or video.
+ */
+export async function checkLinkLive(url: string): Promise<LinkCheck> {
+  const target = url.trim();
+  if (!target) {
+    return { url: target, passed: false, status: null, detail: "No URL set." };
+  }
+  for (const method of ["HEAD", "GET"] as const) {
+    try {
+      const res = await fetch(target, {
+        method,
+        redirect: "follow",
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        return {
+          url: target,
+          passed: true,
+          status: res.status,
+          detail: `Passed — HTTP ${res.status}.`,
+        };
+      }
+      if (method === "GET") {
+        return {
+          url: target,
+          passed: false,
+          status: res.status,
+          detail: `Failed — HTTP ${res.status}.`,
+        };
+      }
+    } catch (err) {
+      if (method === "GET") {
+        return {
+          url: target,
+          passed: false,
+          status: null,
+          detail: `Failed — ${err instanceof Error ? err.message : "couldn't reach the URL"}.`,
+        };
+      }
+    }
+  }
+  return { url: target, passed: false, status: null, detail: "Failed." };
 }

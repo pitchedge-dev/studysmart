@@ -110,6 +110,10 @@ export const CAMPAIGN_STATUSES = [
   "replied",
   "pilot_activated",
   "paid",
+  // Wave 43 Job U: bounce / unsubscribe suppression states. Terminal
+  // like replied — a bounced or unsubscribed address is never resent.
+  "bounced",
+  "unsubscribed",
 ] as const;
 
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
@@ -148,11 +152,19 @@ export const CAMPAIGN_STATUS_LABELS: Record<CampaignStatus, string> = {
   replied: "Replied",
   pilot_activated: "Pilot Activated",
   paid: "Paid $299/mo",
+  bounced: "Bounced (suppressed)",
+  unsubscribed: "Unsubscribed (suppressed)",
 };
 
 /** Terminal campaign states — no further follow-up is ever scheduled. */
 export function isCampaignTerminal(status: CampaignStatus): boolean {
-  return status === "replied" || status === "pilot_activated" || status === "paid";
+  return (
+    status === "replied" ||
+    status === "pilot_activated" ||
+    status === "paid" ||
+    status === "bounced" ||
+    status === "unsubscribed"
+  );
 }
 
 /** Campaign status after a given drip step was just sent. */
@@ -171,10 +183,10 @@ export function campaignStatusAfterStep(step: 1 | 2 | 3): CampaignStatus {
 export function regionForState(state: string): OutreachRegion | "" {
   const s = state.trim().toUpperCase();
   if (s === "MA") return "Massachusetts";
-  if (["CA", "OR", "WA", "AK", "HI"].includes(s)) return "West Coast";
+  if (["CA", "OR", "WA", "AK", "HI", "ID", "MT", "WY", "UT", "NV", "CO"].includes(s)) return "West Coast";
   if (["ME", "NH", "VT", "RI", "CT", "NY", "NJ", "PA"].includes(s)) return "Northeast";
   if (
-    ["TX", "OK", "AR", "LA", "MS", "AL", "TN", "KY", "WV", "VA", "NC", "SC", "GA", "FL", "AZ", "NM"].includes(s)
+    ["TX", "OK", "AR", "LA", "MS", "AL", "TN", "KY", "WV", "VA", "NC", "SC", "GA", "FL", "AZ", "NM", "DC", "MD", "DE"].includes(s)
   ) {
     return "South/Southwest";
   }
