@@ -56,14 +56,14 @@ export const metadata: Metadata = {
 const VIDEO_URL = "/walkthrough.mp4";
 
 const VIDEO_CHAPTERS: { at: string; label: string }[] = [
-  { at: "0:03", label: "Intro & 4-Role School Sign-Up" },
-  { at: "0:42", label: "Teacher Portal, Class Codes & Activate Study Mode" },
-  { at: "1:15", label: "Universal Importer, Assignment Builder & Symbol Keyboard" },
-  { at: "1:49", label: "Administration & Tech Control Centers" },
-  { at: "2:09", label: "Student View: Videos, Hint Ladder, Brain Dump & Final Test" },
-  { at: "2:37", label: "Homework Help, Graphing Calculator & Roleplay" },
-  { at: "2:59", label: "Battle Arena & Music Studio" },
-  { at: "3:27", label: "Teacher Connection & School Pilot Offer" },
+  { at: "0:03", label: "Homepage Intro & 4-Role School Sign-Up" },
+  { at: "0:45", label: "Teacher Portal, Class Codes & Activate Study Mode" },
+  { at: "1:27", label: "Universal Importer, Assignment Builder & Symbol Keyboard" },
+  { at: "2:01", label: "Full Generated Study Guide Walkthrough" },
+  { at: "2:52", label: "Homework Help, Graphing Calculator & Language Roleplay" },
+  { at: "3:18", label: "3D Battle Arena & Music Studio" },
+  { at: "3:52", label: "Under the Hood: Custom Architecture & Anti-Cheat Engine" },
+  { at: "4:27", label: "School Pilot Offer" },
 ];
 
 /** Founding-10 remaining slots, from the DB when the migration has
@@ -126,7 +126,7 @@ export default async function SchoolsPartnerPage() {
       {VIDEO_URL ? (
         <section id="walkthrough" style={{ marginBottom: 24 }}>
           <h2 style={{ fontSize: 20, margin: "0 0 8px" }}>
-            Watch How StudySMART Works for Schools — 4 Min Walkthrough
+            Watch How StudySMART Works for Schools — 5 Min Walkthrough
           </h2>
           <video
             src={VIDEO_URL}
