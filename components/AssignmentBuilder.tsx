@@ -31,6 +31,7 @@ import type { AgeTierId } from "@/lib/ageTier";
 import type { RegisteredSchool } from "@/lib/school";
 import SymbolPalette from "@/components/SymbolPalette";
 import BattleArena, { type GameData } from "@/components/BattleArena";
+import AssignmentVersions from "@/components/AssignmentVersions";
 
 /** Local-only backup when the school_tasks save fails outright. */
 const LOCAL_ASSIGNMENTS_KEY = "studysmart-assignments-local";
@@ -112,6 +113,7 @@ export default function AssignmentBuilder({
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const dragPayload = useRef<{ kind: "block"; type: QuestionBlockType } | { kind: "card"; id: string } | null>(null);
 
+  const [showVersions, setShowVersions] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [launchNote, setLaunchNote] = useState<string | null>(null);
@@ -752,6 +754,14 @@ export default function AssignmentBuilder({
         </button>
         <button
           type="button"
+          onClick={() => setShowVersions((v) => !v)}
+          aria-expanded={showVersions}
+          className="rounded-lg border border-indigo-300 px-4 py-2 text-sm font-bold text-indigo-700 dark:border-indigo-700 dark:text-indigo-300"
+        >
+          Version A / B
+        </button>
+        <button
+          type="button"
           onClick={() => void launchArena()}
           disabled={launching}
           className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
@@ -759,6 +769,18 @@ export default function AssignmentBuilder({
           {launching ? "Building game…" : "Launch as Battle Arena Game"}
         </button>
       </div>
+
+      {showVersions && (
+        <AssignmentVersions
+          doc={currentDoc()}
+          periods={periods}
+          schoolId={school.id}
+          userId={userId}
+          token={token}
+          dueDate={dueDate}
+          hintOnly={hintOnly}
+        />
+      )}
 
       {message && (
         <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
