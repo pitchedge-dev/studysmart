@@ -537,6 +537,11 @@ export default function Home() {
   >(null);
   const [generatingElapsedMs, setGeneratingElapsedMs] = useState(0);
   const [generatingPopupHidden, setGeneratingPopupHidden] = useState(false);
+  // Wave 43 Job R staged delivery: sanitized core guide streamed
+  // before repair/top-up finish — Module 1 readable early, shimmer
+  // rows for the questions still generating. Replaced by the final
+  // guide on done; kept (with the error + retry) if the stream fails.
+  const [partialGuide, setPartialGuide] = useState<GenerateResult | null>(null);
   // Elapsed-time ticker for the popup (and its reopen pill): one
   // interval while generation runs, stopped the moment it ends.
   useEffect(() => {
@@ -4307,6 +4312,7 @@ export default function Home() {
     setGeneratingStartedAt(Date.now());
     setGeneratingElapsedMs(0);
     setGeneratingPopupHidden(false);
+    setPartialGuide(null);
     setResult(null);
     setGrowthNote(null);
     setSaveNote(null);
@@ -4390,7 +4396,14 @@ export default function Home() {
             setGeneratingStage("checking");
           }
         },
+        onPartial: (guide) => {
+          setPartialGuide(guide as GenerateResult);
+          // Module 1 is readable now — drop the modal so the
+          // student can start reading; the pill keeps progress.
+          setGeneratingPopupHidden(true);
+        },
       })) as GenerateResult;
+      setPartialGuide(null);
       // Wave 13 Fix 4 — the session ended while this generation
       // was in flight: drop the result instead of showing the
       // previous user's guide to whoever is looking now. The
@@ -4593,6 +4606,10 @@ export default function Home() {
       return savedId;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
+      // Wave 43 Job R: keep already-generated sections on failure —
+      // the partial guide stays readable next to the error/retry.
+      const kept = (e as { partialGuide?: unknown })?.partialGuide;
+      if (kept) setPartialGuide(kept as GenerateResult);
       // A Free-plan limit refusal carries the marker from
       // lib/generationStream.ts — the banner then offers the Scholar
       // upgrade button next to the message.
@@ -6232,6 +6249,33 @@ export default function Home() {
 
           <UploadProgressBar progress={uploadProgress} />
           <ExtractionProgressBar progress={extractionProgress} />
+          {partialGuide?.modules?.[0] && (
+            <div className="mt-4 rounded-xl border border-brand-100 bg-white p-4" role="status">
+              <p className="text-xs font-bold uppercase tracking-wide text-brand-600">
+                {loading
+                  ? "Module 1 is ready — the rest is still building…"
+                  : "What was built before the error — press Generate to retry"}
+              </p>
+              <h3 className="mt-1 text-lg font-bold text-ink-900">
+                {partialGuide.modules[0].title}
+              </h3>
+              {partialGuide.modules[0].concepts.slice(0, 3).map((c) => (
+                <div key={c.title} className="mt-2">
+                  <p className="font-semibold text-ink-800">{c.title}</p>
+                  <p className="text-sm text-ink-600">{c.formulaOrDefinition}</p>
+                </div>
+              ))}
+              {loading && (
+                <div className="mt-3 space-y-2" aria-hidden="true">
+                  <div className="h-3 w-2/3 animate-pulse rounded bg-ink-100" />
+                  <div className="h-3 w-1/2 animate-pulse rounded bg-ink-100" />
+                  <p className="text-xs font-medium text-ink-500">
+                    Generating 20+ questions…
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
           <StagedImagesSummary
             images={images.map((dataUrl) => ({ dataUrl }))}
           />

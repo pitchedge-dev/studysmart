@@ -87,7 +87,9 @@ export default function CurveballSection({
       <div className="mt-4 space-y-4">
         {questions.map((q, i) => (
           <div key={i} className="card p-5 sm:p-6">
-            <p className="text-sm font-semibold text-brand-700">Tests: {q.skill}</p>
+            <p className="text-sm font-semibold text-brand-700">
+              {q.label ? `${q.label} · ` : ""}Tests: {q.skill}
+            </p>
             <p className="mt-2 text-base font-bold leading-relaxed text-ink-900">{q.question}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {q.hint && (

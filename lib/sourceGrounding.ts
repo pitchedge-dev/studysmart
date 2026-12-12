@@ -47,9 +47,13 @@ export function sourceGroundingPrompt(hasUploadedFiles: boolean): string {
     `a study, a statistic, or a source the student did not supply. A concept that cannot be ` +
     `traced to an uploaded file must say so honestly instead of citing a file it did not ` +
     `come from. Text read from photos is grouped under "--- Read from photos: <names> ---" ` +
-    `headers: cite a photo by name ONLY when the concept clearly comes from that photo's ` +
-    `group; never cite the first photo for concepts taken from other photos — when the exact ` +
-    `photo is not clear, cite "your uploaded photos" instead of guessing a file name.`
+    `headers that map each photo to its real upload-order label, e.g. [Page 3] "notes.jpg": ` +
+    `cite "[Page 3]" (or "[Uploaded Note #3]") ONLY when the concept clearly comes from that ` +
+    `page's group; never cite the first page for concepts taken from other pages — when the ` +
+    `exact page is not clear, cite "your uploaded photos" collectively instead of guessing. ` +
+    `Synthesise across pages in logical learning order (not necessarily upload order), ` +
+    `merging overlapping/duplicate material from different photos into one concept cited ` +
+    `to the earliest page it clearly appears on.`
   );
 }
 
@@ -156,14 +160,28 @@ export function normalizeConceptSourceRefs<
       if (ref) citedRefs.push(ref);
     }
   }
+  const pageRef = (ref: string): number | null => {
+    const m = ref.match(/^\[(?:Page|Uploaded Note #)\s*(\d+)\]$/i);
+    return m ? Number(m[1]) : null;
+  };
   const singleFileGrab =
-    citedRefs.length >= 2 && new Set(citedRefs).size === 1 && names.has(citedRefs[0]);
+    citedRefs.length >= 2 &&
+    new Set(citedRefs).size === 1 &&
+    (names.has(citedRefs[0]) || pageRef(citedRefs[0]) !== null);
   return mods.map((mod) => ({
     ...mod,
     concepts: (mod.concepts ?? []).map((concept) => {
       const ref = concept.sourceRef?.trim();
       if (!ref) return concept;
       if (singleFileGrab) return { ...concept, sourceRef: collective };
+      const page = pageRef(ref);
+      if (page !== null) {
+        // Real page label within the uploaded set: keep. A page
+        // number beyond what was uploaded was invented: collective.
+        return page >= 1 && page <= res.length
+          ? concept
+          : { ...concept, sourceRef: collective };
+      }
       if (names.size > 0 && !names.has(ref) && ref !== collective) {
         return { ...concept, sourceRef: collective };
       }

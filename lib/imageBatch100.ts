@@ -53,6 +53,12 @@ export const EXTRACTION_MAX_IMAGES_PER_REQUEST = MAX_IMAGES_PER_EXTRACTION_CHUNK
 export const EXTRACTION_MAX_TOTAL_CHARS = 3_800_000;
 export const EXTRACTION_MAX_IMAGE_CHARS = 1_500_000;
 
+/** Chunks read at once by the client pool (Wave 43 Job R). Matches
+ *  the image-extraction service queue concurrency (lib/ai/services.ts
+ *  concurrency: 3), so parallel reads fill the quota-safe cap without
+ *  queueing past it or storming providers with 429s. */
+export const EXTRACTION_PARALLELISM = 3;
+
 /**
  * Per-image compression budget (data-URL chars) for a batch of
  * `batchCount` images. The budget shrinks as the batch grows so the
@@ -65,7 +71,7 @@ export const EXTRACTION_MAX_IMAGE_CHARS = 1_500_000;
 export function perImageBudgetChars(batchCount: number): number {
   const n = Math.max(1, Math.floor(batchCount) || 1);
   if (n <= 8) return 600_000;
-  if (n <= 25) return 400_000;
+  if (n <= 20) return 450_000;
   if (n <= 50) return 300_000;
   if (n <= 100) return 220_000;
   if (n <= 200) return 160_000;
@@ -73,57 +79,175 @@ export function perImageBudgetChars(batchCount: number): number {
 }
 
 /**
+ * Wave 43 Job R compression table (documented, tested):
+ *   batch      first step        per-image budget   ladder floor
+ *   1-8        1600px q0.82      600k chars         768px q0.60
+ *   9-20       1600px q0.82      450k chars         768px q0.60
+ *   21-50      1280px q0.80      300k chars         640px q0.55
+ *   51-100     1024px q0.80      220k chars         576px q0.52
+ *   101-200    896px  q0.76      160k chars         512px q0.48
+ *   201+       768px  q0.72      120k chars         448px q0.44
+ * Typical batches (<=20) get the full 1600px/~82% spec (WebP where
+ * canvas supports it, JPEG fallback — lib/homeworkUploads.ts);
+ * larger batches step the starting edge down so the staged payload
+ * stays bounded (batch x budget) while chunking bounds each request.
+ * Legibility guard: a <=20 batch never steps below 768px — if even
+ * that exceeds the budget the 768px output is sent as-is and the
+ * chunk planner/server caps handle it plainly, never a silent drop
+ * and never an unreadable thumbnail of dense notes.
+ */
+export const COMPRESSION_TABLE = [
+  { maxBatch: 8, maxLongEdge: 1600, quality: 0.82, budgetChars: 600_000, floorLongEdge: 768 },
+  { maxBatch: 20, maxLongEdge: 1600, quality: 0.82, budgetChars: 450_000, floorLongEdge: 768 },
+  { maxBatch: 50, maxLongEdge: 1280, quality: 0.8, budgetChars: 300_000, floorLongEdge: 640 },
+  { maxBatch: 100, maxLongEdge: 1024, quality: 0.8, budgetChars: 220_000, floorLongEdge: 576 },
+  { maxBatch: 200, maxLongEdge: 896, quality: 0.76, budgetChars: 160_000, floorLongEdge: 512 },
+  { maxBatch: Number.POSITIVE_INFINITY, maxLongEdge: 768, quality: 0.72, budgetChars: 120_000, floorLongEdge: 448 },
+] as const;
+
+/**
  * Compression ladder for a batch of `batchCount` images: the first
  * step is tried first, stepping down until the data URL fits
- * perImageBudgetChars(batchCount). Larger batches start at a smaller
- * long edge (the payload saving is real and notes stay legible at
- * 768–832px); every ladder ends at a small-but-readable step whose
- * output is sent as-is — the server's plain per-image error names
- * the file if even that is too large, nothing is dropped silently.
+ * perImageBudgetChars(batchCount). See COMPRESSION_TABLE.
  */
 export function compressionStepsForBatch(
   batchCount: number,
 ): CompressionStep[] {
   const n = Math.max(1, Math.floor(batchCount) || 1);
-  if (n <= 25) {
+  if (n <= 20) {
     return [
-      { maxLongEdge: 1024, quality: 0.8 },
-      { maxLongEdge: 896, quality: 0.72 },
-      { maxLongEdge: 768, quality: 0.64 },
-      { maxLongEdge: 640, quality: 0.55 },
-      { maxLongEdge: 512, quality: 0.45 },
+      { maxLongEdge: 1600, quality: 0.82 },
+      { maxLongEdge: 1400, quality: 0.8 },
+      { maxLongEdge: 1200, quality: 0.78 },
+      { maxLongEdge: 1024, quality: 0.74 },
+      { maxLongEdge: 896, quality: 0.68 },
+      { maxLongEdge: 768, quality: 0.6 },
     ];
   }
   if (n <= 50) {
     return [
-      { maxLongEdge: 896, quality: 0.78 },
-      { maxLongEdge: 768, quality: 0.68 },
-      { maxLongEdge: 640, quality: 0.58 },
-      { maxLongEdge: 512, quality: 0.48 },
+      { maxLongEdge: 1280, quality: 0.8 },
+      { maxLongEdge: 1100, quality: 0.76 },
+      { maxLongEdge: 960, quality: 0.7 },
+      { maxLongEdge: 832, quality: 0.64 },
+      { maxLongEdge: 640, quality: 0.55 },
     ];
   }
   if (n <= 100) {
     return [
-      { maxLongEdge: 832, quality: 0.76 },
-      { maxLongEdge: 704, quality: 0.66 },
-      { maxLongEdge: 576, quality: 0.56 },
-      { maxLongEdge: 512, quality: 0.48 },
+      { maxLongEdge: 1024, quality: 0.8 },
+      { maxLongEdge: 896, quality: 0.74 },
+      { maxLongEdge: 768, quality: 0.66 },
+      { maxLongEdge: 640, quality: 0.58 },
+      { maxLongEdge: 576, quality: 0.52 },
     ];
   }
   if (n <= 200) {
     return [
-      { maxLongEdge: 768, quality: 0.74 },
-      { maxLongEdge: 640, quality: 0.64 },
-      { maxLongEdge: 512, quality: 0.54 },
-      { maxLongEdge: 448, quality: 0.46 },
+      { maxLongEdge: 896, quality: 0.76 },
+      { maxLongEdge: 768, quality: 0.68 },
+      { maxLongEdge: 640, quality: 0.6 },
+      { maxLongEdge: 512, quality: 0.48 },
     ];
   }
   return [
-    { maxLongEdge: 640, quality: 0.72 },
-    { maxLongEdge: 512, quality: 0.6 },
-    { maxLongEdge: 448, quality: 0.5 },
-    { maxLongEdge: 384, quality: 0.42 },
+    { maxLongEdge: 768, quality: 0.72 },
+    { maxLongEdge: 640, quality: 0.64 },
+    { maxLongEdge: 512, quality: 0.54 },
+    { maxLongEdge: 448, quality: 0.44 },
   ];
+}
+
+/**
+ * Next ladder step after an encode that missed the budget (Wave 43
+ * Job R): encoded size scales roughly with pixel count, so jump
+ * straight to the largest step predicted to fit instead of encoding
+ * every rung — dense 3000px photos otherwise encode 4x in the
+ * browser before fitting. Always moves at least one step down and
+ * never past the ladder floor. Pure; tested.
+ */
+export function nextCompressionStepIndex(
+  steps: readonly CompressionStep[],
+  currentIndex: number,
+  actualChars: number,
+  targetChars: number,
+): number {
+  const last = steps.length - 1;
+  if (currentIndex >= last) return last;
+  if (!(actualChars > targetChars) || targetChars <= 0) return currentIndex + 1;
+  const scale = Math.sqrt(targetChars / actualChars);
+  const targetEdge = steps[currentIndex].maxLongEdge * scale;
+  for (let i = currentIndex + 1; i <= last; i++) {
+    if (steps[i].maxLongEdge <= targetEdge) return i;
+  }
+  return last;
+}
+
+/** Real-order citation label for the image at 0-based `index` in the
+ *  picked set: "[Page 3]" (Wave 43 Job R). The number is the file's
+ *  actual position in upload order — never invented, never renumbered
+ *  when a neighbour fails to read. */
+export function pageCitationLabel(index: number): string {
+  return `[Page ${Math.max(0, Math.floor(index) || 0) + 1}]`;
+}
+
+/** Header mapping a chunk's photos to their real page labels, e.g.
+ *  `--- Read from photos: [Page 9] "a.jpg", [Page 10] "b.jpg" ---`.
+ *  `startIndex` is the chunk's first image position in the whole
+ *  picked set, so labels survive parallel completion order. */
+export function chunkPhotoHeader(
+  names: readonly string[],
+  startIndex: number,
+): string {
+  const parts = names.map(
+    (name, i) => `${pageCitationLabel(startIndex + i)} "${name}"`,
+  );
+  return `--- Read from photos: ${parts.join(", ")} ---`;
+}
+
+function dedupeTokens(block: string): Set<string> {
+  return new Set(
+    block.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean),
+  );
+}
+
+/**
+ * Semantic dedupe of overlapping photos (Wave 43 Job R): students
+ * photograph overlapping pages, so the same paragraph is transcribed
+ * twice. Blocks (blank-line separated, >=120 chars) whose token sets
+ * are >=92% Jaccard-similar to an earlier kept block are dropped —
+ * first occurrence (earliest page) wins, order is preserved, and the
+ * dropped count is returned so callers can report it honestly.
+ * Headings and short blocks are never dropped: repeated short lines
+ * (choruses, repeated problem stems) are real content.
+ */
+export function dedupeExtractedText(text: string): {
+  text: string;
+  droppedBlocks: number;
+} {
+  const blocks = text.split(/\n{2,}/);
+  const kept: string[] = [];
+  const keptTokens: Set<string>[] = [];
+  let droppedBlocks = 0;
+  for (const block of blocks) {
+    const trimmed = block.trim();
+    if (trimmed.length < 120 || trimmed.startsWith("#") || trimmed.startsWith("---")) {
+      if (trimmed) kept.push(block);
+      continue;
+    }
+    const tokens = dedupeTokens(trimmed);
+    let duplicate = false;
+    for (const prev of keptTokens) {
+      let inter = 0;
+      for (const t of tokens) if (prev.has(t)) inter++;
+      const union = tokens.size + prev.size - inter;
+      if (union > 0 && inter / union >= 0.92) { duplicate = true; break; }
+    }
+    if (duplicate) { droppedBlocks++; continue; }
+    kept.push(block);
+    keptTokens.push(tokens);
+  }
+  return { text: kept.join("\n\n"), droppedBlocks };
 }
 
 /** One staged image, as every surface hands it to the pipeline. */
@@ -361,7 +485,7 @@ export function stagedImagesSummary(
  * compressed payload at the per-image budget, extraction chunk
  * count (= minimum vision provider calls; a failed chunk retries
  * down the existing fallback chain), and a rough wall-clock range
- * assuming 5–15s per chunk read, sequential.
+ * assuming 5–15s per chunk read, EXTRACTION_PARALLELISM chunks at once (Wave 43 Job R).
  */
 export function estimateBatchCost(batchCount: number): {
   perImageBudgetChars: number;
@@ -379,7 +503,7 @@ export function estimateBatchCost(batchCount: number): {
     maxStagedChars: n * budget,
     chunks,
     minProviderCalls: chunks,
-    estimatedSeconds: [chunks * 5, chunks * 15],
+    estimatedSeconds: [Math.ceil(chunks / EXTRACTION_PARALLELISM) * 5, Math.ceil(chunks / EXTRACTION_PARALLELISM) * 15],
   };
 }
 

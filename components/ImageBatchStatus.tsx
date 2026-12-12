@@ -38,10 +38,12 @@ export function ExtractionProgressBar({
     <div className="mt-2" role="status" aria-live="polite">
       <div className="flex items-center justify-between text-xs font-semibold text-ink-500">
         <span>
-          Reading your photos — group{" "}
-          {Math.min(progress.doneChunks + 1, progress.totalChunks)} of{" "}
-          {progress.totalChunks} ({progress.includedSoFar} of{" "}
-          {progress.totalImages} photos read)
+          Reading {progress.totalImages} page
+          {progress.totalImages === 1 ? "" : "s"} in parallel…{" "}
+          {progress.includedSoFar} of {progress.totalImages} read
+          {progress.inFlight > 0
+            ? ` (${progress.inFlight} group${progress.inFlight === 1 ? "" : "s"} at once)`
+            : ""}
         </span>
         <span>{progress.percent}%</span>
       </div>

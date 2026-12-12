@@ -66,8 +66,9 @@ async function main() {
   await check("per-image budget at 1/10/100/200/500 images", () => {
     assert.strictEqual(perImageBudgetChars(1), 600_000);
     assert.strictEqual(perImageBudgetChars(8), 600_000);
-    assert.strictEqual(perImageBudgetChars(10), 400_000);
-    assert.strictEqual(perImageBudgetChars(25), 400_000);
+    assert.strictEqual(perImageBudgetChars(10), 450_000);
+    assert.strictEqual(perImageBudgetChars(20), 450_000); // Wave 43 Job R table
+    assert.strictEqual(perImageBudgetChars(25), 300_000);
     assert.strictEqual(perImageBudgetChars(50), 300_000);
     assert.strictEqual(perImageBudgetChars(100), 220_000);
     assert.strictEqual(perImageBudgetChars(200), 160_000);
@@ -82,11 +83,13 @@ async function main() {
   });
 
   await check("compression ladder starts smaller for larger batches", () => {
-    assert.strictEqual(compressionStepsForBatch(1)[0].maxLongEdge, 1024);
-    assert.strictEqual(compressionStepsForBatch(50)[0].maxLongEdge, 896);
-    assert.strictEqual(compressionStepsForBatch(100)[0].maxLongEdge, 832);
-    assert.strictEqual(compressionStepsForBatch(200)[0].maxLongEdge, 768);
-    assert.strictEqual(compressionStepsForBatch(500)[0].maxLongEdge, 640);
+    // Wave 43 Job R: <=20 full 1600px/~82% spec, larger step down.
+    assert.strictEqual(compressionStepsForBatch(1)[0].maxLongEdge, 1600);
+    assert.strictEqual(compressionStepsForBatch(20)[0].quality, 0.82);
+    assert.strictEqual(compressionStepsForBatch(50)[0].maxLongEdge, 1280);
+    assert.strictEqual(compressionStepsForBatch(100)[0].maxLongEdge, 1024);
+    assert.strictEqual(compressionStepsForBatch(200)[0].maxLongEdge, 896);
+    assert.strictEqual(compressionStepsForBatch(500)[0].maxLongEdge, 768);
     for (const n of [1, 10, 50, 100, 200, 500]) {
       const steps = compressionStepsForBatch(n);
       for (let i = 1; i < steps.length; i++) {
@@ -143,11 +146,11 @@ async function main() {
     assert.strictEqual(cost100.chunks, 13);
     assert.strictEqual(cost100.minProviderCalls, 13);
     assert.strictEqual(cost100.maxStagedChars, 100 * 220_000);
-    assert.deepStrictEqual(cost100.estimatedSeconds, [65, 195]);
+    assert.deepStrictEqual(cost100.estimatedSeconds, [25, 75]); // Wave 43: 3 chunks in parallel
     const cost200 = estimateBatchCost(200);
     assert.strictEqual(cost200.chunks, 25);
     assert.strictEqual(cost200.maxStagedChars, 200 * 160_000);
-    assert.deepStrictEqual(cost200.estimatedSeconds, [125, 375]);
+    assert.deepStrictEqual(cost200.estimatedSeconds, [45, 135]);
   });
 
   await check("chunk planner splits on chars too; oversized gets own chunk", () => {
@@ -201,6 +204,7 @@ async function main() {
     const images = fakeBatch(100, 150_000);
     const result = await extractImagesInChunks(images, {
       purpose: "homework",
+      sleep: async () => {}, // Wave 43 retries: no real backoff in tests
       postChunk: async ({ images: chunk, chunkIndex }) => {
         if (chunkIndex === 2 || chunkIndex === 7) {
           throw new Error("The helpers are busy right now (quota).");
@@ -228,6 +232,7 @@ async function main() {
   await check("every chunk fails: included 0, honest copy, no fake text", async () => {
     const result = await extractImagesInChunks(fakeBatch(20, 100_000), {
       purpose: "notes",
+      sleep: async () => {},
       postChunk: async () => {
         throw new Error("quota exhausted");
       },
