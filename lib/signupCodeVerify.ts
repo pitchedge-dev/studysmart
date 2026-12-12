@@ -177,7 +177,7 @@ export function evaluateSignupCodeRow(
 
 /**
  * Server verdict from the verify_signup_code RPC (migration
- * 0060), which returns a bare boolean. Anything that is not a
+ * 0061), which returns a bare boolean. Anything that is not a
  * boolean means the check did not really run — fail closed as a
  * check failure, never as a verdict on the code.
  */

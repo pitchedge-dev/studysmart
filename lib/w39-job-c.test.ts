@@ -248,7 +248,7 @@ const roleVerifyRoute = readFileSync(
   "utf8",
 );
 const migration = readFileSync(
-  join(root, "supabase/migrations/0060_verify_signup_code.sql"),
+  join(root, "supabase/migrations/0061_verify_signup_code.sql"),
   "utf8",
 );
 

@@ -31,7 +31,7 @@ import {
  *
  * Lookup paths, mirroring verify-role-code:
  *  1. verify_signup_code(p_code) SECURITY DEFINER RPC (migration
- *     0060) through the anon client — no service key needed, and
+ *     0061) through the anon client — no service key needed, and
  *     it returns a bare boolean for one exact code.
  *  2. Service-role table lookup, when the RPC is not live yet
  *     (or errors). Neither table is anon-readable by design
@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 2. Service-role fallback (migration 0060 not live yet, or the
+  // 2. Service-role fallback (migration 0061 not live yet, or the
   // RPC errored). Read-only select of the one exact code.
   const service = getSupabaseServiceRole();
   if (!service) return respond(CHECK_FAILED);

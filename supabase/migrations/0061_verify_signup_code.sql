@@ -1,5 +1,5 @@
 -- StudySMART — sign-up code pre-check (Wave 39 Job C, Dec 12 2026).
--- Apply in the Supabase SQL editor after 0059. The parent applies
+-- Apply in the Supabase SQL editor after 0060. The parent applies
 -- it live; nothing in this file is applied by the agent. Until it
 -- is applied, POST /api/signup-code/verify falls back to a
 -- service-role table lookup, and fails closed (no account created
