@@ -37,9 +37,12 @@ export async function POST(req: NextRequest) {
   });
 }
 
-/** GET ?parent=token: parent banner data (name only, never id). */
+/** GET ?parent=token (alias ?forStudent=token): parent banner data
+ *  (name only, never id). */
 export async function GET(req: NextRequest) {
-  const payload = verifyParentLinkToken(req.nextUrl.searchParams.get("parent"));
+  const payload = verifyParentLinkToken(
+    req.nextUrl.searchParams.get("parent") ?? req.nextUrl.searchParams.get("forStudent")
+  );
   if (!payload)
     return NextResponse.json({ ok: false, message: "This parent link is invalid or expired — ask your student for a fresh one." }, { status: 400 });
   return NextResponse.json({ ok: true, name: payload.name });

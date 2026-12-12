@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import UpgradeScholarClient from "@/components/UpgradeScholarClient";
+import { isCheckoutConfigured } from "@/lib/checkout";
 
 /** Wave 44 — unlisted Scholar showcase/checkout. Separate from
  *  /schools-partner; reached via Upgrade popups, parent links, QR. */
@@ -9,6 +10,9 @@ export const metadata: Metadata = {
   robots: "noindex, nofollow",
 };
 
+/** Env-dependent checkout claim must be read per-request. */
+export const dynamic = "force-dynamic";
+
 export default function UpgradeScholarPage() {
-  return <UpgradeScholarClient />;
+  return <UpgradeScholarClient checkoutConfigured={isCheckoutConfigured()} />;
 }

@@ -36,6 +36,17 @@ export const SCHOOL_MONTHLY_PRICE_ID = "price_1UjLF9PeQ3qt5sTh8KdDmukU";
 export const SCHOOL_YEARLY_PRICE_ID = "price_1UjLF3PeQ3qt5sThyUcC427f";
 
 export const SCHOLAR_PRICE_MONTHLY_USD = 5.99;
+/** Scholar annual $49.99/yr (test-mode price created Dec 12);
+ *  STRIPE_SCHOLAR_ANNUAL_PRICE_ID overrides it when set. */
+export const SCHOLAR_ANNUAL_PRICE_ID = "price_1Ulxf5PeQ3qt5sThKMEk0U4f";
+/** Family — 4 accounts, $9.99/mo or $89.99/yr (test-mode product
+ *  created Dec 12). Env overrides win; these test defaults apply
+ *  otherwise, same handling as the Scholar monthly constant. */
+export const FAMILY_PRODUCT_ID = "prod_VnYoFHqxYrpapD";
+export const FAMILY_MONTHLY_PRICE_ID = "price_1UlxgZPeQ3qt5sThzmFAaFKW";
+export const FAMILY_ANNUAL_PRICE_ID = "price_1UlxgaPeQ3qt5sThrgEwSolL";
+export const FAMILY_PRICE_MONTHLY_USD = 9.99;
+export const FAMILY_PRICE_ANNUAL_USD = 89.99;
 export const SCHOOL_PRICE_MONTHLY_USD = 299;
 export const SCHOOL_PRICE_YEARLY_USD = 2999;
 
@@ -103,15 +114,105 @@ export type StripeClientLike = {
  * any "welcome to Scholar" state.
  */
 export type ScholarBillingInterval = "monthly" | "annual";
-/** Annual Scholar price ($49.99/yr) — created in Stripe by parent,
- *  id supplied via env; unset = annual honestly unavailable. */
-export function scholarAnnualPriceId(): string | null {
-  return process.env.STRIPE_SCHOLAR_ANNUAL_PRICE_ID || null;
+/** Annual Scholar price ($49.99/yr): env override, else the
+ *  test-mode default constant above. */
+export function scholarAnnualPriceId(): string {
+  return process.env.STRIPE_SCHOLAR_ANNUAL_PRICE_ID || SCHOLAR_ANNUAL_PRICE_ID;
 }
 export function scholarPriceIdForInterval(
   interval: ScholarBillingInterval
-): string | null {
+): string {
   return interval === "annual" ? scholarAnnualPriceId() : SCHOLAR_PRICE_ID;
+}
+
+export type FamilyBillingInterval = "monthly" | "annual";
+export function familyPriceIdForInterval(
+  interval: FamilyBillingInterval
+): string {
+  return interval === "annual"
+    ? process.env.STRIPE_FAMILY_ANNUAL_PRICE_ID || FAMILY_ANNUAL_PRICE_ID
+    : process.env.STRIPE_FAMILY_MONTHLY_PRICE_ID || FAMILY_MONTHLY_PRICE_ID;
+}
+
+/**
+ * Params for the Family Checkout session: subscription mode, 4
+ * accounts. Success lands on /upgrade-family/success (role selector
+ * + seat codes) with the session id for server-side verification;
+ * cancel returns to /upgrade-family. Promotion codes are allowed so
+ * a FRIEND10 referral code can be applied at checkout.
+ */
+export function familySessionParams(
+  origin: string,
+  userId: string,
+  userEmail?: string | null,
+  opts: { interval?: FamilyBillingInterval } = {}
+): Stripe.Checkout.SessionCreateParams {
+  const base = origin.replace(/\/$/, "");
+  const interval = opts.interval ?? "monthly";
+  return {
+    mode: "subscription",
+    line_items: [{ price: familyPriceIdForInterval(interval), quantity: 1 }],
+    allow_promotion_codes: true,
+    success_url: `${base}/upgrade-family/success?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${base}/upgrade-family?checkout=cancelled`,
+    metadata: { user_id: userId, plan: "family", billing_interval: interval },
+    subscription_data: {
+      metadata: { user_id: userId, plan: "family", billing_interval: interval },
+    },
+    ...(userEmail ? { customer_email: userEmail } : {}),
+  };
+}
+
+/** Minimal Stripe surface for the FRIEND10 referral promo. */
+export type ReferralPromoClientLike = {
+  coupons: {
+    create(
+      params: { percent_off: number; duration: "once"; name: string },
+      options?: { idempotencyKey?: string }
+    ): Promise<{ id: string }>;
+  };
+  promotionCodes: {
+    create(
+      params: { promotion: { type: "coupon"; coupon: string }; code: string },
+      options?: { idempotencyKey?: string }
+    ): Promise<{ id: string; code: string }>;
+  };
+};
+
+export type ReferralPromoResult =
+  | { ok: true; status: "created" | "exists" }
+  | { ok: false; status: "not_configured" | "failed"; error: string };
+
+/**
+ * Create the 10%-off Stripe coupon + promotion code for a family's
+ * FRIEND10-XXXX referral code (server-side, only when a Stripe key
+ * is present — caller passes null otherwise and the state is
+ * honestly not_configured). Idempotent: Stripe idempotency keys
+ * plus already-exists treated as success, so duplicate webhook
+ * deliveries never mint a second promo.
+ */
+export async function ensureReferralPromo(
+  client: ReferralPromoClientLike | null,
+  referralCode: string
+): Promise<ReferralPromoResult> {
+  if (!client)
+    return { ok: false, status: "not_configured", error: "Stripe isn't connected yet" };
+  try {
+    const coupon = await client.coupons.create(
+      { percent_off: 10, duration: "once", name: `StudySMART Family referral ${referralCode}` },
+      { idempotencyKey: `friend10-coupon-${referralCode}` }
+    );
+    await client.promotionCodes.create(
+      { promotion: { type: "coupon", coupon: coupon.id }, code: referralCode },
+      { idempotencyKey: `friend10-promo-${referralCode}` }
+    );
+    return { ok: true, status: "created" };
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    if (e?.code === "resource_already_exists" || /already exists/i.test(e?.message ?? ""))
+      return { ok: true, status: "exists" };
+    return { ok: false, status: "failed", error: e?.message ?? "referral promo failed" };
+  }
 }
 
 export function scholarSessionParams(
@@ -125,7 +226,6 @@ export function scholarSessionParams(
   const path = returnTo.startsWith("/") ? returnTo : "/";
   const interval = opts.interval ?? "monthly";
   const price = scholarPriceIdForInterval(interval);
-  if (!price) throw new Error("annual_price_not_configured");
   return {
     mode: "subscription",
     line_items: [{ price, quantity: 1 }],
@@ -231,8 +331,8 @@ export async function createBillingPortalSession(
 
 export type VerifiedCheckoutSession = {
   paid: true;
-  /** "scholar" or "school" — from the session's metadata. */
-  plan: "scholar" | "school";
+  /** "scholar", "school" or "family" — from session metadata. */
+  plan: "scholar" | "school" | "family";
   userId: string;
   customerId: string | null;
   subscriptionId: string | null;
@@ -240,7 +340,7 @@ export type VerifiedCheckoutSession = {
   /** School checkout only: name + domains from metadata. */
   schoolName: string | null;
   domains: string[];
-  billingInterval: SchoolBillingInterval | null;
+  billingInterval: SchoolBillingInterval | "annual" | null;
 };
 
 /**
@@ -266,7 +366,11 @@ export async function verifyCheckoutSession(
         : "";
     if (!userId) return null;
     const plan =
-      session.metadata?.plan === "school" ? "school" : "scholar";
+      session.metadata?.plan === "school"
+        ? "school"
+        : session.metadata?.plan === "family"
+          ? "family"
+          : "scholar";
     const domains =
       typeof session.metadata?.domains === "string"
         ? session.metadata.domains
@@ -291,9 +395,11 @@ export async function verifyCheckoutSession(
       billingInterval:
         session.metadata?.billing_interval === "yearly"
           ? "yearly"
-          : session.metadata?.billing_interval === "monthly"
-            ? "monthly"
-            : null,
+          : session.metadata?.billing_interval === "annual"
+            ? "annual"
+            : session.metadata?.billing_interval === "monthly"
+              ? "monthly"
+              : null,
     };
   } catch (err) {
     console.error("[checkout] session verify failed:", err);
@@ -371,7 +477,7 @@ export type WebhookDeps = {
   /** Grant a plan row from a verified paid checkout. */
   grantPlan: (args: {
     userId: string;
-    plan: "scholar" | "school";
+    plan: "scholar" | "school" | "family";
     customerId: string;
     subscriptionId: string;
   }) => Promise<{ ok: boolean; error?: string }>;
@@ -380,7 +486,7 @@ export type WebhookDeps = {
     subscriptionId: string;
     customerId: string | null;
     status: SubscriptionStatus;
-    plan: "scholar" | "school" | null;
+    plan: "scholar" | "school" | "family" | null;
     endsAt: string | null;
     userId: string | null;
   }) => Promise<{ ok: boolean; error?: string }>;
@@ -410,6 +516,24 @@ export type WebhookDeps = {
     userId: string;
     subscriptionId: string;
   }) => Promise<{ ok: boolean; error?: string }>;
+  /**
+   * Wave 45 Family: create the family_groups row (2 FAM-PAR +
+   * 2 FAM-KID + FRIEND10 referral) for a paid Family checkout.
+   * Idempotent by subscription id in the dep; pre-migration 0076
+   * it fails honestly and the success page backstop retries —
+   * the payment itself is never denied. Returns the referral
+   * code (never logged by callers beyond this) so the promo can
+   * be ensured.
+   */
+  grantFamily?: (args: {
+    userId: string;
+    customerId: string;
+    subscriptionId: string;
+  }) => Promise<{ ok: boolean; error?: string; alreadyExisted?: boolean; referralCode?: string }>;
+  /** Ensure the FRIEND10 Stripe coupon+promo (10% off). Failure
+   *  is logged, never fails the webhook — the code is stored on
+   *  the family row either way. */
+  ensureReferralPromo?: (referralCode: string) => Promise<{ ok: boolean; error?: string }>;
 };
 
 export type WebhookHandling = {
@@ -464,7 +588,11 @@ export async function handleStripeWebhookEvent(
       return { handled: false, detail: "checkout.session.completed was not a paid subscription" };
     }
     const plan =
-      session.metadata?.plan === "school" ? "school" : "scholar";
+      session.metadata?.plan === "school"
+        ? "school"
+        : session.metadata?.plan === "family"
+          ? "family"
+          : "scholar";
     if (plan === "school") {
       const schoolName =
         typeof session.metadata?.school_name === "string"
@@ -494,6 +622,37 @@ export async function handleStripeWebhookEvent(
           );
         }
       }
+    }
+    if (plan === "family") {
+      if (!deps.grantFamily) {
+        return { handled: true, detail: "family paid but family grant not wired yet" };
+      }
+      const fam = await deps.grantFamily({ userId, customerId, subscriptionId });
+      if (!fam.ok) {
+        // Pre-migration 0076 (or transient DB failure): payment is
+        // real, codes are pending — success page backstop retries
+        // the same idempotent grant. Never fake codes.
+        return {
+          handled: true,
+          detail: `family grant pending: ${fam.error ?? "unknown"}`,
+        };
+      }
+      // Best-effort subscription row (plan 'family' may need the
+      // 0076 constraint widening; failure never undoes the group).
+      const subRow = await deps.grantPlan({ userId, plan, customerId, subscriptionId });
+      if (!subRow.ok)
+        console.error("[checkout webhook] family subscription row failed:", subRow.error ?? "unknown");
+      if (fam.referralCode && deps.ensureReferralPromo) {
+        const promo = await deps.ensureReferralPromo(fam.referralCode);
+        if (!promo.ok)
+          console.error("[checkout webhook] referral promo failed:", promo.error ?? "unknown");
+      }
+      return {
+        handled: true,
+        detail: fam.alreadyExisted
+          ? `family already granted for ${userId} (idempotent)`
+          : `family granted for ${userId}`,
+      };
     }
     const granted = await deps.grantPlan({
       userId,
@@ -565,9 +724,11 @@ export async function handleStripeWebhookEvent(
     const plan =
       sub.metadata?.plan === "school"
         ? "school"
-        : sub.metadata?.plan === "scholar"
-          ? "scholar"
-          : null;
+        : sub.metadata?.plan === "family"
+          ? "family"
+          : sub.metadata?.plan === "scholar"
+            ? "scholar"
+            : null;
     const synced = await deps.syncSubscription({
       subscriptionId: sub.id,
       customerId: sub.customer ?? null,

@@ -39,8 +39,8 @@ delete process.env.PARENT_LINK_SECRET;
 // Interval price selection
 delete process.env.STRIPE_SCHOLAR_ANNUAL_PRICE_ID;
 ok(scholarPriceIdForInterval("monthly") === "price_1UjLEwPeQ3qt5sThpGqXeBps", "monthly price");
-ok(scholarPriceIdForInterval("annual") === null, "annual unset honest null");
-assert.throws(() => scholarSessionParams("https://x.test", "u1", null, "/upgrade-scholar", { interval: "annual" }), /annual_price_not_configured/); n++;
+// Wave 45: annual test price exists — default constant, env overrides.
+ok(scholarPriceIdForInterval("annual") === "price_1Ulxf5PeQ3qt5sThKMEk0U4f", "annual default test price");
 process.env.STRIPE_SCHOLAR_ANNUAL_PRICE_ID = "price_annual_test";
 ok(scholarPriceIdForInterval("annual") === "price_annual_test", "annual env price");
 const params = scholarSessionParams("https://x.test", "student-123", null, "/upgrade-scholar", { interval: "annual", parentLink: true });
