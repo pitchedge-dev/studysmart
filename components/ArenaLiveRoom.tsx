@@ -67,6 +67,12 @@ import {
   type ArenaRoomSnapshot,
 } from "@/lib/arenaRoom";
 import {
+  clearActiveArenaRoom,
+  saveActiveArenaRoom,
+  urlWithActiveArenaRoom,
+  urlWithoutActiveArenaRoom,
+} from "@/lib/arenaRoomRestore";
+import {
   ArenaRoomClientError,
   arenaRoomAction,
   createArenaRoom,
@@ -653,6 +659,19 @@ export function ArenaLiveRoom({
           }
         }
       } catch (e) {
+        // Dead room (finished/full/not found): drop reload-restore
+        // so the next reload doesn't retry a room that can't open.
+        if (
+          e instanceof ArenaRoomClientError &&
+          (e.status === 404 || e.status === 409) &&
+          typeof window !== "undefined"
+        ) {
+          clearActiveArenaRoom(window.localStorage);
+          const next = urlWithoutActiveArenaRoom(window.location.href);
+          if (next !== window.location.href) {
+            window.history.replaceState(window.history.state, "", next);
+          }
+        }
         setError(
           e instanceof ArenaRoomClientError && e.needsMigration
             ? "Live rooms are not switched on yet (a database update is pending) — classic and solo realm games still work."
@@ -667,8 +686,22 @@ export function ArenaLiveRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // --- live subscription (realtime + polling fallback + heartbeat) ---
+  // --- reload restore (Wave 43.5): persist the room code + mirror
+  // it into the URL while the room is open, so a reload (host
+  // mid-lobby included) rejoins this exact room with score/hearts/
+  // question/host role intact instead of landing on Study Hub.
+  // Cleared on leave and on a dead-room join error below.
   const code = snapshot?.code ?? null;
+  useEffect(() => {
+    if (!code || typeof window === "undefined") return;
+    saveActiveArenaRoom(window.localStorage, code, Date.now());
+    const next = urlWithActiveArenaRoom(window.location.href, code);
+    if (next !== window.location.href) {
+      window.history.replaceState(window.history.state, "", next);
+    }
+  }, [code]);
+
+  // --- live subscription (realtime + polling fallback + heartbeat) ---
   useEffect(() => {
     if (!code) return;
     const sub = subscribeArenaRoom({
@@ -1007,6 +1040,15 @@ export function ArenaLiveRoom({
   }
 
   async function leave() {
+    // Leaving clears reload-restore (Wave 43.5): a later reload must
+    // land on the Arena hub, never back inside a room just left.
+    if (typeof window !== "undefined") {
+      clearActiveArenaRoom(window.localStorage);
+      const next = urlWithoutActiveArenaRoom(window.location.href);
+      if (next !== window.location.href) {
+        window.history.replaceState(window.history.state, "", next);
+      }
+    }
     if (snapshot) {
       try {
         await leaveArenaRoom(snapshot.code);

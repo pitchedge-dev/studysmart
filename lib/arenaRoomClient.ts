@@ -10,6 +10,17 @@
  * whether it is "live", "reconnecting" (polling fallback running), or
  * "unavailable".
  *
+ * Wave 43.5 (two-screen test): the HOST lobby never showed the joiner
+ * — roster truth depended on postgres_changes delivery plus a 10s
+ * heartbeat version check, presence sync never refetched, and polling
+ * only ran while "reconnecting". If Realtime events are dropped
+ * (RLS/publication/auth hiccup, background-tab throttling) the lobby
+ * silently froze at "1 in". Belt and suspenders now: an always-on
+ * sinceVersion poll (unchanged room = ~60-byte stub, F3) AND
+ * presence join/leave/sync scheduling a snapshot refetch, so the
+ * server snapshot — the source of truth — reaches every screen
+ * within one poll interval no matter what Realtime does.
+ *
  * F1: reconnect resync goes through join/state, which return the
  * existing player row untouched — score, streak, current question, and
  * own answered-state survive Wi-Fi flickers and 30s-late joins.
@@ -230,7 +241,10 @@ export type SubscribeArenaRoomOptions = {
   ) => void;
   /** Heartbeat cadence; default 10s (F3 throttle). 0 disables. */
   heartbeatMs?: number;
-  /** Poll fallback cadence while reconnecting; default 3s. */
+  /** Always-on sinceVersion poll cadence (Wave 43.5); default 3s.
+   *  Runs even while Realtime reports "live" — an unchanged room
+   *  costs a tiny stub reply, and a dropped Realtime event can
+   *  never freeze the roster/leaderboard again. */
   pollMs?: number;
   /** Min interval between coalesced refetches; default 750ms (F3). */
   refetchMinIntervalMs?: number;
@@ -406,17 +420,27 @@ export function subscribeArenaRoom(
         () => scheduleRefetch()
       );
     }
-    next.on("presence", { event: "sync" }, () => {
+    // Presence is a roster-change signal, not just connected dots
+    // (Wave 43.5): a join/leave on the channel schedules a server
+    // snapshot refetch, so the player list itself — names, hearts,
+    // scores — updates even if postgres_changes never arrives.
+    const onPresenceChange = () => {
       const state = next.presenceState();
       options.onPresence?.(Object.keys(state));
-    });
+      scheduleRefetch();
+    };
+    next.on("presence", { event: "sync" }, onPresenceChange);
+    next.on("presence", { event: "join" }, onPresenceChange);
+    next.on("presence", { event: "leave" }, onPresenceChange);
     channel = next;
     next.subscribe((subscribeStatus) => {
       if (disposed) return;
       if (subscribeStatus === "SUBSCRIBED") {
         reconnectAttempt = 0;
         setStatus("live");
-        stopPolling();
+        // Polling deliberately keeps running while "live" (Wave
+        // 43.5): it is the guarantee that a silently dropped
+        // Realtime event heals within one poll interval.
         void next
           .track({ onlineAt: new Date().toISOString() })
           .catch(() => undefined);
@@ -466,6 +490,9 @@ export function subscribeArenaRoom(
     }, heartbeatMs);
   }
 
+  // Always-on poll from the start (Wave 43.5) — not only while
+  // reconnecting. sinceVersion makes the steady state a stub reply.
+  startPolling();
   void connect();
 
   return {

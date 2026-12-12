@@ -51,6 +51,10 @@ import {
   parseBattleCodeInput,
   realmForConceptSpec,
 } from "@/lib/arenaIntegration";
+import {
+  arenaRoomToRestore,
+  loadActiveArenaRoom,
+} from "@/lib/arenaRoomRestore";
 import ArenaOverlay from "./ArenaOverlay";
 import ArenaRealm from "./ArenaRealm";
 import { InfinitePracticeQuickStart } from "./InfinitePractice";
@@ -1146,7 +1150,13 @@ export default function BattleArena({
       // Wave 43 D3: a live battle join link (?arena=ARENA-XXXXXX)
       // opens straight into the live room — joining is one tap
       // after sign-in, mid-game included.
-      const battleCode = parseBattleCodeInput(params.get("arena"));
+      // Wave 43.5: reload restore — with no ?arena= link, fall back
+      // to the persisted active room (host mid-lobby reload included);
+      // rejoining by code restores score/hearts/question/host role.
+      const battleCode = arenaRoomToRestore({
+        urlArenaParam: parseBattleCodeInput(params.get("arena")),
+        stored: loadActiveArenaRoom(window.localStorage, Date.now()),
+      });
       if (battleCode) {
         setLiveJoin({ code: battleCode, nickname: "" });
       }

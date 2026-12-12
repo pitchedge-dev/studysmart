@@ -308,6 +308,10 @@ import {
   shouldMountOnboardingWizard,
 } from "@/lib/accountModalUx";
 import { sectionFromQueryParam, urlWithoutQueryParam } from "@/lib/homeDeepLinks";
+import {
+  arenaRoomToRestore,
+  loadActiveArenaRoom,
+} from "@/lib/arenaRoomRestore";
 import { hasBrowseUrlParams } from "@/lib/browseCriteriaUrl";
 import { moduleOnePreviewReady } from "@/lib/guideQuality";
 import {
@@ -1073,6 +1077,15 @@ export default function Home() {
     // criteria from the same URL. Plain / stays Study Hub.
     const linked =
       sectionFromQueryParam(params.get("section")) ??
+      // Wave 43.5: reload inside a live Arena room (?arena= link or
+      // persisted active room) re-opens Battle Arena, which rejoins
+      // the room — never Study Hub with the game silently gone.
+      (arenaRoomToRestore({
+        urlArenaParam: params.get("arena"),
+        stored: loadActiveArenaRoom(window.localStorage, Date.now()),
+      })
+        ? "arena"
+        : null) ??
       (hasBrowseUrlParams(window.location.search) ? "browse" : null);
     if (!linked) return;
     // Tasks respects the same gate as the nav — but the gate can
