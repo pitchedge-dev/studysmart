@@ -49,9 +49,19 @@ import {
 import type { VerifiedTrialCode } from "@/lib/onboarding";
 import {
   enterSchoolRoleCode,
+  ROLE_CODE_NETWORK_MESSAGE,
   type RoleCodeCompleteResult,
   type RoleCodeVerifyResult,
 } from "@/lib/roleCodeEntry";
+import {
+  clearPendingClassCode,
+  parsePendingCode,
+  pendingAfterBindAttempt,
+  pendingCodeRedirectUrl,
+  readPendingClassCode,
+  savePendingClassCode,
+  type PendingCode,
+} from "@/lib/pendingCode";
 import { joinSchool as joinSchoolMembership } from "@/lib/schoolSupabase";
 import { portalLinksForRole } from "@/lib/school";
 import {
@@ -445,6 +455,12 @@ export default function AuthModal({
   // for school / teacher / Scholar codes, verified before the
   // account is created and bound immediately after.
   const [signupCodeInput, setSignupCodeInput] = useState("");
+  // Wave 43 Job H — a class code saved pending (scanned/typed
+  // before sign-in) shown in the code box. It is excluded from
+  // the sign-up pre-check: class codes bind by joining after
+  // sign-in, verified by the join route, not before creation.
+  const [savedClassCode, setSavedClassCode] = useState<string | null>(null);
+  const applyingPendingRef = useRef(false);
   const [signupCodeMessage, setSignupCodeMessage] = useState<{
     ok: boolean;
     message: string;
@@ -696,18 +712,26 @@ export default function AuthModal({
   // render. See lib/authModalHooks.test.ts, which pins this.
   useEffect(() => {
     if (!open || !user) return;
-    const pending = readPendingScholarCode(scholarStorage());
-    if (pending) void redeemScholarCode(pending);
-    // Wave 38: a school/Scholar/VIP code from the sign-up box that
-    // could not bind at creation (email confirmation, network)
-    // applies now — the code is never lost through sign-up.
+    void applyAllPendingCodes(user.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user?.id]);
+
+  // Wave 43 Job H — on open while signed out, show a code saved
+  // pending from an earlier scan/landing in the code box, so the
+  // visitor sees it is kept and will apply after sign-in.
+  useEffect(() => {
+    if (!open || user) return;
+    const pendingClass = readPendingClassCode(scholarStorage());
     const pendingSignup = readPendingSignupCode(scholarStorage());
-    if (pendingSignup) {
-      void applySignupCode(pendingSignup, user.id).then((outcome) => {
-        setSignupCodeMessage(outcome);
-        if (outcome.ok) onAuthChanged();
-      });
-    }
+    const code = pendingClass ?? pendingSignup?.code ?? null;
+    if (!code) return;
+    if (pendingClass) setSavedClassCode(pendingClass);
+    setSignupCodeInput((prev) => prev || code);
+    setSignupCodeMessage({
+      ok: true,
+      message:
+        "Your code is saved — sign in or create your account and it applies automatically.",
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, user?.id]);
 
@@ -1063,11 +1087,35 @@ export default function AuthModal({
   async function handleOAuthSignIn(provider: OAuthProvider) {
     if (!sb || !configured || oauthBusy) return;
     if (!isOAuthProviderEnabled(provider)) return;
+    // Wave 43 Job H — a code in the box is saved pending before
+    // the provider redirect and carried in the redirect URL, so
+    // it binds when the session returns. (Google itself stays
+    // honestly not-connected until a parent sets it up; this is
+    // the persistence half, never a faked sign-in.)
+    if (signupCodeInput.trim()) savePendingFromCodeText(signupCodeInput);
+    const pendingClass = readPendingClassCode(scholarStorage());
+    const pendingSignup = readPendingSignupCode(scholarStorage());
+    const pendingForRedirect: PendingCode | null = pendingClass
+      ? { kind: "class", code: pendingClass }
+      : pendingSignup
+        ? pendingSignup.kind === "role"
+          ? {
+              kind: "role",
+              code: pendingSignup.code,
+              role: pendingSignup.role ?? "student",
+            }
+          : { kind: pendingSignup.kind, code: pendingSignup.code }
+        : null;
     setOAuthBusy(provider);
     setOAuthMessage(null);
     const { error } = await sb.auth.signInWithOAuth({
       provider,
-      options: { redirectTo: window.location.origin },
+      options: {
+        redirectTo: pendingCodeRedirectUrl(
+          window.location.origin,
+          pendingForRedirect,
+        ),
+      },
     });
     setOAuthBusy(null);
     if (error) {
@@ -1244,6 +1292,137 @@ export default function AuthModal({
     };
   }
 
+
+  /** Wave 43 Job H — save a scanned/typed code pending BEFORE
+   *  sign-in, so it survives the redirect and binds after. Format
+   *  is checked here; validity is still the server's call at bind
+   *  time, and an invalid code never binds. */
+  function savePendingFromCodeText(text: string): boolean {
+    const parsed = parsePendingCode(text);
+    if (parsed.kind === "invalid") {
+      setSignupCodeMessage({ ok: false, message: parsed.message });
+      return false;
+    }
+    const saved =
+      parsed.kind === "class"
+        ? savePendingClassCode(scholarStorage(), parsed.code)
+        : savePendingSignupCode(
+            scholarStorage(),
+            parsed.kind === "role"
+              ? { code: parsed.code, kind: "role", role: parsed.role }
+              : { code: parsed.code, kind: parsed.kind },
+          );
+    if (!saved) {
+      setSignupCodeMessage({
+        ok: false,
+        message:
+          "That code couldn't be saved on this device — sign in first, then enter it in Your Account.",
+      });
+      return false;
+    }
+    setSavedClassCode(parsed.kind === "class" ? parsed.code : null);
+    setSignupCodeInput(parsed.code);
+    setSignupCodeMessage({
+      ok: true,
+      message:
+        "Code saved — sign in or create your account and it applies automatically.",
+    });
+    return true;
+  }
+
+  /** Join the class a pending class code names, now signed in.
+   *  The join route verifies membership + code server-side; its
+   *  plain reason is shown and the pending copy cleared on any
+   *  final answer, kept only on a network failure. */
+  async function applyPendingClassCode(): Promise<{
+    ok: boolean;
+    message: string;
+  } | null> {
+    const code = readPendingClassCode(scholarStorage());
+    if (!code) return null;
+    try {
+      const res = await authedFetch("/api/classes/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        className?: string;
+        reason?: string;
+        error?: string;
+      } | null;
+      const ok = res.ok && data?.ok === true;
+      if (pendingAfterBindAttempt({ ok }) === "clear") {
+        clearPendingClassCode(scholarStorage());
+        setSavedClassCode(null);
+      }
+      return {
+        ok,
+        message: ok
+          ? `You're in ${typeof data?.className === "string" && data.className ? data.className : code}!`
+          : typeof data?.reason === "string" && data.reason
+            ? data.reason
+            : typeof data?.error === "string" && data.error
+              ? data.error
+              : "That class code couldn't be applied — check it with your teacher.",
+      };
+    } catch {
+      return {
+        ok: false,
+        message:
+          "Couldn't reach the server — your class code is saved and will be tried again when you open your account.",
+      };
+    }
+  }
+
+  /** Apply every pending code now that the account is signed in:
+   *  Scholar, then school role/VIP (so a role code can grant the
+   *  school membership a class join needs), then the class code.
+   *  Deduped by a ref: the open-effect and the sign-in submit can
+   *  both fire for the same sign-in. */
+  async function applyAllPendingCodes(forUserId: string): Promise<void> {
+    if (applyingPendingRef.current) return;
+    applyingPendingRef.current = true;
+    try {
+      const outcomes: { ok: boolean; message: string }[] = [];
+      const pendingScholar = readPendingScholarCode(scholarStorage());
+      if (pendingScholar) await redeemScholarCode(pendingScholar);
+      const pendingSignup = readPendingSignupCode(scholarStorage());
+      if (pendingSignup) {
+        if (pendingScholar && pendingSignup.kind === "scholar") {
+          clearPendingSignupCode(scholarStorage());
+        } else {
+          outcomes.push(await applySignupCode(pendingSignup, forUserId));
+        }
+      }
+      const pendingClassBefore = readPendingClassCode(scholarStorage());
+      const classOutcome = await applyPendingClassCode();
+      if (classOutcome) outcomes.push(classOutcome);
+      if (outcomes.length > 0) {
+        // Clear a bound code from the box so a later sign-in in
+        // this tab never re-applies a spent code.
+        if (outcomes.every((o) => o.ok)) {
+          const applied = new Set(
+            [pendingSignup?.code, pendingClassBefore]
+              .filter(Boolean)
+              .map((c) => String(c).toUpperCase()),
+          );
+          setSignupCodeInput((prev) =>
+            applied.has(prev.trim().toUpperCase()) ? "" : prev,
+          );
+        }
+        setSignupCodeMessage({
+          ok: outcomes.every((o) => o.ok),
+          message: outcomes.map((o) => o.message).join(" "),
+        });
+        if (outcomes.some((o) => o.ok)) onAuthChanged();
+      }
+    } finally {
+      applyingPendingRef.current = false;
+    }
+  }
+
   /** Apply a sign-up code now that the account exists + is signed
    *  in: Scholar redeems, a school role code binds the role, a
    *  VIP pilot code is offered to the pilot endpoint (only a
@@ -1300,7 +1479,16 @@ export default function AuthModal({
       code: pending.code,
       role,
     });
-    clearPendingSignupCode(scholarStorage());
+    // A final server answer clears the pending copy; a network
+    // failure keeps it for the next attempt (Wave 43 Job H).
+    if (
+      pendingAfterBindAttempt({
+        ok: result.ok,
+        networkError: !result.ok && result.message === ROLE_CODE_NETWORK_MESSAGE,
+      }) === "clear"
+    ) {
+      clearPendingSignupCode(scholarStorage());
+    }
     if (!result.ok) return { ok: false, message: result.message };
     const label = ROLE_LABELS[result.role];
     const success =
@@ -1432,8 +1620,23 @@ export default function AuthModal({
         // verified school code is saved as the verified-trial-code
         // handoff AND the pending sign-up code. Empty everywhere =
         // normal sign-up, unchanged.
+        // Wave 43 Job H — a class code typed/scanned in the box
+        // is saved pending and joins after creation; it is not a
+        // sign-up code and never blocks account creation.
+        let signupInputForCollect = signupCodeInput;
+        const typedPending = parsePendingCode(signupCodeInput);
+        if (typedPending.kind === "class") {
+          savePendingClassCode(scholarStorage(), typedPending.code);
+          setSavedClassCode(typedPending.code);
+          signupInputForCollect = "";
+        } else if (
+          savedClassCode &&
+          signupCodeInput.trim().toUpperCase() === savedClassCode
+        ) {
+          signupInputForCollect = "";
+        }
         const collected = collectSignupCodesToVerify({
-          signupInput: signupCodeInput,
+          signupInput: signupInputForCollect,
           scholarInput: scholarCode,
           pendingSignupCode: readPendingSignupCode(scholarStorage()),
           pendingScholarCode: readPendingScholarCode(scholarStorage()),
@@ -1653,7 +1856,7 @@ export default function AuthModal({
           );
         }
       } else {
-        const { error } = await sb.auth.signInWithPassword({
+        const { data, error } = await sb.auth.signInWithPassword({
           email: email.trim(),
           password,
         });
@@ -1663,6 +1866,12 @@ export default function AuthModal({
           return;
         }
         setMessage("Signed in — welcome back!");
+        // Wave 43 Job H — a code scanned/typed before sign-in
+        // binds now, through the same server verification as a
+        // code entered signed-in. The open-effect would also
+        // catch it; the ref dedupes the two.
+        if (signupCodeInput.trim()) savePendingFromCodeText(signupCodeInput);
+        if (data.user) await applyAllPendingCodes(data.user.id);
       }
       // Wave 14 Job 1: a Scholar code saved at sign-up (the code
       // was typed before the account existed) applies now that
@@ -1698,6 +1907,12 @@ export default function AuthModal({
               `Account created and you are signed in. ${outcome.message}`,
             );
           }
+        }
+        // Wave 43 Job H — a pending class code joins now too.
+        if (signedUpUserId) {
+          const pendingClassBefore = readPendingClassCode(scholarStorage());
+      const classOutcome = await applyPendingClassCode();
+          if (classOutcome) setSignupCodeMessage(classOutcome);
         }
       }
       onAuthChanged();
@@ -2546,27 +2761,25 @@ export default function AuthModal({
                 {PRIVACY_REASSURANCE}
               </p>
             )}
-            {/* Scholar upsell + Scholar access code (Wave 14 Job 1):
-                below the sign-up form, never inside it — creating
-                an account is always free, with or without a code.
-                The code is saved pending when the account is
-                created (see handleSubmit) and redeemed once the
-                account is signed in; "Save code" gives immediate
-                feedback for a code typed before sign-up. */}
-            {mode === "signup" && (
-              <div className="rounded-xl border border-brand-100 bg-brand-50/50 p-3">
+            {/* Code box (Wave 38 Job C, both modes since Wave 43
+                Job H): scan/type a class, school, teacher, or
+                Scholar code before sign-in; it is saved pending
+                and binds automatically once signed in. Below the
+                form, never inside it — an account is always free,
+                with or without a code. */}
+            <div className="rounded-xl border border-brand-100 bg-brand-50/50 p-3">
                 <label
                   className="block text-sm font-bold"
                   htmlFor="auth-signup-code"
                 >
-                  Have a School, Teacher, or Scholar Code?
+                  Have a Class, School, Teacher, or Scholar Code?
                 </label>
                 <div className="mt-1 flex gap-2">
                   <input
                     id="auth-signup-code"
                     value={signupCodeInput}
                     onChange={(e) => setSignupCodeInput(e.target.value)}
-                    placeholder="MENLO-TEACHER-4821 or SCHOLAR-ABCD-1234"
+                    placeholder="ALGEBRA-P2, MENLO-TEACHER-4821 or SCHOLAR-ABCD-1234"
                     autoCapitalize="characters"
                     autoComplete="off"
                     className="input min-w-0 flex-1 uppercase"
@@ -2580,18 +2793,26 @@ export default function AuthModal({
                   </button>
                 </div>
                 <p className="mt-1 text-xs text-ink-400">
-                  Optional. Your code is checked before your account is
-                  created and applied as soon as you are signed in — a
-                  school code sets your role, a Scholar code switches on
-                  Scholar. No code? Leave it blank.
+                  Optional. Scan or type your code before you sign in —
+                  it is saved on this device and applied automatically
+                  as soon as you are signed in: a class code joins your
+                  class, a school code sets your role, a Scholar code
+                  switches on Scholar. No code? Leave it blank.
                 </p>
-                {signupCodeMessage && (
-                  <p className={joinMessageClassName(signupCodeMessage.ok)}>
-                    {signupCodeMessage.message}
-                  </p>
-                )}
-              </div>
-            )}
+                <button
+                  type="button"
+                  onClick={() => savePendingFromCodeText(signupCodeInput)}
+                  disabled={!signupCodeInput.trim()}
+                  className="btn-secondary btn-sm mt-2"
+                >
+                  Save code for sign-in
+                </button>
+              {signupCodeMessage && (
+                <p className={joinMessageClassName(signupCodeMessage.ok)}>
+                  {signupCodeMessage.message}
+                </p>
+              )}
+            </div>
             {mode === "signup" && (
               <div className="rounded-xl border border-ink-100 bg-ink-100/50 p-3">
                 <p className="text-sm font-bold">
@@ -2674,12 +2895,8 @@ export default function AuthModal({
         {qrScannerOpen && (
           <QrCodeScanner
             onResult={(code) => {
-              setSignupCodeInput(code);
               setQrScannerOpen(false);
-              setSignupCodeMessage({
-                ok: true,
-                message: "Code scanned — it will be checked when you create your account.",
-              });
+              savePendingFromCodeText(code);
             }}
             onClose={() => setQrScannerOpen(false)}
           />

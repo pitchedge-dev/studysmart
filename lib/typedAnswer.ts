@@ -52,9 +52,33 @@
  * fast model call; a wrong AI verdict is possible, which is why
  * the hard fails (wrong number, flipped negation) never reach it.
  *
- * Pure logic, no imports — unit tested in lib/typedAnswer.test.ts.
+ * Wave 43 Job H — symbol-keyboard equivalence
+ * (lib/answerEquivalence.ts) runs first: 1/2 = 0.5 = ½, x^2 = x²,
+ * H2O = H₂O, 5 meters = 500 cm, café = cafe (accentInsensitive,
+ * off for language assignments) pass locally; provably different
+ * structured answers (x^2 vs x^3, 1/2 vs 1/3, H2O vs H2O2,
+ * 5 cm vs 5 m) hard-fail and never reach the AI. Numbers in prose
+ * compare with sig-fig tolerance (3.1 against a 3.14 key), and a
+ * quantity mentioned in a sentence contradicts a key quantity of
+ * the same dimension with a different value.
+ *
+ * Pure logic — unit tested in lib/typedAnswer.test.ts.
  * Run: npx tsx lib/typedAnswer.test.ts
  */
+
+import {
+  answersEquivalent,
+  extractQuantities,
+  normalizeQuantityMentions,
+  normalizeSymbolText,
+  parseWrittenNumber,
+  quantityContradicts,
+  writtenNumbersEqual,
+  type AnswerEquivalenceOptions,
+  type WrittenNumber,
+} from "./answerEquivalence";
+
+export type { AnswerEquivalenceOptions };
 
 /** Share of the key's content tokens the answer must contain. */
 export const TYPED_ANSWER_COVERAGE_THRESHOLD = 0.6;
@@ -88,19 +112,22 @@ const NUMBER_WORDS: Record<string, number> = {
   seventy: 70, eighty: 80, ninety: 90, hundred: 100, thousand: 1000,
 };
 
-/** Normalise for comparison: NFKC, lower case, curly quotes and
- *  apostrophes straightened, possessives dropped ("System's" →
- *  "system"), contractions expanded ("isn't" → "is not"),
- *  "per cent" → "percent", commas out of numbers. */
-export function normalizeTypedText(value: string): string {
-  return (value ?? "")
-    .normalize("NFKC")
-    .toLowerCase()
+/** Normalise for comparison: symbol formatting unified first
+ *  (x² → x^2, H₂O → h_2o, ½ → 1/2, unit words → symbols, accents
+ *  stripped unless the assignment requires them — see
+ *  lib/answerEquivalence.ts), then curly quotes and apostrophes
+ *  straightened, possessives dropped ("System's" → "system"),
+ *  contractions expanded ("isn't" → "is not"), commas out of
+ *  numbers. */
+export function normalizeTypedText(
+  value: string,
+  options: AnswerEquivalenceOptions = {},
+): string {
+  return normalizeSymbolText(value ?? "", options)
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/'s\b/g, "")
     .replace(/n't\b/g, " not")
-    .replace(/\bper\s+cent\b/g, "percent")
     .replace(/(\d),(\d)/g, "$1$2");
 }
 
@@ -110,8 +137,8 @@ export function normalizeTypedText(value: string): string {
  *  now and is stripped by the number reader. */
 function tokenize(normalized: string): string[] {
   return normalized
-    .split(/[^a-z0-9.%]+/)
-    .map((t) => t.replace(/^[.%]+|[.%]+$/g, ""))
+    .split(/[^a-z0-9.%^_/°]+/)
+    .map((t) => t.replace(/^[.%^_/]+|[.%^_/]+$/g, ""))
     .filter(Boolean);
 }
 
@@ -128,9 +155,21 @@ function stem(token: string): string {
 /** Numeric value of a single token, or null. Digits ("99.86",
  *  "42") and single number words ("eight", "ninety") both count. */
 function tokenNumber(token: string): number | null {
-  if (/^-?\d+(\.\d+)?$/.test(token)) return Number(token);
+  // A formula / exponent token (h_2o, x^2) is not a bare number:
+  // its digits are counts and powers, compared as part of the
+  // token itself, never as standalone quantities.
+  if (token.includes("^") || token.includes("_")) return null;
+  const written = parseWrittenNumber(token.replace(/%$/, ""));
+  if (written) return written.value;
   const word = NUMBER_WORDS[token];
   return word !== undefined ? word : null;
+}
+
+/** Written-number detail for a token (value + precision), for
+ *  sig-fig-tolerant comparison. Null for non-numbers. */
+function tokenWrittenNumber(token: string): WrittenNumber | null {
+  if (token.includes("^") || token.includes("_")) return null;
+  return parseWrittenNumber(token.replace(/%$/, ""));
 }
 
 /**
@@ -138,19 +177,20 @@ function tokenNumber(token: string): number | null {
  * number-word tokens compose ("ninety nine" → 99, "two hundred
  * fifty" → 250); a digit token always stands alone.
  */
-function extractNumbers(tokens: string[]): number[] {
-  const out: number[] = [];
+function extractWrittenNumbers(tokens: string[]): WrittenNumber[] {
+  const out: WrittenNumber[] = [];
   let current = 0;
   let inRun = false;
   const flush = () => {
-    if (inRun) out.push(current);
+    if (inRun) out.push({ value: current, decimals: 0 });
     current = 0;
     inRun = false;
   };
   for (const token of tokens) {
-    if (/^-?\d+(\.\d+)?$/.test(token)) {
+    const written = tokenWrittenNumber(token);
+    if (written) {
       flush();
-      out.push(Number(token));
+      out.push(written);
       continue;
     }
     const word = NUMBER_WORDS[token];
@@ -167,6 +207,10 @@ function extractNumbers(tokens: string[]): number[] {
   }
   flush();
   return out;
+}
+
+function extractNumbers(tokens: string[]): number[] {
+  return extractWrittenNumbers(tokens).map((n) => n.value);
 }
 
 /** Content tokens: stopwords and numbers out, stemmed, deduped. */
@@ -201,8 +245,11 @@ function hasNegation(tokens: string[]): boolean {
 /** The old strict check, kept as the fast path: same words, same
  *  order, ignoring case, surrounding space and trailing
  *  punctuation. */
-export function normalizeShortAnswer(value: string): string {
-  return normalizeTypedText(value)
+export function normalizeShortAnswer(
+  value: string,
+  options: AnswerEquivalenceOptions = {},
+): string {
+  return normalizeTypedText(value, options)
     .trim()
     .replace(/\s+/g, " ")
     .replace(/[.,;:!?]+$/, "");
@@ -243,18 +290,34 @@ export type TypedAnswerAnalysis = {
   /** True when the student's answer is just a number (or number
    *  words) and every number in it appears in the key. */
   numberOnlyPass: boolean;
+  /** Symbol-equivalence verdict (lib/answerEquivalence.ts): true
+   *  same answer different formatting, false provably different
+   *  structured answer, null undecided locally. */
+  equivalence: boolean | null;
 };
 
 /** Full analysis, for tests and for the "why" behind a grade. */
-export function analyseTypedAnswer(typed: string, correctAnswer: string): TypedAnswerAnalysis {
-  const typedNorm = normalizeTypedText(typed);
-  const keyNorm = normalizeTypedText(correctAnswer);
+export function analyseTypedAnswer(
+  typed: string,
+  correctAnswer: string,
+  options: AnswerEquivalenceOptions = {},
+): TypedAnswerAnalysis {
+  const typedRawNorm = normalizeTypedText(typed, options);
+  const keyRawNorm = normalizeTypedText(correctAnswer, options);
+  // Quantity mentions become their base-unit token for word/number
+  // comparison ("500 cm" → "m"); their values are compared
+  // separately by quantityContradicts on the raw normalised text.
+  const typedNorm = normalizeQuantityMentions(typedRawNorm);
+  const keyNorm = normalizeQuantityMentions(keyRawNorm);
   const typedTokens = tokenize(typedNorm);
   const keyTokensRaw = tokenize(keyNorm);
   const keySet = contentTokens(keyTokensRaw);
   const studentSet = contentTokens(typedTokens);
   const keyNumbers = extractNumbers(keyTokensRaw);
   const studentNumbers = extractNumbers(typedTokens);
+  const keyWritten = extractWrittenNumbers(keyTokensRaw);
+  const studentWritten = extractWrittenNumbers(typedTokens);
+  const equivalence = answersEquivalent(typed, correctAnswer, options);
 
   let matched = 0;
   const missingTokens: string[] = [];
@@ -269,9 +332,18 @@ export function analyseTypedAnswer(typed: string, correctAnswer: string): TypedA
   // (A student who writes no number at all is not penalised: a
   // paraphrase may cover one fact of a multi-fact key.)
   const contradictoryNumber =
-    keyNumbers.length > 0 &&
-    studentNumbers.length > 0 &&
-    studentNumbers.some((n) => !keyNumbers.includes(n));
+    (keyWritten.length > 0 &&
+      studentWritten.length > 0 &&
+      studentWritten.some(
+        (n) => !keyWritten.some((k) => writtenNumbersEqual(n, k)),
+      )) ||
+    // A quantity inside a sentence ("length is 5 cm" against a
+    // "length is 5 m" key) contradicts even though the bare
+    // numbers match: same dimension, different converted value.
+    quantityContradicts(
+      extractQuantities(typedRawNorm),
+      extractQuantities(keyRawNorm),
+    );
 
   // Negation must agree on both sides: flipping the claim fails,
   // and so does dropping the key's negation.
@@ -301,19 +373,27 @@ export function analyseTypedAnswer(typed: string, correctAnswer: string): TypedA
     keyNumbers.length > 0 &&
     studentNumbers.length > 0 &&
     studentSet.size === 0 &&
-    studentNumbers.every((n) => keyNumbers.includes(n));
+    studentWritten.every((n) =>
+      keyWritten.some((k) => writtenNumbersEqual(n, k)),
+    );
 
   // Empty on either side is incorrect outright — there is nothing
   // to grade, and an empty answer must never reach the AI.
   const empty = typed.trim().length === 0 || correctAnswer.trim().length === 0;
   const exact =
     !empty &&
-    normalizeShortAnswer(typed) === normalizeShortAnswer(correctAnswer);
+    normalizeShortAnswer(typed, options) ===
+      normalizeShortAnswer(correctAnswer, options);
 
   // Hard fails beat every pass rule: a wrong number or a flipped
-  // negation fails even when the words otherwise match.
+  // negation fails even when the words otherwise match. Symbol
+  // equivalence is checked with them: provably-the-same formatting
+  // passes at once, provably-different structured answers
+  // (x^2 vs x^3, H2O vs H2O2) fail at once and never reach the AI.
   let verdict: TypedAnswerVerdict;
   if (empty) verdict = "incorrect";
+  else if (equivalence === true) verdict = "correct";
+  else if (equivalence === false) verdict = "incorrect";
   else if (exact) verdict = "correct";
   else if (contradictoryNumber || negated) verdict = "incorrect";
   else if (coverage >= TYPED_ANSWER_COVERAGE_THRESHOLD || subsetPass || numberOnlyPass) {
@@ -336,6 +416,7 @@ export function analyseTypedAnswer(typed: string, correctAnswer: string): TypedA
     negated,
     subsetPass,
     numberOnlyPass,
+    equivalence,
   };
 }
 
@@ -349,9 +430,10 @@ export function analyseTypedAnswer(typed: string, correctAnswer: string): TypedA
  */
 export function gradeTypedAnswerLocal(
   typed: string,
-  correctAnswer: string
+  correctAnswer: string,
+  options: AnswerEquivalenceOptions = {},
 ): { verdict: TypedAnswerVerdict; analysis: TypedAnswerAnalysis } {
-  const analysis = analyseTypedAnswer(typed, correctAnswer);
+  const analysis = analyseTypedAnswer(typed, correctAnswer, options);
   return { verdict: analysis.verdict, analysis };
 }
 
@@ -363,8 +445,16 @@ export function gradeTypedAnswerLocal(
  * grader cannot call the AI, so the client
  * (lib/gradeAnswerClient.ts) asks /api/grade-answer for those.
  */
-export function gradeTypedAnswer(typed: string, correctAnswer: string): boolean {
+export function gradeTypedAnswer(
+  typed: string,
+  correctAnswer: string,
+  options: AnswerEquivalenceOptions = {},
+): boolean {
   if (!typed.trim() || !correctAnswer.trim()) return false;
-  if (normalizeShortAnswer(typed) === normalizeShortAnswer(correctAnswer)) return true;
-  return analyseTypedAnswer(typed, correctAnswer).correct;
+  if (
+    normalizeShortAnswer(typed, options) ===
+    normalizeShortAnswer(correctAnswer, options)
+  )
+    return true;
+  return analyseTypedAnswer(typed, correctAnswer, options).correct;
 }
