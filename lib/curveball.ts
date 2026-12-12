@@ -58,11 +58,13 @@ export function isMultiStepApplication(q: CurveballQuestion): boolean {
 export function labelCurveballs<T extends CurveballQuestion>(
   questions: T[],
 ): (T & { label?: string })[] {
-  return questions.map((q) =>
-    isMultiStepApplication(q)
-      ? { ...q, label: MULTI_STEP_APPLICATION_LABEL }
-      : { ...q, label: undefined },
-  );
+  return questions.map((q) => {
+    if (isMultiStepApplication(q)) {
+      return { ...q, label: MULTI_STEP_APPLICATION_LABEL };
+    }
+    const { label: _stripped, ...rest } = q;
+    return rest as T & { label?: string };
+  });
 }
 
 /** How many labelled multi-step application questions (floor: 2). */

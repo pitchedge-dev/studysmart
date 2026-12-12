@@ -575,7 +575,7 @@ function fnBody(source: string, startMarker: string, endMarker: string): string 
   const conceptsBlock = routeSource.slice(conceptsStart, conceptsStart + 6000);
   const catchAt = conceptsBlock.indexOf("} catch (err) {");
   const validateAt = conceptsBlock.indexOf(
-    "const { concepts, problems } = validateConcepts(object);"
+    "const { concepts, problems } = validateConcepts(object, { requireBlueprint: true });"
   );
   assert.ok(catchAt > 0 && validateAt > 0, "expected the concepts try/catch + validation");
   assert.ok(
