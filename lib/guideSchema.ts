@@ -408,7 +408,7 @@ export const GenerateResultSchema = z.object({
     ),
   givenResources: z
     .array(GivenResourceSchema)
-    .max(20)
+    .max(600)
     .optional()
     .describe("The materials the teacher gave for this unit — the files the student uploaded when generating this guide (file names and kinds only; file contents are never stored). Empty or omitted when nothing was uploaded."),
 });

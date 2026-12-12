@@ -241,9 +241,12 @@ export function expressionForScene(scene: ExplainerScene, sceneIndex: number): E
 }
 
 // ---------------------------------------------------------------------------
-// Visual gags — one laugh per key idea (FUN RULE). The model's own
-// gag direction wins; otherwise a generic reaction gag for the
-// role (framing only — it asserts nothing about the topic).
+// Visual gags — one laugh per key idea (FUN RULE). The model's gag
+// direction is a STAGE DIRECTION: it picks the animation kind and
+// is NEVER rendered as visible copy (Wave 42 — directions like
+// "The character's jaw drops and a starburst pops…" were showing
+// verbatim in the yellow pill). The visible burst label is always
+// the fixed short phrase for the role.
 // ---------------------------------------------------------------------------
 
 export type GagKind = "starburst" | "pop" | "wobble" | "zoom-face" | "confetti" | "question-bounce";
@@ -258,12 +261,25 @@ const DEFAULT_GAG_LABELS: Record<SceneRole | "practice", string> = {
   practice: "Hmm… you try!",
 };
 
+/** The animation a gag direction asks for, from its own keywords —
+ *  the only thing the direction is allowed to influence. */
+function gagKindFromDirection(direction: string): GagKind | null {
+  const text = direction.toLowerCase();
+  if (/\bconfetti\b/.test(text)) return "confetti";
+  if (/\b(starburst|star burst|explod|burst)\b/.test(text)) return "starburst";
+  if (/\bquestion mark\b/.test(text)) return "question-bounce";
+  if (/\b(wobble|wobbles|shake|shakes|spin|spins|dizzy)\b/.test(text)) return "wobble";
+  if (/\b(zoom|close[- ]?up|face fills|jaw drops?|eyes pop)\b/.test(text)) return "zoom-face";
+  if (/\b(pop|pops|bounce|bounces|jump|jumps)\b/.test(text)) return "pop";
+  return null;
+}
+
 export function gagForScene(
   scene: ExplainerScene,
   sceneIndex: number
 ): { kind: GagKind; label: string } {
   const role = isPracticeScene(scene) ? "practice" : roleOf(scene);
-  const kind: GagKind =
+  const roleKind: GagKind =
     role === "hook"
       ? "starburst"
       : role === "recap"
@@ -271,13 +287,44 @@ export function gagForScene(
         : role === "closing" || role === "practice"
           ? "question-bounce"
           : TEACH_GAGS[Math.abs(sceneIndex) % TEACH_GAGS.length];
-  const own = scene.gag?.trim();
-  const label = own
-    ? own.length > 90
-      ? `${own.slice(0, 87)}…`
-      : own
-    : DEFAULT_GAG_LABELS[role];
-  return { kind, label };
+  const kind =
+    (scene.gag ? gagKindFromDirection(scene.gag) : null) ?? roleKind;
+  // The label is NEVER the stage direction — fixed burst copy only.
+  return { kind, label: DEFAULT_GAG_LABELS[role] };
+}
+
+// ---------------------------------------------------------------------------
+// Eyebrow label — the small line above the key phrase. Framing
+// scenes carry a role label ("Wait — really?"); when the scene's
+// own title IS that label (the structure backstop titles them
+// exactly that), showing both duplicated it (Wave 42:
+// "WAIT — REALLY? · WAIT — REALLY?"). One shared helper for the
+// live player, the popup and the download canvas.
+// ---------------------------------------------------------------------------
+
+export const ROLE_EYEBROW_LABELS: Partial<Record<SceneRole, string>> = {
+  hook: "Wait — really?",
+  recap: "The big ideas",
+  closing: "Your turn",
+};
+
+function normalizeEyebrow(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export function eyebrowForScene(
+  scene: ExplainerScene,
+  sceneIndex: number,
+  sceneCount: number
+): string {
+  const title = scene.title.trim();
+  if (isPracticeScene(scene)) return title;
+  const roleLabel = ROLE_EYEBROW_LABELS[roleOf(scene)];
+  if (!roleLabel) return `Scene ${sceneIndex + 1} of ${sceneCount} · ${title}`;
+  if (!title || normalizeEyebrow(title) === normalizeEyebrow(roleLabel)) {
+    return roleLabel;
+  }
+  return `${roleLabel} · ${title}`;
 }
 
 // ---------------------------------------------------------------------------

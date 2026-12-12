@@ -32,7 +32,7 @@ import {
   type ExplainerScene,
   type ExplainerStyle,
 } from "@/lib/videoExplainer";
-import { styledFrameAt } from "@/lib/videoStyle";
+import { eyebrowForScene, styledFrameAt } from "@/lib/videoStyle";
 import { drawExplainerFrame } from "@/lib/videoCanvas";
 import { VideoAudioEngine } from "@/lib/videoAudio";
 
@@ -454,11 +454,7 @@ export default function VideoStudio({
       const labelFor = (index: number): string => {
         const scene = scenes[index];
         if (isPracticeScene(scene)) return `Quick check · after "${conceptTitleBefore(index)}"`;
-        const role = scene.role ?? "teach";
-        if (role === "hook") return scene.title === "Wait — really?" ? scene.title : `Wait — really? · ${scene.title}`;
-        if (role === "recap") return scene.title === "The big ideas" ? scene.title : `The big ideas · ${scene.title}`;
-        if (role === "closing") return scene.title === "Your turn" ? scene.title : `Your turn · ${scene.title}`;
-        return `Scene ${index + 1} of ${scenes.length} · ${scene.title}`;
+        return eyebrowForScene(scene, index, scenes.length);
       };
       audioEngine.startMusic();
       for (let s = 0; s < scenes.length && !stopRecordingRef.current; s += 1) {

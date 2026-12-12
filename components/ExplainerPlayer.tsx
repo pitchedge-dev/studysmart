@@ -23,7 +23,7 @@ import {
   visualStepsForScene,
   type ExplainerScene,
 } from "@/lib/videoExplainer";
-import { styledFrameAt } from "@/lib/videoStyle";
+import { eyebrowForScene, styledFrameAt } from "@/lib/videoStyle";
 import { VideoAudioEngine } from "@/lib/videoAudio";
 import { ExplainerCharacterArt, ExplainerSetArt } from "@/components/ExplainerArt";
 
@@ -411,14 +411,9 @@ export default function ExplainerPlayer({
    *  burned-in caption sentence synced to the narration. */
   const frame = styledFrameAt(scene, sceneIndex, sceneElapsed * 1000);
   const role = isPractice ? "practice" : roleOf(scene);
-  const roleLabel =
-    role === "hook"
-      ? "Wait — really?"
-      : role === "recap"
-        ? "The big ideas"
-        : role === "closing"
-          ? "Your turn"
-          : null;
+  // Eyebrow deduped in one shared helper (Wave 42): a framing
+  // scene titled with its own role label shows it once.
+  const eyebrow = eyebrowForScene(scene, sceneIndex, scenes.length);
   const burnedCaption = isPractice
     ? practiceDone
       ? scene.explanation ?? frame.caption
@@ -645,7 +640,7 @@ export default function ExplainerPlayer({
           <>
             <div className="flex items-center gap-2">
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/70">
-                {roleLabel ?? `Scene ${sceneIndex + 1} of ${scenes.length}`} · {scene.title}
+                {eyebrow}
               </p>
               {/* Speaking equalizer — moves while the narration
                   plays, frozen while paused (it is driven by the
@@ -672,8 +667,9 @@ export default function ExplainerPlayer({
             >
               {scene.onScreenText}
             </p>
-            {/* The visual gag, labelled (FUN RULE: one laugh per
-                key idea, tied to the concept). */}
+            {/* Gag burst label — fixed short copy per role; the
+                model's gag stage direction drives the animation
+                only and never renders as text (Wave 42). */}
             <p className="animate-pop max-w-md rounded-full bg-amber-400 px-4 py-1.5 text-sm font-extrabold text-amber-950 shadow">
               {frame.gag.label}
             </p>

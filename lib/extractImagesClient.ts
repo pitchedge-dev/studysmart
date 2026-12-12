@@ -116,7 +116,12 @@ export async function extractImagesInChunks(
         chunkIndex: i,
         chunkCount: chunks.length,
       });
-      texts.push(text.trim());
+      texts.push(
+        // Wave 42: name the photos this chunk was read from, so
+        // generation can attribute honestly per group instead of
+        // grabbing the first filename for every concept.
+        `--- Read from photos: ${chunk.map((image) => image.name).join(", ")} ---\n${text.trim()}`
+      );
       included += chunk.length;
     } catch (err) {
       const reason =

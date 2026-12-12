@@ -147,7 +147,8 @@ assert.strictEqual(expressionForScene(bare[bare.length - 2], 3), "proud", "recap
 assert.strictEqual(expressionForScene(bare[bare.length - 1], 4), "curious", "closing face is curious");
 
 const ownGag = gagForScene({ ...teach("Gravity", "Things fall"), gag: "The character drops an apple on their own foot." }, 1);
-assert.strictEqual(ownGag.label, "The character drops an apple on their own foot.", "the model's concept-tied gag wins");
+assert.notStrictEqual(ownGag.label, "The character drops an apple on their own foot.", "stage direction never renders as copy (Wave 42)");
+assert.strictEqual(ownGag.label, "Aha!", "visible burst label is fixed short copy");
 assert.strictEqual(gagForScene(bare[0], 0).kind, "starburst", "hook gag is a starburst");
 assert.strictEqual(gagForScene(bare[bare.length - 2], 3).kind, "confetti", "recap gag is confetti");
 assert.ok(gagForScene(teach("X", "y"), 2).label.length > 0, "teach scenes always have a gag label");

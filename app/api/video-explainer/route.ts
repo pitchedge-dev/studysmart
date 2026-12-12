@@ -17,6 +17,7 @@ import {
 } from "@/lib/ai/run";
 import type { ExplainerScene, ExplainerStyle } from "@/lib/videoExplainer";
 import {
+  capVideoScenesForStyle,
   ensurePracticeAfterEachConcept,
   HUMAN_NARRATION_TONE_INSTRUCTION,
   humanizeExplainerScenes,
@@ -145,12 +146,15 @@ export async function POST(req: NextRequest) {
     const cacheKeyInput = `popstyle-v1 style=${chosenStyle} level=${level} ageTier=${tier} topic=${cleanTopic} notes=${cleanNotes}`;
     const cached = await getCached("video-explainer", serviceTier, cacheKeyInput);
     if (cached) {
-      const cachedScenes = humanizeExplainerScenes(
-        ensurePracticeAfterEachConcept(
-          ensureScriptStructure(
-            (cached as { title: string; scenes: ExplainerScene[] }).scenes ?? []
+      const cachedScenes = capVideoScenesForStyle(
+        humanizeExplainerScenes(
+          ensurePracticeAfterEachConcept(
+            ensureScriptStructure(
+              (cached as { title: string; scenes: ExplainerScene[] }).scenes ?? []
+            )
           )
-        )
+        ),
+        chosenStyle
       );
       return NextResponse.json({
         ...(cached as { title: string; scenes: unknown[] }),
@@ -195,8 +199,14 @@ export async function POST(req: NextRequest) {
         // guaranteed even when the model drops a framing scene
         // (built only from the teach scenes' own words — see
         // lib/videoStyle.ts ensureScriptStructure).
-        const scenes = humanizeExplainerScenes(
-          ensurePracticeAfterEachConcept(ensureScriptStructure(object.scenes))
+        // Wave 42 — the length option constrains the video: a
+        // "quick" script is capped to ~60s (teach count, narration
+        // words, practice pause) whatever the model returned.
+        const scenes = capVideoScenesForStyle(
+          humanizeExplainerScenes(
+            ensurePracticeAfterEachConcept(ensureScriptStructure(object.scenes))
+          ),
+          chosenStyle
         );
         if (!moderateText(JSON.stringify({ title: object.title, scenes }), tier).ok) {
           return NextResponse.json(

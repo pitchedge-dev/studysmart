@@ -24,7 +24,10 @@ import type { GivenResource } from "./guideSchema";
  * not render then.
  */
 
-const MAX_RESOURCES = 20;
+// Wave 42: 100+ photo generations list every photo — the old cap
+// of 20 silently truncated the Sources list. Metadata only, so a
+// generous cap is cheap; it still bounds a hostile payload.
+const MAX_RESOURCES = 600;
 
 /** The marker the Generate form wraps each uploaded text file in. */
 const MARKER_RE = /^--- From file: (.+?) ---$/gm;

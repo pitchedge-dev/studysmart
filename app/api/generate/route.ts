@@ -61,7 +61,7 @@ import {
   questionFloorNote,
   questionFloorPrompt,
 } from "@/lib/questionCount";
-import { sourceGroundingPrompt } from "@/lib/sourceGrounding";
+import { normalizeConceptSourceRefs, sourceGroundingPrompt } from "@/lib/sourceGrounding";
 import { parseGivenResources } from "@/lib/givenResources";
 import { countTautologicalItems, decideCachedGuide, qualityIssues, sanitizeGuide } from "@/lib/guideQuality";
 // Dec 5 fix — the 20-question floor is ENFORCED by a top-up pass
@@ -1223,6 +1223,16 @@ export async function POST(req: NextRequest) {
     // simply does not render. The saved guide carries this field, so
     // it survives reloads and shows on the standalone guide page.
     const givenResources = parseGivenResources({ text, images, files });
+    // Wave 42 — honest per-concept attribution: a multi-photo guide
+    // must not cite the first photo on every concept (chunked
+    // extraction has no per-photo boundaries). Normalise refs
+    // against the real uploaded resources before responding.
+    if (core.modules) {
+      core = {
+        ...core,
+        modules: normalizeConceptSourceRefs(core.modules, givenResources),
+      };
+    }
 
     // Sanitize the assembled guide once more: the enrichment pass
     // (objectives, cheat sheet, applications, FAQ, final review) now

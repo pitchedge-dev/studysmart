@@ -823,7 +823,8 @@ export function drawExplainerFrame(
   });
   ctx.globalAlpha = 1;
 
-  // Gag chip — the visual gag, labelled, under the key phrase.
+  // Gag burst chip — fixed short copy per role under the key
+  // phrase; stage directions never render as text (Wave 42).
   const chipY = keyY + Math.min(3, lines.length) * lineHeight + 16 * u;
   ctx.font = `bold ${24 * u}px sans-serif`;
   const chipText = frame.gag.label;

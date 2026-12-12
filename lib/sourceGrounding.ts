@@ -46,7 +46,10 @@ export function sourceGroundingPrompt(hasUploadedFiles: boolean): string {
     `guide must come from the uploaded material or the student's notes — never invent a fact, ` +
     `a study, a statistic, or a source the student did not supply. A concept that cannot be ` +
     `traced to an uploaded file must say so honestly instead of citing a file it did not ` +
-    `come from.`
+    `come from. Text read from photos is grouped under "--- Read from photos: <names> ---" ` +
+    `headers: cite a photo by name ONLY when the concept clearly comes from that photo's ` +
+    `group; never cite the first photo for concepts taken from other photos — when the exact ` +
+    `photo is not clear, cite "your uploaded photos" instead of guessing a file name.`
   );
 }
 
@@ -103,6 +106,70 @@ export function conceptSourceRef(
 ): string | null {
   const ref = concept?.sourceRef?.trim();
   return ref ? ref : null;
+}
+
+/** The honest collective attribution for a multi-file guide. */
+export function collectiveSourceLabel(
+  resources: Array<{ kind?: string }>
+): string {
+  const photos = resources.filter((r) => r.kind === "image").length;
+  if (photos === resources.length && photos > 0) {
+    return `your ${photos} uploaded photo${photos === 1 ? "" : "s"}`;
+  }
+  return `your ${resources.length} uploaded file${resources.length === 1 ? "" : "s"}`;
+}
+
+/**
+ * Normalise concept sourceRefs against the real uploaded resources
+ * (Wave 42: a 33-photo guide cited "notes-001.jpg" on EVERY
+ * concept — the model grabbed the first filename it saw, and
+ * chunked photo extraction gives no per-photo boundaries, so that
+ * attribution was not knowable). Deterministic honesty rules:
+ *
+ * - A ref naming a real uploaded file is kept — unless EVERY cited
+ *   concept names the SAME single file while several were uploaded,
+ *   which is the first-filename grab, not tracing: those become the
+ *   collective label ("your 33 uploaded photos").
+ * - A ref naming no uploaded file (invented/guessed name) becomes
+ *   the collective label when resources exist — never shown as a
+ *   real file. The generic collective wording itself is kept.
+ * - With ≤1 resource, or no resources, refs are untouched.
+ * Returns new module objects; the input is never mutated.
+ */
+export function normalizeConceptSourceRefs<
+  M extends { concepts?: Array<{ sourceRef?: string }> },
+>(
+  modules: M[] | null | undefined,
+  resources: Array<{ name?: string; kind?: string }> | null | undefined
+): M[] {
+  const mods = modules ?? [];
+  const res = resources ?? [];
+  if (res.length <= 1) return mods;
+  const names = new Set(
+    res.map((r) => r.name?.trim()).filter((n): n is string => Boolean(n))
+  );
+  const collective = collectiveSourceLabel(res);
+  const citedRefs: string[] = [];
+  for (const mod of mods) {
+    for (const concept of mod.concepts ?? []) {
+      const ref = concept.sourceRef?.trim();
+      if (ref) citedRefs.push(ref);
+    }
+  }
+  const singleFileGrab =
+    citedRefs.length >= 2 && new Set(citedRefs).size === 1 && names.has(citedRefs[0]);
+  return mods.map((mod) => ({
+    ...mod,
+    concepts: (mod.concepts ?? []).map((concept) => {
+      const ref = concept.sourceRef?.trim();
+      if (!ref) return concept;
+      if (singleFileGrab) return { ...concept, sourceRef: collective };
+      if (names.size > 0 && !names.has(ref) && ref !== collective) {
+        return { ...concept, sourceRef: collective };
+      }
+      return concept;
+    }),
+  }));
 }
 
 /**

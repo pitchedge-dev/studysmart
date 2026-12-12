@@ -4282,6 +4282,15 @@ export default function Home() {
     let notes = baseNotes;
     let effectiveImages = images;
     let includedNote: string | null = null;
+    // Wave 42: the exact files this generation is built from, sent
+    // as metadata so the guide's Sources list every photo (the
+    // chunked path sends no images inline, so without this the
+    // server recorded zero resources for a photo-built guide).
+    let includedFiles = uploadedFiles.map((f) => ({
+      name: f.name,
+      kind: f.kind,
+      size: f.size,
+    }));
     setImageIncludedNote(null);
     // Wave 13 Fix 4 — the sign-out count at the start of this run:
     // if the user signs out while the stream is still awaiting,
@@ -4332,6 +4341,10 @@ export default function Home() {
           .filter(Boolean)
           .join("\n\n--- Read from your photos ---\n");
         effectiveImages = [];
+        const unread = new Set(extracted.accounting.errors.map((e) => e.name));
+        includedFiles = includedFiles.filter(
+          (f) => f.kind !== "image" || !unread.has(f.name)
+        );
       } else if (images.length > 0) {
         includedNote = includedImagesCopy({
           picked: images.length,
@@ -4351,6 +4364,7 @@ export default function Home() {
         body: {
           text: notes,
           images: effectiveImages,
+          files: includedFiles,
           includeQuiz,
           extractConcepts,
           educationLevel: educationLevel || undefined,

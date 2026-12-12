@@ -63,9 +63,11 @@ export type ExplainerScene = {
   role?: SceneRole;
   /** One visual-gag direction tied to this scene's idea (Wave 41
    *  FUN RULE): what the big expressive character does that gets
-   *  a laugh while it teaches. Shown as a gag chip / burst label
-   *  in the player and the download. Absent = the player derives
-   *  a generic reaction gag from the role (lib/videoStyle.ts). */
+   *  a laugh while it teaches. STAGE DIRECTION ONLY (Wave 42): it
+   *  picks the gag animation and must NEVER render as on-screen
+   *  copy — the visible burst label is a fixed short phrase per
+   *  role (lib/videoStyle.ts gagForScene). Absent = the player
+   *  derives a generic reaction gag from the role. */
   gag?: string;
   /** "concept" teaches one idea; "practice" is the small check
    *  after a concept (Wave 11 Job 3). Absent means "concept" —
@@ -765,3 +767,148 @@ export function sceneCaptions(scenes: ExplainerScene[]): Array<{ start: number; 
 }
 
 export const EXPLAINER_SPEEDS = [0.75, 1, 1.25, 1.5] as const;
+
+// ---------------------------------------------------------------------------
+// Style length budgets — the length option actually constrains the
+// video (Wave 42, user Dec 12: "Quick 60-Second Recap" produced a
+// 211s video). The prompt asks for the right size, but nothing
+// enforced it: a model returning 6 teach scenes with a 20s practice
+// pause after each blows any budget. capVideoScenesForStyle() is
+// the deterministic backstop the route runs on every script (fresh
+// and cached): narration is sentence-trimmed to a per-role word
+// budget, practice thinking time is counted at the style's pause,
+// and whole teach+practice pairs drop from the end until the total
+// fits. Hook → teach → recap → closing always survives; narration
+// is never cut mid-sentence and nothing is invented.
+// ---------------------------------------------------------------------------
+
+export type StyleLengthBudget = {
+  /** The length the option promises, in seconds. */
+  targetSeconds: number;
+  /** Hard ceiling the finished video must not exceed. */
+  maxSeconds: number;
+  /** Most teach scenes this style may carry. */
+  maxTeachScenes: number;
+  /** Fewest teach scenes kept while trimming to fit. */
+  minTeachScenes: number;
+  /** Narration word budget per role (sentence-trimmed). */
+  words: Record<SceneRole | "practice", number>;
+  /** Practice thinking time counted in the duration. */
+  practicePauseSeconds: number;
+};
+
+export const STYLE_LENGTH_BUDGETS: Record<ExplainerStyle, StyleLengthBudget> = {
+  // ~60s: hook 7s + 2×(teach 15s + practice 5s+5s) + recap 8s +
+  // closing 7s ≈ 72s worst case, typically ~60s.
+  quick: {
+    targetSeconds: 60,
+    maxSeconds: 75,
+    maxTeachScenes: 2,
+    minTeachScenes: 1,
+    words: { hook: 16, teach: 36, recap: 20, closing: 16, practice: 12 },
+    practicePauseSeconds: 5,
+  },
+  story: {
+    targetSeconds: 180,
+    maxSeconds: 210,
+    maxTeachScenes: 5,
+    minTeachScenes: 2,
+    words: { hook: 20, teach: 50, recap: 30, closing: 20, practice: 15 },
+    practicePauseSeconds: 10,
+  },
+  "deep-dive": {
+    targetSeconds: 270,
+    maxSeconds: 300,
+    maxTeachScenes: 6,
+    minTeachScenes: 2,
+    words: { hook: 20, teach: 60, recap: 30, closing: 20, practice: 15 },
+    practicePauseSeconds: 15,
+  },
+};
+
+/** Trim narration to a word budget at sentence boundaries — whole
+ *  sentences only, at least the first sentence always kept. */
+export function trimNarrationToWords(narration: string, maxWords: number): string {
+  const sentences = narration
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (sentences.length <= 1) return narration.trim();
+  const kept: string[] = [];
+  let words = 0;
+  for (const sentence of sentences) {
+    const count = sentence.split(/\s+/).filter(Boolean).length;
+    if (kept.length > 0 && words + count > maxWords) break;
+    kept.push(sentence);
+    words += count;
+  }
+  return kept.join(" ");
+}
+
+/**
+ * Constrain a script to its style's length budget. Teach scenes
+ * beyond the style maximum drop first (with their practice), then
+ * narration sentence-trims to the per-role word budget, then whole
+ * teach+practice pairs drop from the end until the total fits the
+ * ceiling (never below minTeachScenes; if a single huge first
+ * sentence still busts the ceiling, teach narration trims harder).
+ * Framing scenes are never dropped. Returns a new array.
+ */
+export function capVideoScenesForStyle(
+  scenes: ExplainerScene[],
+  style: ExplainerStyle
+): ExplainerScene[] {
+  const budget = STYLE_LENGTH_BUDGETS[style];
+  let kept = scenes.map((scene) => {
+    const role = isPracticeScene(scene) ? "practice" : roleOf(scene);
+    return {
+      ...scene,
+      narration: trimNarrationToWords(scene.narration, budget.words[role]),
+      ...(isPracticeScene(scene)
+        ? {
+            pauseSeconds: Math.min(
+              scene.pauseSeconds ?? budget.practicePauseSeconds,
+              budget.practicePauseSeconds
+            ),
+          }
+        : {}),
+    };
+  });
+
+  const dropLastTeachPair = (): boolean => {
+    const teachIdxs = kept
+      .map((s, i) => (isTeachScene(s) ? i : -1))
+      .filter((i) => i >= 0);
+    if (teachIdxs.length <= budget.minTeachScenes) return false;
+    const lastTeach = teachIdxs[teachIdxs.length - 1];
+    const drop = new Set([lastTeach]);
+    if (kept[lastTeach + 1] && isPracticeScene(kept[lastTeach + 1])) {
+      drop.add(lastTeach + 1);
+    }
+    kept = kept.filter((_, i) => !drop.has(i));
+    return true;
+  };
+
+  while (teachScenes(kept).length > budget.maxTeachScenes) {
+    if (!dropLastTeachPair()) break;
+  }
+  while (totalVideoSeconds(kept) > budget.maxSeconds) {
+    if (dropLastTeachPair()) continue;
+    // At the teach floor and still over (one giant first sentence):
+    // trim teach narration harder, sentence by sentence.
+    const before = totalVideoSeconds(kept);
+    kept = kept.map((scene) =>
+      isTeachScene(scene)
+        ? {
+            ...scene,
+            narration: trimNarrationToWords(
+              scene.narration,
+              Math.max(15, Math.floor(budget.words.teach / 2))
+            ),
+          }
+        : scene
+    );
+    if (totalVideoSeconds(kept) >= before) break;
+  }
+  return kept;
+}

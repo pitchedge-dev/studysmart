@@ -35,12 +35,13 @@ assert.match(
   "page metadata must carry robots noindex, nofollow"
 );
 
-// The demo video does not exist yet: VIDEO_URL is empty, and the
-// page shows one honest placeholder line instead of a fake player.
+// The demo video exists (recorded Dec 12 2026, dd481e5): VIDEO_URL
+// points at the real hosted file, with chapters + pilot/founding
+// buttons; the honest placeholder remains only as the empty branch.
 assert.match(
   pageSource,
-  /const VIDEO_URL = ""/,
-  "VIDEO_URL must be empty until a real video exists"
+  /const VIDEO_URL = "\/walkthrough\.mp4"/,
+  "VIDEO_URL must point at the real recorded walkthrough"
 );
 assert.match(
   pageSource,
