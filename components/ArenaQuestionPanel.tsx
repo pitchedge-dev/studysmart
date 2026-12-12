@@ -8,6 +8,7 @@ import {
 } from "@/lib/arenaConcepts";
 import { sameAnswer } from "@/lib/arenaQuestions";
 import type { ArenaRealmQuestion } from "./ArenaRealm";
+import MathText from "./MathText";
 
 /**
  * The question panel the Arena realms share (Wave 17, Job 4).
@@ -79,7 +80,7 @@ export default function ArenaQuestionPanel({
           : ""}
       </p>
       <p className="mt-2 text-base font-bold leading-relaxed text-ink-900">
-        {question.question}
+        <MathText text={question.question} />
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {question.options
@@ -101,7 +102,9 @@ export default function ArenaQuestionPanel({
                 disabled={!!selected}
                 className={`option-btn ${cls}`}
               >
-                <span>{opt}</span>
+                <span>
+                  <MathText text={opt} />
+                </span>
                 {selected && isCorrect && (
                   <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" />
                 )}
@@ -116,11 +119,13 @@ export default function ArenaQuestionPanel({
         <div className="feedback-neutral mt-4">
           {timedOut && (
             <p className="font-semibold text-amber-700">
-              Time ran out — the correct answer is: {question.correctAnswer}
+              Time ran out — the correct answer is:{" "}
+              <MathText text={question.correctAnswer} />
             </p>
           )}
           <p>
-            <strong>Explanation:</strong> {question.explanation}
+            <strong>Explanation:</strong>{" "}
+            <MathText text={question.explanation} />
           </p>
           {timedOut ? (
             <p className="mt-1.5 text-xs font-medium text-ink-400">

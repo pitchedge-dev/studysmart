@@ -33,6 +33,23 @@ import {
 import TutorPanel from "./TutorPanel";
 import BlitzMode from "./BlitzMode";
 import ArenaConceptPicker from "./ArenaConceptPicker";
+import MathText from "./MathText";
+import {
+  ArenaCreationFlow,
+  ArenaJoinCard,
+  ArenaLiveRoom,
+  ArenaRoyaleSolo,
+  ArenaSoloRealm,
+  type ArenaCreationChoice,
+  type ArenaLiveLaunch,
+} from "./ArenaLiveRoom";
+import {
+  buildRealmSpec,
+  generationPlayerCount,
+  oldModeForBand,
+  parseBattleCodeInput,
+  realmForConceptSpec,
+} from "@/lib/arenaIntegration";
 import ArenaRealm from "./ArenaRealm";
 import { InfinitePracticeQuickStart } from "./InfinitePractice";
 /** The 3D world (Wave 17, Job 4) loads LAZILY — dynamic import,
@@ -83,10 +100,6 @@ import {
   avoidNamesForRegenerate,
   conceptWaitMessage,
   conceptsAfterRefresh,
-  modeForPlayerCount,
-  PLAYER_COUNT_OPTIONS,
-  playerCountLabel,
-  playerCountOverrideFor,
   powerUpTileKind,
   lockConceptSelection,
   validateConcepts,
@@ -556,13 +569,30 @@ export default function BattleArena({
   /** Player-count prompt (Wave 9, item 4d): a guide → Arena
    *  conversion asks how many people are playing BEFORE building.
    *  The pending build waits in this ref until the count is picked. */
-  const [playerCountPromptOpen, setPlayerCountPromptOpen] = useState(false);
+  const [creationFlowOpen, setCreationFlowOpen] = useState(false);
   const pendingGuideBuildRef = useRef<{
     kind: "full" | "concepts";
     source: string;
     opts?: ArenaOptions;
-    lie?: boolean;
   } | null>(null);
+  /** Wave 43 D3: the creation-flow choice (band/sub-mode/count/
+   *  realm-or-brainstorm) waiting for its generated game to land.
+   *  Consumed in runFullGame, which opens the live room (or solo
+   *  realm) instead of the classic play screen. */
+  const liveChoiceRef = useRef<{
+    choice: ArenaCreationChoice;
+    kind: "realm" | "royale";
+  } | null>(null);
+  const [liveLaunch, setLiveLaunch] = useState<ArenaLiveLaunch | null>(null);
+  const [liveJoin, setLiveJoin] = useState<{
+    code: string;
+    nickname: string;
+  } | null>(null);
+  const [royaleSoloOpen, setRoyaleSoloOpen] = useState(false);
+  const [royaleTopic, setRoyaleTopic] = useState("");
+  /** Wave 43 S/F: the 3D stage pause button actually pauses the
+   *  per-question timer (read inside the timer interval). */
+  const arenaPausedRef = useRef(false);
   /** Honest shortfall for the game on screen: how many questions
    *  short of the requested length the generator managed (0/null =
    *  the full game). Shown as a plain notice — a 17-question game
@@ -1104,10 +1134,18 @@ export default function BattleArena({
   // empty and local play is unaffected.
   useEffect(() => {
     try {
-      const code = new URLSearchParams(window.location.search).get("join");
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get("join");
       if (code && isValidJoinCode(code)) {
         setMode("Multiplayer");
         setJoinInput(normaliseJoinCode(code));
+      }
+      // Wave 43 D3: a live battle join link (?arena=ARENA-XXXXXX)
+      // opens straight into the live room — joining is one tap
+      // after sign-in, mid-game included.
+      const battleCode = parseBattleCodeInput(params.get("arena"));
+      if (battleCode) {
+        setLiveJoin({ code: battleCode, nickname: "" });
       }
     } catch {
       // No usable query string — nothing to pre-fill.
@@ -1200,6 +1238,9 @@ export default function BattleArena({
       return;
     }
     const clean = cleanGame(g);
+    // Wave 43 S/D3: a saved spec game reloads WITH its spec (it is
+    // persisted on the saved game row) — never a guessed spec.
+    setGameSpec(clean.gameSpec ?? null);
     setGame(clean);
     // A loaded game mounts a fresh 3D world: the timer waits until
     // it is ready (see worldReady above).
@@ -1451,30 +1492,65 @@ export default function BattleArena({
     kind: "full" | "concepts";
     source: string;
     opts?: ArenaOptions;
-    lie?: boolean;
   }) {
     pendingGuideBuildRef.current = input;
-    setPlayerCountPromptOpen(true);
+    setCreationFlowOpen(true);
   }
 
-  /** The count was picked: apply it (mode + the 3-player override),
-   *  then run the pending guide build with that exact count. */
-  function confirmPlayerCount(n: number) {
+  /** Wave 43 D3: the creation flow finished (band/sub-mode ->
+   *  10–100 questions -> realm or brainstorm). Apply the band to
+   *  the classic mode flags too (old modes keep working), remember
+   *  the choice for runFullGame, then generate. Brainstorm goes
+   *  through concepts (the picked blueprint locks in chooseConcept);
+   *  a realm pick builds the full game directly. */
+  function confirmCreation(choice: ArenaCreationChoice) {
     const pending = pendingGuideBuildRef.current;
     pendingGuideBuildRef.current = null;
-    setPlayerCountPromptOpen(false);
+    setCreationFlowOpen(false);
     if (!pending) return;
-    setMode(modeForPlayerCount(n));
-    setPlayerCountOverride(playerCountOverrideFor(n));
-    if (pending.kind === "concepts") {
+    setMode(oldModeForBand(choice.band));
+    setPlayerCountOverride(null);
+    setRelayEnabled(choice.subMode === "duo-relay");
+    setBossEnabled(choice.subMode === "solo-ai-boss");
+    setGameLength(choice.questionCount);
+    setCustomCount("");
+    setCountError(null);
+    liveChoiceRef.current = { choice, kind: "realm" };
+    blitzAfterGenerateRef.current = false;
+    lieAfterGenerateRef.current = false;
+    if (choice.brainstorm || pending.kind === "concepts") {
       void generateConcepts(pending.source, pending.opts);
       return;
     }
-    if (pending.lie) {
-      lieAfterGenerateRef.current = true;
-      blitzAfterGenerateRef.current = false;
+    void generateFullGame(
+      pending.source,
+      pending.opts,
+      generationPlayerCount(choice.band),
+      choice.questionCount
+    );
+  }
+
+  /** Wave 43 K: create a multiplayer Royale room from a topic. The
+   *  room runs a generated question set (30 by default); hearts,
+   *  elimination, spectating and cheering are the K core carried in
+   *  the room envelope, host-authoritative. */
+  function createRoyaleRoom() {
+    const source = (royaleTopic || topic || guideTopic || "").trim();
+    if (!source && arenaImages.length === 0) {
+      setError("Type a topic for the Royale first — the questions are built from it.");
+      return;
     }
-    void generateFullGame(pending.source, pending.opts, n);
+    const choice: ArenaCreationChoice = {
+      band: "classroom",
+      subMode: "classroom",
+      questionCount: 30,
+      realm: "crystal-vault",
+      brainstorm: false,
+    };
+    setMode("Multiplayer");
+    setGameLength(choice.questionCount);
+    liveChoiceRef.current = { choice, kind: "royale" };
+    void generateFullGame(source, undefined, 30, choice.questionCount);
   }
 
   /** Upload .pdf / .txt / .md / .csv files — and now images too
@@ -1866,6 +1942,7 @@ export default function BattleArena({
       // count is exactly the requested 10-100. Failure blocks
       // launch with the gate's plain error (retry), it never
       // launches a generic/short game under the picked name.
+      let gateSpec: BattleArenaGameSpec | null = null;
       if (typeof body.selectedIdeaId === "string") {
         const gate = assertArenaLaunch(data.gameSpec, {
           selectedIdeaId: body.selectedIdeaId,
@@ -1873,12 +1950,59 @@ export default function BattleArena({
             typeof body.questionCount === "number" ? body.questionCount : 0,
         });
         if (!gate.ok) throw new Error(gate.error);
+        gateSpec = gate.spec;
         setGameSpec(gate.spec);
       } else {
         setGameSpec(null);
       }
-      const g = cleanGame(data as GameData);
-      setGame(g);
+      const cleaned = cleanGame(data as GameData);
+      // Wave 43 S/D3: the spec rides on the game object itself, so
+      // saveGameToAccount persists it and a reload restores it.
+      const g: GameData = gateSpec
+        ? { ...cleaned, gameSpec: gateSpec, selectedIdeaId: gateSpec.ideaId }
+        : cleaned;
+      // Wave 43 D3/K: a creation-flow build opens the live room (or
+      // solo realm / Royale room) instead of the classic screen.
+      // Realm picks build their spec via specForRealm and pass the
+      // same assertArenaLaunch gate (exact 10–100) before launch;
+      // a gate failure blocks launch honestly, never a generic game.
+      const livePending = liveChoiceRef.current;
+      let live: ArenaLiveLaunch | null = null;
+      if (livePending) {
+        liveChoiceRef.current = null;
+        const { choice } = livePending;
+        const realm =
+          choice.realm ??
+          (gateSpec ? realmForConceptSpec(gateSpec) : "crystal-vault");
+        let spec = gateSpec;
+        if (!spec) {
+          const built = buildRealmSpec({
+            realm,
+            title: g.title,
+            questions: g.questions,
+            requestedCount: choice.questionCount,
+          });
+          if (!built.ok) throw new Error(built.error);
+          spec = built.spec;
+          setGameSpec(spec);
+        }
+        live = {
+          kind: livePending.kind,
+          band: choice.band,
+          subMode: choice.subMode,
+          realm,
+          title: g.title,
+          questions: g.questions,
+          spec,
+          requestedCount: choice.questionCount,
+        };
+      }
+      setGame(live ? null : g);
+      if (live) {
+        setLiveLaunch(live);
+        setConcepts(null);
+        setChosenConcept(null);
+      }
       // A new game means a new ghost: the old one raced a different
       // game, so it is cleared (load the new game's ghosts below).
       setGhost(null);
@@ -1996,8 +2120,11 @@ export default function BattleArena({
   async function generateFullGame(
     source: string,
     opts?: ArenaOptions,
-    /** Explicit player count (the player-count prompt's pick). */
-    explicitPlayerCount?: number
+    /** Explicit player count (the creation flow's band). */
+    explicitPlayerCount?: number,
+    /** Explicit question count (creation flow 10–100; state may not
+     *  have re-rendered yet when the flow confirms). */
+    explicitQuestionCount?: number
   ) {
     // A photo alone is enough — the topic may be empty when images
     // are attached (Dec 5 fix: the buttons used to stay disabled
@@ -2021,7 +2148,7 @@ export default function BattleArena({
     await runFullGame(
       buildFullGameRequest({
         source: parts.source,
-        gameLength,
+        gameLength: explicitQuestionCount ?? gameLength,
         playerCount: resolvedPlayers,
         topicType: o.topicType ?? topicType,
         educationLevel: o.educationLevel,
@@ -2797,6 +2924,8 @@ export default function BattleArena({
     freezeBonusRef.current = 0;
     setTimeLeft(timedSeconds + bonus);
     const id = setInterval(() => {
+      // Wave 43 S: the 3D stage pause button freezes this timer.
+      if (arenaPausedRef.current) return;
       setTimeLeft((prev) => (prev === null ? prev : Math.max(0, prev - 1)));
     }, 1000);
     return () => clearInterval(id);
@@ -3261,6 +3390,10 @@ export default function BattleArena({
   }
 
   function restart() {
+    setLiveLaunch(null);
+    setLiveJoin(null);
+    setRoyaleSoloOpen(false);
+    liveChoiceRef.current = null;
     setGame(null);
     setWorldReady(false);
     // Wave 27 Job B — back to setup is a new play-through: the
@@ -3338,6 +3471,13 @@ export default function BattleArena({
     !user && boardTab === "arena" && boardGameTitle
       ? getLocalBestForArena(boardGameTitle)
       : null;
+  /** Wave 43 D3: live-room display name (nickname filter applies). */
+  const liveDisplayName = safeDisplayName(
+    (user?.user_metadata?.display_name as string | undefined) ||
+      (user?.user_metadata?.username as string | undefined) ||
+      "Player"
+  );
+  const liveActive = liveLaunch !== null || liveJoin !== null || royaleSoloOpen;
 
   return (
     <div className="card p-5 sm:p-6">
@@ -3369,8 +3509,92 @@ export default function BattleArena({
         </button>
       </div>
 
-      {!game && !loading && !templates && !templatesLoading && !concepts && !conceptsLoading && (
+      {liveLaunch &&
+        (liveLaunch.band === "solo" && liveLaunch.kind === "realm" ? (
+          <ArenaSoloRealm
+            launch={liveLaunch}
+            displayName={liveDisplayName}
+            onExit={restart}
+            onAnswer={onAnswer}
+          />
+        ) : (
+          <ArenaLiveRoom
+            launch={liveLaunch}
+            displayName={liveDisplayName}
+            onExit={restart}
+            onAnswer={onAnswer}
+          />
+        ))}
+      {liveJoin && !liveLaunch && (
+        <ArenaLiveRoom
+          joinCode={liveJoin.code}
+          displayName={liveJoin.nickname || liveDisplayName}
+          onExit={restart}
+          onAnswer={onAnswer}
+        />
+      )}
+      {royaleSoloOpen && !liveLaunch && !liveJoin && (
+        <ArenaRoyaleSolo
+          topic={royaleTopic || topic || guideTopic || "General knowledge"}
+          sourceText={guideContent}
+          displayName={liveDisplayName}
+          ageTier={arenaAgeTier}
+          onExit={() => setRoyaleSoloOpen(false)}
+        />
+      )}
+
+      {!liveActive && !game && !loading && !templates && !templatesLoading && !concepts && !conceptsLoading && (
         <div className="mt-4 space-y-3">
+          {/* Wave 43 D3 — Enter Battle Code + Scan QR, prominent at
+              the top of the Arena landing. */}
+          <ArenaJoinCard
+            defaultName={liveDisplayName}
+            signedIn={!!user}
+            onJoin={(code, nickname) => setLiveJoin({ code, nickname })}
+          />
+          {/* Wave 43 K — Endless Royale hub card: multiplayer room
+              (host-authoritative, battle code) or solo vs AI. */}
+          <div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-amber-50 p-4">
+            <h3 className="flex items-center gap-2 text-base font-extrabold tracking-tight">
+              <Swords className="h-5 w-5 text-rose-600" /> Endless Royale
+            </h3>
+            <p className="mt-1 text-sm text-ink-600">
+              3 Hearts each, wrong answers cost a Heart, last one
+              standing is the Final Champion. Eliminated players
+              spectate and cheer.
+            </p>
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="min-w-44 flex-1">
+                <span className="text-xs font-bold uppercase tracking-wide text-ink-400">
+                  Royale topic
+                </span>
+                <input
+                  value={royaleTopic}
+                  onChange={(e) => setRoyaleTopic(e.target.value)}
+                  placeholder={guideTopic || topic || "e.g. Photosynthesis"}
+                  aria-label="Royale topic"
+                  className="input mt-1 w-full"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={createRoyaleRoom}
+                disabled={loading}
+                className="btn-primary disabled:opacity-50"
+                title="Build 30 questions and open a Royale room — share the battle code so real players can join."
+              >
+                <Users className="h-4 w-4" /> Create Royale room
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoyaleSoloOpen(true)}
+                className="btn-secondary"
+                title="Play Royale against labelled AI opponents with an endless question stream."
+              >
+                <Play className="h-4 w-4" /> Solo vs AI
+              </button>
+            </div>
+          </div>
           {/* Wave 43 Job J — Infinite Practice Endless Mode quick-start
               (topic + Survival/Chill Zen) at the top of the Arena hub.
               Self-contained in components/InfinitePractice.tsx; uses
@@ -3520,14 +3744,12 @@ export default function BattleArena({
               <button
                 type="button"
                 onClick={() => {
-                  askPlayerCountForGuide({
-                    kind: "full",
-                    source: guideContent,
-                    lie: true,
-                  });
+                  lieAfterGenerateRef.current = true;
+                  blitzAfterGenerateRef.current = false;
+                  void generateFullGame(guideContent);
                 }}
                 className="btn-secondary mt-3"
-                title="Pick how many people are playing, then generate a game from this guide and jump straight into a Spot the Lie round — five statements from the guide, one is a lie."
+                title="Generate a classic game from this guide and jump straight into a Spot the Lie round — five statements from the guide, one is a lie."
               >
                 <Swords className="h-4 w-4" /> Spot the Lie
               </button>
@@ -3775,9 +3997,9 @@ export default function BattleArena({
             <button
               type="button"
               onClick={() => {
-                blitzAfterGenerateRef.current = false;
-                lieAfterGenerateRef.current = false;
-                void generateConcepts(topic);
+                // Wave 43 D3: creating a new Arena starts with
+                // "How many people are playing?" before generation.
+                askPlayerCountForGuide({ kind: "concepts", source: topic });
               }}
               // A photo alone is enough — the topic may be empty when
               // images are attached (Dec 5 fix: the buttons used to
@@ -4208,44 +4430,18 @@ export default function BattleArena({
         </div>
       )}
 
-      {/* Player-count prompt (Wave 9, item 4d): a guide → Arena
-          conversion asks how many people are playing BEFORE the game
-          builds. The pending build runs the moment a count is picked;
-          cancelling drops it. */}
-      {playerCountPromptOpen && (
-        <div className="mt-4 rounded-2xl border border-brand-200 bg-gradient-to-br from-brand-50 to-accent-50 p-4 sm:p-5">
-          <h3 className="flex items-center gap-2 text-base font-extrabold tracking-tight">
-            <Users className="h-5 w-5 text-brand-600" /> How many people
-            are playing?
-          </h3>
-          <p className="mt-1 text-sm leading-relaxed text-ink-600">
-            Pick a count first — the game is built for exactly that many
-            players. One or two players share this device; three or four
-            can host or join a lobby, or pass this device around.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {PLAYER_COUNT_OPTIONS.map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => confirmPlayerCount(n)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-b from-brand-500 to-brand-600 px-4 py-2 text-sm font-bold text-white shadow-glow transition hover:opacity-90"
-              >
-                <Users className="h-4 w-4" /> {playerCountLabel(n)}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => {
-                pendingGuideBuildRef.current = null;
-                setPlayerCountPromptOpen(false);
-              }}
-              className="btn-secondary"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
+      {/* Wave 43 D3 creation flow: "How many people are playing?"
+          -> 10–100 questions -> realm picker or brainstorm, all
+          BEFORE generation. Replaces the old 1/2/3/4 ask. */}
+      {creationFlowOpen && (
+        <ArenaCreationFlow
+          initialCount={gameLength}
+          onConfirm={confirmCreation}
+          onCancel={() => {
+            pendingGuideBuildRef.current = null;
+            setCreationFlowOpen(false);
+          }}
+        />
       )}
 
       {/* Step 2 of the 3-step flow (Wave 15): the generated game
@@ -4407,7 +4603,7 @@ export default function BattleArena({
                     {t.sampleQuestions.map((q, qi) => (
                       <div key={qi}>
                         <p className="text-sm font-semibold leading-relaxed text-ink-900">
-                          {q.question}
+                          <MathText text={q.question} />
                         </p>
                         <ul className="mt-1 space-y-1">
                           {q.options.map((opt) => (
@@ -4422,7 +4618,9 @@ export default function BattleArena({
                               {sameAnswer(opt, q.correctAnswer) && (
                                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                               )}
-                              <span>{opt}</span>
+                              <span>
+                                <MathText text={opt} />
+                              </span>
                             </li>
                           ))}
                         </ul>
@@ -4530,7 +4728,7 @@ export default function BattleArena({
                 {overtime.tiedPlayers.map((i) => `Player ${i + 1}: ${(overtime.baseScores[i] ?? 0) + (overtime.roundScores[i] ?? 0)} pts`).join(" · ")}
               </p>
               <p className="mt-3 text-base font-bold leading-relaxed text-ink-900">
-                {overtimeQuestion.question}
+                <MathText text={overtimeQuestion.question} />
               </p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {overtimeQuestion.options.map((opt) => {
@@ -4550,7 +4748,9 @@ export default function BattleArena({
                       disabled={!!overtime.selected}
                       className={`option-btn ${cls}`}
                     >
-                      <span>{opt}</span>
+                      <span>
+                        <MathText text={opt} />
+                      </span>
                       {overtime.selected && isCorrect && (
                         <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" />
                       )}
@@ -4564,7 +4764,8 @@ export default function BattleArena({
               {overtime.selected && (
                 <div className="feedback-neutral mt-4">
                   <p>
-                    <strong>Explanation:</strong> {overtimeQuestion.explanation}
+                    <strong>Explanation:</strong>{" "}
+                    <MathText text={overtimeQuestion.explanation} />
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
@@ -5128,7 +5329,7 @@ export default function BattleArena({
                 </p>
               )}
               <p className="mt-4 text-base font-bold leading-relaxed text-ink-900">
-                {question.question}
+                <MathText text={question.question} />
               </p>
               {/* Wager Mode — final round only: bet up to half of the
                   current player's points on this last question. Win it
@@ -5198,7 +5399,9 @@ export default function BattleArena({
                       disabled={!!selected}
                       className={`option-btn ${cls}`}
                     >
-                      <span>{opt}</span>
+                      <span>
+                        <MathText text={opt} />
+                      </span>
                       {selected && isCorrect && (
                         <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" />
                       )}
@@ -5213,11 +5416,13 @@ export default function BattleArena({
                 <div className="feedback-neutral mt-4">
                   {timedOut && (
                     <p className="font-semibold text-amber-700">
-                      Time ran out — the correct answer is: {question.correctAnswer}
+                      Time ran out — the correct answer is:{" "}
+                    <MathText text={question.correctAnswer} />
                     </p>
                   )}
                   <p>
-                    <strong>Explanation:</strong> {question.explanation}
+                    <strong>Explanation:</strong>{" "}
+                    <MathText text={question.explanation} />
                   </p>
                   {timedOut ? (
                     <p className="mt-1.5 text-xs font-medium text-ink-400">
@@ -5335,6 +5540,9 @@ export default function BattleArena({
               onUsePowerUp={usePowerUp}
               onAskTutor={openTutorForCurrentMiss}
               onReady={(ready) => setWorldReady(ready)}
+              onPausedChange={(paused) => {
+                arenaPausedRef.current = paused;
+              }}
               onQuestionPanelReady={handleRealmPanelReady}
                 />
               ) : arenaWorldMode === "2d-fallback" ? (

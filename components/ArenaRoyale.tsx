@@ -41,6 +41,7 @@ import {
   type RoyaleCheer,
   type RoyaleState,
 } from "@/lib/arenaRoyale";
+import MathText from "./MathText";
 
 export type ArenaRoyaleQuestion = {
   id: string;
@@ -324,7 +325,9 @@ export function ArenaRoyale({
             </p>
             {me && <Hearts hearts={me.hearts} />}
           </div>
-          <p className="mt-3 text-xl font-bold">{currentQuestion.question}</p>
+          <p className="mt-3 text-xl font-bold">
+            <MathText text={currentQuestion.question} />
+          </p>
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
             {currentQuestion.options.map((option) => (
               <button
@@ -333,7 +336,7 @@ export function ArenaRoyale({
                 onClick={() => onAnswer?.(currentQuestion.id, option)}
                 className="rounded-2xl border border-slate-300 bg-white px-4 py-3 text-left font-semibold hover:border-rose-400"
               >
-                {option}
+                <MathText text={option} />
               </button>
             ))}
           </div>

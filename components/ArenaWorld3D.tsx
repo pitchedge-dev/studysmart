@@ -367,6 +367,9 @@ export default function ArenaWorld3D({
    *  EVERY realm mode — onReady alone only proves the 3D canvas
    *  rendered its first frame. */
   onQuestionPanelReady,
+  /** Wave 43 S/D3: pause button state — BattleArena freezes the
+   *  per-question timer while paused. */
+  onPausedChange,
 }: {
   concept: ArenaConcept | null;
   /** Wave 43 Job S: locked spec — theme/mechanic/HUD derive from
@@ -404,6 +407,7 @@ export default function ArenaWorld3D({
   onAskTutor: () => void;
   onReady?: (ready: boolean) => void;
   onQuestionPanelReady?: (node: HTMLDivElement | null) => void;
+  onPausedChange?: (paused: boolean) => void;
 }) {
   const total = questions.length;
   const question = questions[current];
@@ -439,10 +443,19 @@ export default function ArenaWorld3D({
   const mountRef = useRef<HTMLDivElement | null>(null);
   // Wave 43 Job S: spec games start full-screen (100vw x 100dvh
   // stage from the assembler) with corner exit/pause; exit drops
-  // back to the inline card, pause overlays without touching the
-  // question engine state (D3 wires pause to the timer).
+  // back to the inline card, pause freezes the per-question timer
+  // via onPausedChange (Wave 43 D3).
   const [stageFull, setStageFull] = useState(false);
   const [stagePaused, setStagePaused] = useState(false);
+  useEffect(() => {
+    onPausedChange?.(stagePaused);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stagePaused]);
+  useEffect(
+    () => () => onPausedChange?.(false),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
   useEffect(() => { if (gameSpec) setStageFull(true); }, [gameSpec]);
   const sceneRef = useRef<SceneHandles | null>(null);
   /** Wave 23 Job C — the tile-advance hop + camera lag (see the
