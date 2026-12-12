@@ -315,6 +315,7 @@ function InstrumentDiagram({
 export default function MusicStudio({
   userId = null,
   ageTier,
+  onMeasuredScore,
 }: {
   /** Signed-in user id, when one exists (same pattern as
    *  ReviewQueue / ProgressDashboard in app/page.tsx). Scores and
@@ -325,6 +326,10 @@ export default function MusicStudio({
    *  for it. Optional: when absent, authedFetch below lets the
    *  route read the signed-in profile tier instead. */
   ageTier?: AgeTierId;
+  /** Reports the real scorecard overall (fresh performance first,
+   *  else the latest saved scorecard) for the Virtual Ensemble
+   *  take contract; null = not measured, never invented. */
+  onMeasuredScore?: (overall: number | null) => void;
 }) {
   // ---- Stage 1: source material + instrument/part -------------------------
   const [stage, setStage] = useState<Stage>(0);
@@ -450,7 +455,11 @@ export default function MusicStudio({
   const previewTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
-    setSavedCards(loadScorecards(userId));
+    const cards = loadScorecards(userId);
+    setSavedCards(cards);
+    onMeasuredScore?.(
+      cards.find((c) => c.overall !== null)?.overall ?? null
+    );
     return () => {
       // Stop any live streams / timers when the section unmounts.
       cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -1077,6 +1086,7 @@ export default function MusicStudio({
     };
     const { overall } = computeOverallScore(categories);
     setScorecard({ categories, overall, measurements, calibration: calibrationRef.current });
+    onMeasuredScore?.(overall);
     // Wave 38 Job B — a real Music Studio score of 85+/100 is a
     // review milestone (the host asks once per account, ever,
     // after a delay so the scorecard is seen first). A null

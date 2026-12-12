@@ -6,6 +6,11 @@ import type { AssignmentDoc } from "@/lib/assignmentBuilder";
 import type { SchoolTask, TaskProgress } from "@/lib/schoolSupabase";
 import SymbolPalette from "@/components/SymbolPalette";
 import { gradeTypedAnswer } from "@/lib/typedAnswer";
+import {
+  createAutosaveStore,
+  resolveRestore,
+  type AutosaveStore,
+} from "@/lib/studyModeAutosave";
 
 /**
  * Student side of an Assignment Builder task (Dec 5). Rendered inside
@@ -29,9 +34,14 @@ import { gradeTypedAnswer } from "@/lib/typedAnswer";
 export default function AssignmentStudentView({
   task,
   onSetProgress,
+  studentId = null,
 }: {
   task: SchoolTask;
   onSetProgress: (taskId: string, status: TaskProgress["status"]) => void;
+  /** Per-student autosave key (Wave 43 Job T). Null falls back to
+   *  a device-scoped key — still crash-safe, just not separated
+   *  between accounts on a shared device. */
+  studentId?: string | null;
 }) {
   const doc: AssignmentDoc | null = decodeAssignmentDescription(task.description);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -44,23 +54,64 @@ export default function AssignmentStudentView({
   const activeFieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
   const storageKey = `studysmart-assignment-answers:${task.id}`;
+  const autosaveStudentId = studentId ?? "this-device";
+  const autosaveRef = useRef<AutosaveStore | null>(null);
+  if (!autosaveRef.current && typeof window !== "undefined") {
+    autosaveRef.current = createAutosaveStore(window.localStorage);
+  }
+  const [restoredDraft, setRestoredDraft] = useState(false);
 
+  // Restore: a newer autosaved draft (crash/refresh mid-answer)
+  // wins over the last submitted copy; the submitted copy wins
+  // when there is no draft. resolveRestore owns the rule.
   useEffect(() => {
+    const store = autosaveRef.current;
+    let legacy: Record<string, string> | null = null;
     try {
       const raw = window.localStorage.getItem(storageKey);
-      if (raw) setAnswers(JSON.parse(raw) as Record<string, string>);
+      if (raw) legacy = JSON.parse(raw) as Record<string, string>;
     } catch {
-      // No saved answers — start blank.
+      legacy = null;
     }
+    const decision = resolveRestore({
+      local: store ? store.restore(task.id, autosaveStudentId) : null,
+      server: legacy
+        ? { answers: legacy, updatedAt: 0, submitted: false }
+        : null,
+    });
+    if (decision.discardLocal && store) {
+      store.clearOnSubmit(task.id, autosaveStudentId);
+    }
+    if (Object.keys(decision.answers).length > 0) {
+      setAnswers(decision.answers);
+      setRestoredDraft(decision.source === "local");
+    }
+    const flush = () => autosaveRef.current?.flush();
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [task.id]);
+  }, [task.id, autosaveStudentId]);
 
   if (!doc) return null;
 
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
   const setAnswer = (key: string, value: string) => {
-    setAnswers((prev) => ({ ...prev, [key]: value }));
+    const next = { ...answersRef.current, [key]: value };
+    answersRef.current = next;
+    setAnswers(next);
     setSubmitted(false);
     setScore(null);
+    // Every keystroke autosaves (debounced) so a crash, refresh,
+    // or dead battery restores the draft exactly.
+    autosaveRef.current?.scheduleSave({
+      assignmentId: task.id,
+      studentId: autosaveStudentId,
+      answers: next,
+    });
   };
 
   const submit = () => {
@@ -113,6 +164,10 @@ export default function AssignmentStudentView({
     }
     setScore({ correct, total, autoChecked });
     setSubmitted(true);
+    // Draft cleared only now that submission is recorded, so a
+    // stale draft can never resurrect over submitted answers.
+    autosaveRef.current?.clearOnSubmit(task.id, autosaveStudentId);
+    setRestoredDraft(false);
     onSetProgress(task.id, "done");
   };
 
@@ -243,6 +298,11 @@ export default function AssignmentStudentView({
         label={`Symbols — ${doc.subject || "Assignment"}`}
       />
 
+      {restoredDraft && !submitted && (
+        <p className="rounded-xl bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+          Your saved draft was restored — pick up right where you left off.
+        </p>
+      )}
       {submitted && (
         <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
           Submitted — your answers are saved on this device, and the task is marked done for

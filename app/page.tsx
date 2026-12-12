@@ -347,6 +347,9 @@ import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
 import HomeworkHelp from "@/components/HomeworkHelp";
 import MusicStudio from "@/components/MusicStudio";
+import VirtualEnsemble from "@/components/VirtualEnsemble";
+import SectionErrorBoundary from "@/components/SectionErrorBoundary";
+import MascotStudyRoomHost from "@/components/MascotStudyRoomHost";
 import VideoResearchHub from "@/components/VideoResearchHub";
 import MascotWidget from "@/components/MascotWidget";
 import PanicMode from "@/components/PanicMode";
@@ -495,6 +498,15 @@ export default function Home() {
   const [images, setImages] = useState<string[]>([]);
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
   const [fileNotice, setFileNotice] = useState<string | null>(null);
+  // Blurry-shot warnings (Wave 43 Job T): named files with
+  // Retake / Use anyway. Advisory only — the photo is staged
+  // either way and generation is never blocked.
+  const [blurWarnings, setBlurWarnings] = useState<
+    Array<{ name: string; message: string }>
+  >([]);
+  // Real Music Studio scorecard overall for Virtual Ensemble
+  // takes; null = not measured.
+  const [measuredScore, setMeasuredScore] = useState<number | null>(null);
   const [uploadProgress, setUploadProgress] = useState<BatchProgress | null>(null);
   // Wave 41 Job A — 100+ photos: chunked-read progress + the plain
   // "Built from your N photos" accounting after generation.
@@ -3860,12 +3872,24 @@ export default function Home() {
           /\.(png|jpe?g|webp|gif)$/.test(f.name.toLowerCase()) ||
           f.type.startsWith("image/"),
       ).length;
+    const batchBlurWarnings: Array<{ name: string; message: string }> = [];
     const { values, errors } = await processFilesInBatch<File, UploadedFile>(
       incoming,
       async (file) => {
         const lower = file.name.toLowerCase();
         if (/\.(png|jpe?g|webp|gif)$/.test(lower) || file.type.startsWith("image/")) {
-          const dataUrl = await resizeImageToDataUrl(file, batchCount);
+          const dataUrl = await resizeImageToDataUrl(
+            file,
+            batchCount,
+            (assessment) => {
+              if (assessment.warn && assessment.message) {
+                batchBlurWarnings.push({
+                  name: assessment.name,
+                  message: assessment.message,
+                });
+              }
+            }
+          );
           return {
             value: { name: file.name, size: file.size, kind: "image" as const, dataUrl },
           };
@@ -3910,6 +3934,9 @@ export default function Home() {
         .map((f) => f.dataUrl as string);
       if (newImages.length > 0) setImages((prev) => [...prev, ...newImages]);
       setUploadedFiles((prev) => [...prev, ...values]);
+    }
+    if (batchBlurWarnings.length > 0) {
+      setBlurWarnings((prev) => [...prev, ...batchBlurWarnings]);
     }
     const notice = batchErrorMessage(errors);
     if (notice) setFileNotice(notice);
@@ -6057,9 +6084,23 @@ export default function Home() {
                 (focusTimerKeyForUser), so the same account's paused
                 timer survives sign-out and the next account starts
                 fresh — sign-out no longer deletes the key. */}
+            <MascotStudyRoomHost
+              userId={user?.id ?? null}
+              displayName={certificateName}
+              petEgg={petEgg}
+              xp={activity.xp}
+              onBonusXp={(bonusXp) => {
+                activity.recordBonusXp(bonusXp);
+                setCelebration(
+                  `Study room bonus — +${bonusXp} XP for staying locked in together!`
+                );
+              }}
+            >
+              {(onTimerStateChange) => (
             <FocusTimer
               key={user?.id ?? "signed-out"}
               userId={user?.id ?? null}
+              onTimerStateChange={onTimerStateChange}
               completedSessions={activity.totalFocusSessions}
               onFocusComplete={(tabLocked) => {
                 activity.recordFocusSession(tabLocked);
@@ -6076,6 +6117,8 @@ export default function Home() {
                 promptFeedbackAfterFocusSession();
               }}
             />
+              )}
+            </MascotStudyRoomHost>
           </div>
           {/* Panic Mode on the hub itself (Dec 5 fix) — the bright red
               "Test Starts in 15 Mins!" button, ranking the top 20% of
@@ -6478,6 +6521,41 @@ export default function Home() {
           {fileNotice && (
             <p className="feedback-neutral mt-4">{fileNotice}</p>
           )}
+          {blurWarnings.map((warning, i) => (
+            <div
+              key={`${warning.name}-${i}`}
+              role="status"
+              className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40"
+            >
+              <span className="min-w-0 flex-1">{warning.message}</span>
+              <button
+                type="button"
+                className="rounded-full border border-amber-400 px-3 py-1 font-bold"
+                onClick={() => {
+                  // Retake: drop that staged photo; pick it again
+                  // with the upload button above.
+                  const index = uploadedFiles.findIndex(
+                    (f) => f.name === warning.name && f.kind === "image"
+                  );
+                  if (index >= 0) removeUploadedFile(index);
+                  setBlurWarnings((prev) =>
+                    prev.filter((_, j) => j !== i)
+                  );
+                }}
+              >
+                Retake
+              </button>
+              <button
+                type="button"
+                className="rounded-full bg-amber-600 px-3 py-1 font-bold text-white"
+                onClick={() =>
+                  setBlurWarnings((prev) => prev.filter((_, j) => j !== i))
+                }
+              >
+                Use anyway
+              </button>
+            </div>
+          ))}
 
           {error && (
             <div className="feedback-wrong mt-4 font-medium">
@@ -7808,6 +7886,7 @@ export default function Home() {
       {/* Battle Arena — standalone, no guide needed */}
       {section === "arena" && (
         <section className="mt-8 animate-fade-up">
+          <SectionErrorBoundary section="Battle Arena">
           <BattleArena
             guideTopic={result?.guideTitle}
             guideContent={result ? guideContentForGame : undefined}
@@ -7829,6 +7908,7 @@ export default function Home() {
                 activity.recordArenaWin();
             }}
           />
+          </SectionErrorBoundary>
         </section>
       )}
 
@@ -7934,6 +8014,7 @@ export default function Home() {
       {/* Browse — public published guides and games */}
       {section === "browse" && (
         <section className="mt-8 animate-fade-up">
+          <SectionErrorBoundary section="Browse">
           <Browse
             user={user}
             onOpenGuide={openGuide}
@@ -7948,6 +8029,7 @@ export default function Home() {
               goToSection("generate");
             }}
           />
+          </SectionErrorBoundary>
         </section>
       )}
 
@@ -7995,8 +8077,23 @@ export default function Home() {
           camera positioning coach, mic pitch test, performance
           recording and scoring. */}
       {section === "music" && (
-        <section className="mt-8 animate-fade-up">
-          <MusicStudio userId={user?.id ?? null} ageTier={effectiveAgeTier} />
+        <section className="mt-8 animate-fade-up space-y-6">
+          <SectionErrorBoundary section="Music Studio">
+            <MusicStudio
+              userId={user?.id ?? null}
+              ageTier={effectiveAgeTier}
+              onMeasuredScore={setMeasuredScore}
+            />
+          </SectionErrorBoundary>
+          {/* Virtual Ensemble (Wave 43 Job L): same Music section,
+              no new nav tab. measuredScore is the real Music
+              Studio scorecard overall, or null = not measured. */}
+          <SectionErrorBoundary section="Virtual Ensemble">
+            <VirtualEnsemble
+              userId={user?.id ?? null}
+              measuredScore={measuredScore}
+            />
+          </SectionErrorBoundary>
         </section>
       )}
 

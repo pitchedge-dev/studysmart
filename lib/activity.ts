@@ -231,6 +231,17 @@ export function applyFocusSession(day: ActivityDay, tabLocked: boolean): Activit
  * the once-only bankRun gate in lib/infinitePractice.ts — this
  * function itself just applies the numbers it is given.
  */
+/** Pure day-mutation for a verified bonus-XP award (Wave 43 Job N
+ *  mascot study room +25%): XP only, no session/question counts —
+ *  the underlying focus session was already recorded. Callers must
+ *  only call this after the award ledger insert succeeds
+ *  (migration 0070), never optimistically. */
+export function applyBonusXp(day: ActivityDay, bonusXp: number): ActivityDay {
+  const xp = Math.max(0, Math.floor(bonusXp));
+  if (xp === 0) return day;
+  return { ...day, xp: day.xp + xp };
+}
+
 export function applyEndlessBank(
   day: ActivityDay,
   run: { xp: number; answered: number; correct: number }
@@ -435,6 +446,9 @@ export type ActivityApi = {
   recordArenaWin: () => void;
   /** A completed 25-minute focus session (+25 XP, counts as a study day). */
   recordFocusSession: (tabLocked?: boolean) => void;
+  /** Credit verified bonus XP (mascot study room). Only after the
+   *  durable award insert succeeds — see applyBonusXp. */
+  recordBonusXp: (bonusXp: number) => void;
   saveLastGuide: (guide: LastGuide) => void;
   /** Clear the "continue where you left off" entry (guide unopenable). */
   clearLastGuide: () => void;
@@ -657,6 +671,10 @@ export function useActivity(userId: string | null): ActivityApi {
     mutate((day) => applyFocusSession(day, tabLocked));
   }, [mutate]);
 
+  const recordBonusXp = useCallback((bonusXp: number) => {
+    mutate((day) => applyBonusXp(day, bonusXp));
+  }, [mutate]);
+
   const streak = computeStreak(state.days);
   const xp = totalXp(state.days);
   const today = state.days[todayKey()] ?? emptyDay(todayKey());
@@ -704,6 +722,7 @@ export function useActivity(userId: string | null): ActivityApi {
     recordArenaPlayed,
     recordArenaWin,
     recordFocusSession,
+    recordBonusXp,
     saveLastGuide,
     clearLastGuide,
     checklist: {

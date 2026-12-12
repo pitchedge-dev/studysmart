@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BadgeCheck,
   BookOpen,
@@ -21,6 +21,7 @@ import {
 import {
   addFavorite,
   getMyProfile,
+  getSupabase,
   isSupabaseConfigured,
   listFriendships,
   listMyFavoriteIds,
@@ -43,6 +44,12 @@ import {
   type BrowseCreatorMeta,
   type BrowseCriteria,
 } from "@/lib/browseSearch";
+import {
+  browseCriteriaUrl,
+  parseBrowseCriteriaUrl,
+} from "@/lib/browseCriteriaUrl";
+import type { SchoolVaultItem } from "@/lib/schoolVault";
+import SchoolVault from "./SchoolVault";
 import type { GameData } from "./BattleArena";
 import type { GenerateResult } from "@/app/page";
 import EmptyState from "./EmptyState";
@@ -101,6 +108,13 @@ export default function Browse({
     DEFAULT_BROWSE_CRITERIA
   );
   const [showFilters, setShowFilters] = useState(false);
+  // School Vault tab (Wave 43 Job Q) + URL state (Job T): criteria
+  // and the tab live in the URL so Back / a copied link restores
+  // the exact view. Initialised from location.search on mount
+  // (post-hydration, so SSR markup never mismatches).
+  const [vaultTab, setVaultTab] = useState(false);
+  const urlReadyRef = useRef(false);
+  const urlSkipSyncRef = useRef(false);
   // One-field updates preserve the search text and every other
   // filter (Job I1); only Clear All Filters resets deliberately.
   const updateCriteria = (patch: Partial<BrowseCriteria>) =>
@@ -130,6 +144,40 @@ export default function Browse({
     }, 150);
     return () => clearTimeout(t);
   }, [queryInput]);
+
+  useEffect(() => {
+    const applyUrl = () => {
+      const parsed = parseBrowseCriteriaUrl(window.location.search);
+      setCriteria(parsed.criteria);
+      setQueryInput(parsed.criteria.query);
+      setVaultTab(parsed.vault);
+    };
+    applyUrl();
+    urlReadyRef.current = true;
+    // The sync effect in this same commit still sees pre-URL
+    // criteria; skip it so it cannot wipe the incoming link.
+    urlSkipSyncRef.current = true;
+    window.addEventListener("popstate", applyUrl);
+    return () => window.removeEventListener("popstate", applyUrl);
+  }, []);
+
+  useEffect(() => {
+    if (!urlReadyRef.current) return;
+    if (urlSkipSyncRef.current) {
+      urlSkipSyncRef.current = false;
+      return;
+    }
+    const next = browseCriteriaUrl(
+      criteria,
+      vaultTab,
+      window.location.pathname,
+      window.location.search
+    );
+    const current = window.location.pathname + window.location.search;
+    if (next !== current) {
+      window.history.replaceState(null, "", next);
+    }
+  }, [criteria, vaultTab]);
 
   async function refresh() {
     setLoading(true);
@@ -291,6 +339,41 @@ export default function Browse({
     }
   }
 
+  function openVaultItem(item: SchoolVaultItem) {
+    if (item.contentType === "assignment") {
+      setNotice(
+        "Assignments open from “From Your Teachers” on your Study Hub."
+      );
+      return;
+    }
+    if (onOpenGuideDetail) onOpenGuideDetail(item.sourceId);
+    else window.location.href = `/guide/${item.sourceId}`;
+  }
+
+  async function cloneVaultItem(item: SchoolVaultItem) {
+    if (item.contentType === "assignment") {
+      setNotice("Assignments can't be cloned — open yours from “From Your Teachers”.");
+      return;
+    }
+    const sb = getSupabase();
+    if (!sb) {
+      setNotice("Could not clone that just now. Try again.");
+      return;
+    }
+    // RLS admits approved members of the sharing school; the row
+    // then goes through the exact public-Browse clone path.
+    const { data } = await sb
+      .from("study_guides")
+      .select("*")
+      .eq("id", item.sourceId)
+      .maybeSingle();
+    if (!data) {
+      setNotice("Could not clone that just now. Try again.");
+      return;
+    }
+    await cloneItem(data as StudyGuideRow, item.title);
+  }
+
   if (!isSupabaseConfigured()) {
     return (
       <div className="card p-5 sm:p-6">
@@ -317,6 +400,49 @@ export default function Browse({
         Study guides and Battle Arena games people chose to publish. Anyone can
         view them — nothing appears here unless its author published it.
       </p>
+
+      {/* Published guides vs My School's Vault (Job Q) — a tab
+          inside Browse, not a new top-level section. */}
+      <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Browse views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!vaultTab}
+          onClick={() => setVaultTab(false)}
+          className={`rounded-full px-3.5 py-1.5 text-sm font-bold ring-1 ring-inset transition ${
+            !vaultTab
+              ? "bg-brand-600 text-white ring-brand-600"
+              : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300"
+          }`}
+        >
+          Published guides
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={vaultTab}
+          onClick={() => setVaultTab(true)}
+          className={`rounded-full px-3.5 py-1.5 text-sm font-bold ring-1 ring-inset transition ${
+            vaultTab
+              ? "bg-brand-600 text-white ring-brand-600"
+              : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300"
+          }`}
+        >
+          My School&apos;s Vault
+        </button>
+      </div>
+
+      {vaultTab ? (
+        <div className="mt-4">
+          {notice && <p className="feedback-neutral mb-3">{notice}</p>}
+          <SchoolVault
+            user={user}
+            onOpenItem={openVaultItem}
+            onCloneItem={(item) => void cloneVaultItem(item)}
+          />
+        </div>
+      ) : (
+        <>
 
       {/* Instant search */}
       <div className="relative mt-4">
@@ -720,6 +846,8 @@ export default function Browse({
           </article>
         ))}
       </div>
+        </>
+      )}
     </div>
   );
 }

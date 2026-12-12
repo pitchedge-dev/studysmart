@@ -44,6 +44,18 @@ export function focusTimerKeyForUser(
 
 type Mode = "focus" | "break" | "long-break";
 
+/** Timer transition report for the Silent Mascot Study Room host
+ *  (Wave 43 Job N integration). Emitted on every state change and
+ *  each 500ms tick while running/paused, so the host can feed
+ *  reduceSelfSession + presence heartbeats. "done" fires once when
+ *  a focus block completes, before the break auto-starts. */
+export type FocusTimerStateChange = {
+  mode: Mode;
+  state: "idle" | "running" | "paused" | "done";
+  remainingMs: number;
+  plannedMs: number;
+};
+
 const MODE_MS: Record<Mode, number> = {
   focus: FOCUS_MS,
   break: BREAK_MS,
@@ -150,6 +162,7 @@ export default function FocusTimer({
   onFocusComplete,
   completedSessions,
   userId,
+  onTimerStateChange,
 }: {
   /** Called once when a 25-minute focus block finishes. Receives
    *  true when the student stayed on this tab for the whole session
@@ -170,6 +183,9 @@ export default function FocusTimer({
    *  and sign-in for the same account, and a different account
    *  never inherits it. */
   userId?: string | null;
+  /** Optional transition listener (mascot study room). Must be
+   *  stable (useCallback) — it is called from effects/ticks. */
+  onTimerStateChange?: (change: FocusTimerStateChange) => void;
 }) {
   /** Per-account storage key — the whole fix for the Dec 8 re-test
    *  (paused timer resetting to 25:00 after sign-out/sign-in):
@@ -188,6 +204,8 @@ export default function FocusTimer({
   const completedRef = useRef(false);
   const onFocusCompleteRef = useRef(onFocusComplete);
   onFocusCompleteRef.current = onFocusComplete;
+  const onTimerStateChangeRef = useRef(onTimerStateChange);
+  onTimerStateChangeRef.current = onTimerStateChange;
   /** Tab-Lock (Dec 3 nav restructure): true once the student leaves
    *  this tab (visibilitychange → hidden) during a running focus
    *  session. Reset when a session starts. A reload mid-session
@@ -323,6 +341,12 @@ export default function FocusTimer({
         persist(mode, null, rounds);
         if (mode === "focus" && !completedRef.current) {
           completedRef.current = true;
+          onTimerStateChangeRef.current?.({
+            mode: "focus",
+            state: "done",
+            remainingMs: 0,
+            plannedMs: FOCUS_MS,
+          });
           const nextRounds = rounds + 1;
           setRounds(nextRounds);
           // Tab-Lock: the lock is measured for this session only.
@@ -345,6 +369,16 @@ export default function FocusTimer({
 
   const running = endAt !== null;
   const paused = endAt === null && pausedMs !== null;
+
+  // Report transitions (+ ticking remaining) to the study-room host.
+  useEffect(() => {
+    onTimerStateChangeRef.current?.({
+      mode,
+      state: running ? "running" : paused ? "paused" : "idle",
+      remainingMs: remaining,
+      plannedMs: MODE_MS[mode],
+    });
+  }, [mode, running, paused, remaining]);
   const progress =
     1 - remaining / MODE_MS[mode];
 

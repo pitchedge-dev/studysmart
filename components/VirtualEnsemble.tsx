@@ -378,6 +378,44 @@ export default function VirtualEnsemble({
     else if (selectedId) await loadDetail(selectedId);
   }
 
+  /** Replace the conductor score on an existing ensemble
+   *  (integration follow-up): same validation + storage path as
+   *  creation, upserted, then the row points at it. Teacher-only
+   *  in the UI; 0069 RLS is the real gate. */
+  async function replaceScore(file: File | null) {
+    const sb = getSupabase();
+    if (!sb || !selected || !file) return;
+    const scoreErr = validateScoreFile({
+      sizeBytes: file.size,
+      mimeType: file.type,
+    });
+    if (scoreErr) return setError(scoreErr);
+    setBusy(true);
+    setError(null);
+    try {
+      const scorePath = ensembleScorePath(selected.id, file.type);
+      const { error: uploadErr } = await sb.storage
+        .from(ENSEMBLE_BUCKET)
+        .upload(scorePath, file, { contentType: file.type, upsert: true });
+      if (uploadErr) {
+        setError(`Score re-upload failed: ${friendlyError(uploadErr.message)}`);
+        return;
+      }
+      const { error: updateErr } = await sb
+        .from("ensembles")
+        .update({ score_path: scorePath, score_mime_type: file.type })
+        .eq("id", selected.id);
+      if (updateErr) {
+        setError(`Score uploaded, but saving it failed: ${friendlyError(updateErr.message)}`);
+        return;
+      }
+      setNotice("Conductor score replaced.");
+      await loadEnsembles();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openScore() {
     const sb = getSupabase();
     if (!sb || !selected?.score_path) return;
@@ -619,6 +657,22 @@ export default function VirtualEnsemble({
               </button>
             ) : (
               <span>No score uploaded yet.</span>
+            )}
+            {isTeacher && (
+              <label className="rounded-full border px-3 py-1 font-semibold">
+                {selected.score_path ? "Replace score" : "Upload score"}
+                <input
+                  type="file"
+                  accept="application/pdf,image/*"
+                  className="sr-only"
+                  disabled={busy}
+                  aria-label="Replace conductor score"
+                  onChange={(e) => {
+                    void replaceScore(e.target.files?.[0] ?? null);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
             )}
           </div>
           <p className="text-xs">{ALIGNMENT_MESSAGE}</p>

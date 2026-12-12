@@ -19,6 +19,10 @@ import {
   type StudyModePresenceEvent,
   type StudyModePresenceState,
 } from "@/lib/studyMode";
+import {
+  classifyStudyModeExit,
+  createConnectivityGrace,
+} from "@/lib/studyModeAutosave";
 
 /**
  * Activate Study Mode — student side (Batch 4, B6).
@@ -68,6 +72,12 @@ export default function StudyModeStudent({
     INITIAL_STUDY_MODE_PRESENCE,
   );
   const [graceSeconds, setGraceSeconds] = useState<number | null>(null);
+  // Wi-Fi grace (Wave 43 Job T): offline is connectivity, never a
+  // tab-exit — 5s grace, then a plain still-offline note. Nothing
+  // is logged to the teacher for a connection drop.
+  const [connectivity, setConnectivity] = useState<
+    "online" | "grace" | "disconnected"
+  >("online");
   const sessionRef = useRef<StudyModeSession | null>(null);
   const onSessionChangeRef = useRef(onSessionChange);
   onSessionChangeRef.current = onSessionChange;
@@ -226,6 +236,47 @@ export default function StudyModeStudent({
     };
   }, [session, userId, studentName]);
 
+  // Connectivity listener, only while a session is active. The
+  // classification is explicit: offline/online classify as
+  // "connectivity" (grace), visibility-hidden as tab-exit (handled
+  // by the presence machine above, unchanged).
+  useEffect(() => {
+    if (!session) return;
+    const grace = createConnectivityGrace();
+    let ticker: number | null = null;
+    const stopTicker = () => {
+      if (ticker !== null) window.clearInterval(ticker);
+      ticker = null;
+    };
+    const onOffline = () => {
+      if (classifyStudyModeExit("offline").kind !== "connectivity") return;
+      grace.onOffline(Date.now());
+      setConnectivity("grace");
+      stopTicker();
+      ticker = window.setInterval(() => {
+        if (grace.tick(Date.now()) === "disconnect-confirmed") {
+          setConnectivity("disconnected");
+          stopTicker();
+        }
+      }, 500);
+    };
+    const onOnline = () => {
+      if (classifyStudyModeExit("online").kind !== "connectivity") return;
+      grace.onOnline(Date.now());
+      stopTicker();
+      setConnectivity("online");
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    if (!navigator.onLine) onOffline();
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+      stopTicker();
+      setConnectivity("online");
+    };
+  }, [session]);
+
   if (!session) return null;
 
   async function enterFullscreen() {
@@ -273,6 +324,16 @@ export default function StudyModeStudent({
           >
             <Maximize className="h-4 w-4" /> Re-Enter Full Screen
           </button>
+        </div>
+      )}
+      {connectivity !== "online" && (
+        <div
+          role="status"
+          className="rounded-2xl border border-sky-300 bg-sky-50 p-3 text-sm dark:border-sky-700 dark:bg-sky-950/40"
+        >
+          {connectivity === "grace"
+            ? "Connection lost — you have a 5-second grace window. This is not counted as leaving the tab, and your answers are saved on this device."
+            : "Still offline — this is not counted as leaving the tab. Your answers keep saving on this device and Study Mode continues when you reconnect."}
         </div>
       )}
       {lastExitAt && presence.phase !== "esc-grace" && (

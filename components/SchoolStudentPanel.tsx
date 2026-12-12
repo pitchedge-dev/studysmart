@@ -197,7 +197,7 @@ export default function SchoolStudentPanel({
                     )}
                   </div>
                   {assignment && openAssignmentFor === t.id && (
-                    <AssignmentStudentView task={t} onSetProgress={onSetProgress} />
+                    <AssignmentStudentView task={t} onSetProgress={onSetProgress} studentId={studentId} />
                   )}
                   {askingFor === t.id && (
                     <div className="mt-2 flex gap-2">

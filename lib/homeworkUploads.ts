@@ -37,6 +37,14 @@ import {
   nextCompressionStepIndex,
   perImageBudgetChars,
 } from "./imageBatch100";
+import {
+  assessSharpness,
+  grayscaleFromRgba,
+  parseExifOrientation,
+  planOrientationCorrection,
+  type OrientationPlan,
+  type SharpnessAssessment,
+} from "./imageHardening";
 
 export type ChatAttachmentKind = "image" | "text" | "pdf";
 
@@ -423,6 +431,154 @@ function loadImage(file: File): Promise<HTMLImageElement> {
   });
 }
 
+
+/** Stored pixel dimensions from a JPEG SOF segment, or null. Pure;
+ *  used with parseExifOrientation to tell whether the <img> decoder
+ *  already applied EXIF rotation (decoded dims swapped vs stored)
+ *  before planOrientationCorrection decides on a manual rotate —
+ *  the no-double-rotate guard (Wave 43 Job T). */
+export function parseJpegDimensions(
+  bytes: Uint8Array
+): { width: number; height: number } | null {
+  try {
+    if (!bytes || bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8)
+      return null;
+    let offset = 2;
+    while (offset + 4 <= bytes.length) {
+      if (bytes[offset] !== 0xff) return null;
+      const marker = bytes[offset + 1];
+      if (marker === 0xda || marker === 0xd9) return null;
+      const segLen = (bytes[offset + 2] << 8) | bytes[offset + 3];
+      if (segLen < 2 || offset + 2 + segLen > bytes.length) return null;
+      // SOF0/SOF1/SOF2 carry precision(1) + height(2) + width(2).
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        const height = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        const width = (bytes[offset + 7] << 8) | bytes[offset + 8];
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      offset += 2 + segLen;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** EXIF orientation plan for one picked image file (browser-only
+ *  byte read of the first 256KB — EXIF/SOF live at the head).
+ *  Flip-only orientations (2/4/5/7) cannot be detected from
+ *  dimensions, and modern <img> decoders apply them, so they are
+ *  treated as decoder-oriented; dimension-swapping rotations
+ *  (6/8) are verified against stored vs decoded size and only
+ *  manually corrected when the decoder provably did not. */
+async function orientationPlanFor(
+  file: File,
+  img: HTMLImageElement
+): Promise<OrientationPlan | null> {
+  try {
+    const head = new Uint8Array(
+      await file.slice(0, 262144).arrayBuffer()
+    );
+    const orientation = parseExifOrientation(head);
+    if (!orientation || orientation === 1) return null;
+    const stored = parseJpegDimensions(head);
+    if (!stored) {
+      // No stored size to verify against: trust the decoder
+      // (modern browsers orient <img>) rather than risk rotating
+      // an upright photo sideways.
+      return planOrientationCorrection({
+        orientation,
+        storedWidth: img.naturalWidth,
+        storedHeight: img.naturalHeight,
+        decoderAppliedExif: true,
+      });
+    }
+    const swaps = orientation >= 5 && orientation <= 8;
+    return planOrientationCorrection({
+      orientation,
+      storedWidth: stored.width,
+      storedHeight: stored.height,
+      decodedWidth: img.naturalWidth,
+      decodedHeight: img.naturalHeight,
+      // Flips leave dimensions unchanged, so only the decoder can
+      // have applied them; rotations are dimension-verified above.
+      decoderAppliedExif: swaps ? undefined : true,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Draw `img` upright into a canvas of the given upright size,
+ *  applying the EXIF transform only when the plan says the
+ *  decoder did not. Standard EXIF stored->upright matrices. */
+function drawUpright(
+  canvas: HTMLCanvasElement,
+  img: HTMLImageElement,
+  plan: OrientationPlan | null
+): boolean {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return false;
+  if (!plan?.apply) {
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return true;
+  }
+  const matrices: Record<number, [number, number, number, number]> = {
+    2: [-1, 0, 0, 1],
+    3: [-1, 0, 0, -1],
+    4: [1, 0, 0, -1],
+    5: [0, 1, 1, 0],
+    6: [0, 1, -1, 0],
+    7: [0, -1, -1, 0],
+    8: [0, -1, 1, 0],
+  };
+  const [a, b, c, d] = matrices[plan.transform.orientation] ?? [1, 0, 0, 1];
+  const sx = canvas.width / plan.outputWidth;
+  const sy = canvas.height / plan.outputHeight;
+  ctx.setTransform(
+    a * sx,
+    b * sy,
+    c * sx,
+    d * sy,
+    (a < 0 || c < 0 ? canvas.width : 0),
+    (b < 0 || d < 0 ? canvas.height : 0)
+  );
+  ctx.drawImage(img, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return true;
+}
+
+/** Blur check on a <=256px grayscale sample (Wave 43 Job T).
+ *  Returns the named assessment; warn=true means show the
+ *  retake/use-anyway message — it never blocks the upload. */
+function assessImageBlur(
+  file: File,
+  img: HTMLImageElement
+): SharpnessAssessment | null {
+  try {
+    const longest = Math.max(img.naturalWidth, img.naturalHeight);
+    if (longest === 0) return null;
+    const scale = longest > 256 ? 256 / longest : 1;
+    const width = Math.max(1, Math.round(img.naturalWidth * scale));
+    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, width, height);
+    const pixels = ctx.getImageData(0, 0, width, height);
+    return assessSharpness({
+      name: file.name,
+      gray: grayscaleFromRgba(pixels.data, width, height),
+      width,
+      height,
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Downscale an image to at most 1024px on the long edge and
  *  re-encode it as a JPEG (quality 0.8). An animated GIF becomes a
  *  still of its first frame, and PNG transparency is flattened —
@@ -431,8 +587,25 @@ function loadImage(file: File): Promise<HTMLImageElement> {
 export async function resizeImageToDataUrl(
   file: File,
   batchCount: number = 1,
+  onSharpness?: (assessment: SharpnessAssessment) => void,
 ): Promise<string> {
   const img = await loadImage(file);
+  // Wave 43 Job T: EXIF plan (no-double-rotate) + blur warning.
+  // The warning is advisory only — the image is staged either way
+  // and the caller offers Retake / Use anyway.
+  const orientationPlan = await orientationPlanFor(file, img);
+  if (onSharpness) {
+    const assessment = assessImageBlur(file, img);
+    if (assessment) onSharpness(assessment);
+  }
+  const uprightWidth =
+    orientationPlan?.apply
+      ? orientationPlan.outputWidth
+      : img.naturalWidth;
+  const uprightHeight =
+    orientationPlan?.apply
+      ? orientationPlan.outputHeight
+      : img.naturalHeight;
   // Compression ladder (Wave 38 Job C, scaled Wave 41 Job A): step
   // size/quality down until the data URL fits the per-image budget
   // for this batch size — a 100-photo batch compresses each photo
@@ -445,16 +618,15 @@ export async function resizeImageToDataUrl(
   let last = "";
   for (let stepIndex = 0; stepIndex < steps.length; ) {
     const step = steps[stepIndex];
-    const longest = Math.max(img.naturalWidth, img.naturalHeight);
+    const longest = Math.max(uprightWidth, uprightHeight);
     const scale = longest > step.maxLongEdge ? step.maxLongEdge / longest : 1;
-    const width = Math.max(1, Math.round(img.naturalWidth * scale));
-    const height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const width = Math.max(1, Math.round(uprightWidth * scale));
+    const height = Math.max(1, Math.round(uprightHeight * scale));
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("That image couldn't be opened.");
-    ctx.drawImage(img, 0, 0, width, height);
+    if (!drawUpright(canvas, img, orientationPlan))
+      throw new Error("That image couldn't be opened.");
     const format = preferredImageFormat(canvasSupportsWebP());
     last = canvas.toDataURL(format, step.quality);
     // Belt-and-braces: if the browser ignored the format (PNG
