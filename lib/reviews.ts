@@ -12,7 +12,7 @@
  *     Dump, a Music Studio score of 85+/100, or a teacher's first
  *     Study Kit / Study Mode session) — never during active studying
  *     or a test. "Don't ask again" and a shown popup both silence it
- *     for good (per-account localStorage + the review_prompt_state
+ *     for good (per-account localStorage + the review_popup_state
  *     table when it exists). The manual "Leave a Review" links in
  *     Profile Settings and the footer always work.
  *   - The verified role tag and the "First name L." byline are
@@ -41,6 +41,23 @@
 
 import { getSupabase } from "./supabase";
 import type { AgeTierId } from "./ageTier";
+
+/**
+ * The live table names (Wave 39 Job A root cause): migration 0058
+ * was applied live as public.study_reviews +
+ * public.review_popup_state, but the Wave 38 code queried
+ * "reviews" / "review_prompt_state" — names that exist only in
+ * the repo copy of 0058_reviews.sql. Every submit therefore hit
+ * PostgREST PGRST205 (table not in schema cache) and the route
+ * honestly-but-wrongly answered "Reviews aren't set up yet".
+ * These constants are the ONLY place the names live now; every
+ * route imports them, and migration
+ * 0060_reviews_live_table_names.sql reconciles any environment
+ * where 0058 created the old names (rename, grants, RLS, schema
+ * reload) so code and database cannot drift apart again.
+ */
+export const REVIEWS_TABLE = "study_reviews";
+export const REVIEW_POPUP_STATE_TABLE = "review_popup_state";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -700,18 +717,59 @@ export function localReviewStorage(): PromptStorage | null {
 
 // ---------------------------------------------------------------------------
 // Missing-table detection (same two shapes as lib/feedback.ts).
+//
+// NARROW on purpose (Wave 39 Job A): "Reviews aren't set up yet"
+// is only honest when a review table genuinely does not exist —
+// Postgres 42P01 (undefined_table) or PostgREST PGRST205 (table
+// absent from the schema cache). Everything else is a real error
+// and must surface as a plain retry message, never not-set-up:
+// 42501 (grant/RLS), 23505 (duplicate), 23514 (check constraint),
+// 42703 / PGRST204 (missing COLUMN — schema drift, not a missing
+// table), PGRST116 (no rows), network failures, etc. The
+// message-only fallback additionally requires one of OUR table
+// names, so an unrelated relation error can never masquerade as
+// reviews-not-set-up.
 // ---------------------------------------------------------------------------
+
+const REVIEW_TABLE_NAME_RE =
+  /\b(?:study_reviews|review_popup_state|review_prompt_state|reviews)\b/i;
 
 export function isMissingReviewsTable(
   error: { code?: string; message?: string } | null | undefined
 ): boolean {
   if (!error) return false;
-  if (error.code === "42P01" || error.code === "PGRST205") return true;
   const message = error.message ?? "";
+  if (error.code === "42P01" || error.code === "PGRST205") {
+    // The code says "a table is missing". When PostgREST/Postgres
+    // also names the table, it must be one of ours; a bare code
+    // with no table named can only come from the review-table
+    // query this check guards.
+    return !message || REVIEW_TABLE_NAME_RE.test(message);
+  }
+  if (!REVIEW_TABLE_NAME_RE.test(message)) return false;
   return (
     /relation .* does not exist/i.test(message) ||
     /could not find the table .* in the schema cache/i.test(message)
   );
+}
+
+/**
+ * Server-log shape for a review DB error: code + message only.
+ * Never log `details`/`hint` — PostgREST details can carry row
+ * values (user ids, comment text); code + message is enough to
+ * tell a grant gap (42501) from schema drift (42703/PGRST204)
+ * from a genuinely missing table (42P01/PGRST205) in the logs.
+ */
+export function reviewDbErrorLog(
+  error: { code?: string; message?: string } | null | undefined
+): { code: string; message: string } {
+  return {
+    code: typeof error?.code === "string" && error.code ? error.code : "unknown",
+    message:
+      typeof error?.message === "string" && error.message
+        ? error.message
+        : "no message",
+  };
 }
 
 // ---------------------------------------------------------------------------

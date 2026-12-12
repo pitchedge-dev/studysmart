@@ -3,6 +3,8 @@ import { getSupabase } from "@/lib/supabase";
 import {
   checkReviewSafety,
   isMissingReviewsTable,
+  reviewDbErrorLog,
+  REVIEWS_TABLE,
   isReviewMilestone,
   reviewAverage,
   reviewBlockMessage,
@@ -85,7 +87,7 @@ export async function GET() {
   // Published only — RLS enforces this for anon too; the explicit
   // filter keeps the average honest even if policies change.
   const { data, error } = await sb
-    .from("reviews")
+    .from(REVIEWS_TABLE)
     .select(PUBLIC_COLUMNS)
     .eq("status", "published")
     .order("created_at", { ascending: false })
@@ -97,7 +99,7 @@ export async function GET() {
         { headers: NO_STORE }
       );
     }
-    console.error("[/api/reviews] list failed:", error.message);
+    console.error("[/api/reviews] list failed:", reviewDbErrorLog(error));
     return NextResponse.json(
       { error: "Could not load reviews." },
       { status: 500, headers: NO_STORE }
@@ -150,7 +152,7 @@ export async function POST(req: NextRequest) {
   // One review per account. The only resend path is editing a
   // safety-blocked review (it was never public).
   const { data: existing, error: existingError } = await sb
-    .from("reviews")
+    .from(REVIEWS_TABLE)
     .select("id, status")
     .eq("user_id", userId)
     .maybeSingle();
@@ -165,7 +167,7 @@ export async function POST(req: NextRequest) {
         { status: 503, headers: NO_STORE }
       );
     }
-    console.error("[/api/reviews] existing check failed:", existingError.message);
+    console.error("[/api/reviews] existing check failed:", reviewDbErrorLog(existingError));
     return NextResponse.json(
       { error: "Could not save your review. Try again." },
       { status: 500, headers: NO_STORE }
@@ -201,8 +203,8 @@ export async function POST(req: NextRequest) {
   };
 
   const write = existing
-    ? sb.from("reviews").update(row).eq("user_id", userId).select("id").single()
-    : sb.from("reviews").insert(row).select("id").single();
+    ? sb.from(REVIEWS_TABLE).update(row).eq("user_id", userId).select("id").single()
+    : sb.from(REVIEWS_TABLE).insert(row).select("id").single();
   const { data, error } = await write;
   if (error) {
     if (isMissingReviewsTable(error)) {
@@ -226,7 +228,7 @@ export async function POST(req: NextRequest) {
         { status: 409, headers: NO_STORE }
       );
     }
-    console.error("[/api/reviews] insert failed:", error.message);
+    console.error("[/api/reviews] insert failed:", reviewDbErrorLog(error));
     return NextResponse.json(
       { error: "Could not save your review. Try again." },
       { status: 500, headers: NO_STORE }
