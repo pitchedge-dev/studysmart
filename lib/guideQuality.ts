@@ -63,11 +63,91 @@ const REFUSAL_PATTERNS: RegExp[] = [
   /content is missing/i,
   /information is missing/i,
   /cannot (create|provide|generate) .{0,40} without/i,
+  // Wave 43.1 — topic-only meta copy seen in the Module 1 preview:
+  // the model narrating its input instead of teaching the topic.
+  /supplied material (gives|provides|contains|includes) (only|just)/i,
+  /(gives|provides|contains) (only|just) the topic name/i,
+  /topic name only/i,
+  /\brequired input\b/i,
+  /actual material is (needed|required)/i,
+  /material is (needed|required) before/i,
+  /more (material|information|content) is (needed|required)/i,
 ];
 
 /** True when the text is (or contains) model refusal / error filler. */
 export function containsRefusal(text: string): boolean {
   return REFUSAL_PATTERNS.some((re) => re.test(text));
+}
+
+/** Headings a model writes when it is describing its input instead
+ *  of teaching (Wave 43.1 Module 1 preview: "Topic scope",
+ *  "Required input"). Anchored to whole-title matches so a real
+ *  concept that merely contains one of these words survives. */
+const META_CONCEPT_TITLES =
+  /^(topic scope|required input|supplied material|missing (material|information|content)|input (needed|required)|material (needed|required)|scope of (the )?(topic|material)|about the (supplied )?material)$/i;
+
+export function isMetaConceptTitle(title: string): boolean {
+  return META_CONCEPT_TITLES.test(title.trim());
+}
+
+/** True when text carries refusal OR meta-definition copy. */
+export function containsMetaCopy(text: string): boolean {
+  return containsRefusal(text) || containsMetaDefinition(text);
+}
+
+/**
+ * Wave 43.1 — a topic-only request: short text, no uploads. The
+ * guide is written from the model's knowledge of the topic; the
+ * prompt must say so up front instead of demanding content
+ * "strictly from the supplied material" (which produced the
+ * meta-copy Module 1). Real notes are longer than a topic name.
+ */
+export function isTopicOnlyInput(
+  text: unknown,
+  hasUploadedFiles: boolean
+): boolean {
+  if (hasUploadedFiles) return false;
+  if (typeof text !== "string") return false;
+  const t = text.trim();
+  return t.length > 0 && t.length <= 160 && t.split(/\s+/).length <= 16;
+}
+
+type PreviewConcept = {
+  title?: unknown;
+  formulaOrDefinition?: unknown;
+  explanation?: unknown;
+};
+type PreviewGuide = {
+  modules?: Array<{ title?: unknown; concepts?: PreviewConcept[] }>;
+};
+
+/**
+ * Wave 43.1 — may the UI claim "Module 1 is ready"? Only when
+ * Module 1 actually carries readable teaching content: a real
+ * module title and at least one concept with a non-meta title and
+ * a substantive definition/explanation, with no refusal/meta copy
+ * in anything the preview renders. Otherwise the UI must show an
+ * honest generating state. Used server-side (partial-guide gate)
+ * and client-side (preview render) so they can never disagree.
+ */
+export function moduleOnePreviewReady(
+  guide: PreviewGuide | null | undefined
+): boolean {
+  const mod = guide?.modules?.[0];
+  if (!mod || typeof mod.title !== "string" || !mod.title.trim()) return false;
+  if (containsMetaCopy(mod.title) || isMetaConceptTitle(mod.title)) return false;
+  const concepts = Array.isArray(mod.concepts) ? mod.concepts : [];
+  return concepts.some((c) => {
+    const title = typeof c?.title === "string" ? c.title.trim() : "";
+    if (!title || isMetaConceptTitle(title) || containsMetaCopy(title)) {
+      return false;
+    }
+    const body = [c.formulaOrDefinition, c.explanation]
+      .filter((v): v is string => typeof v === "string")
+      .join(" ")
+      .trim();
+    return body.length >= 40 && !containsMetaCopy(body);
+  });
 }
 
 /** True when the text shows a real numeric calculation: a number
@@ -621,6 +701,26 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
             }
           }
         }
+      }
+      // Wave 43.1 — drop concepts that ARE meta copy: a meta
+      // heading as the title ("Topic scope", "Required input") or
+      // a concept whose teaching fields scrubbed to nothing. The
+      // Module 1 preview rendered exactly these as if they were
+      // readable content. A real concept always keeps a title and
+      // a definition/explanation after scrubbing.
+      if (Array.isArray(m.concepts)) {
+        m.concepts = (m.concepts as Record<string, unknown>[]).filter(
+          (c) => {
+            if (!c || typeof c !== "object") return false;
+            const title = typeof c.title === "string" ? c.title.trim() : "";
+            if (!title || isMetaConceptTitle(title)) return false;
+            const body = [c.formulaOrDefinition, c.explanation, c.example]
+              .filter((v): v is string => typeof v === "string")
+              .join(" ")
+              .trim();
+            return body.length >= 20;
+          }
+        );
       }
       if (Array.isArray(m.practice)) {
         for (const grp of m.practice as Record<string, unknown>[]) {
@@ -1181,6 +1281,37 @@ export function qualityIssues(
         `${trivial} of the ${numeric} worked example${numeric === 1 ? "" : "s"} that calculate${numeric === 1 ? "s" : ""} use only trivial small-number arithmetic (for example 3+5=8) instead of real quantities from the topic — every workedExample must calculate with a measurement, rate, scale, temperature, or other quantity the topic itself uses, with its unit (for example 500 liters × 4 trees = 2,000 liters); bare sums like 3+5=8 do not count`
       );
     }
+  }
+  // Wave 43.1 — meta copy that survived sanitizing (e.g. in a
+  // concept title) triggers repair: the guide must teach the
+  // topic, never narrate its input. Topic-only requests are
+  // written from the model's knowledge of the topic.
+  const metaText = [
+    guide.summary,
+    guide.studyGuide,
+    ...(guide.modules ?? []).flatMap((m) => [
+      m.title,
+      m.intro,
+      ...(m.concepts ?? []).flatMap((c) => [
+        c.title,
+        c.formulaOrDefinition,
+        c.explanation,
+      ]),
+    ]),
+  ]
+    .filter((v): v is string => typeof v === "string")
+    .join("\n");
+  if (
+    containsMetaCopy(metaText) ||
+    (guide.modules ?? []).some((m) =>
+      (m.concepts ?? []).some(
+        (c) => typeof c.title === "string" && isMetaConceptTitle(c.title)
+      )
+    )
+  ) {
+    issues.push(
+      "the guide contains meta copy about its input (for example 'the supplied material gives the topic name only' or 'required input') instead of teaching the topic — rewrite every such part as real teaching content about the topic itself; never mention supplied material, missing notes, or required input"
+    );
   }
   const badMcq = countMcqWithoutDistractorReasons(guide, opts);
   if (badMcq > 0) {

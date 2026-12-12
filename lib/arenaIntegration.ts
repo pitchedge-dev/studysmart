@@ -427,9 +427,12 @@ export function buildRealmSpec(args: {
   requestedCount: number;
 }): { ok: true; spec: BattleArenaGameSpec } | { ok: false; error: string } {
   const catalog = REALM_BY_ID[args.realm];
+  const rawTitle = clampText(args.title || catalog.name, 60) || catalog.name;
   const skeleton = specForRealm(args.realm, {
     ideaId: realmIdeaId(args.realm),
-    title: clampText(args.title || catalog.name, 60) || catalog.name,
+    title: rawTitle.includes(catalog.name)
+      ? rawTitle
+      : clampText(`${catalog.name}: ${rawTitle}`, 60),
     customFlavorText: realmFlavorText(args.realm, args.title),
     winCondition: clampText(catalog.howItPlays, 240),
   });
@@ -438,6 +441,73 @@ export function buildRealmSpec(args: {
     { selectedIdeaId: realmIdeaId(args.realm), requestedCount: args.requestedCount }
   );
   return gate.ok ? { ok: true, spec: gate.spec } : { ok: false, error: gate.error };
+}
+
+/**
+ * Wave 43.1: where a finished creation flow goes. A Realm Idea pick
+ * ALWAYS builds that realm directly from generated questions + the
+ * realm's built-in blueprint flavour (realmFlavorText) — it must
+ * never depend on brainstorm concepts succeeding, whatever entry
+ * opened the flow (the main create entry opens it as "concepts",
+ * which used to swallow the realm pick and dead-end on the
+ * concepts provider error). Only an explicit brainstorm choice
+ * goes through concepts.
+ */
+export function creationRoute(
+  choice: { brainstorm?: boolean; realm?: unknown },
+  pendingKind: string
+): "realm" | "concepts" {
+  void pendingKind;
+  return choice.realm && !choice.brainstorm ? "realm" : "concepts";
+}
+
+export type SoloShopEffect = "hint" | "extra-time" | "streak-shield" | "second-chance";
+export type SoloShopItem = {
+  name: string;
+  description: string;
+  cost: number;
+  effect: SoloShopEffect;
+  effectLabel: string;
+};
+
+const SOLO_SHOP_EFFECTS: Array<{ effect: SoloShopEffect; label: string }> = [
+  { effect: "hint", label: "Removes two wrong answers on this question" },
+  { effect: "extra-time", label: "Adds 15 seconds to this question" },
+  { effect: "streak-shield", label: "Your streak survives your next miss" },
+  { effect: "second-chance", label: "A wrong pick once doesn't lock — try again" },
+];
+
+/**
+ * Solo realm shop: the spec's themed shop upgrades, each mapped to
+ * a real wrapper-level effect (hint / time / streak shield / second
+ * chance), bought with realm points earned from score gains. Falls
+ * back to the realm blueprint flavour when no spec flavour exists.
+ */
+export function soloShopItems(
+  spec: BattleArenaGameSpec | null | undefined,
+  realm: RealmId
+): SoloShopItem[] {
+  const upgrades =
+    spec?.customFlavorText?.shopUpgrades?.length
+      ? spec.customFlavorText.shopUpgrades
+      : realmFlavorText(realm, REALM_BY_ID[realm].name).shopUpgrades;
+  return upgrades.slice(0, 4).map((u, i) => ({
+    name: u.name,
+    description: u.description,
+    cost: Math.max(10, Math.round(u.cost) || 100),
+    effect: SOLO_SHOP_EFFECTS[i % SOLO_SHOP_EFFECTS.length].effect,
+    effectLabel: SOLO_SHOP_EFFECTS[i % SOLO_SHOP_EFFECTS.length].label,
+  }));
+}
+
+export function soloShopCurrencyName(
+  spec: BattleArenaGameSpec | null | undefined,
+  realm: RealmId
+): string {
+  return (
+    spec?.customFlavorText?.currencyName ||
+    realmFlavorText(realm, REALM_BY_ID[realm].name).currencyName
+  );
 }
 
 /** Which realm a locked concept spec plays as (S -> D2 adapter). */

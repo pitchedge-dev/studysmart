@@ -45,6 +45,35 @@ const URL_DEFAULTS: UrlCriteria = {
 
 export const BROWSE_URL_KEYS = Object.keys(BROWSE_URL_SCHEMA);
 
+/**
+ * Wave 43.1 — true when the URL carries any Browse search/filter
+ * state (or the explicit section=browse marker the sync writes
+ * alongside active criteria). The home page uses this on mount and
+ * on popstate: a URL with Browse params must open the Browse
+ * section, never Study Hub — that was the Back-from-guide defect
+ * (params restored, section not). Values are validated through the
+ * same parse, so a hand-edited junk param (?subject=nope) does not
+ * yank the student into Browse.
+ */
+export function hasBrowseUrlParams(search: string): boolean {
+  const params = new URLSearchParams(
+    search.startsWith("?") ? search.slice(1) : search
+  );
+  if (params.get("section") === "browse") return true;
+  const { criteria, vault } = parseBrowseCriteriaUrl(search);
+  return (
+    vault ||
+    criteria.query.trim() !== "" ||
+    criteria.subject !== "all" ||
+    criteria.level !== "all" ||
+    criteria.contentType !== "all" ||
+    criteria.duration !== "all" ||
+    criteria.minQuestions !== 0 ||
+    criteria.verifiedOnly ||
+    criteria.sort !== DEFAULT_CRITERIA.sort
+  );
+}
+
 export function criteriaToUrlRecord(
   criteria: BrowseCriteria,
   vault: boolean
@@ -116,6 +145,13 @@ export function browseCriteriaUrl(
     })
   );
   own.forEach((value, key) => params.set(key, value));
+  // Wave 43.1 — active Browse state carries an explicit
+  // section=browse marker so Back from /guide/[id] (a full route
+  // change) and direct links restore the Browse section itself,
+  // not just the filters. Clear All removes the marker with the
+  // criteria, returning to the bare path.
+  if ([...own.keys()].length > 0) params.set("section", "browse");
+  else if (params.get("section") === "browse") params.delete("section");
   const qs = params.toString();
   return qs ? `${pathname}?${qs}` : pathname;
 }

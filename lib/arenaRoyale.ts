@@ -348,6 +348,13 @@ export function royaleQuestionRequest(
 // Create / join / reconnect / disconnect
 // ---------------------------------------------------------------------------
 
+/** Student-facing join code: always ARENA-XXXXXX, whatever form
+ *  the stored code is in (bare, prefixed, lowercase). */
+export function royaleDisplayCode(joinCode: string): string {
+  const bare = normaliseJoinCode(String(joinCode ?? "")).replace(/^ARENA-/, "");
+  return bare ? `ARENA-${bare}` : "ARENA-??????";
+}
+
 export function createRoyale(input: {
   hostId: string;
   hostName: string;

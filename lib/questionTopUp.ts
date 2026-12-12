@@ -294,6 +294,16 @@ const GLOSSARY_META_PATTERNS = [
   // identifying something in the topic still passes.
   /\bidentif\w*\b[^.]{0,80}\bas the topic\b/i,
   /does not define/i,
+  // Wave 43.1 — Module 1 preview meta copy ("The supplied material
+  // gives the topic name only… Required input: the actual material
+  // is needed before…"). A real definition never talks about its
+  // input this way.
+  /supplied material (gives|provides|contains|includes) (only|just)/i,
+  /(gives|provides|contains) (only|just) the topic name/i,
+  /topic name only/i,
+  /\brequired input\b/i,
+  /actual material is (needed|required)/i,
+  /material is (needed|required) before/i,
 ];
 
 /** Words a definition-about-the-guide is built from — they carry

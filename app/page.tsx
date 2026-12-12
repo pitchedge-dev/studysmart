@@ -308,6 +308,8 @@ import {
   shouldMountOnboardingWizard,
 } from "@/lib/accountModalUx";
 import { sectionFromQueryParam, urlWithoutQueryParam } from "@/lib/homeDeepLinks";
+import { hasBrowseUrlParams } from "@/lib/browseCriteriaUrl";
+import { moduleOnePreviewReady } from "@/lib/guideQuality";
 import {
   pendingCodeFromUrl,
   savePendingClassCode,
@@ -1065,7 +1067,13 @@ export default function Home() {
         stripPendingCodeParams(window.location.href),
       );
     }
-    const linked = sectionFromQueryParam(params.get("section"));
+    // Wave 43.1 — Browse search/filter params (with or without the
+    // explicit section=browse marker) open Browse on cold load /
+    // Back-from-guide reload, with Browse itself restoring the
+    // criteria from the same URL. Plain / stays Study Hub.
+    const linked =
+      sectionFromQueryParam(params.get("section")) ??
+      (hasBrowseUrlParams(window.location.search) ? "browse" : null);
     if (!linked) return;
     // Tasks respects the same gate as the nav — but the gate can
     // only hold once detection has matched a school, which has not
@@ -2343,6 +2351,16 @@ export default function Home() {
         // Tasks is hidden for this user.
         if (s === "tasks" && !showTasksRef.current) return;
         setSection(s as Section);
+        setMenuOpen(false);
+        window.scrollTo({ top: 0 });
+        return;
+      }
+      // Wave 43.1 — untagged entry carrying Browse params (Back
+      // from /guide/[id] to the Browse URL): restore Browse; the
+      // Browse component's own popstate listener re-applies the
+      // search/filters from the URL.
+      if (hasBrowseUrlParams(window.location.search)) {
+        setSection("browse");
         setMenuOpen(false);
         window.scrollTo({ top: 0 });
       }
@@ -6363,7 +6381,10 @@ export default function Home() {
 
           <UploadProgressBar progress={uploadProgress} />
           <ExtractionProgressBar progress={extractionProgress} />
-          {partialGuide?.modules?.[0] && (
+          {/* Wave 43.1 — "Module 1 is ready" only with real readable
+              content; a meta-copy partial shows nothing here and
+              the generating popup/status stays the honest state. */}
+          {partialGuide && moduleOnePreviewReady(partialGuide) && partialGuide.modules?.[0] && (
             <div className="mt-4 rounded-xl border border-brand-100 bg-white p-4" role="status">
               <p className="text-xs font-bold uppercase tracking-wide text-brand-600">
                 {loading

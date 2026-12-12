@@ -32,6 +32,7 @@ import {
   activeRoyalePlayers,
   canRoyaleAnswer,
   recentRoyaleCheers,
+  royaleDisplayCode,
   royaleLeaderboard,
   royalePlayer,
   ROYALE_CHEERS,
@@ -189,7 +190,7 @@ export function ArenaRoyale({
                 smartboard ? "text-6xl text-amber-300" : "text-3xl text-amber-700"
               }`}
             >
-              {state.joinCode}
+              {royaleDisplayCode(state.joinCode)}
             </span>
             {!smartboard && onCopyCode && (
               <button
@@ -211,7 +212,7 @@ export function ArenaRoyale({
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={qrDataUrl}
-            alt={`QR code to join Royale ${state.joinCode}`}
+            alt={`QR code to join Royale ${royaleDisplayCode(state.joinCode)}`}
             className={smartboard ? "h-56 w-56 rounded-2xl bg-white p-2" : "h-32 w-32 rounded-2xl border"}
           />
         )}
@@ -271,14 +272,18 @@ export function ArenaRoyale({
               </button>
               {aliveCount < ROYALE_MIN_PLAYERS && (
                 <span className="text-sm text-slate-500">
-                  Waiting for at least {ROYALE_MIN_PLAYERS} players — share the code or QR.
+                  You are the only player so far — a Royale needs at least{" "}
+                  {ROYALE_MIN_PLAYERS} players to start. Share the code or QR
+                  above; Start unlocks as soon as someone joins. Playing
+                  alone? Use solo vs AI instead.
                 </span>
               )}
             </div>
           )}
           {!smartboard && !isHost && (
             <p className="mt-4 text-sm text-slate-500">
-              Waiting for the host to start…
+              Waiting for the host to start… The host can start once at
+              least {ROYALE_MIN_PLAYERS} players are in the lobby.
             </p>
           )}
         </div>

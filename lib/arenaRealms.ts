@@ -149,7 +149,7 @@ export const REALM_CATALOG: readonly RealmCatalogEntry[] = [
   },
   {
     id: "magma-climb",
-    name: "Magma Climb",
+    name: "Magma Climb / Space Race",
     tagline: "Race up the volcano before it erupts",
     howItPlays:
       "Correct answers race you up the live vertical track and streaks boost your speed. Miss once and you are in a recovery challenge: the next correct answer launches you up, a second miss slips you back.",

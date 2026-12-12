@@ -79,3 +79,55 @@ export function sanitizeBrowseGuideIds(value: unknown): string[] {
   }
   return [...ids];
 }
+
+/**
+ * Validate the browse_meta RPC payload (migration 0074) before it
+ * reaches the client: only requested guide ids / author ids the
+ * caller asked about survive, counts are non-negative integers,
+ * creator flags are strict booleans. Anything malformed returns
+ * null so the route falls back to the table-read path instead of
+ * shipping guessed verification.
+ */
+export function normalizeBrowseMetaPayload(
+  value: unknown,
+  requestedGuideIds: ReadonlySet<string>
+): {
+  favoriteCounts: Record<string, number>;
+  creators: Record<string, BrowseCreatorMeta>;
+} | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (
+    !v.favoriteCounts ||
+    typeof v.favoriteCounts !== "object" ||
+    !v.creators ||
+    typeof v.creators !== "object"
+  ) {
+    return null;
+  }
+  const favoriteCounts: Record<string, number> = {};
+  for (const [id, n] of Object.entries(
+    v.favoriteCounts as Record<string, unknown>
+  )) {
+    if (!requestedGuideIds.has(id)) continue;
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) return null;
+    favoriteCounts[id] = Math.floor(n);
+  }
+  const creators: Record<string, BrowseCreatorMeta> = {};
+  for (const [userId, meta] of Object.entries(
+    v.creators as Record<string, unknown>
+  )) {
+    if (!meta || typeof meta !== "object") return null;
+    const m = meta as Record<string, unknown>;
+    if (typeof m.schoolVerified !== "boolean" || typeof m.teacher !== "boolean") {
+      return null;
+    }
+    creators[userId] = {
+      schoolVerified: m.schoolVerified,
+      // Teacher implies school-verified; never report a teacher
+      // who is not also verified.
+      teacher: m.teacher && m.schoolVerified,
+    };
+  }
+  return { favoriteCounts, creators };
+}

@@ -165,6 +165,11 @@ export default function ArenaRealmStage({
         )}
       </header>
 
+      <p className="mt-2 rounded-xl bg-black/25 px-3 py-1.5 text-xs font-semibold">
+        2D realm stage — live and solo realm games run this synced 2D
+        stage so every screen matches; the 3D world plays in classic
+        Realm games.
+      </p>
       {prompt && (
         <p className="mt-3 rounded-xl bg-white/10 px-3 py-2 text-base font-bold leading-relaxed">
           <MathText text={prompt} />

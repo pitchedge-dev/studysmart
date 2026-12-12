@@ -175,7 +175,12 @@ export default function Browse({
     );
     const current = window.location.pathname + window.location.search;
     if (next !== current) {
-      window.history.replaceState(null, "", next);
+      // Preserve history.state: it carries the {section} tag
+      // goToSection wrote. Nulling it here (the old code) untagged
+      // the Browse entry, so Back from /guide/[id] landed on an
+      // entry the popstate handler ignored — Study Hub with Browse
+      // params in the URL (Wave 43.1 defect 1).
+      window.history.replaceState(window.history.state, "", next);
     }
   }, [criteria, vaultTab]);
 
@@ -199,35 +204,39 @@ export default function Browse({
     }
     setLoading(false);
 
-    // Favorite counts + creator verification come from the server
-    // (favorites/membership RLS hides other people's rows from the
-    // browser client). Best effort: failure disables those two
-    // controls with a plain note, everything else still works.
-    if (pub.length > 0) {
-      setMetaState("loading");
-      try {
-        const res = await fetch("/api/browse/meta", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ guideIds: pub.map((r) => r.id) }),
-        });
-        const data = (await res.json().catch(() => null)) as {
-          ok?: boolean;
-          favoriteCounts?: Record<string, number>;
-          creators?: Record<string, BrowseCreatorMeta>;
-        } | null;
-        if (res.ok && data?.ok) {
-          setFavoriteCounts(data.favoriteCounts ?? {});
-          setCreators(data.creators ?? {});
-          setMetaState("ok");
-        } else {
-          setMetaState("unavailable");
-        }
-      } catch {
+    await loadMeta(pub);
+  }
+
+  // Favorite counts + creator verification come from the server
+  // (favorites/membership RLS hides other people's rows from the
+  // browser client). Failure disables those two controls with a
+  // plain note + Retry, everything else still works.
+  async function loadMeta(rows: StudyGuideRow[]) {
+    if (rows.length === 0) {
+      setMetaState("idle");
+      return;
+    }
+    setMetaState("loading");
+    try {
+      const res = await fetch("/api/browse/meta", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guideIds: rows.map((r) => r.id) }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        favoriteCounts?: Record<string, number>;
+        creators?: Record<string, BrowseCreatorMeta>;
+      } | null;
+      if (res.ok && data?.ok) {
+        setFavoriteCounts(data.favoriteCounts ?? {});
+        setCreators(data.creators ?? {});
+        setMetaState("ok");
+      } else {
         setMetaState("unavailable");
       }
-    } else {
-      setMetaState("idle");
+    } catch {
+      setMetaState("unavailable");
     }
   }
 
@@ -637,7 +646,14 @@ export default function Browse({
         <p className="mt-2 text-xs leading-relaxed text-ink-400">
           Creator verification and popularity counts aren&apos;t available
           right now, so the verified-only filter and Most Popular sort are
-          turned off. Search and the other filters still work.
+          turned off. Search and the other filters still work.{" "}
+          <button
+            type="button"
+            onClick={() => void loadMeta(items)}
+            className="font-semibold text-brand-700 hover:underline"
+          >
+            Retry
+          </button>
         </p>
       )}
 

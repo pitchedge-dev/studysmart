@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabaseServiceRole } from "@/lib/supabase";
+import { getSupabase, getSupabaseServiceRole } from "@/lib/supabase";
 import {
   creatorMetaFromMemberships,
   favoriteCountsFromRows,
+  normalizeBrowseMetaPayload,
   sanitizeBrowseGuideIds,
 } from "@/lib/browseMeta";
 
@@ -28,10 +29,16 @@ import {
  * Privacy: only guides that are actually public are counted or
  * reported, only their authors appear in `creators`, and the
  * response carries booleans and counts only — no names, no school
- * names, no membership details. When the service-role key is not
- * configured the route answers 503 and the UI disables the
- * verified-only filter and Most Popular sort with a plain note,
- * rather than guessing.
+ * names, no membership details.
+ *
+ * Wave 43.1: the preview defect was missing service_role SELECT
+ * grants on study_guides/favorites/school_memberships (42501 on
+ * every read → 503 → toggle disabled). Migration 0074 adds the
+ * grants AND a SECURITY DEFINER browse_meta RPC; this route calls
+ * the RPC through the anon client first so meta no longer depends
+ * on the hand-typed Vercel service key, and falls back to the
+ * service-role table reads. 503 (honest disabled UI + Retry) only
+ * when both paths genuinely fail.
  */
 
 export const dynamic = "force-dynamic";
@@ -64,6 +71,31 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Path 1 (Wave 43.1): SECURITY DEFINER RPC via the anon client —
+  // no service key involved. Missing function (0074 not applied
+  // yet) errors and falls through to the table reads.
+  const anon = getSupabase();
+  if (anon) {
+    const { data, error } = await anon.rpc("browse_meta", {
+      p_guide_ids: guideIds,
+    });
+    if (!error) {
+      const normalized = normalizeBrowseMetaPayload(
+        data,
+        new Set(guideIds)
+      );
+      if (normalized) {
+        return NextResponse.json(
+          { ok: true, ...normalized },
+          { headers: NO_STORE }
+        );
+      }
+    } else {
+      console.error("[browse/meta] rpc failed:", error.message);
+    }
+  }
+
+  // Path 2: service-role table reads (needs the 0074 grants).
   const sb = getSupabaseServiceRole();
   if (!sb) return unavailable();
 

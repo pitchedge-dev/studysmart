@@ -45,6 +45,7 @@ import {
 } from "./ArenaLiveRoom";
 import {
   buildRealmSpec,
+  creationRoute,
   generationPlayerCount,
   oldModeForBand,
   parseBattleCodeInput,
@@ -1518,7 +1519,11 @@ export default function BattleArena({
     liveChoiceRef.current = { choice, kind: "realm" };
     blitzAfterGenerateRef.current = false;
     lieAfterGenerateRef.current = false;
-    if (choice.brainstorm || pending.kind === "concepts") {
+    // Wave 43.1: a realm pick builds THAT realm directly (built-in
+    // blueprint flavour + generated questions) — never through
+    // brainstorm concepts, whatever entry opened the flow. Only an
+    // explicit brainstorm choice needs concepts to succeed.
+    if (creationRoute(choice, pending.kind) === "concepts") {
       void generateConcepts(pending.source, pending.opts);
       return;
     }
@@ -1548,7 +1553,8 @@ export default function BattleArena({
       brainstorm: false,
     };
     setMode("Multiplayer");
-    setGameLength(choice.questionCount);
+    // Wave 43.1: the Royale room's 30 questions are its own state —
+    // never overwrite the creation form's chosen count.
     liveChoiceRef.current = { choice, kind: "royale" };
     void generateFullGame(source, undefined, 30, choice.questionCount);
   }
@@ -1991,7 +1997,9 @@ export default function BattleArena({
           band: choice.band,
           subMode: choice.subMode,
           realm,
-          title: g.title,
+          // Wave 43.1: realm builds are titled for the picked realm,
+          // not a generic merged concept title.
+          title: spec?.title || g.title,
           questions: g.questions,
           spec,
           requestedCount: choice.questionCount,

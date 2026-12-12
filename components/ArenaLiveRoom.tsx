@@ -94,6 +94,7 @@ import {
   createRoyale,
   endRoyale,
   joinRoyale,
+  royalePlayer,
   setRoyalePacing,
   startRoyale,
   type RoyaleCheer,
@@ -121,6 +122,8 @@ import {
   parseEnvelope,
   reconcileReveal,
   royaleFromEnvelope,
+  soloShopCurrencyName,
+  soloShopItems,
   soloRoyaleAiCorrect,
   startRealmEnvelope,
   startRoyaleEnvelope,
@@ -189,7 +192,9 @@ export function ArenaCreationFlow({
     setBand(b);
     setSubMode(sub);
     if (sub === "solo-ai-boss") setRealm("dragons-keep");
-    setStep(2);
+    // Wave 43.1: question count is asked ONCE, in the outer form
+    // (initialCount). This flow no longer re-asks it.
+    setStep(3);
   }
 
   function confirmCount() {
@@ -321,7 +326,7 @@ export function ArenaCreationFlow({
             Pick a realm — or brainstorm a brand-new game idea
           </h3>
           <p className="mt-1 text-sm leading-relaxed text-ink-600">
-            Each realm plays differently. Or let the AI dream up game
+            {count} questions, as set in step 1. Each realm plays differently. Or let the AI dream up game
             ideas from your material and pick your favourite — the
             picked idea is locked in and built exactly as chosen.
           </p>
@@ -336,7 +341,7 @@ export function ArenaCreationFlow({
             />
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={() => setStep(2)} className="btn-secondary">
+            <button type="button" onClick={() => setStep(1)} className="btn-secondary">
               Back
             </button>
             <button
@@ -1046,8 +1051,15 @@ export function ArenaLiveRoom({
       ? snapshot.players.reduce((sum, p) => sum + p.score, 0)
       : null;
 
+  const inGame = snapshot.phase !== "lobby";
   return (
-    <div className="mt-4 space-y-4">
+    <div
+      className={
+        inGame
+          ? "fixed inset-0 z-[70] space-y-4 overflow-y-auto bg-gradient-to-b from-brand-50 to-white p-3 sm:p-5"
+          : "mt-4 space-y-4"
+      }
+    >
       {/* Sticky battle-code banner (lobby) / pinned corner code (game) */}
       <div className="sticky top-2 z-20 flex flex-wrap items-center gap-3 rounded-2xl border-2 border-brand-300 bg-white/95 p-3 shadow-lift backdrop-blur">
         <div className="min-w-0">
@@ -1499,6 +1511,12 @@ export function ArenaSoloRealm({
   const [picked, setPicked] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [spent, setSpent] = useState(0);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const [streakShield, setStreakShield] = useState(false);
+  const [secondChance, setSecondChance] = useState(false);
+  const [displayStreak, setDisplayStreak] = useState(0);
   const secondsPerQuestion = pacingForBand("solo", launch.subMode).questionSeconds;
   const [timeLeft, setTimeLeft] = useState(secondsPerQuestion);
   const startedAtRef = useRef(Date.now());
@@ -1540,6 +1558,20 @@ export function ArenaSoloRealm({
   function pick(option: string) {
     if (!question || picked !== null || paused) return;
     const correct = option === question.correctAnswer;
+    if (!correct && secondChance && option !== "__timeout__") {
+      setSecondChance(false);
+      setRemoved((r) => [...r, option]);
+      setNote("Second chance used — that pick didn't lock. Try again!");
+      playArenaSound("wrong", false);
+      return;
+    }
+    setDisplayStreak((s) =>
+      correct ? s + 1 : streakShield ? s : 0
+    );
+    if (!correct && streakShield) {
+      setStreakShield(false);
+      setNote("Streak shield used — your streak survives that miss.");
+    }
     const speedMs = Math.max(
       0,
       Date.now() - startedAtRef.current - pausedTotalRef.current
@@ -1560,6 +1592,7 @@ export function ArenaSoloRealm({
 
   function next() {
     setPicked(null);
+    setRemoved([]);
     setNote(null);
     setTimeLeft(secondsPerQuestion);
     startedAtRef.current = Date.now();
@@ -1567,12 +1600,50 @@ export function ArenaSoloRealm({
     setIndex((i) => i + 1);
   }
 
+  const shopItems = soloShopItems(launch.spec, launch.realm);
+  const currencyName = soloShopCurrencyName(launch.spec, launch.realm);
+  const balance = Math.max(0, (state.score.you ?? 0) - spent);
+  function buy(item: (typeof shopItems)[number]) {
+    if (balance < item.cost || picked !== null || finished) return;
+    setSpent((s) => s + item.cost);
+    if (item.effect === "hint" && question) {
+      const wrong = question.options.filter(
+        (o) => o !== question.correctAnswer && !removed.includes(o)
+      );
+      setRemoved((r) => [...r, ...wrong.slice(0, 2)]);
+    } else if (item.effect === "extra-time") {
+      setTimeLeft((t) => t + 15);
+    } else if (item.effect === "streak-shield") {
+      setStreakShield(true);
+    } else if (item.effect === "second-chance") {
+      setSecondChance(true);
+    }
+    setNote(`${item.name} bought — ${item.effectLabel}.`);
+    setShopOpen(false);
+  }
   return (
-    <div className="mt-4 space-y-4">
+    <div className="fixed inset-0 z-[70] space-y-4 overflow-y-auto bg-gradient-to-b from-brand-50 to-white p-3 sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-extrabold tracking-tight">
           {launch.title} — {REALM_BY_ID[launch.realm].name}
         </h3>
+        <span className="chip" aria-label={`Streak ${displayStreak}`}>
+          🔥 Streak {displayStreak}
+        </span>
+        <span className="chip">
+          {balance} {currencyName}
+        </span>
+        {!finished && (
+          <button
+            type="button"
+            onClick={() => setShopOpen((o) => !o)}
+            className="btn-secondary px-3 py-1.5 text-sm"
+            aria-expanded={shopOpen}
+          >
+            🛒 Shop
+          </button>
+        )}
+        <span className="chip">Solo game — no join code needed</span>
         <span className="chip">
           {launch.subMode === "solo-speed-run" ? "Speed Run" : "AI Boss"} · solo
         </span>
@@ -1614,6 +1685,31 @@ export function ArenaSoloRealm({
         }}
       />
       {note && <p className="text-sm font-semibold text-amber-800">{note}</p>}
+      {shopOpen && !finished && (
+        <div className="rounded-2xl border border-brand-200 bg-white p-4" aria-label="Power-up shop">
+          <h4 className="text-base font-extrabold">
+            {REALM_BY_ID[launch.realm].name} shop — {balance} {currencyName} to spend
+          </h4>
+          <p className="mt-0.5 text-xs text-ink-500">
+            Earned from your score as you play; spending never lowers your score.
+          </p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {shopItems.map((item) => (
+              <button
+                key={item.name}
+                type="button"
+                disabled={balance < item.cost || picked !== null}
+                onClick={() => buy(item)}
+                className="rounded-2xl border border-ink-100 bg-ink-50 p-3 text-left disabled:opacity-50"
+              >
+                <span className="block text-sm font-extrabold">{item.name} · {item.cost} {currencyName}</span>
+                <span className="mt-0.5 block text-xs text-ink-600">{item.description}</span>
+                <span className="mt-1 block text-xs font-bold text-brand-700">{item.effectLabel}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {finished ? (
         <div className="rounded-2xl border border-ink-100 bg-white p-5 text-center">
@@ -1648,9 +1744,9 @@ export function ArenaSoloRealm({
                 <button
                   key={option}
                   type="button"
-                  disabled={picked !== null || paused}
+                  disabled={picked !== null || paused || removed.includes(option)}
                   onClick={() => pick(option)}
-                  className={`option-btn ${
+                  className={`option-btn ${removed.includes(option) ? "opacity-40 line-through" : ""} ${
                     picked !== null && isCorrect
                       ? "option-correct arena-flash"
                       : picked !== null && isPicked
@@ -1817,6 +1913,32 @@ export function ArenaRoyaleSolo({
     setState(next);
     playArenaSound(correct ? "correct" : "wrong", false);
   }
+
+  // Wave 43.1: after elimination the AI battle keeps going without
+  // you — rounds advance on a timer so you can spectate + cheer
+  // until a Final Champion is crowned.
+  const meSpectating =
+    state?.phase === "live" && royalePlayer(state, meId)?.role === "spectator";
+  useEffect(() => {
+    if (!meSpectating) return;
+    const id = setInterval(() => {
+      setState((prev) => {
+        if (!prev || prev.phase !== "live") return prev;
+        let next = prev;
+        const round = next.seq + 1;
+        for (const ai of SOLO_ROYALE_AI) {
+          next = answerRoyale(next, {
+            playerId: ai.id,
+            questionId: `spectate-${round}-${ai.id}`,
+            correct: soloRoyaleAiCorrect(ai.id, ai.skill, round),
+            nowMs: Date.now(),
+          }).state;
+        }
+        return next;
+      });
+    }, 3500);
+    return () => clearInterval(id);
+  }, [meSpectating]);
 
   const current = queue[0];
   return (

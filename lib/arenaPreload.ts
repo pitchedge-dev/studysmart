@@ -34,9 +34,41 @@ export type ArenaPreloadStep = { id: string; label: string };
 
 /** Ordered build steps for one realm preload. Labels are student-facing
  *  loading copy; ids are stable for progress accounting. */
+const THEME_DISPLAY: Record<string, string> = {
+  cyber_vault: "Crystal Vault",
+  fantasy_castle: "Dragon's Keep",
+  space_station: "Space Station",
+  volcano_island: "Magma Climb / Space Race",
+  underwater_lab: "Underwater Lab",
+  neon_city: "Cyber Factory",
+};
+const MECHANIC_DISPLAY: Record<string, string> = {
+  mystery_chest_heist: "vault heist",
+  tower_defense_waves: "boss raid",
+  factory_tycoon_upgrades: "factory",
+  vertical_race_climb: "climb race",
+  boss_hp_raid: "boss raid",
+  "crystal-vault": "vault heist",
+  "dragons-keep": "boss raid",
+  "cyber-factory": "factory",
+  "magma-climb": "climb race",
+};
+
+/** Themed display name for a theme/mechanic codename — loading copy
+ *  must never leak internal ids like "mystery_chest_heist". */
+export function arenaDisplayName(codename: string): string {
+  const key = String(codename ?? "").trim();
+  return (
+    THEME_DISPLAY[key] ??
+    MECHANIC_DISPLAY[key] ??
+    key.replace(/[_-]+/g, " ").trim() ??
+    "arena"
+  );
+}
+
 export function arenaPreloadSteps(theme: string, mechanic: string): ArenaPreloadStep[] {
-  const t = String(theme ?? "").trim() || "arena";
-  const m = String(mechanic ?? "").trim() || "game";
+  const t = arenaDisplayName(theme) || "arena";
+  const m = arenaDisplayName(mechanic) || "game";
   const steps: ArenaPreloadStep[] = [
     { id: "theme-materials", label: `Painting the ${t} world` },
     { id: "mechanic-props", label: `Placing the ${m} pieces` },
