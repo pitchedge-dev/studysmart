@@ -5,6 +5,7 @@ import { BookOpen, Layers, Loader2, RotateCcw, Zap } from "lucide-react";
 import { listMyGuides, type StudyGuideRow } from "@/lib/supabase";
 import BlitzMode from "@/components/BlitzMode";
 import { recordActivityNow } from "@/lib/activity";
+import { recordStudyPactActivity } from "@/lib/studyPactClient";
 import {
   SM2_QUALITY,
   sm2Schedule,
@@ -179,6 +180,8 @@ export default function Flashcards({ userId }: { userId: string | null }) {
         : `Next review in ${nextIntervalDays} day${nextIntervalDays === 1 ? "" : "s"} (${nextReviewAt}).`
     );
     setDoneCount((n) => n + 1);
+    // Study Pact: each graded card is one real flashcard review.
+    if (userId) recordStudyPactActivity("flashcards");
     setFlipped(false);
     // Missed terms resurface: Again/Hard go to the back of the queue.
     const rest = queue.slice(1);

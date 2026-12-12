@@ -76,6 +76,7 @@ import {
   type GuideProgressSnapshot,
 } from "@/lib/guideProgress";
 import { recordActivityNow } from "@/lib/activity";
+import { recordStudyPactActivity } from "@/lib/studyPactClient";
 import { MasteryBadge, MasterySummary } from "./MasteryBadge";
 import StudyPlan from "./StudyPlan";
 import ExplainButtons from "./ExplainButtons";
@@ -1920,9 +1921,12 @@ export default function GuideView({
                         moduleTitle={mod.title}
                         questions={mod.checkpoint.questions}
                         onAnswer={recordAnswer}
-                        onFinish={() =>
-                          recordActivityNow("section", { userId })
-                        }
+                        onFinish={() => {
+                          recordActivityNow("section", { userId });
+                          // Study Pact: finished module checkpoint.
+                          if (userId)
+                            recordStudyPactActivity("guide_module");
+                        }}
                         onProgress={(answered, correct) =>
                           setCheckpointByModule((prev) => ({
                             ...prev,

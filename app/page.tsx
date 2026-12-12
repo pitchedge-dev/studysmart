@@ -154,7 +154,8 @@ import ReviewQueue, { BrainSaverDrip } from "@/components/ReviewQueue";
 import FocusTimer, { FOCUS_TIMER_STORAGE_KEY } from "@/components/FocusTimer";
 import PomodoroPill from "@/components/PomodoroPill";
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
-import StudyBuddyPact from "@/components/StudyBuddyPact";
+import { StudyPactCard, StudyPactTopBanner } from "@/components/StudyPact";
+import { recordStudyPactActivity } from "@/lib/studyPactClient";
 import GuideExtras from "@/components/GuideExtras";
 import FloatingCalculator from "@/components/FloatingCalculator";
 import WorksheetSection from "@/components/WorksheetSection";
@@ -5670,6 +5671,13 @@ export default function Home() {
             : undefined
         }
       >
+      {/* Study Pact top notifications (Wave 43 Job B): incoming pact
+          requests (Accept Pact / Decline in-banner), friend-finished
+          and streak-at-risk alerts — the same big bold surface as the
+          Friends incoming friend-request alert, at the top of every
+          section. Renders nothing when there is nothing to show. */}
+      {user && <StudyPactTopBanner key={user.id} userId={user.id} />}
+
       {/* Wave 35 Job B — pending teacher waiting state, in flow at
           the top of home (never a fixed overlay covering content):
           the request is with a School Admin and the Teacher Portal
@@ -5982,6 +5990,8 @@ export default function Home() {
               completedSessions={activity.totalFocusSessions}
               onFocusComplete={(tabLocked) => {
                 activity.recordFocusSession(tabLocked);
+                // Study Pact: a completed Pomodoro is real progress.
+                recordStudyPactActivity("pomodoro");
                 setCelebration(
                   tabLocked
                     ? "Focus session done — +50 XP (Tab-Lock!)"
@@ -6002,9 +6012,14 @@ export default function Home() {
           <div id="panic-mode">
             <PanicMode facts={hubPanicFacts} />
           </div>
-          {/* Study Buddy Daily Check-In Pact (Batch 4, B1) */}
+          {/* Study Pact (Wave 43 Job B): friends-only daily goal,
+              tracked from real activity — replaces the old manual
+              check-in Study Buddy Pact card. */}
           <div id="study-buddy">
-            <StudyBuddyPact />
+            <StudyPactCard
+              key={user?.id ?? "signed-out"}
+              userId={user?.id ?? null}
+            />
           </div>
           {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
               (item 3) — on the Study Hub, next to the focus timer. */}
@@ -7159,6 +7174,10 @@ export default function Home() {
                           }
                           onFinish={(score) => {
                             activity.recordSectionCompleted();
+                            // Study Pact: a finished module checkpoint
+                            // is real progress (final review has no
+                            // onFinish and never counts).
+                            recordStudyPactActivity("guide_module");
                             setBestScores((prev) => ({
                               ...prev,
                               [mod.moduleNumber]: Math.max(
@@ -7822,7 +7841,14 @@ export default function Home() {
       {section === "friends" && (
         <section className="mt-8 animate-fade-up">
           {user ? (
-            <Friends user={user} onFriendsChanged={setFriends} />
+            <>
+              <Friends user={user} onFriendsChanged={setFriends} />
+              {/* Study Pact entry point in Friends too (Wave 43
+                  Job B) — same card as the Study Hub. */}
+              <div className="mt-4">
+                <StudyPactCard key={user.id} userId={user.id} />
+              </div>
+            </>
           ) : (
             <EmptyState
               icon={<Users className="h-6 w-6" />}
