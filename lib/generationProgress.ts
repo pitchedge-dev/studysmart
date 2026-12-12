@@ -116,6 +116,18 @@ export type GenerationProgressEvent =
     }
   | { type: "checking" }
   | {
+      type: "partial-guide";
+      /** Staged delivery (Wave 43 Job R): the sanitized core guide
+       *  as soon as it lands, BEFORE repair/top-up finish, so
+       *  Module 1 is readable while questions are still being
+       *  generated. Real generated sections only — the final
+       *  `done` guide replaces it. */
+      guide: unknown;
+      /** Real counts in this partial guide. */
+      modules: number;
+      questions: number;
+    }
+  | {
       type: "repair-start";
       model: string;
     }
@@ -127,11 +139,15 @@ export type GenerationProgressEvent =
   | {
       type: "topup-start";
       model: string;
+      /** Real question count before this batch (Wave 43 Job R). */
+      questionsSoFar?: number;
     }
   | {
       type: "topup-done";
       /** How many fresh questions the top-up pass actually added. */
       added: number;
+      /** Real question count after this batch. */
+      questionsSoFar?: number;
     }
   | {
       type: "done";
@@ -274,7 +290,7 @@ export function applyProgressEvent(
         label:
           event.shape === "simplified"
             ? `${serviceName} is building a shorter guide (attempt ${event.attempt} of ${event.totalAttempts})…`
-            : `${serviceName} is building your guide (attempt ${event.attempt} of ${event.totalAttempts})…`,
+            : `${serviceName} is building modules (attempt ${event.attempt} of ${event.totalAttempts})…`,
         detail:
           event.attempt <= 1
             ? "Sending your topic and waiting for the first reply."
@@ -335,6 +351,15 @@ export function applyProgressEvent(
         done: false,
       };
     }
+    case "partial-guide": {
+      return {
+        ...prev,
+        percent: atLeast(CHECKING_PERCENT),
+        label: "Module 1 is ready — building the rest of your guide…",
+        detail: `${event.modules} module${event.modules === 1 ? "" : "s"} and ${event.questions} questions so far. Start reading while the remaining questions are generated.`,
+        done: false,
+      };
+    }
     case "repair-start": {
       return {
         ...prev,
@@ -362,9 +387,11 @@ export function applyProgressEvent(
       return {
         ...prev,
         percent: atLeast(TOPUP_START_PERCENT),
-        label: `${serviceName} is adding more practice questions…`,
+        label: `${serviceName} is generating 20+ questions…`,
         detail:
-          "Your guide came back with fewer than 20 questions, so we are writing the missing ones from the same material.",
+          typeof event.questionsSoFar === "number"
+            ? `${event.questionsSoFar} questions so far — writing the missing ones from the same material.`
+            : "Your guide came back with fewer than 20 questions, so we are writing the missing ones from the same material.",
         done: false,
       };
     }
@@ -374,7 +401,7 @@ export function applyProgressEvent(
         percent: atLeast(TOPUP_DONE_PERCENT),
         label:
           event.added > 0
-            ? `Added ${event.added} more practice question${event.added === 1 ? "" : "s"} — finishing up…`
+            ? `Added ${event.added} more practice question${event.added === 1 ? "" : "s"}${typeof event.questionsSoFar === "number" ? ` (${event.questionsSoFar} so far)` : ""} — finishing up…`
             : "No extra questions landed — finishing up…",
         detail:
           event.added > 0

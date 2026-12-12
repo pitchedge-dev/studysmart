@@ -102,6 +102,11 @@ export type GenerateRequestBody = {
 export async function streamGenerate(args: {
   body: GenerateRequestBody;
   onProgress: (event: GenerationProgressEvent) => void;
+  /** Staged delivery (Wave 43 Job R): called with the sanitized
+   *  core guide as soon as it lands, before repair/top-up finish,
+   *  so Module 1 is readable early. The resolved final guide
+   *  replaces it. */
+  onPartial?: (guide: unknown) => void;
 }): Promise<unknown> {
   // Signed-in users send their session token so the route can resolve
   // the plan and count server-side usage (see lib/authedFetch.ts);
@@ -136,6 +141,7 @@ export async function streamGenerate(args: {
     const data = await res.json();
     return data;
   }
+  let partialGuide: unknown = null;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -157,7 +163,18 @@ export async function streamGenerate(args: {
           args.onProgress(event);
           return event.guide;
         }
-        if (event.type === "error") throw new Error(event.message);
+        if (event.type === "partial-guide") {
+          partialGuide = event.guide;
+          args.onPartial?.(event.guide);
+        }
+        if (event.type === "error") {
+          // Honest error + retry keeping generated sections: the
+          // partial guide rides on the error so the UI can keep
+          // showing what was actually built.
+          const err = new Error(event.message) as Error & { partialGuide?: unknown };
+          if (partialGuide) err.partialGuide = partialGuide;
+          throw err;
+        }
         args.onProgress(event);
       }
     }
@@ -170,7 +187,9 @@ export async function streamGenerate(args: {
   }
   // Stream ended with no done and no error event — the connection
   // dropped mid-generation.
-  throw new Error(
+  const dropped = new Error(
     "The connection dropped while your guide was building. Please try again."
-  );
+  ) as Error & { partialGuide?: unknown };
+  if (partialGuide) dropped.partialGuide = partialGuide;
+  throw dropped;
 }

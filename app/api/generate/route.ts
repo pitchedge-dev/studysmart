@@ -54,7 +54,7 @@ import {
 // Dec 1–3 mega-spec: 20-question floor, 2 curveball questions, and
 // strict source grounding — the prompt states them, missingParts
 // checks them, and the repair pass fixes them (see below).
-import { curveballPrompt, hasCurveballs } from "@/lib/curveball";
+import { curveballPrompt, hasCurveballs, multiStepApplicationCount } from "@/lib/curveball";
 import {
   countGuideQuestions,
   missingQuestionCount,
@@ -329,6 +329,12 @@ function missingParts(
   }
   if (!hasCurveballs(core.curveballQuestions)) {
     missing.push("missing the 2 curveball application questions");
+  } else if (multiStepApplicationCount(core.curveballQuestions) < 2) {
+    // Wave 43 Job R: both application questions must be multi-step
+    // (explanation chains >=2 steps), not one-step recall.
+    missing.push(
+      "the 2 application questions must be multi-step (each explanation chaining at least two steps)"
+    );
   }
   if (opts.extractConcepts && (core.keyConcepts?.length ?? 0) === 0)
     missing.push("no key concepts");
@@ -978,6 +984,25 @@ export async function POST(req: NextRequest) {
     // The core guide landed — the self-check (and a possible repair)
     // is now running. This is a real milestone the popup can show.
     progress.emit({ type: "checking" });
+    // Wave 43 Job R staged delivery: the sanitized core guide is
+    // real, readable content NOW — stream it before the repair /
+    // top-up passes so Module 1 is on screen while questions are
+    // still generated (target: readable ~3s after extraction ends;
+    // the core model call is the long pole, repair/top-up no longer
+    // block first read). Moderation still gates the FINAL guide;
+    // the partial is the same sanitized core the final is built
+    // from, and the client replaces it on `done`.
+    if (
+      (core.modules?.length ?? 0) > 0 &&
+      moderateText(JSON.stringify(core), tier).ok
+    ) {
+      progress.emit({
+        type: "partial-guide",
+        guide: core,
+        modules: core.modules?.length ?? 0,
+        questions: countGuideQuestions(core).total,
+      });
+    }
 
     // Cheap self-check: a guide that came back missing required parts
     // or failing a quality rule is repaired once instead of shipped
@@ -1138,6 +1163,7 @@ export async function POST(req: NextRequest) {
             progress.emit({
               type: "topup-start",
               model: modelLabel(topUpModel),
+              questionsSoFar: countGuideQuestions(topUpGuide).total,
             });
             const { system, user } = topUpPrompt(topUpGuide, needed);
             // Wave 10: the top-up questions are generated after the core
@@ -1190,7 +1216,11 @@ export async function POST(req: NextRequest) {
             );
           }
         }
-        progress.emit({ type: "topup-done", added: placedInBatch });
+        progress.emit({
+          type: "topup-done",
+          added: placedInBatch,
+          questionsSoFar: countGuideQuestions(topUpGuide).total,
+        });
         if (placedInBatch === 0) break;
       }
       core = topUpGuide;

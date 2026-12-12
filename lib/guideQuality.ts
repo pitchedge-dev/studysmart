@@ -1,5 +1,6 @@
 import type { GuideJson } from "./guideSchema";
 import { missingQuestionCount } from "./questionCount";
+import { labelCurveballs, type CurveballQuestion } from "./curveball";
 import {
   containsMetaDefinition,
   isTautologicalGlossaryEntry,
@@ -270,6 +271,62 @@ type McqLike = {
   whyWrong?: unknown;
 };
 
+/**
+ * Wave 43 Job R — deterministic answer-key verification. Explicit
+ * arithmetic stated in a question/explanation ("6 × 7 = 41",
+ * "10% of 500 = 60") is recomputed; a mismatch means the key or its
+ * step explanation is wrong, and the question is dropped by
+ * sanitizeGuide so the top-up pass replaces it — a wrong key never
+ * ships. Only unambiguous `number op number = number` claims are
+ * checked (variables, ranges and approximations are left alone);
+ * rounding to the stated precision is allowed.
+ */
+export function arithmeticClaimsHold(text: string): boolean {
+  if (!text) return true;
+  const num = (raw: string) => Number(raw.replace(/,/g, ""));
+  const close = (got: number, stated: number) =>
+    Math.abs(got - stated) <= Math.max(0.51, Math.abs(stated) * 0.01);
+  const bin = /(-?\d[\d,]*(?:\.\d+)?)\s*([+\-−×x*÷/])\s*(-?\d[\d,]*(?:\.\d+)?)\s*=\s*(-?\d[\d,]*(?:\.\d+)?)/g;
+  for (const m of text.matchAll(bin)) {
+    const a = num(m[1]); const b = num(m[3]); const stated = num(m[4]);
+    // "1914-1918 = 4 years" is a span, not a subtraction claim.
+    if ((m[2] === "-" || m[2] === "−") && a >= 1000 && a <= 2099 && b >= 1000 && b <= 2099)
+      continue;
+    // "x" between numbers can be a dimension ("3 x 4 = 12" is still
+    // multiplication); a bare "-" date range has no "=" so is safe.
+    let got: number;
+    switch (m[2]) {
+      case "+": got = a + b; break;
+      case "-": case "−": got = a - b; break;
+      case "÷": case "/": if (b === 0) continue; got = a / b; break;
+      default: got = a * b;
+    }
+    if (!close(got, stated)) return false;
+  }
+  const pct = /(\d[\d,]*(?:\.\d+)?)\s*%\s+of\s+(\d[\d,]*(?:\.\d+)?)\s*=\s*(-?\d[\d,]*(?:\.\d+)?)/gi;
+  for (const m of text.matchAll(pct)) {
+    if (!close((num(m[1]) / 100) * num(m[2]), num(m[3]))) return false;
+  }
+  return true;
+}
+
+/** A question's key verifies when: the answer matches exactly one
+ *  option (normalised duplicates make it ambiguous), an explanation
+ *  with at least one step exists, and every explicit arithmetic
+ *  claim in question+explanation recomputes correctly. */
+export function questionKeyVerifies(q: McqLike): boolean {
+  if (!Array.isArray(q.options) || typeof q.correctAnswer !== "string") return false;
+  const normed = (q.options as unknown[]).map((o) =>
+    typeof o === "string" ? norm(o) : "",
+  );
+  if (new Set(normed).size !== normed.length) return false;
+  if (normed.filter((o) => o === norm(q.correctAnswer as string)).length !== 1)
+    return false;
+  if (typeof q.explanation !== "string" || !q.explanation.trim()) return false;
+  const text = `${typeof q.question === "string" ? q.question : ""} ${q.explanation}`;
+  return arithmeticClaimsHold(text);
+}
+
 /** A question is usable only if it has a real question, 3–4 options,
  *  and a correct answer that matches one of them. Anything else is
  *  dropped — an unscorable question is worse than no question.
@@ -284,6 +341,10 @@ function isUsableMcq(q: McqLike, topic?: string): boolean {
   if (typeof q.correctAnswer !== "string" || !q.correctAnswer.trim())
     return false;
   if (!q.options.some((o) => o === q.correctAnswer)) return false;
+  // Wave 43 Job R: wrong/ambiguous keys and wrong step arithmetic
+  // are dropped here; top-up replaces the slot with a fresh question.
+  if (typeof q.explanation === "string" && q.explanation.trim() && !questionKeyVerifies(q))
+    return false;
   if (
     typeof topic === "string" &&
     isTautologicalQuestion(q.question, q.correctAnswer, topic)
@@ -664,6 +725,12 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
         !containsMetaDefinition(q.answer as string)
       );
     }) as never;
+    // Wave 43 Job R: a curveball whose step arithmetic is wrong is
+    // dropped (repair/top-up refills); survivors earn the
+    // "Multi-step Application" label only with >=2 chained steps.
+    g.curveballQuestions = (g.curveballQuestions as Record<string, unknown>[]).filter(
+      (q) => arithmeticClaimsHold(`${q.question ?? ""} ${q.explanation ?? ""}`),
+    ) as never;
     for (const q of g.curveballQuestions as Record<string, unknown>[]) {
       if (typeof q.explanation === "string") {
         q.explanation = stripRefusalSentences(q.explanation as string);
@@ -672,6 +739,9 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
         q.hint = stripRefusalSentences(q.hint as string);
       }
     }
+    g.curveballQuestions = labelCurveballs(
+      g.curveballQuestions as unknown as CurveballQuestion[],
+    ) as never;
   }
 
   return g as T;

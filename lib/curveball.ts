@@ -24,7 +24,53 @@ export type CurveballQuestion = {
   answer: string;
   /** Why the answer works, step by step, connecting back to the fundamentals. */
   explanation: string;
+  /** Wave 43 Job R: "Multi-step Application" when the explanation
+   *  genuinely chains at least two steps (labelCurveballs). */
+  label?: string;
 };
+
+/** The label shown on a verified multi-step application question. */
+export const MULTI_STEP_APPLICATION_LABEL = "Multi-step Application";
+
+/** Count chained reasoning steps in an explanation: explicit
+ *  "Step 1/2" markers, else sentences. A one-sentence explanation
+ *  is not multi-step however it is labelled. */
+export function explanationStepCount(explanation: string): number {
+  const text = (explanation ?? "").trim();
+  if (!text) return 0;
+  const markers = text.match(/\bstep\s*\d+/gi);
+  if (markers && markers.length >= 2) return markers.length;
+  return text.split(/(?<=[.!?])\s+/).filter((x) => x.trim().length > 0).length;
+}
+
+/** True when this curveball is a genuine multi-step application:
+ *  real question/answer and an explanation chaining >=2 steps. */
+export function isMultiStepApplication(q: CurveballQuestion): boolean {
+  return (
+    q.question?.trim().length > 0 &&
+    q.answer?.trim().length > 0 &&
+    explanationStepCount(q.explanation ?? "") >= 2
+  );
+}
+
+/** Label verified multi-step curveballs; strip the label from any
+ *  that do not earn it. Never invents steps — labelling only. */
+export function labelCurveballs<T extends CurveballQuestion>(
+  questions: T[],
+): (T & { label?: string })[] {
+  return questions.map((q) =>
+    isMultiStepApplication(q)
+      ? { ...q, label: MULTI_STEP_APPLICATION_LABEL }
+      : { ...q, label: undefined },
+  );
+}
+
+/** How many labelled multi-step application questions (floor: 2). */
+export function multiStepApplicationCount(
+  questions: CurveballQuestion[] | undefined,
+): number {
+  return (questions ?? []).filter(isMultiStepApplication).length;
+}
 
 /** Exactly 2 curveball questions per guide — no more, no fewer. */
 export const CURVEBALL_COUNT = 2;
@@ -39,8 +85,10 @@ export function curveballPrompt(): string {
     `guide, never a trick question, and never a problem that needs information the student ` +
     `was not given. Each curveball question has: question (the full problem), skill (the ` +
     `fundamental it tests, in a few words), hint (a nudge toward the approach, never the ` +
-    `answer), answer (the correct answer), and explanation (why it works, step by step, ` +
-    `connecting back to the fundamentals).`
+    `answer), answer (the correct answer), and explanation (why it works, chaining ` +
+    `at least TWO steps where the result of the first step feeds the second — these ` +
+    `are multi-step application questions, never one-step recall — connecting back ` +
+    `to the fundamentals).`
   );
 }
 

@@ -34,6 +34,7 @@
 
 import {
   compressionStepsForBatch,
+  nextCompressionStepIndex,
   perImageBudgetChars,
 } from "./imageBatch100";
 
@@ -73,10 +74,37 @@ export const MAX_IMAGE_BYTES = Number.POSITIVE_INFINITY;
  *  client chunks sends under this; a forged/oversized single
  *  request gets a plain error, never a silent drop. */
 export const MAX_ATTACHMENT_BATCH_CHARS = 3_800_000;
-/** Images are downscaled to at most this many px on the long edge. */
-export const MAX_IMAGE_LONG_EDGE = 1024;
-/** JPEG quality for the resized image (0.8). */
-export const IMAGE_JPEG_QUALITY = 0.8;
+/** Images are downscaled to at most this many px on the long edge
+ *  (Wave 43 Job R: 1600 for typical batches; larger batches step
+ *  down per COMPRESSION_TABLE in lib/imageBatch100.ts). */
+export const MAX_IMAGE_LONG_EDGE = 1600;
+/** Encode quality for the resized image (~82%, Wave 43 Job R). */
+export const IMAGE_JPEG_QUALITY = 0.82;
+
+/** Preferred encode format given canvas WebP support (Wave 43 Job
+ *  R): WebP at the same quality is materially smaller than JPEG for
+ *  photos of notes; JPEG is the fallback where canvas cannot encode
+ *  WebP. Pure so the choice is testable. */
+export function preferredImageFormat(webpSupported: boolean): "image/webp" | "image/jpeg" {
+  return webpSupported ? "image/webp" : "image/jpeg";
+}
+
+let webpSupportCache: boolean | null = null;
+/** Probe canvas WebP encoding once. Some browsers silently return
+ *  a PNG data URL for an unsupported type — that would explode the
+ *  payload — so support means the returned URL really is WebP. */
+export function canvasSupportsWebP(): boolean {
+  if (webpSupportCache !== null) return webpSupportCache;
+  try {
+    const probe = document.createElement("canvas");
+    probe.width = 1;
+    probe.height = 1;
+    webpSupportCache = probe.toDataURL("image/webp").startsWith("data:image/webp");
+  } catch {
+    webpSupportCache = false;
+  }
+  return webpSupportCache;
+}
 /** Thumbnails for the keyless vision providers (Dec 5, photo-path
  *  expansion): Pollinations' free tier caps the WHOLE prompt at
  *  16,000 chars, so a full 1024px photo (~100KB base64) can never
@@ -413,8 +441,10 @@ export async function resizeImageToDataUrl(
   // step's output is returned as-is; the server cap error then
   // names the file plainly.
   const targetChars = perImageBudgetChars(batchCount);
+  const steps = compressionStepsForBatch(batchCount);
   let last = "";
-  for (const step of compressionStepsForBatch(batchCount)) {
+  for (let stepIndex = 0; stepIndex < steps.length; ) {
+    const step = steps[stepIndex];
     const longest = Math.max(img.naturalWidth, img.naturalHeight);
     const scale = longest > step.maxLongEdge ? step.maxLongEdge / longest : 1;
     const width = Math.max(1, Math.round(img.naturalWidth * scale));
@@ -425,8 +455,18 @@ export async function resizeImageToDataUrl(
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("That image couldn't be opened.");
     ctx.drawImage(img, 0, 0, width, height);
-    last = canvas.toDataURL("image/jpeg", step.quality);
+    const format = preferredImageFormat(canvasSupportsWebP());
+    last = canvas.toDataURL(format, step.quality);
+    // Belt-and-braces: if the browser ignored the format (PNG
+    // fallback), re-encode as JPEG — never ship a PNG photo.
+    if (!last.startsWith(`data:${format}`)) {
+      last = canvas.toDataURL("image/jpeg", step.quality);
+    }
     if (last.length <= targetChars) return last;
+    // Jump down the ladder by predicted size instead of encoding
+    // every rung (Wave 43 Job R).
+    if (stepIndex >= steps.length - 1) break;
+    stepIndex = nextCompressionStepIndex(steps, stepIndex, last.length, targetChars);
   }
   return last;
 }

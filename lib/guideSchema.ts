@@ -318,6 +318,10 @@ export const CurveballQuestionSchema = z.object({
     .describe(
       "Why the answer works, step by step, connecting back to the fundamentals the guide taught."
     ),
+  label: z
+    .string()
+    .optional()
+    .describe("Set server-side to 'Multi-step Application' when verified; omit."),
 });
 
 export type CurveballQuestion = z.infer<typeof CurveballQuestionSchema>;
