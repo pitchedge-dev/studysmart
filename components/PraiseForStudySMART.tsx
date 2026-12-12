@@ -5,6 +5,7 @@ import { BadgeCheck, Star } from "lucide-react";
 import { getSupabase } from "@/lib/supabase";
 import {
   fetchPraise,
+  praiseMarqueeMode,
   praiseStateFromFetch,
   type PraiseWallState,
   type PublicReview,
@@ -21,9 +22,14 @@ import LeaveReviewModal from "./LeaveReviewModal";
  * honest empty / not-ready line — never placeholder testimonials,
  * never an invented average.
  *
- * Desktop: auto-scrolling marquee (pauses on hover/focus, off for
- * reduced motion — see .praise-marquee in globals.css). Mobile:
- * swipeable snap row. Light + dark via dark: variants.
+ * With 3+ featured reviews, desktop is an auto-scrolling marquee
+ * (pauses on hover/focus, off for reduced motion — see
+ * .praise-marquee in globals.css) and mobile a swipeable snap row.
+ * With 1–2 featured reviews the row is static and centered, each
+ * review shown exactly once — the marquee loop duplicates its
+ * cards, and duplicating a single real review would make it look
+ * like many (Wave 43 genuine-review rule). Light + dark via dark:
+ * variants.
  */
 
 function GoldStars({ rating }: { rating: number }) {
@@ -49,7 +55,7 @@ function GoldStars({ rating }: { rating: number }) {
 
 function PraiseCard({ review }: { review: PublicReview }) {
   return (
-    <figure className="flex w-72 shrink-0 snap-start flex-col rounded-2xl border border-amber-200/80 bg-white/60 p-4 shadow-[0_0_18px_rgba(251,191,36,0.18)] backdrop-blur-md transition hover:shadow-[0_0_26px_rgba(251,191,36,0.35)] dark:border-amber-400/25 dark:bg-white/5 sm:w-80">
+    <figure className="flex w-72 max-w-full shrink-0 snap-start flex-col rounded-2xl border border-amber-200/80 bg-white/60 p-4 shadow-[0_0_18px_rgba(251,191,36,0.18)] backdrop-blur-md transition hover:shadow-[0_0_26px_rgba(251,191,36,0.35)] dark:border-amber-400/25 dark:bg-white/5 sm:w-80">
       <GoldStars rating={review.rating} />
       <blockquote className="mt-2 flex-1 text-sm leading-relaxed text-ink-700 dark:text-ink-100">
         “{review.comment}”
@@ -171,24 +177,40 @@ export default function PraiseForStudySMART({
         </p>
       )}
 
-      {state.kind === "ready" && state.featured.length > 0 && (
-        <div className="praise-marquee -mx-5 mt-4 overflow-x-auto px-5 pb-1 [scrollbar-width:none] md:overflow-hidden [&::-webkit-scrollbar]:hidden">
-          <div className="praise-marquee-track flex w-max gap-4 pr-4">
-            <div className="flex gap-4">
-              {state.featured.map((review) => (
-                <PraiseCard key={review.id} review={review} />
-              ))}
-            </div>
-            {/* Duplicate for the seamless desktop loop; hidden on
-                mobile so the swipe row never repeats a review. */}
-            <div className="hidden gap-4 md:flex" aria-hidden="true">
-              {state.featured.map((review) => (
-                <PraiseCard key={`dup-${review.id}`} review={review} />
-              ))}
+      {state.kind === "ready" &&
+        praiseMarqueeMode(state.featured.length) === "static" && (
+          /* 1–2 real reviews: static centered row, each review
+             shown exactly once — never duplicated into a loop. */
+          <div className="mt-4 flex flex-wrap justify-center gap-4">
+            {state.featured.map((review) => (
+              <PraiseCard key={review.id} review={review} />
+            ))}
+          </div>
+        )}
+
+      {state.kind === "ready" &&
+        praiseMarqueeMode(state.featured.length) === "marquee" && (
+          <div className="praise-marquee -mx-5 mt-4 overflow-x-auto px-5 pb-1 [scrollbar-width:none] md:overflow-hidden [&::-webkit-scrollbar]:hidden">
+            <div className="praise-marquee-track flex w-max gap-4 pr-4">
+              <div className="flex gap-4">
+                {state.featured.map((review) => (
+                  <PraiseCard key={review.id} review={review} />
+                ))}
+              </div>
+              {/* Duplicate for the seamless desktop loop (3+ real
+                  reviews only); hidden on mobile so the swipe row
+                  never repeats a review, and aria-hidden so screen
+                  readers hear each review once. The cards contain
+                  no focusable elements, so the duplicate can never
+                  trap keyboard focus. */}
+              <div className="hidden gap-4 md:flex" aria-hidden="true">
+                {state.featured.map((review) => (
+                  <PraiseCard key={`dup-${review.id}`} review={review} />
+                ))}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
       {state.kind === "ready" && state.featured.length === 0 && (
         <p className="mt-3 text-sm text-ink-600 dark:text-ink-300">

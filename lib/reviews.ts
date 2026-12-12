@@ -24,6 +24,14 @@
  *   - One review per account (unique user_id in 0058): no duplicate
  *     spam. A safety-blocked submission may be edited and resent —
  *     it was never public.
+ *   - QA/test accounts can NEVER publish a review (Wave 43, owner
+ *     order after a test-account review reached the wall): the
+ *     submit route blocks known throwaway/test identities
+ *     server-side (isTestReviewAccount below — disposable email
+ *     domains, grouptest-prefixed / signup<digits> identities), and the
+ *     public GET filters any such review out of BOTH the featured
+ *     wall and the average as a backstop, pinned or not. Reviews
+ *     are 100% genuine or they do not show.
  *   - Curation (selectFeaturedReviews): safety-blocked and
  *     founder-hidden reviews NEVER show; founder-pinned win; then
  *     5-star reviews, with 4-star reviews featured ONLY when fewer
@@ -319,6 +327,201 @@ export function reviewBlockMessage(reason: ReviewBlockReason): string {
 }
 
 // ---------------------------------------------------------------------------
+// Genuine-review guard — QA/test accounts never publish (Wave 43).
+//
+// Owner order (Dec 12): every public review must be 100% genuine;
+// a QA test account's review reached the praise wall, so test
+// identities are now blocked at submit time AND filtered out of
+// the public wall/average as a backstop. The identity checked here
+// is ALWAYS derived server-side (auth email from the session token,
+// username/display name from the profile row) — never anything the
+// client sends. This module only holds the pure pattern decision.
+//
+// What counts as a test account, deliberately conservative so a
+// genuine student is never blocked:
+//   - Email on a known disposable/throwaway domain (list below —
+//     well-known public disposable-inbox services only, plus the
+//     RFC-reserved example.* domains, which can never receive mail
+//     and so can never be a real person's account). Subdomains of
+//     a listed domain count. Ordinary providers (Gmail, Outlook,
+//     iCloud, Proton, school domains…) are NOT listed and pass.
+//   - A grouptest* identity: email localpart, username, or display
+//     name starting "grouptest" followed by a separator, a digit,
+//     or nothing (grouptest-b1129, grouptest1129). "grouptester"
+//     is a different word and passes.
+//   - A signup<digits> identity, exact-ish: signup83, signup-52.
+//     "signup", "signupfan", "signups2026" pass.
+// A username like maya85tester is NOT blocked on its own — a real
+// student named Maya must never be refused; QA accounts using such
+// names have always carried disposable-domain emails, which the
+// domain rule catches.
+// ---------------------------------------------------------------------------
+
+/** Known disposable/throwaway email domains. Exact domain or any
+ *  subdomain matches. Keep this to well-known public disposable
+ *  inbox services (plus RFC-reserved example.*) — never a general
+ *  mail provider a real student or teacher might use. */
+export const TEST_REVIEW_EMAIL_DOMAINS: readonly string[] = [
+  "mailinator.com",
+  "guerrillamail.com",
+  "guerrillamail.net",
+  "guerrillamail.org",
+  "guerrillamail.biz",
+  "guerrillamail.info",
+  "guerrillamail.de",
+  "guerrillamailblock.com",
+  "sharklasers.com",
+  "grr.la",
+  "10minutemail.com",
+  "10minutemail.net",
+  "temp-mail.org",
+  "tempmail.com",
+  "tempmail.net",
+  "yopmail.com",
+  "yopmail.fr",
+  "yopmail.net",
+  "throwawaymail.com",
+  "maildrop.cc",
+  "mailnesia.com",
+  "trashmail.com",
+  "dispostable.com",
+  "fakeinbox.com",
+  "mintemail.com",
+  "mytemp.email",
+  "tempinbox.com",
+  "emailondeck.com",
+  "mohmal.com",
+  "inboxkitten.com",
+  "getnada.com",
+  // RFC 2606 reserved — undeliverable by definition, so no genuine
+  // account can ever be behind one.
+  "example.com",
+  "example.org",
+  "example.net",
+];
+
+/** grouptest, grouptest-b1129, grouptest1129, grouptest_a — but not
+ *  grouptester / grouptesting (a letter right after "grouptest"
+ *  makes it a different word). */
+const GROUPTEST_IDENTITY_RE = /^grouptest(?:[-_.]|[0-9]|$)/;
+/** signup83, signup-52, signup_72 — exact-ish, nothing after the
+ *  digits. */
+const SIGNUP_IDENTITY_RE = /^signup[-_.]?[0-9]+$/;
+
+function isTestIdentityToken(token: string | null | undefined): boolean {
+  if (!token) return false;
+  const normalized = token.trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    GROUPTEST_IDENTITY_RE.test(normalized) ||
+    SIGNUP_IDENTITY_RE.test(normalized)
+  );
+}
+
+export type TestReviewAccountCheck = {
+  /** Auth email, derived server-side from the session token. */
+  email?: string | null;
+  /** Profile username, read server-side. */
+  username?: string | null;
+  /** Profile display name (or the review's byline snapshot). */
+  displayName?: string | null;
+};
+
+export type TestReviewAccountReason = "disposable-email" | "test-identity";
+
+/**
+ * Why this account counts as a QA/test account for review
+ * purposes, or null when it looks genuine. Pure — the routes feed
+ * it server-derived identity only.
+ */
+export function testReviewAccountReason(
+  check: TestReviewAccountCheck
+): TestReviewAccountReason | null {
+  const email = (check.email ?? "").trim().toLowerCase();
+  if (email.includes("@")) {
+    const at = email.lastIndexOf("@");
+    const localpart = email.slice(0, at).split("+")[0];
+    const domain = email.slice(at + 1).replace(/\.$/, "");
+    if (
+      domain &&
+      TEST_REVIEW_EMAIL_DOMAINS.some(
+        (listed) => domain === listed || domain.endsWith(`.${listed}`)
+      )
+    ) {
+      return "disposable-email";
+    }
+    // Reserved/undeliverable TLDs (RFC 2606): .test, .invalid,
+    // .localhost can never be a real person's mailbox.
+    if (/\.(test|invalid|localhost)$/.test(domain)) {
+      return "disposable-email";
+    }
+    if (isTestIdentityToken(localpart)) return "test-identity";
+  }
+  if (isTestIdentityToken(check.username)) return "test-identity";
+  // Display names carry spaces: "Grouptest B1129" reads as the
+  // grouptest-b1129 identity; "Group Tester" and "Maya R." do not
+  // match anything.
+  const displayToken = (check.displayName ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-");
+  if (isTestIdentityToken(displayToken)) return "test-identity";
+  return null;
+}
+
+export function isTestReviewAccount(
+  check: TestReviewAccountCheck
+): boolean {
+  return testReviewAccountReason(check) !== null;
+}
+
+/** Plain-words refusal shown to a test account that tries to
+ *  publish a review. Nothing is saved as published. */
+export const TEST_ACCOUNT_REVIEW_MESSAGE =
+  "Reviews can't be published from test or throwaway accounts. Sign in with your real school or personal account to leave a review.";
+
+/** Server-side author identity for the public-wall backstop. Held
+ *  only on the server — emails/usernames never enter the public
+ *  response (see filterGenuineReviews). */
+export type ReviewAuthorIdentity = {
+  email: string | null;
+  username: string | null;
+  displayName: string | null;
+};
+
+/**
+ * Backstop for the public wall + average: drop every review whose
+ * author is a known test account, pinned or not, BEFORE curation
+ * and averaging. `authorsByUserId` is resolved server-side (auth
+ * email via the service role, username/display name from profiles);
+ * the review's own byline snapshot is checked too, so a
+ * grouptest-prefixed / signup<digits> byline is caught even when the author
+ * lookup came back empty. A row whose author simply could not be
+ * resolved (lookup unavailable) and whose byline looks genuine is
+ * kept — the submit-time guard is the airtight line for new
+ * reviews, and this filter must never blank the wall for real
+ * reviewers because a lookup hiccuped.
+ */
+export function filterGenuineReviews<
+  T extends { userId?: string | null; displayName: string },
+>(rows: T[], authorsByUserId: Map<string, ReviewAuthorIdentity>): T[] {
+  return rows.filter((row) => {
+    const author = row.userId ? authorsByUserId.get(row.userId) : undefined;
+    if (
+      author &&
+      isTestReviewAccount({
+        email: author.email,
+        username: author.username,
+        displayName: author.displayName,
+      })
+    ) {
+      return false;
+    }
+    return !isTestReviewAccount({ displayName: row.displayName });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Verified role tag + byline — derived from the real account only.
 // ---------------------------------------------------------------------------
 
@@ -575,6 +778,24 @@ export type PraiseWallState =
       featured: PublicReview[];
       average: { average: number; count: number } | null;
     };
+
+/** Fewest featured reviews for the auto-scrolling marquee. Below
+ *  this the wall is a static centered row: a marquee duplicates its
+ *  cards for the seamless loop, and duplicating one or two real
+ *  reviews makes a single review look like many — exactly the
+ *  inflated-praise look the genuine-review rule forbids. */
+export const PRAISE_MARQUEE_MIN_FEATURED = 3;
+
+export type PraiseMarqueeMode = "empty" | "static" | "marquee";
+
+/** How the featured row renders for a given featured count:
+ *  0 = honest empty state, 1–2 = static centered row (each review
+ *  shown exactly once), 3+ = marquee loop. */
+export function praiseMarqueeMode(featuredCount: number): PraiseMarqueeMode {
+  if (featuredCount <= 0) return "empty";
+  if (featuredCount < PRAISE_MARQUEE_MIN_FEATURED) return "static";
+  return "marquee";
+}
 
 export function praiseStateFromFetch(args: {
   loading: boolean;

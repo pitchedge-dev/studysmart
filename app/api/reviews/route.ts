@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, getSupabaseServiceRole } from "@/lib/supabase";
 import {
   checkReviewSafety,
+  filterGenuineReviews,
   isMissingReviewsTable,
+  isTestReviewAccount,
   reviewDbErrorLog,
   REVIEWS_TABLE,
   isReviewMilestone,
   reviewAverage,
   reviewBlockMessage,
   selectFeaturedReviews,
+  TEST_ACCOUNT_REVIEW_MESSAGE,
   validateReviewInput,
   type CuratableReview,
   type ReviewRoleGroup,
@@ -17,6 +20,7 @@ import {
 import {
   authenticateReviewCaller,
   deriveReviewIdentity,
+  resolveReviewAuthorIdentities,
 } from "@/lib/reviewsServer";
 
 /**
@@ -25,10 +29,21 @@ import {
  *
  * GET → { featured, average } — the curated praise wall from REAL
  * published reviews only (lib/reviews.ts selectFeaturedReviews /
- * reviewAverage). Public columns only, never user_id. When
- * migration 0058 is not applied live yet: { featured: [],
- * average: null, needsMigration: true } — the wall shows its
- * honest not-ready state, never invented praise or a fake average.
+ * reviewAverage). The response carries public columns only —
+ * never user_id, email, or username. When migration 0058 is not
+ * applied live yet: { featured: [], average: null,
+ * needsMigration: true } — the wall shows its honest not-ready
+ * state, never invented praise or a fake average.
+ *
+ * Genuine-review guard (Wave 43, owner order): QA/test accounts
+ * can never publish a review. POST blocks known throwaway/test
+ * identities (disposable email domains, grouptest-prefixed / signup<digits>)
+ * using the email off the caller's auth token + the profile
+ * username/display name — all server-derived, never client-sent.
+ * GET is the backstop for anything already stored: author
+ * identities are resolved server-side (lib/reviewsServer.ts) and
+ * test-account reviews are filtered out of BOTH the featured wall
+ * and the average before curation, pinned or not.
  *
  * POST { rating, comment, milestone?, showSchool?, accessToken } —
  * submit the signed-in account's ONE review. Auth is required: the
@@ -45,11 +60,16 @@ export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
+/** Columns the public wall renders. user_id is selected alongside
+ *  ONLY so the genuine-review backstop can resolve author
+ *  identities server-side — it is stripped by toPublicReview in
+ *  lib/reviews.ts and never reaches the response. */
 const PUBLIC_COLUMNS =
-  "id, rating, comment, status, display_name, role_tag, role_group, school_name, pinned, created_at";
+  "id, user_id, rating, comment, status, display_name, role_tag, role_group, school_name, pinned, created_at";
 
 type ReviewDbRow = {
   id: string;
+  user_id: string;
   rating: number;
   comment: string;
   status: ReviewStatus;
@@ -61,9 +81,13 @@ type ReviewDbRow = {
   created_at: string;
 };
 
-function toCuratable(row: ReviewDbRow): CuratableReview {
+/** Curatable review + its author id, server-side only. */
+type WallRow = CuratableReview & { userId: string };
+
+function toCuratable(row: ReviewDbRow): WallRow {
   return {
     id: row.id,
+    userId: row.user_id,
     rating: row.rating,
     comment: row.comment ?? "",
     displayName: row.display_name,
@@ -106,10 +130,21 @@ export async function GET() {
     );
   }
   const rows = ((data ?? []) as ReviewDbRow[]).map(toCuratable);
+  // Genuine-review backstop (Wave 43): resolve author identities
+  // server-side and drop test-account reviews BEFORE curation and
+  // averaging — a pinned test review cannot reach the wall, and
+  // the average never counts one. Identities (email/username)
+  // stay on the server; the response is the public shape only.
+  const authors = await resolveReviewAuthorIdentities({
+    sb,
+    service: rows.length > 0 ? getSupabaseServiceRole() : null,
+    authorIds: rows.map((row) => row.userId),
+  });
+  const genuineRows = filterGenuineReviews(rows, authors);
   return NextResponse.json(
     {
-      featured: selectFeaturedReviews(rows),
-      average: reviewAverage(rows),
+      featured: selectFeaturedReviews(genuineRows),
+      average: reviewAverage(genuineRows),
     },
     { headers: NO_STORE }
   );
@@ -149,6 +184,30 @@ export async function POST(req: NextRequest) {
   }
   const { userId, sb } = caller;
 
+  // Genuine-review guard (Wave 43): a QA/test account can never
+  // publish a review. Identity is server-derived only — the email
+  // off the caller's auth token, the username/display name off the
+  // profile row — so a client cannot talk its way past this by
+  // sending a different identity. Refused plainly, nothing saved,
+  // and checked before the one-per-account path so a test account
+  // with a stored review still gets the plain refusal.
+  const identity = await deriveReviewIdentity(sb, userId, {
+    milestone,
+    showSchool: body.showSchool === true,
+  });
+  if (
+    isTestReviewAccount({
+      email: caller.email,
+      username: identity.username,
+      displayName: identity.profileDisplayName,
+    })
+  ) {
+    return NextResponse.json(
+      { error: TEST_ACCOUNT_REVIEW_MESSAGE, testAccount: true },
+      { status: 403, headers: NO_STORE }
+    );
+  }
+
   // One review per account. The only resend path is editing a
   // safety-blocked review (it was never public).
   const { data: existing, error: existingError } = await sb
@@ -184,10 +243,6 @@ export async function POST(req: NextRequest) {
   }
 
   const safety = checkReviewSafety(comment);
-  const identity = await deriveReviewIdentity(sb, userId, {
-    milestone,
-    showSchool: body.showSchool === true,
-  });
   const row = {
     user_id: userId,
     rating,

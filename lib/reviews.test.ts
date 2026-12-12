@@ -5,12 +5,17 @@
  * (Plain node:assert.)
  */
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   EMPTY_REVIEW_PROMPT_STATE,
   checkReviewSafety,
   deriveReviewRoleTag,
+  filterGenuineReviews,
   isMissingReviewsTable,
+  isTestReviewAccount,
   mergeReviewPromptState,
+  praiseMarqueeMode,
   praiseStateFromFetch,
   readReviewPromptState,
   reviewAverage,
@@ -18,9 +23,11 @@ import {
   scoreReviewForPraise,
   selectFeaturedReviews,
   shouldShowReviewPrompt,
+  testReviewAccountReason,
   validateReviewInput,
   writeReviewPromptState,
   type CuratableReview,
+  type ReviewAuthorIdentity,
 } from "./reviews";
 
 // --- validateReviewInput ---------------------------------------------------
@@ -481,5 +488,198 @@ assert.strictEqual(
   false
 );
 assert.strictEqual(isMissingReviewsTable(null), false);
+
+// --- genuine-review guard: test accounts never publish (Wave 43) ------------
+
+// Disposable/throwaway email domains block, incl. subdomains and
+// the QA shapes that actually reached the wall.
+for (const email of [
+  "grouptest-b1129@mailinator.com",
+  "maya85tester@mailinator.com",
+  "someone@inbox.mailinator.com",
+  "kid@guerrillamail.com",
+  "kid@sharklasers.com",
+  "kid@10minutemail.com",
+  "kid@temp-mail.org",
+  "kid@yopmail.com",
+  "kid@throwawaymail.com",
+  "kid@maildrop.cc",
+  "kid@example.com",
+  "kid@school.test",
+  "KID@MAILINATOR.COM",
+]) {
+  assert.strictEqual(
+    testReviewAccountReason({ email }),
+    "disposable-email",
+    `disposable email should block: ${email}`
+  );
+}
+
+// grouptest* / signup<digits> identities block on any domain, via
+// email localpart, username, or display name.
+for (const check of [
+  { email: "grouptest-a1129@gmail.com" },
+  { email: "grouptest1129@rivers.org" },
+  { email: "signup83@gmail.com" },
+  { email: "signup-52@outlook.com" },
+  { username: "grouptest-b1129" },
+  { username: "grouptest" },
+  { username: "signup83" },
+  { username: "SIGNUP72" },
+  { username: "signup_65" },
+  { displayName: "Grouptest B1129" },
+  { displayName: "signup83" },
+]) {
+  assert.strictEqual(
+    testReviewAccountReason(check),
+    "test-identity",
+    `test identity should block: ${JSON.stringify(check)}`
+  );
+}
+
+// Genuine users are unaffected: ordinary providers, school
+// domains, privacy mail, and names/usernames that merely resemble
+// the test patterns. A real student named Maya — even maya85tester
+// as a bare username — is never blocked on the name alone; QA
+// accounts with such names carry disposable emails (caught above).
+for (const check of [
+  { email: "maya.k@gmail.com", username: "maya85tester", displayName: "Maya R." },
+  { email: "student@rivers.org", username: "sam84tester", displayName: "Sam T." },
+  { email: "teacher@weston.k12.ma.us", username: "lena87tester" },
+  { email: "kid@outlook.com", username: "grouptester" },
+  { email: "kid@icloud.com", username: "signupfan" },
+  { email: "kid@proton.me", username: "signups2026" },
+  { email: "aarav.khanna@gmail.com", username: "aarav", displayName: "Aarav K." },
+  { username: "signup" },
+  { displayName: "Group Tester" },
+  { displayName: "Maya Tester" },
+  {},
+  { email: null, username: null, displayName: null },
+]) {
+  assert.strictEqual(
+    isTestReviewAccount(check),
+    false,
+    `genuine account should pass: ${JSON.stringify(check)}`
+  );
+}
+
+// Backstop filter: test-author reviews drop out before curation /
+// averaging, pinned or not; genuine reviews stay; an unresolvable
+// author with a genuine byline stays (lookup hiccup ≠ blank wall),
+// but a test-pattern byline drops even without an author record.
+{
+  const rows = [
+    { id: "genuine", userId: "u-genuine", displayName: "Aarav K.", rating: 5, status: "published" as const },
+    { id: "qa-mailinator", userId: "u-qa", displayName: "Maya R.", rating: 5, status: "published" as const },
+    { id: "qa-username", userId: "u-signup", displayName: "Verified member", rating: 5, status: "published" as const },
+    { id: "qa-byline", userId: "u-unknown", displayName: "signup83", rating: 5, status: "published" as const },
+    { id: "unknown-author", userId: "u-missing", displayName: "Priya S.", rating: 4, status: "published" as const },
+  ];
+  const authors = new Map<string, ReviewAuthorIdentity>([
+    ["u-genuine", { email: "aarav@gmail.com", username: "aarav", displayName: "Aarav Khanna" }],
+    ["u-qa", { email: "maya85tester@mailinator.com", username: "maya85tester", displayName: "Maya R" }],
+    ["u-signup", { email: "kid@gmail.com", username: "signup83", displayName: null }],
+  ]);
+  const genuine = filterGenuineReviews(rows, authors);
+  assert.deepStrictEqual(
+    genuine.map((r) => r.id),
+    ["genuine", "unknown-author"]
+  );
+  // The average over the filtered set never counts a test review.
+  assert.deepStrictEqual(reviewAverage(genuine), { average: 4.5, count: 2 });
+}
+
+// --- praise marquee: never duplicate 1–2 real reviews (Wave 43) --------------
+
+assert.strictEqual(praiseMarqueeMode(0), "empty");
+assert.strictEqual(praiseMarqueeMode(1), "static");
+assert.strictEqual(praiseMarqueeMode(2), "static");
+assert.strictEqual(praiseMarqueeMode(3), "marquee");
+assert.strictEqual(praiseMarqueeMode(12), "marquee");
+
+// --- audit pins: no hardcoded/seeded reviews; guard wired in routes ----------
+//
+// Run from the worktree root (same convention as
+// lib/schoolsPartner.test.ts). These pins keep placeholder
+// testimonials from ever creeping back in and keep the submit /
+// backstop guards wired where they belong.
+{
+  const root = process.cwd();
+  const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+  const praiseSource = read("components/PraiseForStudySMART.tsx");
+  const partnerSource = read("app/schools-partner/page.tsx");
+  const reviewsSource = read("lib/reviews.ts");
+  const routeSource = read("app/api/reviews/route.ts");
+  const serverSource = read("lib/reviewsServer.ts");
+
+  // No hardcoded review/testimonial objects in the wall, the
+  // partner page, or the reviews module: no literal bylines, and
+  // the wall's only data source is the real /api/reviews fetch.
+  for (const [name, source] of [
+    ["PraiseForStudySMART", praiseSource],
+    ["schools-partner", partnerSource],
+    ["lib/reviews", reviewsSource],
+  ] as const) {
+    assert.ok(
+      !/displayName:\s*["']/.test(source),
+      `${name} must not hardcode a reviewer byline`
+    );
+    assert.ok(
+      !/roleTag:\s*["']/.test(source) || name === "lib/reviews",
+      `${name} must not hardcode a testimonial role tag`
+    );
+  }
+  assert.ok(
+    praiseSource.includes("fetchPraise()"),
+    "praise wall reads real reviews via fetchPraise"
+  );
+  assert.ok(
+    partnerSource.includes("<PraiseForStudySMART />"),
+    "schools-partner mirrors the same real wall, no own testimonials"
+  );
+
+  // Marquee duplication exists only inside the >=3 branch; the
+  // 1–2 static row renders each card once, centered.
+  const staticAt = praiseSource.indexOf('praiseMarqueeMode(state.featured.length) === "static"');
+  const marqueeAt = praiseSource.indexOf('praiseMarqueeMode(state.featured.length) === "marquee"');
+  const dupAt = praiseSource.indexOf("dup-${review.id}");
+  assert.ok(staticAt >= 0 && marqueeAt > staticAt, "static branch before marquee branch");
+  assert.ok(dupAt > marqueeAt, "card duplication only inside the marquee branch");
+  assert.ok(
+    praiseSource.includes("flex flex-wrap justify-center"),
+    "static row is centered"
+  );
+  assert.ok(
+    praiseSource.includes('aria-hidden="true"'),
+    "marquee duplicate stays hidden from screen readers"
+  );
+
+  // POST guard: server-derived identity, plain 403, before any write.
+  assert.ok(routeSource.includes("isTestReviewAccount({"), "POST guard wired");
+  assert.ok(routeSource.includes("email: caller.email"), "guard uses auth-token email");
+  assert.ok(routeSource.includes("TEST_ACCOUNT_REVIEW_MESSAGE"), "plain refusal message");
+  assert.ok(routeSource.includes("status: 403"), "test-account refusal is a 403");
+  assert.ok(
+    serverSource.includes("data.user.email"),
+    "caller email derived from the auth token, never the client"
+  );
+
+  // GET backstop: identities resolved server-side, filter applied
+  // before curation AND averaging, and the public response never
+  // carries user_id/email/username.
+  const filterAt = routeSource.indexOf("filterGenuineReviews(rows, authors)");
+  const featuredAt = routeSource.indexOf("selectFeaturedReviews(genuineRows)");
+  const averageAt = routeSource.indexOf("reviewAverage(genuineRows)");
+  assert.ok(filterAt >= 0 && featuredAt > filterAt, "backstop filters before curation");
+  assert.ok(averageAt > filterAt, "backstop filters before averaging");
+  assert.ok(
+    routeSource.includes("resolveReviewAuthorIdentities"),
+    "author identities resolved server-side"
+  );
+  assert.ok(
+    !/NextResponse\.json\(\s*\{[^}]*\b(user_id|email|username)\b/.test(routeSource),
+    "public response never carries author identity"
+  );
+}
 
 console.log("reviews.test.ts: all assertions passed");
