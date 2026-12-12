@@ -108,6 +108,7 @@ import GuideBatch3Tools from "./GuideBatch3Tools";
 import ConfessionsPoll from "./ConfessionsPoll";
 import { guidePollPeriod, guidePollTopics } from "@/lib/classPoll";
 import FinalTestCard from "./FinalTestCard";
+import { InfinitePracticeLaunch } from "./InfinitePractice";
 import type { AutopsyAttempt } from "@/lib/autopsy";
 import { citationCoverage, conceptSourceRef } from "@/lib/sourceGrounding";
 import {
@@ -1296,6 +1297,24 @@ export default function GuideView({
             >
               <Swords className="h-4 w-4" /> Turn into Battle Arena
             </button>
+            {/* Wave 43 Job J — Infinite Practice Endless Mode from
+                this guide, alongside the standard Arena button. */}
+            <InfinitePracticeLaunch
+              topic={result.guideTitle ?? "Study guide"}
+              sourceKind="guide"
+              sourceText={() =>
+                buildArenaExportSourceFromResult(
+                  result,
+                  {
+                    educationLevel: meta?.educationLevel,
+                    testTiming: meta?.testTiming,
+                  },
+                  guideId ?? undefined
+                ).content
+              }
+              userId={userId}
+              ageTier={ageTier}
+            />
             {isOwner && guideId && isPublic !== null && (
               isPublic ? (
                 <>

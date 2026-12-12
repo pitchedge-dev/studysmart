@@ -34,6 +34,7 @@ import TutorPanel from "./TutorPanel";
 import BlitzMode from "./BlitzMode";
 import ArenaConceptPicker from "./ArenaConceptPicker";
 import ArenaRealm from "./ArenaRealm";
+import { InfinitePracticeQuickStart } from "./InfinitePractice";
 /** The 3D world (Wave 17, Job 4) loads LAZILY — dynamic import,
  *  no SSR — so the three.js bundle never joins the Arena's (or
  *  the app's) initial load. It mounts only when the Realm opens
@@ -3332,6 +3333,20 @@ export default function BattleArena({
 
       {!game && !loading && !templates && !templatesLoading && !concepts && !conceptsLoading && (
         <div className="mt-4 space-y-3">
+          {/* Wave 43 Job J — Infinite Practice Endless Mode quick-start
+              (topic + Survival/Chill Zen) at the top of the Arena hub.
+              Self-contained in components/InfinitePractice.tsx; uses
+              the guide material / uploaded notes already loaded here. */}
+          <InfinitePracticeQuickStart
+            guideTopic={guideTopic}
+            guideContent={guideContent}
+            uploadedText={arenaFiles
+              .map((f) => f.text)
+              .join("\n\n")
+              .slice(0, 12000)}
+            userId={user?.id ?? null}
+            ageTier={arenaAgeTier}
+          />
           {/* Wave 26 Job B — Your saved games: every arena game
               the account built is saved automatically, and this
               list opens one back into the Arena (a saved game's Q1

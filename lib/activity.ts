@@ -220,6 +220,32 @@ export function applyFocusSession(day: ActivityDay, tabLocked: boolean): Activit
   };
 }
 
+/**
+ * Pure day-mutation for one banked Infinite Practice Endless run
+ * (Wave 43 Job J) — exported for tests. The run's whole XP pool
+ * (base + streak multipliers + booster + boss bonus + drops, computed
+ * by lib/infinitePractice.ts) lands in the day's real XP in ONE
+ * credit at Cash Out / hearts-out; questions answered/correct and
+ * the arena-game count land with it, so daily goal, streak, and
+ * Achievements all see the run exactly once. Callers must go through
+ * the once-only bankRun gate in lib/infinitePractice.ts — this
+ * function itself just applies the numbers it is given.
+ */
+export function applyEndlessBank(
+  day: ActivityDay,
+  run: { xp: number; answered: number; correct: number }
+): ActivityDay {
+  const answered = Math.max(0, Math.floor(run.answered));
+  const correct = Math.min(answered, Math.max(0, Math.floor(run.correct)));
+  return {
+    ...day,
+    xp: day.xp + Math.max(0, Math.floor(run.xp)),
+    questionsAnswered: day.questionsAnswered + answered,
+    questionsCorrect: day.questionsCorrect + correct,
+    arenaGames: day.arenaGames + 1,
+  };
+}
+
 /** Best-effort sync of one day to Supabase. Silently no-ops when the
  *  study_activity table does not exist yet or the user is signed out. */
 async function syncDayToSupabase(
@@ -325,6 +351,36 @@ export function recordActivityNow(
     void syncDayToSupabase(opts?.userId ?? null, day);
   } catch {
     // Activity recording must never break studying.
+  }
+}
+
+/**
+ * Bank one finished Infinite Practice Endless run into the real XP
+ * system (Wave 43 Job J): loads the stored state for this user,
+ * applies applyEndlessBank to today, saves, and best-effort syncs to
+ * Supabase study_activity — the same path recordActivityNow uses, so
+ * the home header, streak, daily goal, and Achievements all pick the
+ * run up. Call EXACTLY once per run (the bankRun gate in
+ * lib/infinitePractice.ts enforces that); a run with 0 answered
+ * questions banks nothing and does not count as an arena game.
+ */
+export function bankEndlessRunXp(
+  run: { xp: number; answered: number; correct: number },
+  opts?: { userId?: string | null }
+): boolean {
+  try {
+    if (!run || run.answered <= 0) return false;
+    const storageKey = storageKeyFor(opts?.userId ?? null);
+    const state = loadLocal(storageKey);
+    const key = todayKey();
+    const day = applyEndlessBank(state.days[key] ?? emptyDay(key), run);
+    const next = { ...state, days: { ...state.days, [key]: day } };
+    saveLocal(next, storageKey);
+    void syncDayToSupabase(opts?.userId ?? null, day);
+    return true;
+  } catch {
+    // Banking must never break the summary screen.
+    return false;
   }
 }
 

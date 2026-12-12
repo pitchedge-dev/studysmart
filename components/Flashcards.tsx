@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Layers, Loader2, RotateCcw, Zap } from "lucide-react";
 import { listMyGuides, type StudyGuideRow } from "@/lib/supabase";
 import BlitzMode from "@/components/BlitzMode";
+import { InfinitePracticeLaunch } from "@/components/InfinitePractice";
 import { recordActivityNow } from "@/lib/activity";
 import {
   SM2_QUALITY,
@@ -281,6 +282,26 @@ export default function Flashcards({ userId }: { userId: string | null }) {
           >
             <Zap className="h-4 w-4" /> {showBlitz ? "Hide Blitz" : "60-Second Blitz"}
           </button>
+          {/* Wave 43 Job J — Infinite Practice Endless Mode from this
+              deck's real cards, alongside the standard modes. */}
+          <InfinitePracticeLaunch
+            topic={
+              selectedGuideId === "all"
+                ? "My flashcards"
+                : (decks.find((c) => c.guideId === selectedGuideId)
+                    ?.guideTitle ?? "My flashcards")
+            }
+            sourceKind="flashcards"
+            sourceText={() =>
+              (selectedGuideId === "all"
+                ? decks
+                : decks.filter((c) => c.guideId === selectedGuideId)
+              )
+                .map((c) => `${c.front}: ${c.back}`)
+                .join("\n")
+            }
+            userId={userId}
+          />
         </div>
         {loadError && <p className="mt-2 text-sm text-rose-600">{loadError}</p>}
       </div>

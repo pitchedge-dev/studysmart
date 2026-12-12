@@ -315,6 +315,7 @@ export const ROUTE_SERVICE_MAP: Record<string, AiServiceId> = {
   "/api/teach-back": "teach-back",
   "/api/guide-extra": "guide-extras",
   "/api/generate-game": "arena-generation",
+  "/api/infinite-practice": "arena-generation",
   "/api/music-part": "music",
   "/api/video-explainer": "video-explainer",
   "/api/video-summary": "video-summary",
