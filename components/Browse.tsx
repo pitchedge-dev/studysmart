@@ -53,6 +53,7 @@ import SchoolVault from "./SchoolVault";
 import type { GameData } from "./BattleArena";
 import type { GenerateResult } from "@/app/page";
 import EmptyState from "./EmptyState";
+import ShareWatermark from "./ShareWatermark";
 
 function formatDate(value: string): string {
   try {
@@ -858,6 +859,9 @@ export default function Browse({
                   </span>
                 )}
               </div>
+              {/* Wave 46: every public Browse card (shared guide /
+                  flashcards / Arena game) carries the watermark. */}
+              <ShareWatermark variant="badge" />
             </div>
           </article>
         ))}

@@ -34,6 +34,7 @@ import TutorPanel from "./TutorPanel";
 import BlitzMode from "./BlitzMode";
 import ArenaConceptPicker from "./ArenaConceptPicker";
 import MathText from "./MathText";
+import ShareWatermark from "./ShareWatermark";
 import {
   ArenaCreationFlow,
   ArenaJoinCard,
@@ -4379,6 +4380,8 @@ export default function BattleArena({
                       </p>
                     </div>
                   )}
+                  {/* Wave 46 share watermark on the arena share surface. */}
+                  <ShareWatermark variant="badge" />
                   <ul className="space-y-1">
                     {lobbyPlayers.map((p) => (
                       <li

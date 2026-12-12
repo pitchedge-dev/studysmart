@@ -61,6 +61,8 @@ import { getSupabase } from "@/lib/supabase";
 import { authedFetch } from "@/lib/authedFetch";
 import { checkNameAllowed, safeDisplayName } from "@/lib/nameFilter";
 import { playArenaSound } from "@/lib/arenaSound";
+import { arenaInviteShareText } from "@/lib/shareWatermark";
+import ShareWatermark from "./ShareWatermark";
 import {
   remainingMs,
   shouldAcceptArenaSnapshot,
@@ -1141,7 +1143,23 @@ export function ArenaLiveRoom({
               Copy Join Link
             </button>
           )}
+          {/* Wave 46: shareable invite text carries the watermark
+              (the bare join link above stays paste-clean). */}
+          <button
+            type="button"
+            onClick={() =>
+              void copyText(
+                arenaInviteShareText(snapshot.displayCode, joinUrl),
+                "invite"
+              )
+            }
+            className="btn-secondary px-3 py-1.5 text-sm"
+          >
+            {copied === "invite" ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            Copy Invite
+          </button>
         </div>
+        <ShareWatermark variant="badge" />
         <span
           className={`ml-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
             status === "live"

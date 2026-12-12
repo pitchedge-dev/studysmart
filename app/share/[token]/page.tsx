@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Loader2, Share2 } from "lucide-react";
 import type { ProgressSnapshot } from "@/lib/progressSnapshot";
+import ShareWatermark from "@/components/ShareWatermark";
 
 /**
  * Shared progress snapshot (Batch 4, A9) — a read-only page anyone
@@ -94,9 +95,7 @@ export default function ShareSnapshotPage() {
           </ul>
         </div>
       )}
-      <p className="mt-4 text-center text-xs text-ink-400">
-        Made with StudySMART · <Link href="/" className="font-semibold text-brand-600 hover:underline">study your own way</Link>
-      </p>
+      <ShareWatermark />
     </main>
   );
 }

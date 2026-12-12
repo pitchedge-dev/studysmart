@@ -24,6 +24,7 @@
  */
 import { generateSightReading } from "./sightReading";
 import { getSupabase } from "./supabase";
+import { withShareWatermark } from "./shareWatermark";
 
 // ---------------------------------------------------------------------------
 // Instruments + parts (the dropdowns — nothing is pre-selected in the UI)
@@ -543,7 +544,8 @@ export function buildScorecardSummary(input: ScorecardInput): string {
     "",
     "Scores come only from measurements taken during the pitch test and performance. Any category with no data shows as not measured."
   );
-  return lines.join("\n");
+  // Wave 46: shared scorecard text carries the watermark.
+  return withShareWatermark(lines.join("\n"));
 }
 
 // ---------------------------------------------------------------------------

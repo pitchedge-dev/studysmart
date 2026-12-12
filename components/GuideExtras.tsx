@@ -36,6 +36,7 @@ import {
 } from "@/lib/studySignals";
 import { BrainDump } from "./GuideSlots";
 import { ageLabelsFor } from "@/lib/ageLabels";
+import { withShareWatermark } from "@/lib/shareWatermark";
 import {
   loadBrainSaverOptIn,
   saveBrainSaverOptIn,
@@ -715,8 +716,10 @@ export default function GuideExtras({
               type="button"
               className="btn-secondary btn-sm"
               onClick={async () => {
-                const text = `Dinner-table quiz — ${result.guideTitle ?? "my study guide"}\n\n` +
-                  dinnerQuestions.map((q, i) => `${i + 1}. ${q.q}\n   Answer: ${q.a}`).join("\n");
+                const text = withShareWatermark(
+                  `Dinner-table quiz — ${result.guideTitle ?? "my study guide"}\n\n` +
+                    dinnerQuestions.map((q, i) => `${i + 1}. ${q.q}\n   Answer: ${q.a}`).join("\n")
+                );
                 try {
                   await navigator.clipboard.writeText(text);
                   setDinnerCopied(true);

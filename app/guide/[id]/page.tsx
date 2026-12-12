@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, GraduationCap, Loader2, Swords } from "lucide-react";
 import GuideView from "@/components/GuideView";
+import ShareWatermark from "@/components/ShareWatermark";
 import {
   getGuideById,
   getMyProfile,
@@ -193,11 +194,13 @@ export default function GuidePage() {
           <Link href="/" className="btn-primary mx-auto mt-6">
             <ArrowLeft className="h-4 w-4" /> Back to StudySMART
           </Link>
+          {row.is_public && <ShareWatermark />}
         </main>
       </div>
     );
   }
 
+  const isOwner = userId !== null && row.user_id === userId;
   return (
     <div className="min-h-screen">
       {topBar}
@@ -214,7 +217,7 @@ export default function GuidePage() {
         guideId={row.id}
         schoolId={schoolId}
         ageTier={profile?.age_tier ?? undefined}
-        isOwner={userId !== null && row.user_id === userId}
+        isOwner={isOwner}
         builderBotOpen={botOpen}
         onGuideUpdated={(next) =>
           setRow((prev) =>
@@ -228,6 +231,9 @@ export default function GuidePage() {
           )
         }
       />
+      {/* Wave 46 share watermark: public guides (incl. their
+          flashcards) viewed by anyone but the owner carry it. */}
+      {row.is_public && !isOwner && <ShareWatermark />}
     </div>
   );
 }
