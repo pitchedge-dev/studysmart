@@ -9,6 +9,7 @@ import {
 import {
   findSchoolByEmail,
   getMySchoolMembership,
+  listMySchoolMemberships,
   getStudentTracker,
   listSchoolMembers,
   listSchedulePeriods,
@@ -24,7 +25,7 @@ import {
   type Profile,
 } from "@/lib/supabase";
 import { applyStyle, getStyle, type StyleId } from "@/lib/style";
-import { studentRedirectForPath } from "@/lib/portalGuard";
+import { portalRedirectForAccount } from "@/lib/portalGuard";
 import TeacherPortalNav from "@/components/TeacherPortalNav";
 import AuthModal from "@/components/AuthModal";
 import {
@@ -107,15 +108,13 @@ export default function TechPortalPage() {
   const [token, setToken] = useState<string | null>(null);
   const [school, setSchool] = useState<RegisteredSchool | null>(null);
   const [membership, setMembership] = useState<SchoolMembership | null>(null);
-  // Wave 38 Job C — a student who opens this portal URL directly
-  // is blocked and redirected to the Study Hub (staff without
-  // access keep the honest blocked page below).
-  useEffect(() => {
-    if (membership && studentRedirectForPath("/school-admin/tech", membership.role)) {
-      router.replace("/");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [membership?.role]);
+  // Wave 39 Job B — ALL of this account's membership rows (any
+  // school), for the shared portal classification below.
+  // undefined = not read yet, null = read failed (unknown — never
+  // treated as "no memberships").
+  const [myMemberships, setMyMemberships] = useState<
+    SchoolMembership[] | null | undefined
+  >(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -124,6 +123,28 @@ export default function TechPortalPage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [style, setStyle] = useState<StyleId>("indigo");
   const [authOpen, setAuthOpen] = useState(false);
+  // Wave 39 Job B — student portal blocking: a settled student /
+  // learner account (including the fresh account with no
+  // membership or onboarding role, whom the Wave 38 membership-
+  // only check missed) opening this URL directly is redirected
+  // to the Study Hub. Guests keep the sign-in prompt, pending
+  // staff keep the waiting state, approved staff keep the portal
+  // (or its honest blocked page when their role is the wrong
+  // staff role), and an unsettled/failed read redirects nobody.
+  // Classification: lib/portalGuard.ts classifyPortalAccount.
+  const portalRedirect = portalRedirectForAccount("/school-admin/tech", {
+    signedIn: userId !== null,
+    signalsSettled: myMemberships !== undefined,
+    memberships: myMemberships ?? null,
+    membershipRole: membership?.role ?? null,
+    membershipStatus: membership?.status ?? null,
+    onboardingRole: profile?.onboarding_school_role ?? null,
+    storedSiteVersion: profile?.site_version ?? null,
+    onboardingCompleted: profile?.onboarding_completed ?? null,
+  });
+  useEffect(() => {
+    if (portalRedirect) router.replace(portalRedirect);
+  }, [portalRedirect, router]);
   const [periods, setPeriods] = useState<SchedulePeriodRow[]>([]);
 
   const load = useCallback(async () => {
@@ -145,6 +166,11 @@ export default function TechPortalPage() {
     setToken(session.access_token);
     setUser(session.user);
     setProfile(await getMyProfile(session.user.id));
+    setMyMemberships(
+      await listMySchoolMemberships(session.user.id, session.access_token).catch(
+        () => null
+      )
+    );
     const found = await findSchoolByEmail(session.user.email, session.access_token);
     setSchool(found);
     if (found) {
@@ -176,6 +202,17 @@ export default function TechPortalPage() {
     router.push("/");
   }
 
+  // Wave 39 Job B — a student account being redirected home never
+  // sees the blocked/portal UI flash first.
+  if (portalRedirect) {
+    return (
+      <main className="mx-auto max-w-5xl p-4">
+        <p className="text-ink-600 dark:text-ink-300">
+          Taking you to the Study Hub…
+        </p>
+      </main>
+    );
+  }
   if (loading) {
     return (
       <main className="mx-auto max-w-5xl p-4">
@@ -198,6 +235,30 @@ export default function TechPortalPage() {
           className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
         >
           ← Back to Teacher Portal
+        </a>
+      </main>
+    );
+  }
+
+  // Wave 39 Job B — status before role: hasSchoolPermission reads
+  // the role alone, so a PENDING (or declined) staff membership
+  // with the right role would otherwise render the portal. Pending
+  // staff see the waiting state; declined staff see the declined
+  // state; only an approved membership reaches the role gate.
+  if (membership.status !== "approved") {
+    return (
+      <main className="mx-auto max-w-5xl space-y-4 p-4">
+        <h1 className="text-2xl font-bold text-ink-900 dark:text-white">Tech portal</h1>
+        <p className="text-ink-600 dark:text-ink-300">
+          {membership.status === "pending"
+            ? `Your staff request at ${school.name} is waiting for a School Admin to approve it. This portal opens once you're approved.`
+            : `Your staff request at ${school.name} was declined by a School Admin, so this portal isn't open to your account.`}
+        </p>
+        <a
+          href="/"
+          className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+        >
+          ← Back to the Study Hub
         </a>
       </main>
     );

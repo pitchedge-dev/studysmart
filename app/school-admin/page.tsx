@@ -33,6 +33,7 @@ import {
   getStudentTracker,
   joinSchool,
   listSchoolDomains,
+  listMySchoolMemberships,
   listSchoolMembers,
   listSchoolQuestions,
   listSchoolTasks,
@@ -72,7 +73,7 @@ import { buildGradebookCsv, trackerRowsToGradebookRows } from "@/lib/gradebook";
 import { getSupabase, getProfilesByIds, listMyGuides, getMyProfile, type AppUser, type Profile, type StudyGuideRow } from "@/lib/supabase";
 import { withDeadline } from "@/lib/withDeadline";
 import { applyStyle, getStyle, type StyleId } from "@/lib/style";
-import { studentRedirectForPath } from "@/lib/portalGuard";
+import { portalRedirectForAccount } from "@/lib/portalGuard";
 import TeacherPortalNav, { type PortalSectionId } from "@/components/TeacherPortalNav";
 import Friends from "@/components/Friends";
 import { buildStaffRoster, staffUserIds, type StaffRosterEntry } from "@/lib/staffLounge";
@@ -155,15 +156,28 @@ export default function SchoolAdminPage() {
   const [token, setToken] = useState<string | null>(null);
   const [school, setSchool] = useState<RegisteredSchool | null>(null);
   const [membership, setMembership] = useState<SchoolMembership | null>(null);
-  // Wave 38 Job C — a student who opens this portal URL directly
-  // is blocked and redirected to the Study Hub (staff without
-  // access keep the honest blocked page below).
+  // Wave 39 Job B — ALL of this account's membership rows (any
+  // school), for the shared portal classification below.
+  // undefined = not read yet, null = read failed/timed out
+  // (unknown — never treated as "no memberships").
+  const [myMemberships, setMyMemberships] = useState<
+    SchoolMembership[] | null | undefined
+  >(undefined);
+  // Wave 39 Job B — explicit join intent (?join=1, linked from the
+  // For Schools page): the one deliberate entry point where a
+  // learner account may reach the join / request-teacher-access
+  // flow below. A bare direct visit by a student account redirects
+  // to the Study Hub instead. Read in an effect (not the state
+  // initializer) so server and first client render agree; the
+  // redirect decision waits for joinIntentKnown.
+  const [joinIntent, setJoinIntent] = useState(false);
+  const [joinIntentKnown, setJoinIntentKnown] = useState(false);
   useEffect(() => {
-    if (membership && studentRedirectForPath("/school-admin", membership.role)) {
-      router.replace("/");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [membership?.role]);
+    setJoinIntent(
+      new URLSearchParams(window.location.search).get("join") === "1",
+    );
+    setJoinIntentKnown(true);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Wave 25 Job C — load timeout state (see load() below): the
@@ -193,6 +207,33 @@ export default function SchoolAdminPage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [style, setStyle] = useState<StyleId>("indigo");
   const [authOpen, setAuthOpen] = useState(false);
+  // Wave 39 Job B — student portal blocking: a settled student /
+  // learner account (student membership or onboarding, a stored
+  // Student/Free version, or no staff source at all once signals
+  // settle — the fresh account the Dec 11 preview check caught
+  // landing on the join page) opening this URL directly is
+  // redirected to the Study Hub. Guests keep the sign-in prompt,
+  // pending staff keep the waiting state, approved staff keep the
+  // portal, staff-intent keeps the join flow, and ?join=1 keeps
+  // the explicit join entry reachable. Classification:
+  // lib/portalGuard.ts classifyPortalAccount.
+  const portalRedirect = portalRedirectForAccount(
+    "/school-admin",
+    {
+      signedIn: userId !== null,
+      signalsSettled: joinIntentKnown && myMemberships !== undefined,
+      memberships: myMemberships ?? null,
+      membershipRole: membership?.role ?? null,
+      membershipStatus: membership?.status ?? null,
+      onboardingRole: profile?.onboarding_school_role ?? null,
+      storedSiteVersion: profile?.site_version ?? null,
+      onboardingCompleted: profile?.onboarding_completed ?? null,
+    },
+    { explicitJoinIntent: joinIntent },
+  );
+  useEffect(() => {
+    if (portalRedirect) router.replace(portalRedirect);
+  }, [portalRedirect, router]);
   /** Class-period switcher (Wave 6 nav): the school's REAL imported
    *  schedule periods; null = "All classes". Selecting one drives
    *  the Schedule section and filters assigned tasks to that class. */
@@ -287,7 +328,7 @@ export default function SchoolAdminPage() {
       // Hop 1 (parallel): the profile (display name only — the
       // portal renders without it) and the school for this
       // email's domain.
-      const [profile, schoolRes] = await Promise.all([
+      const [profile, schoolRes, myMembershipsRes] = await Promise.all([
         withDeadline(
           getMyProfile(session.user.id).catch(() => null),
           6000,
@@ -300,9 +341,20 @@ export default function SchoolAdminPage() {
           8000,
           { timedOut: true, school: null }
         ),
+        // Wave 39 Job B — every membership this account holds, for
+        // the portal classification. A timeout/failure is null =
+        // unknown, which never redirects anyone.
+        withDeadline(
+          listMySchoolMemberships(session.user.id, session.access_token).catch(
+            () => null
+          ),
+          8000,
+          null
+        ),
       ]);
       if (!alive()) return;
       setProfile(profile);
+      setMyMemberships(myMembershipsRes);
       setSchool(schoolRes.school);
       setSchoolTimedOut(schoolRes.timedOut);
       if (schoolRes.school) {
@@ -431,6 +483,17 @@ export default function SchoolAdminPage() {
     router.push("/");
   }
 
+  // Wave 39 Job B — a student account being redirected home never
+  // sees the join/register/portal UI flash first.
+  if (portalRedirect) {
+    return (
+      <main className="mx-auto max-w-5xl p-4">
+        <p className="text-ink-600 dark:text-ink-300">
+          Taking you to the Study Hub…
+        </p>
+      </main>
+    );
+  }
   if (loading) {
     return (
       <main className="mx-auto max-w-5xl p-4">

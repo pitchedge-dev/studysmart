@@ -293,6 +293,30 @@ export async function getMySchoolMembership(
   return data as SchoolMembership;
 }
 
+/** Every membership row this user holds, at any school (Wave 39
+ *  Job B). The portal pages classify the account from ALL of its
+ *  memberships, not only the email-domain school's row: an approved
+ *  teacher at another school, a pending request elsewhere, and a
+ *  student member elsewhere must all classify correctly on a
+ *  direct portal URL. RLS lets a user read their own membership
+ *  rows; the access token is passed for the same reason as
+ *  getMySchoolMembership. Returns null when the read fails — the
+ *  caller must treat that as UNKNOWN (never as "no memberships"),
+ *  so a slow/failed read cannot bounce a pending teacher home. */
+export async function listMySchoolMemberships(
+  userId: string,
+  accessToken?: string | null
+): Promise<SchoolMembership[] | null> {
+  const sb = getSupabaseWithToken(accessToken);
+  if (!sb) return null;
+  const { data, error } = await sb
+    .from("school_memberships")
+    .select("*")
+    .eq("user_id", userId);
+  if (error || !data) return null;
+  return data as SchoolMembership[];
+}
+
 /** Register a new school (School Admin sign-up). The creator becomes
  *  its school_admin (see the membership insert policy in 0016).
  *  Returns null on failure. */
