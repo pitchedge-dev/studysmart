@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  ensureReferralPromo,
+  getStripe,
   handleStripeWebhookEvent,
   isStripeWebhookConfigured,
   verifyWebhookEvent,
@@ -11,6 +13,7 @@ import {
   type ScholarCodeIssueClient,
 } from "@/lib/scholarCodes";
 import { getSupabase, getSupabaseServiceRole } from "@/lib/supabase";
+import { ensureFamilyGroup, type FamilyGroupClient } from "@/lib/familyGroupServer";
 
 export const maxDuration = 30;
 
@@ -72,7 +75,7 @@ export async function POST(req: NextRequest) {
   // --- Write helpers: service-role first, rpc fallback -------------
   async function upsertSubscriptionRow(args: {
     userId: string;
-    plan: "scholar" | "school";
+    plan: "scholar" | "school" | "family";
     status: SubscriptionStatus;
     customerId: string | null;
     subscriptionId: string | null;
@@ -96,6 +99,8 @@ export async function POST(req: NextRequest) {
       return { ok: false, error: error.message };
     }
     if (!anon) return { ok: false, error: "accounts not configured" };
+    if (args.plan === "family")
+      return { ok: false, error: "family subscription row needs service role" };
     const { error } = await anon.rpc("grant_subscription", {
       p_user_id: args.userId,
       p_plan: args.plan,
@@ -130,7 +135,7 @@ export async function POST(req: NextRequest) {
         if (row) {
           return upsertSubscriptionRow({
             userId: row.user_id,
-            plan: (plan ?? row.plan) as "scholar" | "school",
+            plan: (plan ?? row.plan) as "scholar" | "school" | "family",
             status,
             customerId,
             subscriptionId,
@@ -147,7 +152,7 @@ export async function POST(req: NextRequest) {
           if (crow) {
             return upsertSubscriptionRow({
               userId: crow.user_id,
-              plan: (plan ?? crow.plan) as "scholar" | "school",
+              plan: (plan ?? crow.plan) as "scholar" | "school" | "family",
               status,
               customerId,
               subscriptionId,
@@ -201,6 +206,23 @@ export async function POST(req: NextRequest) {
     // A failure here never fails the webhook: the grant already
     // happened and the GET backstop still issues the code. The
     // code VALUE is never returned or logged.
+    // Wave 45 Family: family_groups row + codes, idempotent by
+    // subscription id; pre-0076 fails honestly (success-page
+    // backstop retries the same grant).
+    grantFamily: async ({ userId, subscriptionId }) => {
+      const ensured = await ensureFamilyGroup(
+        (serviceRole as unknown as FamilyGroupClient | null) ?? null,
+        { subscriptionId, ownerUserId: userId }
+      );
+      return ensured.ok
+        ? { ok: true, alreadyExisted: ensured.alreadyExisted, referralCode: ensured.group.referral_code }
+        : { ok: false, error: ensured.error };
+    },
+    ensureReferralPromo: async (referralCode) => {
+      const stripe = await getStripe();
+      const promo = await ensureReferralPromo(stripe as never, referralCode);
+      return promo.ok ? { ok: true } : { ok: false, error: promo.error };
+    },
     issueScholarCode: async ({ subscriptionId }) => {
       const issued = await issueScholarCodeForSubscription(
         (serviceRole as unknown as ScholarCodeIssueClient | null) ?? null,

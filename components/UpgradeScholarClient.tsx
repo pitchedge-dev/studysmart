@@ -17,7 +17,7 @@ import { getSupabase } from "@/lib/supabase";
 
 type Confirmation = { scholarCode: string | null; subscriptionSaved: boolean; message?: string };
 
-export default function UpgradeScholarClient() {
+export default function UpgradeScholarClient({ checkoutConfigured = false }: { checkoutConfigured?: boolean }) {
   const [interval, setInterval] = useState<ScholarInterval>("monthly");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -36,7 +36,12 @@ export default function UpgradeScholarClient() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const parent = params.get("parent");
+    // Wave 45 aliases: forStudent/studentName alongside Wave 44
+    // parent/name. The signed token is still verified server-side;
+    // studentName only pre-fills the banner until that returns.
+    const parent = params.get("parent") ?? params.get("forStudent");
+    const aliasName = params.get("studentName") ?? params.get("name");
+    if (parent && aliasName) setParentName(aliasName.slice(0, 60));
     if (parent) {
       setParentToken(parent);
       fetch(`/api/upgrade-scholar/parent-link?parent=${encodeURIComponent(parent)}`)
@@ -117,7 +122,9 @@ export default function UpgradeScholarClient() {
         className="mt-5 w-full rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 px-5 py-3.5 text-sm font-extrabold text-amber-950 shadow-[0_0_28px_rgba(245,197,66,.55)] transition hover:brightness-105 disabled:opacity-60">
         {busy ? "Starting secure checkout…" : `Upgrade to Scholar — ${scholarPriceLabel(interval)}`}
       </button>
-      <p className="mt-2 flex items-center justify-center gap-1 text-[11px] text-indigo-200"><ShieldCheck className="h-3.5 w-3.5" /> Secure Stripe Checkout · instant activation</p>
+      <p className="mt-2 flex items-center justify-center gap-1 text-[11px] text-indigo-200"><ShieldCheck className="h-3.5 w-3.5" /> {checkoutConfigured
+        ? "Secure Stripe Checkout · instant activation"
+        : "Checkout isn't connected yet — nothing will be charged until Stripe is connected."}</p>
       {!parentToken && (
         <div className="mt-5 border-t border-white/15 pt-4">
           <button onClick={makeParentLink} disabled={busy}

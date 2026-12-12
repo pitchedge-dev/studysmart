@@ -5,6 +5,8 @@ import {
   getStripe,
   isCheckoutConfigured,
   isStripeConfigured,
+  ensureReferralPromo,
+  familySessionParams,
   scholarSessionParams,
   schoolSessionParams,
   verifyCheckoutSession,
@@ -14,7 +16,8 @@ import { getSupabaseServiceRole, getSupabaseWithToken, isSupabaseConfigured } fr
 import { registerSchool } from "@/lib/schoolSupabase";
 import { verifyParentLinkToken } from "@/lib/parentLink";
 import { issueScholarCodeForSubscription, type ScholarCodeIssueClient } from "@/lib/scholarCodes";
-import { scholarPriceIdForInterval, type ScholarBillingInterval } from "@/lib/checkout";
+import { type FamilyBillingInterval, type ScholarBillingInterval } from "@/lib/checkout";
+import { ensureFamilyGroup, type FamilyGroupClient } from "@/lib/familyGroupServer";
 
 export const maxDuration = 30;
 
@@ -51,9 +54,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Provide a plan to check out." }, { status: 400 });
   }
   const plan = body?.plan;
-  if (plan !== "scholar" && plan !== "school") {
+  if (plan !== "scholar" && plan !== "school" && plan !== "family") {
     return NextResponse.json(
-      { error: 'Only the "scholar" and "school" plans can be checked out.' },
+      { error: 'Only the "scholar", "family" and "school" plans can be checked out.' },
       { status: 400 }
     );
   }
@@ -103,17 +106,21 @@ export async function POST(req: NextRequest) {
   // token binds checkout to that student without parent sign-in.
   const scholarInterval: ScholarBillingInterval =
     body?.interval === "annual" ? "annual" : "monthly";
-  if (plan === "scholar" && !scholarPriceIdForInterval(scholarInterval)) {
-    return NextResponse.json(
-      { error: "annual_not_connected", message: "Annual Scholar checkout isn't connected yet — monthly checkout still works. Nothing has been charged." },
-      { status: 503 }
-    );
-  }
+  const familyInterval: FamilyBillingInterval =
+    body?.interval === "annual" ? "annual" : "monthly";
+  // Wave 45 aliases: forStudent is accepted wherever the Wave 44
+  // parentToken is (same signed token, friendlier param name).
+  const parentTokenRaw =
+    typeof body?.parentToken === "string"
+      ? body.parentToken
+      : typeof body?.forStudent === "string"
+        ? body.forStudent
+        : null;
   const parentPayload =
-    plan === "scholar" && typeof body?.parentToken === "string"
-      ? verifyParentLinkToken(body.parentToken)
+    plan === "scholar" && parentTokenRaw
+      ? verifyParentLinkToken(parentTokenRaw)
       : null;
-  if (plan === "scholar" && body?.parentToken && !parentPayload) {
+  if (plan === "scholar" && parentTokenRaw && !parentPayload) {
     return NextResponse.json(
       { error: "invalid_parent_link", message: "This parent link is invalid or expired — ask your student for a fresh one." },
       { status: 400 }
@@ -178,7 +185,9 @@ export async function POST(req: NextRequest) {
             email: user.email ?? null,
             returnTo,
           })
-        : scholarSessionParams(origin, user.id, user.email ?? null, returnTo, { interval: scholarInterval });
+        : plan === "family"
+          ? familySessionParams(origin, user.id, user.email ?? null, { interval: familyInterval })
+          : scholarSessionParams(origin, user.id, user.email ?? null, returnTo, { interval: scholarInterval });
     const { url } = await createCheckoutSession(stripe, params);
     return NextResponse.json({ url });
   } catch (err) {
@@ -235,6 +244,43 @@ export async function GET(req: NextRequest) {
   // returns their receipt code. The Stripe session id from the
   // success redirect is the proof; grant is idempotent upsert and
   // code issuance is one-per-subscription.
+  // Wave 45 Family: verified paid session -> idempotent family
+  // group (backstop if the webhook hasn't run / pre-0076 honest
+  // pending) + referral promo ensure. Codes return only against
+  // Stripe's own paid record.
+  if (verified.plan === "family") {
+    const serviceRole = getSupabaseServiceRole();
+    let group: unknown = null;
+    let groupReady = false;
+    let referralPromo: string = "not_configured";
+    if (serviceRole && verified.subscriptionId) {
+      const ensured = await ensureFamilyGroup(
+        serviceRole as unknown as FamilyGroupClient,
+        { subscriptionId: verified.subscriptionId, ownerUserId: verified.userId }
+      );
+      if (ensured.ok) {
+        groupReady = true;
+        group = ensured.group;
+        const stripe = await getStripe();
+        const promo = await ensureReferralPromo(
+          stripe as never,
+          ensured.group.referral_code
+        );
+        referralPromo = promo.ok ? promo.status : promo.status;
+      }
+    }
+    return NextResponse.json({
+      verified: true,
+      paid: true,
+      plan: "family",
+      groupReady,
+      group,
+      referralPromo,
+      message: groupReady
+        ? "Family is active — choose your role, then share the codes."
+        : "Payment confirmed with Stripe; your family codes will appear here once family records are ready. Nothing more to pay.",
+    });
+  }
   if (verified.plan === "scholar") {
     const serviceRole = getSupabaseServiceRole();
     let scholarCode: string | null = null;
