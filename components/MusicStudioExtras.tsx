@@ -6,6 +6,7 @@ import {
   Loader2,
   Mic,
   Music,
+  Pause,
   Play,
   Square,
   Timer,
@@ -28,6 +29,23 @@ import {
   noteNameToMidi,
   warmupNotes,
 } from "@/lib/musicExtras";
+import MusicCalibration from "@/components/MusicCalibration";
+import {
+  getOrCreateAudioCtx,
+  scheduleClickAt,
+  scheduleToneAt,
+  useLookaheadMetronome,
+  useRampPlayer,
+} from "@/components/musicAudio";
+import {
+  calibrationCaveat,
+  type CalibrationResult,
+} from "@/lib/musicCalibration";
+import {
+  buildRampSchedule,
+  cursorAt,
+  type ScheduledEvent,
+} from "@/lib/musicScheduler";
 import {
   generateSightReading,
   hzToMidi,
@@ -40,50 +58,35 @@ import {
 function useAudioCtx() {
   const ctxRef = useRef<AudioContext | null>(null);
   function getCtx(): AudioContext | null {
-    try {
-      if (!ctxRef.current) {
-        const Ctor =
-          window.AudioContext ??
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (!Ctor) return null;
-        ctxRef.current = new Ctor();
-      }
-      if (ctxRef.current.state === "suspended") void ctxRef.current.resume();
-      return ctxRef.current;
-    } catch {
-      return null;
-    }
+    return getOrCreateAudioCtx(ctxRef);
   }
-  function playTone(freq: number, startAtSec: number, durationSec: number, volume = 0.18, type: OscillatorType = "triangle"): void {
+  /** Tone at an offset from now. For anything that must stay in sync
+   *  (loop, backing, count-in) use playToneAt with ONE anchor read
+   *  from the audio clock — re-reading currentTime per note is how
+   *  drift creeps in. */
+  function playTone(freq: number, startAtSec: number, durationSec: number, volume = 0.18, type: OscillatorType = "triangle"): OscillatorNode | null {
     const ctx = getCtx();
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0, ctx.currentTime + startAtSec);
-    gain.gain.linearRampToValueAtTime(volume, ctx.currentTime + startAtSec + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startAtSec + Math.max(durationSec, 0.05));
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(ctx.currentTime + startAtSec);
-    osc.stop(ctx.currentTime + startAtSec + Math.max(durationSec, 0.05) + 0.05);
+    if (!ctx) return null;
+    return scheduleToneAt(ctx, freq, ctx.currentTime + startAtSec, durationSec, volume, type);
   }
-  function playClick(atSec = 0, high = false): void {
+  function playToneAt(freq: number, atSec: number, durationSec: number, volume = 0.18, type: OscillatorType = "triangle"): OscillatorNode | null {
     const ctx = getCtx();
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "square";
-    osc.frequency.value = high ? 1200 : 800;
-    gain.gain.setValueAtTime(0.15, ctx.currentTime + atSec);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + atSec + 0.06);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(ctx.currentTime + atSec);
-    osc.stop(ctx.currentTime + atSec + 0.08);
+    if (!ctx) return null;
+    return scheduleToneAt(ctx, freq, atSec, durationSec, volume, type);
   }
-  return { getCtx, playTone, playClick };
+  function playClickAt(atSec: number, high = false): OscillatorNode | null {
+    const ctx = getCtx();
+    if (!ctx) return null;
+    return scheduleClickAt(ctx, atSec, high);
+  }
+  return { getCtx, playTone, playToneAt, playClickAt };
+}
+
+function cancelOscillators(nodes: OscillatorNode[]): void {
+  for (const n of nodes) {
+    try { n.stop(); } catch { /* already finished */ }
+    try { n.disconnect(); } catch { /* already disconnected */ }
+  }
 }
 
 type MicHandle = { analyser: AnalyserNode; stream: MediaStream; sampleRate: number };
@@ -139,12 +142,16 @@ function TunerBar({ tempoBpm }: { tempoBpm: number }) {
   const [bpm, setBpm] = useState(tempoBpm);
   const [beat, setBeat] = useState(0);
   const [taps, setTaps] = useState<number[]>([]);
-  const metroRef = useRef<number | null>(null);
+  // Lookahead metronome on the audio clock (Wave 43 Job G): beat n
+  // sounds at anchor + n × seconds-per-beat exactly. The old
+  // setInterval click accumulated every tick's lateness as drift.
+  const metronome = useLookaheadMetronome(audio.getCtx);
+  const metroRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-      if (metroRef.current !== null) window.clearInterval(metroRef.current);
+      if (metroRafRef.current !== null) cancelAnimationFrame(metroRafRef.current);
       stopMic(micRef.current);
     };
   }, []);
@@ -187,19 +194,21 @@ function TunerBar({ tempoBpm }: { tempoBpm: number }) {
   function toggleMetronome() {
     if (metroOn) {
       setMetroOn(false);
-      if (metroRef.current !== null) window.clearInterval(metroRef.current);
+      metronome.stop();
+      if (metroRafRef.current !== null) cancelAnimationFrame(metroRafRef.current);
       setBeat(0);
       return;
     }
+    const anchor = metronome.start({ tempoBpm: bpm });
+    if (anchor === null) return;
     setMetroOn(true);
-    let b = 0;
-    audio.playClick(0, true);
-    setBeat(1);
-    metroRef.current = window.setInterval(() => {
-      b = (b + 1) % 4;
-      setBeat(b + 1);
-      audio.playClick(0, b === 0);
-    }, 60000 / bpm);
+    // Visual beat read from the same audio clock as the clicks.
+    const draw = () => {
+      const pos = metronome.beatPosition();
+      if (pos >= 0) setBeat(Math.floor(pos) % 4 + 1);
+      metroRafRef.current = requestAnimationFrame(draw);
+    };
+    metroRafRef.current = requestAnimationFrame(draw);
   }
 
   function tapTempo() {
@@ -285,7 +294,9 @@ type SightReadingInstrument = "piano" | "violin" | "guitar" | "voice" | "flute";
 function SightReadingChallenge({ instrument }: { instrument: string }) {
   const audio = useAudioCtx();
   const [level, setLevel] = useState<"beginner" | "intermediate" | "advanced">("beginner");
-  const [phase, setPhase] = useState<"idle" | "scan" | "countin" | "playing" | "done">("idle");
+  const [phase, setPhase] = useState<"idle" | "calibrating" | "scan" | "countin" | "playing" | "done">("idle");
+  // Wave 43 Job G — 3s mic/camera calibration gates this /100 run.
+  const [calibration, setCalibration] = useState<CalibrationResult | null>(null);
   const [scanLeft, setScanLeft] = useState(15);
   const [countIn, setCountIn] = useState(4);
   const [result, setResult] = useState<SightReadingScore | null>(null);
@@ -314,18 +325,11 @@ function SightReadingChallenge({ instrument }: { instrument: string }) {
   }, [phase, scanLeft]);
 
   async function startCountIn() {
-    setPhase("countin");
-    setCountIn(4);
-    for (let i = 4; i >= 1; i--) {
-      audio.playClick(0, i === 4);
-      setCountIn(i);
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((r) => window.setTimeout(r, 60000 / exercise.bpm));
-    }
-    await startPlaying();
-  }
-
-  async function startPlaying() {
+    // Mic first (permission), then all four count-in clicks are
+    // scheduled on the ONE audio clock — beat n at anchor + n ×
+    // seconds-per-beat. The old setTimeout loop drifted by each
+    // timer's lateness, and rhythm scoring is measured against this
+    // grid, so the grid has to be exact.
     setMicError(null);
     let handle: MicHandle | null = null;
     try {
@@ -336,15 +340,41 @@ function SightReadingChallenge({ instrument }: { instrument: string }) {
       setPhase("idle");
       return;
     }
+    const ctx = audio.getCtx();
+    if (!ctx) {
+      stopMic(micRef.current);
+      micRef.current = null;
+      setMicError("Audio isn't available in this browser.");
+      setPhase("idle");
+      return;
+    }
+    setPhase("countin");
+    const spb = 60 / exercise.bpm;
+    const anchor = ctx.currentTime + 0.1;
+    for (let i = 0; i < 4; i++) {
+      audio.playClickAt(anchor + i * spb, i === 0);
+    }
+    const playStartCtx = anchor + 4 * spb;
+    // Map the audio-clock start onto performance.now() so played-note
+    // timestamps are measured from the exact grid start.
+    const startedAt = performance.now() + (playStartCtx - ctx.currentTime) * 1000;
+    for (let i = 0; i < 4; i++) {
+      window.setTimeout(() => setCountIn(4 - i), Math.max(0, (anchor + i * spb - ctx.currentTime) * 1000));
+    }
+    window.setTimeout(() => {
+      if (micRef.current) startPlaying(handle as MicHandle, startedAt);
+    }, Math.max(0, (playStartCtx - ctx.currentTime) * 1000));
+  }
+
+  function startPlaying(handle: MicHandle, startedAt: number) {
     setPhase("playing");
-    const startedAt = Date.now();
     const played: Array<{ midi: number; startSec: number; durationSec: number }> = [];
     let currentNote: { midi: number; startSec: number } | null = null;
     const buffer = new Float32Array(handle.analyser.fftSize);
     const sample = () => {
       handle?.analyser.getFloatTimeDomainData(buffer);
       const pitch = handle ? detectPitch(buffer, handle.sampleRate) : null;
-      const nowSec = (Date.now() - startedAt) / 1000;
+      const nowSec = (performance.now() - startedAt) / 1000;
       if (pitch && pitch.confidence >= PITCH_MIN_CONFIDENCE) {
         const midi = hzToMidi(pitch.frequencyHz);
         if (!currentNote) {
@@ -362,7 +392,7 @@ function SightReadingChallenge({ instrument }: { instrument: string }) {
     window.setTimeout(() => {
       window.clearInterval(interval);
       if (currentNote) {
-        played.push({ midi: currentNote.midi, startSec: currentNote.startSec, durationSec: (Date.now() - startedAt) / 1000 - currentNote.startSec });
+        played.push({ midi: currentNote.midi, startSec: currentNote.startSec, durationSec: (performance.now() - startedAt) / 1000 - currentNote.startSec });
       }
       stopMic(micRef.current);
       micRef.current = null;
@@ -373,8 +403,7 @@ function SightReadingChallenge({ instrument }: { instrument: string }) {
 
   function startChallenge() {
     setResult(null);
-    setScanLeft(15);
-    setPhase("scan");
+    setPhase("calibrating");
   }
 
   const measures: Array<Array<{ midi: number; beat: number }>> = [[], [], [], []];
@@ -392,11 +421,23 @@ function SightReadingChallenge({ instrument }: { instrument: string }) {
         {(["beginner", "intermediate", "advanced"] as const).map((l) => (
           <button key={l} type="button" onClick={() => setLevel(l)} disabled={phase !== "idle" && phase !== "done"} className={level === l ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>{l}</button>
         ))}
-        <button type="button" onClick={startChallenge} disabled={phase === "scan" || phase === "countin" || phase === "playing"} className="btn-primary btn-sm">
+        <button type="button" onClick={startChallenge} disabled={phase === "calibrating" || phase === "scan" || phase === "countin" || phase === "playing"} className="btn-primary btn-sm">
           {phase === "done" ? "Try again" : "Start the challenge"}
         </button>
       </div>
       {micError && <p className="font-medium text-red-600">{micError}</p>}
+      {phase === "calibrating" && (
+        <MusicCalibration
+          purpose="the sight-reading challenge"
+          existing={calibration}
+          onDone={(result) => {
+            setCalibration(result);
+            setScanLeft(15);
+            setPhase("scan");
+          }}
+          onCancel={() => setPhase("idle")}
+        />
+      )}
       {(phase === "scan" || phase === "countin" || phase === "playing") && (
         <div className="rounded-xl border border-ink-200 p-3">
           <p className="text-center font-bold">
@@ -417,6 +458,7 @@ function SightReadingChallenge({ instrument }: { instrument: string }) {
       {phase === "done" && result && (
         <div className="rounded-xl bg-brand-50/70 p-3 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/40">
           <p className="text-lg font-extrabold">Score: {result.score} / 100</p>
+          {calibration && <p className="text-xs text-ink-500">{calibrationCaveat(calibration)}</p>}
           <p className="text-ink-600">
             Pitch accuracy {Math.round(result.pitchAccuracy * 100)}% ({result.correctNotes}/{result.totalNotes} notes right) · Rhythm accuracy {Math.round(result.rhythmAccuracy * 100)}%.
           </p>
@@ -445,12 +487,16 @@ function WarmupBuilder({ notes, tempoBpm }: { notes: MusicNote[] | null; tempoBp
   const beatSec = 60 / Math.max(40, tempoBpm);
 
   function playSequence(midis: number[], stepBeats: number) {
+    const ctx = audio.getCtx();
+    if (!ctx) return;
     setPlaying(true);
+    // One anchor on the audio clock; every note offset from it.
+    const anchor = ctx.currentTime + 0.08;
     midis.forEach((m, i) => {
       const freq = 440 * Math.pow(2, (m - 69) / 12);
-      audio.playTone(freq, i * stepBeats * beatSec, stepBeats * beatSec * 0.9);
+      audio.playToneAt(freq, anchor + i * stepBeats * beatSec, stepBeats * beatSec * 0.9);
     });
-    window.setTimeout(() => setPlaying(false), midis.length * stepBeats * beatSec * 1000);
+    window.setTimeout(() => setPlaying(false), (midis.length * stepBeats * beatSec + 0.1) * 1000);
   }
 
   if (!notes || notes.length === 0) {
@@ -512,30 +558,116 @@ function WarmupBuilder({ notes, tempoBpm }: { notes: MusicNote[] | null; tempoBp
 
 /* ---------------- Tricky Measure Loop & Tempo Ramp ---------------- */
 
+/**
+ * Wave 43 Job G — the loop actually loops now, ramping 60% → 100%
+ * (5% per pass) with metronome + backing chords + a visual note
+ * cursor, all locked to ONE Web Audio clock via the lookahead
+ * scheduler in components/musicAudio.ts + lib/musicScheduler.ts.
+ * Previously it played the measures once per tap with no backing,
+ * no cursor, and a manual "+5%" button.
+ */
 function TrickyLoop({ notes, tempoBpm }: { notes: MusicNote[] | null; tempoBpm: number }) {
   const audio = useAudioCtx();
+  const player = useRampPlayer(audio.getCtx);
   const [selected, setSelected] = useState<number[]>([]);
-  const [speedPct, setSpeedPct] = useState(60);
-  const [playing, setPlaying] = useState(false);
+  const [startPct, setStartPct] = useState(60);
+  const [metronomeOn, setMetronomeOn] = useState(true);
+  const [backingOn, setBackingOn] = useState(true);
   const [cleans, setCleans] = useState(0);
+  const [cursor, setCursor] = useState<{ speedPct: number; noteIndex: number | null; loopIndex: number; progress: number } | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const scheduleRef = useRef<ReturnType<typeof buildRampSchedule> | null>(null);
+  const loopNotesRef = useRef<Array<{ note: string; durationBeats: number }>>([]);
+
   const measures = notes ? measuresFromNotes(notes.map((n) => ({ note: n.note, durationBeats: n.durationBeats }))) : [];
   const ranked = [...measures].sort((a, b) => measureDifficulty(b) - measureDifficulty(a));
   const suggested = ranked.slice(0, 3).map((m) => m.index);
-
   const loopNotes = measures.filter((m) => selected.includes(m.index)).flatMap((m) => m.notes);
-  const beatSec = 60 / Math.max(40, tempoBpm);
-  const speedFactor = speedPct / 100;
+  const detected = notes ? detectKey(notes.map((n) => ({ note: n.note, durationBeats: n.durationBeats }))) : null;
+  // Backing chords in the piece's detected key (C major fallback,
+  // labelled in the UI when the key couldn't be detected).
+  const backingChords = accompanimentChords(detected?.key ?? "C", 4);
 
-  function playLoop() {
-    if (loopNotes.length === 0) return;
-    setPlaying(true);
-    let t = 0;
-    for (const n of loopNotes) {
-      const freq = noteNameToFrequency(n.note);
-      if (freq) audio.playTone(freq, t, n.durationBeats * beatSec / speedFactor * 0.9);
-      t += (n.durationBeats * beatSec) / speedFactor;
+  const playing = player.status === "playing";
+  const paused = player.status === "paused";
+  const active = playing || paused;
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  function drawCursor() {
+    const schedule = scheduleRef.current;
+    if (schedule) {
+      const state = cursorAt(schedule, loopNotesRef.current, player.positionSec());
+      if (state) {
+        setCursor({
+          speedPct: state.speedPct,
+          noteIndex: state.noteIndex,
+          loopIndex: state.loopIndex,
+          progress: state.progressOverall,
+        });
+      }
     }
-    window.setTimeout(() => setPlaying(false), t * 1000 + 200);
+    rafRef.current = requestAnimationFrame(drawCursor);
+  }
+
+  function playRamp() {
+    if (loopNotes.length === 0) return;
+    const schedule = buildRampSchedule({
+      notes: loopNotes,
+      tempoBpm,
+      startPct,
+      stepPct: 5,
+      endPct: 100,
+      beatsPerMeasure: 4,
+    });
+    scheduleRef.current = schedule;
+    loopNotesRef.current = loopNotes;
+    const ctx = audio.getCtx();
+    if (!ctx) return;
+    const renderEvent = (event: ScheduledEvent, atSec: number): OscillatorNode[] => {
+      if (event.kind === "note") {
+        const note = loopNotesRef.current[event.noteIndex];
+        const freq = note ? noteNameToFrequency(note.note) : null;
+        if (!freq) return [];
+        const node = audio.playToneAt(freq, atSec, event.durationSec * 0.9, 0.18, "triangle");
+        return node ? [node] : [];
+      }
+      if (event.kind === "beat") {
+        if (!metronomeOn) return [];
+        const node = audio.playClickAt(atSec, event.accent);
+        return node ? [node] : [];
+      }
+      // Backing chord for this measure, from the same clock.
+      if (!backingOn) return [];
+      const chord = backingChords[event.measureGlobal % backingChords.length];
+      const nodes: OscillatorNode[] = [];
+      for (const midi of chord.tones) {
+        const freq = 440 * Math.pow(2, (midi - 69) / 12);
+        const node = audio.playToneAt(freq, atSec, event.durationSec * 0.95, 0.07, "sine");
+        if (node) nodes.push(node);
+      }
+      const rootFreq = 440 * Math.pow(2, (chord.root - 69) / 12);
+      const root = audio.playToneAt(rootFreq, atSec, event.durationSec * 0.9, 0.1, "sine");
+      if (root) nodes.push(root);
+      return nodes;
+    };
+    const started = player.start(schedule, renderEvent, () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    });
+    if (started) {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(drawCursor);
+    }
+  }
+
+  function stopRamp() {
+    player.stop();
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    setCursor(null);
   }
 
   if (!notes || notes.length === 0) {
@@ -549,7 +681,7 @@ function TrickyLoop({ notes, tempoBpm }: { notes: MusicNote[] | null; tempoBpm: 
   return (
     <Section title="Tricky Measure Loop & Tempo Ramp" icon={<Timer className="h-5 w-5 text-brand-600" />}>
       <p className="text-ink-600">
-        The trickiest measures are the ones with the biggest leaps and fastest notes. Loop them from 60% speed; every clean play (you judge it yourself — the app can&apos;t hear whether it was clean) adds 5%, up to 100%.
+        The trickiest measures are the ones with the biggest leaps and fastest notes. Pick up to 4 and the loop ramps from {startPct}% to 100% speed, 5% faster each pass, with {backingOn ? "backing chords" : "no backing"}{metronomeOn ? " and a metronome" : ""} locked to the notes — follow the highlighted note. Backing is in {detected ? `${detected.key} major (detected key)` : "C major (key couldn't be detected from these notes)"}.
       </p>
       <div className="flex flex-wrap gap-2">
         {measures.map((m) => {
@@ -559,6 +691,7 @@ function TrickyLoop({ notes, tempoBpm }: { notes: MusicNote[] | null; tempoBpm: 
             <button
               key={m.index}
               type="button"
+              disabled={active}
               onClick={() => setSelected((prev) => isSelected ? prev.filter((i) => i !== m.index) : [...prev, m.index].slice(-4))}
               className={`rounded-xl border px-3 py-2 text-sm font-semibold ${isSelected ? "border-brand-500 bg-brand-50 text-brand-700" : "border-ink-200"}`}
               title={isSuggested ? "Suggested — one of the trickiest measures" : `Measure ${m.index + 1}`}
@@ -568,25 +701,92 @@ function TrickyLoop({ notes, tempoBpm }: { notes: MusicNote[] | null; tempoBpm: 
           );
         })}
       </div>
+
+      {loopNotes.length > 0 && (
+        <div className="rounded-xl bg-ink-50 p-3 dark:bg-ink-800" aria-label="Loop notes with playback cursor">
+          <div className="flex flex-wrap gap-1.5">
+            {loopNotes.map((n, i) => (
+              <span
+                key={i}
+                className={`rounded-lg px-2 py-1 font-mono text-sm font-semibold ${
+                  active && cursor?.noteIndex === i
+                    ? "bg-brand-600 text-white"
+                    : "bg-white text-ink-600 dark:bg-ink-900 dark:text-ink-300"
+                }`}
+              >
+                {n.note}
+              </span>
+            ))}
+          </div>
+          {(active || player.status === "finished") && cursor && (
+            <>
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-ink-200 dark:bg-ink-700">
+                <div className="h-full bg-brand-500" style={{ width: `${Math.round(cursor.progress * 100)}%` }} />
+              </div>
+              <p className="mt-1 text-xs text-ink-500">
+                {player.status === "finished"
+                  ? "Ramp finished — you reached 100% speed."
+                  : `Pass ${cursor.loopIndex + 1} at ${cursor.speedPct}% speed${paused ? " (paused)" : ""}.`}
+              </p>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={playLoop} disabled={playing || selected.length === 0} className="btn-primary btn-sm">
-          <Play className="h-4 w-4" /> {playing ? "Looping…" : `Play loop at ${speedPct}% speed`}
-        </button>
+        {!active ? (
+          <button type="button" onClick={playRamp} disabled={selected.length === 0} className="btn-primary btn-sm">
+            <Play className="h-4 w-4" /> {player.status === "finished" ? "Ramp again" : `Play ramp ${startPct}% → 100%`}
+          </button>
+        ) : (
+          <>
+            {playing ? (
+              <button type="button" onClick={() => player.pause()} className="btn-primary btn-sm">
+                <Pause className="h-4 w-4" /> Pause
+              </button>
+            ) : (
+              <button type="button" onClick={() => player.resume()} className="btn-primary btn-sm">
+                <Play className="h-4 w-4" /> Resume
+              </button>
+            )}
+            <button type="button" onClick={stopRamp} className="btn-secondary btn-sm">
+              <Square className="h-4 w-4" /> Stop
+            </button>
+          </>
+        )}
+        <label className="flex items-center gap-1.5 text-sm">
+          Start at
+          <select
+            value={startPct}
+            disabled={active}
+            onChange={(e) => setStartPct(Number(e.target.value))}
+            className="rounded-xl border border-ink-200 px-2 py-1.5 text-sm"
+            aria-label="Ramp start speed"
+          >
+            {[60, 65, 70, 75, 80, 85, 90, 95].map((p) => (
+              <option key={p} value={p}>{p}%</option>
+            ))}
+          </select>
+        </label>
+        <label className="flex cursor-pointer items-center gap-1.5 text-sm">
+          <input type="checkbox" checked={metronomeOn} disabled={active} onChange={(e) => setMetronomeOn(e.target.checked)} className="accent-brand-600" />
+          Metronome
+        </label>
+        <label className="flex cursor-pointer items-center gap-1.5 text-sm">
+          <input type="checkbox" checked={backingOn} disabled={active} onChange={(e) => setBackingOn(e.target.checked)} className="accent-brand-600" />
+          Backing track
+        </label>
         <button
           type="button"
-          onClick={() => {
-            setCleans((c) => c + 1);
-            setSpeedPct((p) => Math.min(100, p + 5));
-          }}
+          onClick={() => setCleans((c) => c + 1)}
           disabled={selected.length === 0}
           className="btn-secondary btn-sm"
         >
-          Clean play — +5% (now {Math.min(100, speedPct + 5)}%)
+          That pass felt clean
         </button>
-        <button type="button" onClick={() => setSpeedPct(60)} className="btn-secondary btn-sm">Back to 60%</button>
-        <span className="text-xs text-ink-500">{cleans} clean play{cleans === 1 ? "" : "s"} · current speed {speedPct}%</span>
+        <span className="text-xs text-ink-500">{cleans} clean pass{cleans === 1 ? "" : "es"} (your judgement — the app can&apos;t hear whether it was clean)</span>
       </div>
-      <p className="text-xs text-ink-400">Up to 4 measures at a time. &ldquo;Clean&rdquo; is your own judgement — tap it only when the loop felt clean.</p>
+      <p className="text-xs text-ink-400">Up to 4 measures at a time. Notes, clicks, backing and the highlighted cursor all run on one audio clock, so they can&apos;t drift apart.</p>
     </Section>
   );
 }
@@ -598,25 +798,56 @@ function Accompaniment({ notes, tempoBpm, part }: { notes: MusicNote[] | null; t
   const [mode, setMode] = useState<"piano" | "band">("piano");
   const [withPart, setWithPart] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [currentMeasure, setCurrentMeasure] = useState(-1);
+  const nodesRef = useRef<OscillatorNode[]>([]);
+  const rafRef = useRef<number | null>(null);
   const detected = notes ? detectKey(notes.map((n) => ({ note: n.note, durationBeats: n.durationBeats }))) : null;
   const measures = notes ? measuresFromNotes(notes.map((n) => ({ note: n.note, durationBeats: n.durationBeats }))) : [];
   const chords = detected ? accompanimentChords(detected.key, Math.max(1, measures.length)) : [];
   const beatSec = 60 / Math.max(40, tempoBpm);
 
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      cancelOscillators(nodesRef.current);
+    };
+  }, []);
+
+  function stop() {
+    cancelOscillators(nodesRef.current);
+    nodesRef.current = [];
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    setPlaying(false);
+    setCurrentMeasure(-1);
+  }
+
   function play() {
     if (!notes || chords.length === 0) return;
+    const ctx = audio.getCtx();
+    if (!ctx) return;
+    stop();
     setPlaying(true);
+    // ONE anchor on the audio clock (Wave 43 Job G): chords, bass,
+    // harmony, your part and the measure cursor are all offsets
+    // from it, so nothing can drift apart. Previously each tone
+    // re-read ctx.currentTime as it was scheduled.
+    const anchor = ctx.currentTime + 0.08;
+    const nodes: OscillatorNode[] = [];
+    const tone = (freq: number, offsetSec: number, dur: number, vol: number, type: OscillatorType) => {
+      const node = audio.playToneAt(freq, anchor + offsetSec, dur, vol, type);
+      if (node) nodes.push(node);
+    };
     // One chord per measure, in the detected key (I–V–vi–IV).
     chords.forEach((chord, mi) => {
       const start = mi * 4 * beatSec;
       chord.tones.forEach((midi) => {
         const freq = 440 * Math.pow(2, (midi - 69) / 12);
-        audio.playTone(freq, start, 4 * beatSec * 0.95, mode === "piano" ? 0.12 : 0.08, "triangle");
+        tone(freq, start, 4 * beatSec * 0.95, mode === "piano" ? 0.12 : 0.08, "triangle");
       });
       // Bass root on beats 1 and 3.
       const rootFreq = 440 * Math.pow(2, (chord.root - 69) / 12);
-      audio.playTone(rootFreq, start, beatSec * 0.9, 0.14, "sine");
-      audio.playTone(rootFreq, start + 2 * beatSec, beatSec * 0.9, 0.12, "sine");
+      tone(rootFreq, start, beatSec * 0.9, 0.14, "sine");
+      tone(rootFreq, start + 2 * beatSec, beatSec * 0.9, 0.12, "sine");
       if (mode === "band") {
         // Harmony line: a third above the part's notes in that measure.
         const mNotes = measures[mi]?.notes ?? [];
@@ -625,7 +856,7 @@ function Accompaniment({ notes, tempoBpm, part }: { notes: MusicNote[] | null; t
           const midi = noteNameToMidi(n.note);
           if (midi !== null) {
             const harmFreq = 440 * Math.pow(2, (midi + 4 - 69) / 12);
-            audio.playTone(harmFreq, t, n.durationBeats * beatSec * 0.85, 0.07, "sine");
+            tone(harmFreq, t, n.durationBeats * beatSec * 0.85, 0.07, "sine");
           }
           t += n.durationBeats * beatSec;
         }
@@ -635,12 +866,23 @@ function Accompaniment({ notes, tempoBpm, part }: { notes: MusicNote[] | null; t
       let t = 0;
       for (const n of notes) {
         const freq = noteNameToFrequency(n.note);
-        if (freq) audio.playTone(freq, t, n.durationBeats * beatSec * 0.9, 0.16, "triangle");
+        if (freq) tone(freq, t, n.durationBeats * beatSec * 0.9, 0.16, "triangle");
         t += n.durationBeats * beatSec;
       }
     }
+    nodesRef.current = nodes;
     const total = Math.max(measures.length * 4 * beatSec, 4 * beatSec);
-    window.setTimeout(() => setPlaying(false), total * 1000 + 200);
+    const draw = () => {
+      const pos = ctx.currentTime - anchor;
+      if (pos >= total) {
+        setPlaying(false);
+        setCurrentMeasure(-1);
+        return;
+      }
+      setCurrentMeasure(Math.max(0, Math.floor(pos / (4 * beatSec))));
+      rafRef.current = requestAnimationFrame(draw);
+    };
+    rafRef.current = requestAnimationFrame(draw);
   }
 
   if (!notes || notes.length === 0) {
@@ -657,19 +899,29 @@ function Accompaniment({ notes, tempoBpm, part }: { notes: MusicNote[] | null; t
         A playable backing track of the <em>other</em> parts, generated from your isolated {part || "part"} — piano chords (I–V–vi–IV in {detected ? `${detected.key} major` : "the detected key"}) plus a bass line. &ldquo;Rest of the band&rdquo; adds a harmony line a third above your part. Everything is synthesised live with Web Audio — no recording, no fake audio file.
       </p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => setMode("piano")} className={mode === "piano" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>Piano accompaniment</button>
-        <button type="button" onClick={() => setMode("band")} className={mode === "band" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>Rest of the band / choir</button>
+        <button type="button" onClick={() => setMode("piano")} disabled={playing} className={mode === "piano" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>Piano accompaniment</button>
+        <button type="button" onClick={() => setMode("band")} disabled={playing} className={mode === "band" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>Rest of the band / choir</button>
         <label className="flex cursor-pointer items-center gap-1.5 text-sm">
-          <input type="checkbox" checked={withPart} onChange={(e) => setWithPart(e.target.checked)} className="accent-brand-600" />
+          <input type="checkbox" checked={withPart} disabled={playing} onChange={(e) => setWithPart(e.target.checked)} className="accent-brand-600" />
           Play my part along with it
         </label>
-        <button type="button" onClick={play} disabled={playing} className="btn-primary btn-sm">
-          <Play className="h-4 w-4" /> {playing ? "Playing…" : "Play backing track"}
-        </button>
+        {!playing ? (
+          <button type="button" onClick={play} className="btn-primary btn-sm">
+            <Play className="h-4 w-4" /> Play backing track
+          </button>
+        ) : (
+          <button type="button" onClick={stop} className="btn-primary btn-sm">
+            <Square className="h-4 w-4" /> Stop
+          </button>
+        )}
       </div>
       {chords.length > 0 && (
         <p className="font-mono text-xs text-ink-500">
-          Chords: {chords.map((c) => c.label).join(" · ")}
+          Chords: {chords.map((c, i) => (
+            <span key={i} className={playing && currentMeasure === i ? "rounded bg-brand-100 px-1 font-bold text-brand-700 dark:bg-brand-900" : undefined}>
+              {c.label}{i < chords.length - 1 ? " · " : ""}
+            </span>
+          ))}
         </p>
       )}
     </Section>
