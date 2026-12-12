@@ -30,6 +30,11 @@ import {
 } from "@/lib/arenaSceneAssembler";
 import { resolveTapTarget } from "@/lib/arenaWorldTap";
 import {
+  createFpsGuard,
+  effectivePixelRatio,
+  type ArenaQualitySettings,
+} from "@/lib/arenaFpsGuard";
+import {
   hopPosition,
   isEditableKeyTarget,
   normalizeRoamKey,
@@ -823,8 +828,49 @@ export default function ArenaWorld3D({
     };
     sceneRef.current = handles;
 
+    // Wave 43 Job T — FPS guard: on a weak device the scene gets cheaper
+    // (shadows -> pixel ratio -> cosmetic effects, hysteresis in
+    // lib/arenaFpsGuard.ts) instead of stuttering through questions.
+    // Presentation only: game state, timers and sync are never touched.
+    // particleScale has no particle system to thin in this scene yet —
+    // coins stay collectible and countable; the Job S assembler applies
+    // particleScale to its particle emitters.
+    const fpsGuard = createFpsGuard();
+    let cosmeticEffectsOn = true;
+    let lastFrameAt = performance.now();
+    const applyQuality = (settings: ArenaQualitySettings) => {
+      cosmeticEffectsOn = settings.effectsEnabled;
+      if (renderer.shadowMap.enabled !== settings.shadowsEnabled) {
+        renderer.shadowMap.enabled = settings.shadowsEnabled;
+        scene.traverse((obj) => {
+          const material = (obj as THREE.Mesh).material as
+            | THREE.Material
+            | THREE.Material[]
+            | undefined;
+          if (Array.isArray(material)) material.forEach((m) => (m.needsUpdate = true));
+          else if (material) material.needsUpdate = true;
+        });
+      }
+      if (settings.shadowsEnabled && sun.shadow.mapSize.x !== settings.shadowMapSize) {
+        sun.shadow.mapSize.set(settings.shadowMapSize, settings.shadowMapSize);
+        if (sun.shadow.map) {
+          sun.shadow.map.dispose();
+          sun.shadow.map = null;
+        }
+      }
+      const pixelRatio = effectivePixelRatio(settings.level, window.devicePixelRatio);
+      if (renderer.getPixelRatio() !== pixelRatio) {
+        renderer.setPixelRatio(pixelRatio);
+        renderer.setSize(mount.clientWidth || 640, mount.clientHeight || 420);
+      }
+    };
+
     function animate() {
       raf = requestAnimationFrame(animate);
+      const frameNow = performance.now();
+      const fpsSample = fpsGuard.sample(frameNow - lastFrameAt, frameNow);
+      lastFrameAt = frameNow;
+      if (fpsSample.changed) applyQuality(fpsSample.settings);
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
       const live = liveRef.current;
@@ -1023,14 +1069,14 @@ export default function ArenaWorld3D({
       // clock modulo pi, so the hop could start mid-swing, and it
       // reset every prop to y=0 even when its base was not 0.
       coins.forEach((c) => {
-        if (c.taken) return;
+        if (c.taken || !cosmeticEffectsOn) return;
         const spin = c.mesh.userData.spin as THREE.Mesh | undefined;
         if (spin) spin.rotation.y += dt * 2.5;
         c.mesh.position.y = Math.sin(t * 2 + c.id) * 0.08;
       });
       props.forEach((p) => {
         const spin = p.group.userData.spin as THREE.Mesh | undefined;
-        if (spin) spin.rotation.y += dt * 0.8;
+        if (spin && cosmeticEffectsOn) spin.rotation.y += dt * 0.8;
         const start = p.group.userData.bounceStart as number | undefined;
         if (start !== undefined) {
           const progress = (performance.now() - start) / 500;

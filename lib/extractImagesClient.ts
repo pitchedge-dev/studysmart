@@ -25,6 +25,7 @@
  */
 
 import { authedFetch } from "./authedFetch";
+import { dedupeDuplicateParagraphs } from "./imageHardening";
 import {
   chunkPhotoHeader,
   dedupeExtractedText,
@@ -52,8 +53,10 @@ export type ExtractionResult = {
   text: string;
   accounting: ImageAccounting;
   chunks: number;
-  /** Near-duplicate blocks dropped from overlapping photos. */
+  /** Near-duplicate blocks dropped from overlapping photos (Job R). */
   dedupedBlocks: number;
+  /** Exact duplicate paragraphs stripped (Job T), first + citation kept. */
+  duplicateParagraphsRemoved: number;
 };
 
 /** One chunk POST. Injectable so tests can simulate provider
@@ -228,11 +231,15 @@ export async function extractImagesInChunks(
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
   const combined = texts.filter((t): t is string => Boolean(t)).join("\n\n");
-  const deduped = dedupeExtractedText(combined);
+  // Job R semantic near-dupe blocks first, then Job T exact
+  // duplicate paragraphs (complementary, first occurrence kept).
+  const semantic = dedupeExtractedText(combined);
+  const deduped = dedupeDuplicateParagraphs(semantic.text);
   return {
     text: deduped.text,
     accounting: { picked: images.length, included, errors },
     chunks: chunks.length,
-    dedupedBlocks: deduped.droppedBlocks,
+    dedupedBlocks: semantic.droppedBlocks,
+    duplicateParagraphsRemoved: deduped.removedCount,
   };
 }
