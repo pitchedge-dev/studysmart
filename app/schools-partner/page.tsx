@@ -51,11 +51,20 @@ export const metadata: Metadata = {
   robots: "noindex, nofollow",
 };
 
-/** Demo video slot: the video does not exist yet (it is recorded
- *  after publish). Keep this empty until there is a real URL — never
- *  invent one, never fake a player. (Module-level const, NOT an
- *  export: Next.js only allows specific exports from a page file.) */
-const VIDEO_URL = "";
+/** Demo video: recorded Dec 12 2026 from the user's exact script,
+ *  real production screens. Served from public/walkthrough.mp4. */
+const VIDEO_URL = "/walkthrough.mp4";
+
+const VIDEO_CHAPTERS: { at: string; label: string }[] = [
+  { at: "0:03", label: "Intro & 4-Role School Sign-Up" },
+  { at: "0:42", label: "Teacher Portal, Class Codes & Activate Study Mode" },
+  { at: "1:15", label: "Universal Importer, Assignment Builder & Symbol Keyboard" },
+  { at: "1:49", label: "Administration & Tech Control Centers" },
+  { at: "2:09", label: "Student View: Videos, Hint Ladder, Brain Dump & Final Test" },
+  { at: "2:37", label: "Homework Help, Graphing Calculator & Roleplay" },
+  { at: "2:59", label: "Battle Arena & Music Studio" },
+  { at: "3:27", label: "Teacher Connection & School Pilot Offer" },
+];
 
 /** Founding-10 remaining slots, from the DB when the migration has
  *  landed; null when the count cannot be determined — the copy then
@@ -115,11 +124,52 @@ export default async function SchoolsPartnerPage() {
       </p>
 
       {VIDEO_URL ? (
-        <video
-          src={VIDEO_URL}
-          controls
-          style={{ width: "100%", borderRadius: 12, marginBottom: 24 }}
-        />
+        <section id="walkthrough" style={{ marginBottom: 24 }}>
+          <h2 style={{ fontSize: 20, margin: "0 0 8px" }}>
+            Watch How StudySMART Works for Schools — 4 Min Walkthrough
+          </h2>
+          <video
+            src={VIDEO_URL}
+            controls
+            preload="metadata"
+            style={{ width: "100%", borderRadius: 12, marginBottom: 12 }}
+          />
+          <ol style={{ fontSize: 14, margin: "0 0 16px", paddingLeft: 20 }}>
+            {VIDEO_CHAPTERS.map((c) => (
+              <li key={c.at}>
+                {c.at} — {c.label}
+              </li>
+            ))}
+          </ol>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+            <a
+              href="#trial-roles"
+              style={{
+                background: "#4f46e5",
+                color: "#fff",
+                padding: "12px 20px",
+                borderRadius: 10,
+                fontWeight: 700,
+                textDecoration: "none",
+              }}
+            >
+              Activate Free 30-Day VIP Pilot
+            </a>
+            <a
+              href="#founding-rate"
+              style={{
+                border: "2px solid #4f46e5",
+                color: "#4f46e5",
+                padding: "10px 20px",
+                borderRadius: 10,
+                fontWeight: 700,
+                textDecoration: "none",
+              }}
+            >
+              Lock In Founding School Rate ($299/mo)
+            </a>
+          </div>
+        </section>
       ) : (
         <p
           style={{
@@ -414,7 +464,7 @@ export default async function SchoolsPartnerPage() {
       </section>
 
       {/* 4. CONVERSION */}
-      <section style={{ marginBottom: 40 }}>
+      <section id="founding-rate" style={{ marginBottom: 40, scrollMarginTop: 16 }}>
         <h2 style={h2Style}>
           Start your school today — ${SCHOOL_PRICE_MONTHLY_USD}/month or $
           {SCHOOL_PRICE_YEARLY_USD.toLocaleString()}/year

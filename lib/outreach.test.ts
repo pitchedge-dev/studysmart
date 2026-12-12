@@ -869,7 +869,7 @@ assert.ok(pilotDraft.body.includes("Your School's Tech Department Code: MENLO-TE
 assert.ok(pilotDraft.body.includes("Your School's Teacher Code: MENLO-TEACHER-4821"), "draft carries the teacher code");
 assert.ok(pilotDraft.body.includes("Your School's Student Code: MENLO-STUDENT-7392"), "draft carries the student code");
 assert.ok(!pilotDraft.body.includes("{{"), "no unrendered tags survive in the draft");
-assert.ok(!pilotDraft.body.includes("Watch our"), "no video line renders until the demo video exists");
+assert.ok(pilotDraft.body.includes("walkthrough.mp4"), "video line renders now the demo video exists (Dec 12)");
 
 // A missing code drops the whole 4-code block — a draft with a
 // partial block can never be produced.
