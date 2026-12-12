@@ -24,6 +24,12 @@ import { recordActivityNow, XP_PER_SECTION } from "@/lib/activity";
 import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import MusicStudioExtras from "@/components/MusicStudioExtras";
+import MusicCalibration from "@/components/MusicCalibration";
+import { useLookaheadMetronome } from "@/components/musicAudio";
+import {
+  calibrationCaveat,
+  type CalibrationResult,
+} from "@/lib/musicCalibration";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { announceReviewMilestone } from "@/lib/reviews";
 import {
@@ -407,12 +413,22 @@ export default function MusicStudio({
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(true);
+  // Wave 43 Job G — 3s mic/camera calibration gates every scored
+  // run (pitch test + performance). The result (incl. a too-loud
+  // warning the student chose to continue past) is attached to the
+  // score display as a caveat.
+  const [calibration, setCalibration] = useState<CalibrationResult | null>(null);
+  const [pendingCalibration, setPendingCalibration] = useState<
+    "pitch" | "performance" | null
+  >(null);
+  const calibrationRef = useRef<CalibrationResult | null>(null);
   const [backingOn, setBackingOn] = useState(false);
   const [perfError, setPerfError] = useState<string | null>(null);
   const [scorecard, setScorecard] = useState<{
     categories: CategoryScores;
     overall: number | null;
     measurements: PerformanceMeasurements;
+    calibration: CalibrationResult | null;
   } | null>(null);
   const [xpAwarded, setXpAwarded] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
@@ -428,8 +444,6 @@ export default function MusicStudio({
     rmsMax: number | null;
   } | null>(null);
   const perfIntervalRef = useRef<number | null>(null);
-  const metronomeIntervalRef = useRef<number | null>(null);
-  const backingIntervalRef = useRef<number | null>(null);
 
   // ---- Shared audio -----------------------------------------------------------
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -445,10 +459,6 @@ export default function MusicStudio({
         window.clearInterval(pitchIntervalRef.current);
       if (perfIntervalRef.current !== null)
         window.clearInterval(perfIntervalRef.current);
-      if (metronomeIntervalRef.current !== null)
-        window.clearInterval(metronomeIntervalRef.current);
-      if (backingIntervalRef.current !== null)
-        window.clearInterval(backingIntervalRef.current);
       previewTimersRef.current.forEach((t) => window.clearTimeout(t));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -472,6 +482,11 @@ export default function MusicStudio({
       return null;
     }
   }
+
+  // Lookahead metronome + backing on the one audio clock (Wave 43
+  // Job G) — beat n at anchor + n × seconds-per-beat exactly, no
+  // setInterval drift against the onset measurements.
+  const perfMetronome = useLookaheadMetronome(getAudioCtx);
 
   function playTone(
     frequencyHz: number,
@@ -807,7 +822,13 @@ export default function MusicStudio({
     heldMsRef.current = 0;
   }
 
-  async function startPitchTest(): Promise<void> {
+  function startPitchTest(): void {
+    if (!notes || notes.length === 0) return;
+    // Calibration first — no note-by-note scoring in an unchecked room.
+    setPendingCalibration("pitch");
+  }
+
+  async function beginPitchTest(): Promise<void> {
     if (!notes || notes.length === 0) return;
     const analyser = await ensureMic();
     if (!analyser) return;
@@ -889,45 +910,21 @@ export default function MusicStudio({
     return beats * beatMs;
   }
 
-  function startMetronome(): void {
-    if (!metronomeOn) return;
-    const beatMs = (60 / tempoBpm) * 1000;
-    metronomeIntervalRef.current = window.setInterval(() => {
-      playTone(1000, 0, 0.06, 0.12, "square");
-    }, beatMs);
-  }
-
-  function startBacking(): void {
-    if (!backingOn) return;
-    const barMs = (60 / tempoBpm) * 1000 * 4;
-    let chordIndex = 0;
-    const playChord = () => {
-      const chord = BACKING_CHORDS[chordIndex % BACKING_CHORDS.length];
-      chordIndex += 1;
-      for (const freq of chord) {
-        playTone(freq, 0, (barMs / 1000) * 0.95, 0.04, "sine");
-      }
-    };
-    playChord();
-    backingIntervalRef.current = window.setInterval(playChord, barMs);
-  }
-
   function stopPerformanceTimers(): void {
     if (perfIntervalRef.current !== null) {
       window.clearInterval(perfIntervalRef.current);
       perfIntervalRef.current = null;
     }
-    if (metronomeIntervalRef.current !== null) {
-      window.clearInterval(metronomeIntervalRef.current);
-      metronomeIntervalRef.current = null;
-    }
-    if (backingIntervalRef.current !== null) {
-      window.clearInterval(backingIntervalRef.current);
-      backingIntervalRef.current = null;
-    }
+    perfMetronome.stop();
   }
 
-  async function startPerformance(): Promise<void> {
+  function startPerformance(): void {
+    if (!notes || notes.length === 0 || recording) return;
+    // Calibration first — no /100 run in an unchecked room.
+    setPendingCalibration("performance");
+  }
+
+  async function beginPerformance(): Promise<void> {
     if (!notes || notes.length === 0 || recording) return;
     setPerfError(null);
     setScorecard(null);
@@ -974,6 +971,8 @@ export default function MusicStudio({
       setRecordedUrl(URL.createObjectURL(blob));
     };
     perfRef.current = {
+      // Provisional; re-anchored to the metronome's audio-clock
+      // anchor below so expected onsets line up with the clicks.
       startTime: performance.now(),
       nextNoteIndex: 0,
       sounding: false,
@@ -991,8 +990,20 @@ export default function MusicStudio({
     }
     recorderRef.current = recorder;
     setRecording(true);
-    startMetronome();
-    startBacking();
+    // Metronome + backing on the one audio clock; beat 0 is the
+    // anchor, and onset measurement is mapped onto the same instant
+    // so rhythm deviations are measured against the real grid.
+    const anchor = perfMetronome.start({
+      tempoBpm,
+      beatsPerMeasure: 4,
+      metronomeOn,
+      backingChords: backingOn ? BACKING_CHORDS : null,
+    });
+    const ctx = getAudioCtx();
+    if (anchor !== null && ctx && perfRef.current) {
+      perfRef.current.startTime =
+        performance.now() + (anchor - ctx.currentTime) * 1000;
+    }
     if (analyser) {
       const buffer = new Float32Array(4096);
       perfIntervalRef.current = window.setInterval(() => {
@@ -1065,7 +1076,7 @@ export default function MusicStudio({
       fluency: fluencyScoreFromGaps(meanOrNull(measurements.gapsMs)),
     };
     const { overall } = computeOverallScore(categories);
-    setScorecard({ categories, overall, measurements });
+    setScorecard({ categories, overall, measurements, calibration: calibrationRef.current });
     // Wave 38 Job B — a real Music Studio score of 85+/100 is a
     // review milestone (the host asks once per account, ever,
     // after a delay so the scorecard is seen first). A null
@@ -1721,14 +1732,31 @@ export default function MusicStudio({
           </p>
           {micError && <p className="text-sm text-red-600">{micError}</p>}
 
-          {!pitchTestRunning && !pitchTestComplete && (
+          {pendingCalibration === "pitch" && (
+            <MusicCalibration
+              purpose="the pitch test"
+              existing={calibration}
+              onDone={(result) => {
+                setCalibration(result);
+                calibrationRef.current = result;
+                setPendingCalibration(null);
+                void beginPitchTest();
+              }}
+              onCancel={() => setPendingCalibration(null)}
+            />
+          )}
+
+          {!pitchTestRunning && !pitchTestComplete && pendingCalibration !== "pitch" && (
             <button
               type="button"
               className="btn-primary"
-              onClick={() => void startPitchTest()}
+              onClick={startPitchTest}
             >
               <Mic className="h-4 w-4" /> Start pitch test
             </button>
+          )}
+          {calibration && !pitchTestRunning && pendingCalibration !== "pitch" && (
+            <p className="text-xs text-ink-500">{calibrationCaveat(calibration)}</p>
           )}
           {pitchTestRunning && currentTestNote && (
             <div className="rounded-2xl border border-ink-200 p-4 dark:border-ink-700">
@@ -1855,6 +1883,11 @@ export default function MusicStudio({
               Pitch test complete — {pitchTestedCount} of {notes.length}{" "}
               note{pitchTestedCount === 1 ? "" : "s"} measured. The
               performance is now unlocked.
+              {calibration && (
+                <span className="mt-1 block text-xs">
+                  {calibrationCaveat(calibration)}
+                </span>
+              )}
             </div>
           )}
 
@@ -1921,14 +1954,29 @@ export default function MusicStudio({
           </div>
 
           {perfError && <p className="text-sm text-red-600">{perfError}</p>}
+          {pendingCalibration === "performance" && !recording && (
+            <MusicCalibration
+              purpose="the scored performance"
+              existing={calibration}
+              onDone={(result) => {
+                setCalibration(result);
+                calibrationRef.current = result;
+                setPendingCalibration(null);
+                void beginPerformance();
+              }}
+              onCancel={() => setPendingCalibration(null)}
+            />
+          )}
           {!recording ? (
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => void startPerformance()}
-            >
-              <Mic className="h-4 w-4" /> Start performance
-            </button>
+            pendingCalibration !== "performance" && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={startPerformance}
+              >
+                <Mic className="h-4 w-4" /> Start performance
+              </button>
+            )
           ) : (
             <div className="flex flex-wrap items-center gap-3">
               <span className="inline-flex items-center gap-2 rounded-full bg-red-100 px-3 py-1 text-sm font-semibold text-red-700 dark:bg-red-950 dark:text-red-200">
@@ -2025,6 +2073,11 @@ export default function MusicStudio({
                   }
                 )}
               </ul>
+              {scorecard.calibration && (
+                <p className="text-xs leading-relaxed text-ink-500">
+                  {calibrationCaveat(scorecard.calibration)}
+                </p>
+              )}
               <p className="text-xs leading-relaxed text-ink-500">
                 Scores come only from measurements taken during the pitch
                 test and this performance. A category with no data shows
