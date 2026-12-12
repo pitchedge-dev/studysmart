@@ -6,7 +6,7 @@ import {
 } from "@/lib/arenaRoomServer";
 
 /**
- * POST /api/arena-room/heartbeat { code, accessToken? }
+ * POST /api/arena-room/heartbeat { code, knownVersion?, accessToken? }
  * → { serverNowMs, version, phase, hostId, isHost } (light — no
  * snapshot, F3). Refreshes presence, drives host migration and due
  * phase progression. Clients heartbeat ~every 10s and fetch state when
@@ -19,7 +19,10 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const caller = await requireArenaCaller(req.headers.get("authorization"), body);
-    const result = await arenaHeartbeat(caller.userId, { code: body.code });
+    const result = await arenaHeartbeat(caller.userId, {
+      code: body.code,
+      knownVersion: body.knownVersion,
+    });
     return NextResponse.json(result, { headers: NO_STORE });
   } catch (error) {
     if (error instanceof ArenaRouteError) {

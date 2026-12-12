@@ -21,6 +21,20 @@
  * server snapshot — the source of truth — reaches every screen
  * within one poll interval no matter what Realtime does.
  *
+ * Wave 43.6 (two-screen round 2): the poll STILL did not deliver
+ * live (host roster frozen, joiner never left the lobby, persistent
+ * "Reconnecting"), while every POST (create/join/start/answer)
+ * worked. The state poll was the ONLY GET in the flow — header-only
+ * auth, no body token — and its failures were swallowed silently.
+ * Fixes: state poll is now a POST with the same body-token auth
+ * path as the proven actions; heartbeat carries a snapshot when
+ * the caller's version is behind (propagation rides the proven
+ * POST heartbeat too); poll/heartbeat success clears the
+ * reconnecting banner (state IS syncing even if Realtime is dead);
+ * errors are logged, never silent; Realtime gets setAuth(session)
+ * before subscribing (joiner channel never subscribed); stale
+ * out-of-order snapshots are dropped by version (host bounce).
+ *
  * F1: reconnect resync goes through join/state, which return the
  * existing player row untouched — score, streak, current question, and
  * own answered-state survive Wi-Fi flickers and 30s-late joins.
@@ -40,9 +54,11 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { getSupabase } from "./supabase";
 import { authedFetch, getAccessToken } from "./authedFetch";
 import {
+  arenaSnapshotShapeProblems,
   estimateClockOffsetMs,
   mergeResyncSnapshot,
   parseArenaCode,
+  shouldAcceptArenaSnapshot,
   type ArenaAnswerEvent,
   type ArenaPendingAnswer,
   type ArenaPlayerBand,
@@ -152,12 +168,17 @@ export function fetchArenaRoomState(
   code: string,
   sinceVersion?: number
 ): Promise<ArenaStateResult> {
-  const params = new URLSearchParams({ code });
-  if (typeof sinceVersion === "number") {
-    params.set("sinceVersion", String(sinceVersion));
-  }
-  return arenaFetch(`/api/arena-room/state?${params.toString()}`, {
-    method: "GET",
+  // POST, not GET (Wave 43.6): this poll was the only GET in the
+  // room flow and the only request that demonstrably failed live
+  // while every POST worked. POST rides the identical body-token
+  // auth path as create/join/start/answer. The route keeps GET for
+  // diagnostics/back-compat.
+  return arenaFetch("/api/arena-room/state", {
+    method: "POST",
+    body: {
+      code,
+      ...(typeof sinceVersion === "number" ? { sinceVersion } : {}),
+    },
   });
 }
 
@@ -196,16 +217,28 @@ export function submitArenaAnswer(args: {
   });
 }
 
-export function heartbeatArenaRoom(code: string): Promise<{
+export type ArenaHeartbeatResult = {
   serverNowMs: number;
   version: number;
   phase: ArenaRoomSnapshot["phase"];
   hostId: string;
   isHost: boolean;
-}> {
+  /** Present when knownVersion was behind (Wave 43.6): propagation
+   *  rides the heartbeat POST, so roster/start/reveal reach every
+   *  screen even if the state poll AND Realtime both fail. */
+  snapshot?: ArenaRoomSnapshot;
+};
+
+export function heartbeatArenaRoom(
+  code: string,
+  knownVersion?: number
+): Promise<ArenaHeartbeatResult> {
   return arenaFetch("/api/arena-room/heartbeat", {
     method: "POST",
-    body: { code },
+    body: {
+      code,
+      ...(typeof knownVersion === "number" ? { knownVersion } : {}),
+    },
   });
 }
 
@@ -220,6 +253,11 @@ export type ArenaRoomSubscription = {
   unsubscribe: () => void;
   /** Force a full snapshot resync now (e.g. after answering). */
   resync: () => Promise<void>;
+  /** Retry now (Wave 43.6): full resync + fresh Realtime channel.
+   *  The UI Retry button must actually do this, not a lone fetch. */
+  reconnect: () => Promise<void>;
+  /** Last transport error message, or null — never silent. */
+  getLastError: () => string | null;
   /** Latest snapshot seen, or null before the first sync. */
   getSnapshot: () => ArenaRoomSnapshot | null;
   getStatus: () => ArenaConnectionStatus;
@@ -248,6 +286,17 @@ export type SubscribeArenaRoomOptions = {
   pollMs?: number;
   /** Min interval between coalesced refetches; default 750ms (F3). */
   refetchMinIntervalMs?: number;
+  /** Transport seam for the two-client simulation test (Wave
+   *  43.6): inject a fake server + dead Realtime and prove poll/
+   *  heartbeat propagation with the real subscription logic.
+   *  Production never sets this. */
+  transport?: {
+    fetchState?: typeof fetchArenaRoomState;
+    heartbeat?: typeof heartbeatArenaRoom;
+    /** Return null to simulate dead/unconfigured Realtime. */
+    getRealtimeClient?: () => ReturnType<typeof getSupabase>;
+    log?: (message: string) => void;
+  };
 };
 
 const RECONNECT_BASE_MS = 1_000;
@@ -271,6 +320,15 @@ export function subscribeArenaRoom(
   const pollMs = options.pollMs ?? 3_000;
   const refetchMinIntervalMs = options.refetchMinIntervalMs ?? 750;
 
+  const fetchState = options.transport?.fetchState ?? fetchArenaRoomState;
+  const heartbeat = options.transport?.heartbeat ?? heartbeatArenaRoom;
+  const realtimeClient =
+    options.transport?.getRealtimeClient ?? getSupabase;
+  const log =
+    options.transport?.log ??
+    ((message: string) => console.warn(`[arena-room] ${message}`));
+  let lastError: string | null = null;
+
   let snapshot: ArenaRoomSnapshot | null = options.initialSnapshot ?? null;
   let status: ArenaConnectionStatus = "reconnecting";
   let disposed = false;
@@ -291,6 +349,21 @@ export function subscribeArenaRoom(
   };
 
   const deliver = (next: ArenaRoomSnapshot) => {
+    const problems = arenaSnapshotShapeProblems(next);
+    if (problems.length > 0) {
+      lastError = `Malformed room snapshot: ${problems.join("; ")}`;
+      log(lastError);
+      return;
+    }
+    // Monotonic guard (Wave 43.6): a slow poll that started before
+    // start/answer must never overwrite newer state (host bounce
+    // back to a stale lobby).
+    if (!shouldAcceptArenaSnapshot(snapshot, next)) {
+      log(
+        `dropping stale snapshot v${next.version} (already at v${snapshot?.version})`
+      );
+      return;
+    }
     const pending = options.getPendingAnswer?.() ?? null;
     const merged = mergeResyncSnapshot({
       local: snapshot,
@@ -313,17 +386,23 @@ export function subscribeArenaRoom(
     refetchInFlight = true;
     lastRefetchAt = Date.now();
     try {
-      const result = await fetchArenaRoomState(
+      const result = await fetchState(
         code,
         forceFull ? undefined : snapshot?.version
       );
       if (disposed) return;
       if (!result.unchanged) deliver(result.snapshot);
-    } catch {
-      // A failed resync while realtime is down keeps the polling
-      // fallback + reconnect loop running; status already says
-      // "reconnecting", so nothing is silently frozen.
-      if (status === "live") setStatus("reconnecting");
+      // Poll success = state IS syncing (Wave 43.6): clear the
+      // reconnecting banner even if the Realtime channel is dead.
+      lastError = null;
+      setStatus("live");
+    } catch (error) {
+      // Never silent (Wave 43.6): the round-2 poll failed for a
+      // whole game with zero diagnostics. Log + remember + banner.
+      lastError =
+        error instanceof Error ? error.message : "Room state poll failed.";
+      log(`state poll failed for ${code}: ${lastError}`);
+      setStatus("reconnecting");
       startPolling();
     } finally {
       refetchInFlight = false;
@@ -369,9 +448,12 @@ export function subscribeArenaRoom(
 
   const connect = async (): Promise<void> => {
     if (disposed) return;
-    const sb = getSupabase();
+    const sb = realtimeClient();
     if (!sb) {
-      setStatus("unavailable");
+      // Dead Realtime alone is NOT "unavailable" while the poll is
+      // delivering state (Wave 43.6) — only say so before any
+      // successful sync.
+      if (status !== "live") setStatus("unavailable");
       startPolling();
       return;
     }
@@ -380,9 +462,12 @@ export function subscribeArenaRoom(
     // snapshot as if it were live (F1).
     if (!snapshot) {
       try {
-        const result = await fetchArenaRoomState(code);
+        const result = await fetchState(code);
         if (!result.unchanged) deliver(result.snapshot);
-      } catch {
+      } catch (error) {
+        lastError =
+          error instanceof Error ? error.message : "Initial room sync failed.";
+        log(`initial state fetch failed for ${code}: ${lastError}`);
         setStatus("reconnecting");
         startPolling();
         scheduleReconnect();
@@ -390,6 +475,18 @@ export function subscribeArenaRoom(
       }
     }
     if (disposed) return;
+    // Realtime RLS checks need the USER token, not just the anon
+    // key (Wave 43.6: joiner channel never subscribed, banner
+    // stuck on "Reconnecting" all game). Hand the session token
+    // to the realtime socket before subscribing.
+    try {
+      const token = await getAccessToken();
+      if (token) sb.realtime.setAuth(token);
+    } catch (error) {
+      log(
+        `realtime setAuth failed: ${error instanceof Error ? error.message : "unknown"}`
+      );
+    }
     const roomId = snapshot?.roomId;
     if (channel) {
       await sb.removeChannel(channel).catch(() => undefined);
@@ -433,7 +530,7 @@ export function subscribeArenaRoom(
     next.on("presence", { event: "join" }, onPresenceChange);
     next.on("presence", { event: "leave" }, onPresenceChange);
     channel = next;
-    next.subscribe((subscribeStatus) => {
+    next.subscribe((subscribeStatus, err) => {
       if (disposed) return;
       if (subscribeStatus === "SUBSCRIBED") {
         reconnectAttempt = 0;
@@ -452,7 +549,11 @@ export function subscribeArenaRoom(
         subscribeStatus === "TIMED_OUT" ||
         subscribeStatus === "CLOSED"
       ) {
-        setStatus("reconnecting");
+        // Loud, with the real reason (Wave 43.6). Polling keeps
+        // state syncing meanwhile; success there clears the banner.
+        lastError = `Realtime ${subscribeStatus}${err?.message ? `: ${err.message}` : ""}`;
+        log(`channel ${code}: ${lastError}`);
+        if (status !== "live") setStatus("reconnecting");
         startPolling();
         scheduleReconnect();
       }
@@ -477,14 +578,23 @@ export function subscribeArenaRoom(
 
   if (heartbeatMs > 0) {
     heartbeatTimer = setInterval(() => {
-      void heartbeatArenaRoom(code)
+      void heartbeat(code, snapshot?.version)
         .then((hb) => {
-          // Version moved (phase/host/answer) → pull the snapshot;
-          // otherwise the heartbeat alone kept us present (F3).
-          if (!snapshot || hb.version !== snapshot.version) scheduleRefetch();
+          // Snapshot rides the heartbeat when we were behind
+          // (Wave 43.6) — deliver it directly; no second fetch
+          // that could fail on its own.
+          if (hb.snapshot) deliver(hb.snapshot);
+          else if (!snapshot || hb.version !== snapshot.version) {
+            scheduleRefetch();
+          }
+          lastError = null;
+          setStatus("live");
         })
-        .catch(() => {
-          if (status === "live") setStatus("reconnecting");
+        .catch((error: unknown) => {
+          lastError =
+            error instanceof Error ? error.message : "Room heartbeat failed.";
+          log(`heartbeat failed for ${code}: ${lastError}`);
+          setStatus("reconnecting");
           startPolling();
         });
     }, heartbeatMs);
@@ -508,11 +618,21 @@ export function subscribeArenaRoom(
       if (typeof window !== "undefined") {
         window.removeEventListener("online", onOnline);
       }
-      const sb = getSupabase();
+      const sb = realtimeClient();
       if (sb && channel) void sb.removeChannel(channel).catch(() => undefined);
       channel = null;
     },
     resync: () => resync(true),
+    reconnect: async () => {
+      reconnectAttempt = 0;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      await resync(true);
+      await connect();
+    },
+    getLastError: () => lastError,
     getSnapshot: () => snapshot,
     getStatus: () => status,
     getClockOffsetMs: getArenaClockOffsetMs,

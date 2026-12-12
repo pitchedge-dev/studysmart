@@ -63,6 +63,7 @@ import { checkNameAllowed, safeDisplayName } from "@/lib/nameFilter";
 import { playArenaSound } from "@/lib/arenaSound";
 import {
   remainingMs,
+  shouldAcceptArenaSnapshot,
   type ArenaPlayerBand,
   type ArenaRoomSnapshot,
 } from "@/lib/arenaRoom";
@@ -83,6 +84,7 @@ import {
   subscribeArenaRoom,
   submitArenaAnswer,
   type ArenaConnectionStatus,
+  type ArenaRoomSubscription,
 } from "@/lib/arenaRoomClient";
 import {
   REALM_BY_ID,
@@ -544,6 +546,15 @@ export function ArenaLiveRoom({
 
   const snapshotRef = useRef<ArenaRoomSnapshot | null>(null);
   snapshotRef.current = snapshot;
+  const subRef = useRef<ArenaRoomSubscription | null>(null);
+  // Monotonic acceptance (Wave 43.6): every network snapshot goes
+  // through here; a stale out-of-order response (lower version,
+  // same room) can never bounce the UI back to an old lobby.
+  const acceptSnapshot = useCallback((next: ArenaRoomSnapshot) => {
+    setSnapshot((prev) =>
+      shouldAcceptArenaSnapshot(prev, next) ? next : prev
+    );
+  }, []);
   const envelopeRef = useRef<ArenaLiveEnvelope | null>(
     launch
       ? createEnvelope({
@@ -593,13 +604,13 @@ export function ArenaLiveRoom({
             realmState: envelopeToRoomState(envelopeRef.current),
             expectedVersion: version,
           });
-          setSnapshot(result.snapshot);
+          acceptSnapshot(result.snapshot);
           return;
         } catch (e) {
           if (e instanceof ArenaRoomClientError && e.status === 409) {
             const fresh = await fetchArenaRoomState(snap.code);
             if (!fresh.unchanged) {
-              setSnapshot(fresh.snapshot);
+              acceptSnapshot(fresh.snapshot);
               version = fresh.snapshot.version;
               continue;
             }
@@ -641,7 +652,7 @@ export function ArenaLiveRoom({
                 .questionSeconds,
             },
           });
-          setSnapshot(result.snapshot);
+          acceptSnapshot(result.snapshot);
           // Publish the envelope before the code is shared, so a
           // joiner immediately knows the realm / Royale + spec.
           const env = envelopeRef.current;
@@ -651,7 +662,7 @@ export function ArenaLiveRoom({
           }
         } else if (joinCode) {
           const result = await joinArenaRoom({ code: joinCode, displayName });
-          setSnapshot(result.snapshot);
+          acceptSnapshot(result.snapshot);
           if (result.rejoined) {
             setNote("Welcome back — your score and place in the game were kept exactly as you left them.");
           } else if (result.lateJoin) {
@@ -707,7 +718,7 @@ export function ArenaLiveRoom({
     const sub = subscribeArenaRoom({
       code,
       initialSnapshot: snapshotRef.current,
-      onSnapshot: (snap) => setSnapshot(snap),
+      onSnapshot: acceptSnapshot,
       onStatus: setStatus,
       onPresence: setPresence,
       getPendingAnswer: () => pendingRef.current,
@@ -719,8 +730,12 @@ export function ArenaLiveRoom({
         }
       },
     });
-    return () => sub.unsubscribe();
-  }, [code]);
+    subRef.current = sub;
+    return () => {
+      subRef.current = null;
+      sub.unsubscribe();
+    };
+  }, [code, acceptSnapshot]);
 
   // --- broadcast channel: answer events + requests to the host ---
   useEffect(() => {
@@ -779,7 +794,7 @@ export function ArenaLiveRoom({
     if (now - lastSyncAtRef.current < 1500) return;
     lastSyncAtRef.current = now;
     void arenaRoomAction({ code: snapshot.code, action: "sync" })
-      .then((r) => setSnapshot(r.snapshot))
+      .then((r) => acceptSnapshot(r.snapshot))
       .catch(() => undefined);
   }, [snapshot, remaining]);
 
@@ -952,7 +967,7 @@ export function ArenaLiveRoom({
       envelopeRef.current = started;
       await syncEnvelope(started);
       const result = await arenaRoomAction({ code: snapshot.code, action: "start" });
-      setSnapshot(result.snapshot);
+      acceptSnapshot(result.snapshot);
       playArenaSound("correct", false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not start the game.");
@@ -975,7 +990,7 @@ export function ArenaLiveRoom({
         await syncEnvelope(ended);
       }
       const result = await arenaRoomAction({ code: snapshot.code, action });
-      setSnapshot(result.snapshot);
+      acceptSnapshot(result.snapshot);
     } catch (e) {
       setError(e instanceof Error ? e.message : "That action failed — try again.");
     } finally {
@@ -998,7 +1013,7 @@ export function ArenaLiveRoom({
         choiceIndex,
       });
       pendingRef.current = null;
-      setSnapshot(result.snapshot);
+      acceptSnapshot(result.snapshot);
       onAnswer?.(result.event.correct);
       playArenaSound(result.event.correct ? "correct" : "wrong", false);
       const event: HostAnswerEvent = {
@@ -1147,13 +1162,7 @@ export function ArenaLiveRoom({
         {status !== "live" && (
           <button
             type="button"
-            onClick={() =>
-              void fetchArenaRoomState(snapshot.code)
-                .then((r) => {
-                  if (!r.unchanged) setSnapshot(r.snapshot);
-                })
-                .catch(() => undefined)
-            }
+            onClick={() => void subRef.current?.reconnect()}
             className="btn-ghost px-2 py-1 text-xs"
           >
             <RefreshCw className="h-3.5 w-3.5" /> Retry now

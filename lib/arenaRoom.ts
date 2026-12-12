@@ -937,6 +937,58 @@ export type ArenaResyncResult = {
 };
 
 /**
+ * Monotonic snapshot acceptance (Wave 43.6, two-screen round 2):
+ * the host answered Q1 and bounced back to a stale 1-player lobby —
+ * a slow/out-of-order state response (poll started before start/
+ * answer, delivered after) overwrote newer state. Room `version`
+ * only ever increases server-side, so a snapshot for the SAME room
+ * with a LOWER version than the one already rendered is stale by
+ * definition and must never be accepted, whatever transport
+ * delivered it. Equal version is fine (idempotent re-delivery);
+ * a different room code always wins (new room).
+ */
+export function shouldAcceptArenaSnapshot(
+  current: ArenaRoomSnapshot | null,
+  next: ArenaRoomSnapshot
+): boolean {
+  if (!current) return true;
+  if (current.code !== next.code) return true;
+  return next.version >= current.version;
+}
+
+/**
+ * Wire-shape diagnostic (Wave 43.6): pin the snapshot contract the
+ * client depends on, so a malformed/partial state response is
+ * detected and logged instead of silently rendering stale UI.
+ * Returns a list of problems; empty = shape is sound.
+ */
+export function arenaSnapshotShapeProblems(value: unknown): string[] {
+  const problems: string[] = [];
+  if (!value || typeof value !== "object") return ["snapshot is not an object"];
+  const snap = value as Record<string, unknown>;
+  for (const key of ["code", "displayCode", "roomId", "hostId", "phase"]) {
+    if (typeof snap[key] !== "string" || !(snap[key] as string)) {
+      problems.push(`${key} missing/not a string`);
+    }
+  }
+  for (const key of ["questionIndex", "questionCount", "serverNowMs", "version"]) {
+    if (typeof snap[key] !== "number" || !Number.isFinite(snap[key] as number)) {
+      problems.push(`${key} missing/not a finite number`);
+    }
+  }
+  if (!Array.isArray(snap.players)) problems.push("players missing/not an array");
+  if (!Array.isArray(snap.leaderboard)) problems.push("leaderboard missing/not an array");
+  const own = snap.own as Record<string, unknown> | null;
+  if (!own || typeof own !== "object" || typeof own.userId !== "string") {
+    problems.push("own.userId missing");
+  }
+  if (!snap.realmState || typeof snap.realmState !== "object") {
+    problems.push("realmState missing/not an object");
+  }
+  return problems;
+}
+
+/**
  * Reconnect resync merge: the server snapshot ALWAYS wins (it is the
  * authority); the only local state reconciled is the caller's own
  * pending answer, classified against the snapshot so the UI can show

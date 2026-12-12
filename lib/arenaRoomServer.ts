@@ -1143,13 +1143,14 @@ export async function submitArenaAnswer(
  */
 export async function arenaHeartbeat(
   userId: string,
-  input: { code: unknown }
+  input: { code: unknown; knownVersion?: unknown }
 ): Promise<{
   serverNowMs: number;
   version: number;
   phase: ArenaPhase;
   hostId: string;
   isHost: boolean;
+  snapshot?: ArenaRoomSnapshot;
 }> {
   const service = requireServiceRole();
   const now = Date.now();
@@ -1167,13 +1168,29 @@ export async function arenaHeartbeat(
       ? { ...p, connected: true, last_seen_at: new Date(now).toISOString() }
       : p
   );
-  ({ room } = await advanceIfDue(service, room, players, now));
+  const advanced = await advanceIfDue(service, room, players, now);
+  room = advanced.room;
+  players = advanced.players;
+  // Wave 43.6: when the caller's knownVersion is behind, the full
+  // snapshot rides this heartbeat response — roster/start/reveal
+  // propagate on the proven POST path even if the state poll and
+  // Realtime both fail (two-screen round 2: joiner never advanced).
+  const known =
+    typeof input.knownVersion === "number"
+      ? input.knownVersion
+      : typeof input.knownVersion === "string"
+        ? Number(input.knownVersion)
+        : NaN;
+  const behind = !Number.isFinite(known) || known !== room.version;
   return {
     serverNowMs: now,
     version: room.version,
     phase: roomPhase(room),
     hostId: room.host_id,
     isHost: room.host_id === userId,
+    ...(behind
+      ? { snapshot: await buildSnapshot(service, room, players, userId, now) }
+      : {}),
   };
 }
 
