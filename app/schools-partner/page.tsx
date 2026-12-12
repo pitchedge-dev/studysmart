@@ -56,13 +56,13 @@ export const metadata: Metadata = {
 const VIDEO_URL = "/walkthrough.mp4";
 
 const VIDEO_CHAPTERS: { at: string; label: string }[] = [
-  { at: "0:03", label: "Homepage Intro & 4-Role School Sign-Up" },
-  { at: "0:45", label: "Teacher Portal, Class Codes & Activate Study Mode" },
-  { at: "1:27", label: "Universal Importer, Assignment Builder & Symbol Keyboard" },
-  { at: "2:01", label: "Full Generated Study Guide Walkthrough" },
-  { at: "2:52", label: "Homework Help, Graphing Calculator & Language Roleplay" },
-  { at: "3:18", label: "3D Battle Arena & Music Studio" },
-  { at: "3:52", label: "Under the Hood: Custom Architecture & Anti-Cheat Engine" },
+  { at: "0:03", label: "The Problem & 4-Role School Sign-Up" },
+  { at: "0:52", label: "Teacher Portal, Class Codes & Activate Study Mode" },
+  { at: "1:33", label: "Multi-Format Importer, 3-Level Splitter & Symbol Keyboard" },
+  { at: "2:08", label: "Complete Study Guide & Active Recall" },
+  { at: "2:56", label: "Homework Help, Graphing Calculator & Roleplay" },
+  { at: "3:26", label: "3D Battle Arena & Music Studio" },
+  { at: "4:02", label: "Under the Hood: Anti-Cheat & Chromebook Architecture" },
   { at: "4:27", label: "School Pilot Offer" },
 ];
 
