@@ -781,7 +781,7 @@ export function topUpPrompt(
     }>;
   },
   count: number,
-  opts?: { topic?: string; avoidQuestions?: string[] }
+  opts?: { topic?: string; avoidQuestions?: string[]; blindSpots?: string[] }
 ): { system: string; user: string } {
   const topic =
     opts?.topic?.trim() || topicFromGuideTitle(guide.guideTitle) || "";
@@ -816,6 +816,10 @@ export function topUpPrompt(
       existingReadable.push(q.trim().slice(0, 120));
     }
   }
+  const blindSpots = (opts?.blindSpots ?? [])
+    .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+    .map((b) => b.trim().slice(0, 240))
+    .slice(0, 12);
   const summary = (guide.summary ?? "").trim().slice(0, 400);
   const studyGuideExcerpt = (guide.studyGuide ?? "").trim().slice(0, 1200);
   const hasSource =
@@ -829,7 +833,14 @@ export function topUpPrompt(
       : `— each one must test a different real fact or idea about the topic, different from every existing question listed and different from each other. ` +
         `Never repeat or rephrase a listed question. Use accurate, school-level facts about the topic. `) +
     `Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic (for example "What topic does the supplied material name?"). ` +
-    `Each question has exactly 4 short options, a correctAnswer matching one of them exactly, and a one- or two-sentence explanation of why the correct answer is right.`;
+    `Each question has exactly 4 short options, a correctAnswer matching one of them exactly, and a one- or two-sentence explanation of why the correct answer is right.` +
+    // Wave 43 Job E — the student's yellow Brain Dump blind spots:
+    // the toughest fresh questions aim at those exact gaps, the
+    // rest still cover the guide. Only real graded misses are
+    // passed in; empty = the plain prompt, unchanged.
+    (blindSpots.length > 0
+      ? ` This student graded a Brain Dump and missed these exact points: ${blindSpots.map((b) => `"${b}"`).join("; ")}. Make roughly half of the new questions the toughest ones, testing those missed points directly; the rest cover the rest of the material.`
+      : "");
   const user =
     (topic ? `Topic: ${topic}\n\n` : "") +
     (moduleTitles.length > 0 ? `Sections: ${moduleTitles.join(" · ")}\n\n` : "") +

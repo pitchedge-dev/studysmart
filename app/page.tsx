@@ -196,6 +196,7 @@ import TeachBack, { type TeachBackResult } from "@/components/TeachBack";
 import Confetti from "@/components/Confetti";
 import { MasteryBadge, MasterySummary } from "@/components/MasteryBadge";
 import StudyPlan from "@/components/StudyPlan";
+import ConfidencePulse from "@/components/ConfidencePulse";
 import ExplainButtons from "@/components/ExplainButtons";
 import EmptyState from "@/components/EmptyState";
 import Pronunciation from "@/components/Pronunciation";
@@ -6705,7 +6706,7 @@ export default function Home() {
               />
 
               <MasterySummary records={guideErrors.records} totalConcepts={totalCards} />
-              <StudyPlan testTiming={testTiming} testDate={testDate || undefined} modules={modules} studyHours={result.studyHours} />
+              <StudyPlan testTiming={testTiming} testDate={testDate || undefined} modules={modules} studyHours={result.studyHours} guideKey={progressGuideKey} userId={user?.id ?? null} />
 
               {/* In-guide slots (Dec 5, job 5 — guide-path symmetry):
                   reading themes, pin-to-top, Commute Cram, confidence
@@ -7195,6 +7196,13 @@ export default function Home() {
                           progressRestoredKey={progressRestoredKey}
                         />
                       )}
+                      {/* Wave 43 Job E — end-of-section Confidence Pulse. */}
+                      <ConfidencePulse
+                        guideKey={progressGuideKey}
+                        userId={user?.id ?? null}
+                        sectionKey={`module-${mod.moduleNumber}`}
+                        sectionTitle={`Module ${mod.moduleNumber}: ${mod.title}`}
+                      />
                         </>
                       )}
                     </section>

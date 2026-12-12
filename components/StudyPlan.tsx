@@ -1,8 +1,15 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { studyHoursLabel, studyHoursMinutes } from "@/lib/studyTime";
 import { buildDayPlan } from "@/lib/dayPlan";
+import {
+  CONFIDENCE_PULSE_EVENT,
+  loadConfidencePulses,
+  loadConfidencePulsesMerged,
+  stillConfusedTitles,
+} from "@/lib/studySignals";
 
 /**
  * Study plan from the test date the user already gave (Coursera pattern).
@@ -48,6 +55,8 @@ export default function StudyPlan({
   testDate,
   modules,
   studyHours,
+  guideKey = null,
+  userId = null,
 }: {
   testTiming: string | undefined;
   /** Exact test date (YYYY-MM-DD) — wins over testTiming when present. */
@@ -55,7 +64,27 @@ export default function StudyPlan({
   modules: Array<{ moduleNumber: number; title: string }>;
   /** "How long will you study?" — sizes each day's session. */
   studyHours?: string;
+  /** Wave 43 Job E — guide/account identity for Confidence Pulse
+   *  priority: Still-confused sections lead tomorrow's plan. */
+  guideKey?: string | null;
+  userId?: string | null;
 }) {
+  const [priorityTitles, setPriorityTitles] = useState<string[]>([]);
+  useEffect(() => {
+    if (!guideKey) return;
+    const read = () =>
+      setPriorityTitles(stillConfusedTitles(loadConfidencePulses(userId, guideKey)));
+    read();
+    void loadConfidencePulsesMerged(userId, guideKey).then((pulses) =>
+      setPriorityTitles(stillConfusedTitles(pulses))
+    );
+    const onPulse = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { guideKey?: string } | undefined;
+      if (detail?.guideKey === guideKey) read();
+    };
+    window.addEventListener(CONFIDENCE_PULSE_EVENT, onPulse);
+    return () => window.removeEventListener(CONFIDENCE_PULSE_EVENT, onPulse);
+  }, [guideKey, userId]);
   const totalMinutes = studyHoursMinutes(studyHours);
   const hoursLabel = studyHoursLabel(studyHours);
 
@@ -64,7 +93,9 @@ export default function StudyPlan({
     const plan = buildDayPlan(
       testDate,
       modules.map((m) => ({ title: `Module ${m.moduleNumber}: ${m.title}` })),
-      totalMinutes
+      totalMinutes,
+      new Date(),
+      { priorityTitles }
     );
     if (plan) {
       return (
@@ -97,6 +128,12 @@ export default function StudyPlan({
                   </span>
                 </span>
                 <span className="text-ink-600">
+                  {day.priority && day.priority.length > 0 && (
+                    <span className="mb-1 block rounded-lg bg-amber-50 px-2 py-1 font-semibold text-amber-800">
+                      Start with what&apos;s still confusing:{" "}
+                      {day.priority.join(" · ")}
+                    </span>
+                  )}
                   {day.isReviewDay
                     ? day.modules.length > 0
                       ? `Revisit: ${day.modules.join(" · ")} — then the final review quiz.`
@@ -176,7 +213,15 @@ export default function StudyPlan({
                 {formatDay(day.date)}
               </span>
             </span>
-            <span className="text-ink-600">{day.titles.join(" · ")}</span>
+            <span className="text-ink-600">
+              {day.label.startsWith("Day 1") && priorityTitles.length > 0 && (
+                <span className="mb-1 block rounded-lg bg-amber-50 px-2 py-1 font-semibold text-amber-800">
+                  Start with what&apos;s still confusing:{" "}
+                  {priorityTitles.join(" · ")}
+                </span>
+              )}
+              {day.titles.join(" · ")}
+            </span>
           </li>
         ))}
       </ol>

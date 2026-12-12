@@ -33,6 +33,13 @@ import {
 } from "@/lib/explainerVoice";
 import { humanizeNarration } from "@/lib/videoExplainer";
 import { announceReviewMilestone } from "@/lib/reviews";
+import {
+  blindSpotsFromGrade,
+  loadBlindSpots,
+  loadBlindSpotsMerged,
+  saveBlindSpots,
+  type BlindSpot,
+} from "@/lib/studySignals";
 
 /**
  * In-guide slots, part 1 (Dec 1–3 mega-spec, item 19) — the top bar
@@ -168,6 +175,10 @@ export function BrainDump({
    *  and writes no score anywhere. */
   const [gradeError, setGradeError] = useState<string | null>(null);
   const [storedGrade, setStoredGrade] = useState<BrainDumpGradeEntry | null>(null);
+  /** Wave 43 Job E — the yellow blind spots from the latest graded
+   *  dump, persisted per (account, guide) so the Graded Final Test
+   *  can weight its toughest questions toward them. */
+  const [storedBlindSpots, setStoredBlindSpots] = useState<BlindSpot[]>([]);
 
   useEffect(() => {
     (async () => {
@@ -191,6 +202,8 @@ export function BrainDump({
     const key = guideKey ?? "session";
     const entries = loadBrainDumpGrades(userId).filter((e) => e.guideKey === key);
     setStoredGrade(latestBrainDumpGrade(entries));
+    setStoredBlindSpots(loadBlindSpots(userId, key));
+    void loadBlindSpotsMerged(userId, key).then(setStoredBlindSpots);
   }, [sessionReady, userId, guideKey]);
 
   // A dump saved by the OTHER BrainDump mount (same key, same
@@ -277,6 +290,13 @@ export function BrainDump({
       };
       saveBrainDumpGrade(userId, entry);
       setStoredGrade(entry);
+      // Wave 43 Job E — persist the yellow blind spots (missing
+      // points + misconceptions) from THIS grade, replacing any
+      // older set. A grade with no misses clears them honestly.
+      // The final test weights its toughest questions toward these.
+      const spots = blindSpotsFromGrade(r, entry.recordedAt);
+      saveBlindSpots(userId, guideKey ?? "session", spots);
+      setStoredBlindSpots(spots);
       if (userId) {
         void recordStudentMetric(userId, "brain_dump_accuracy", r.score, accessToken);
       }
@@ -477,6 +497,26 @@ export function BrainDump({
               Last AI check for this guide: {storedGrade.score}/100
             </p>
           )}
+          {!gradeResult && storedBlindSpots.length > 0 && (
+            <div className="mt-2">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-amber-600">
+                Your yellow blind spots from the last check
+              </p>
+              <ul className="mt-1 space-y-1">
+                {storedBlindSpots.map((spot, i) => (
+                  <li key={i} className="text-sm leading-relaxed text-ink-600">
+                    •{" "}
+                    <mark className="rounded bg-yellow-200 px-1 text-ink-900 dark:bg-yellow-500/40">
+                      {spot.concept}
+                    </mark>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-xs text-ink-400">
+                Your Graded Final Test aims its toughest questions at these.
+              </p>
+            </div>
+          )}
         </div>
       )}
 
@@ -540,10 +580,17 @@ export function BrainDump({
               <ul className="mt-1 space-y-1">
                 {gradeResult.missingPoints.map((p, i) => (
                   <li key={i} className="text-sm leading-relaxed text-ink-600">
-                    • {p}
+                    •{" "}
+                    <mark className="rounded bg-yellow-200 px-1 text-ink-900 dark:bg-yellow-500/40">
+                      {p}
+                    </mark>
                   </li>
                 ))}
               </ul>
+              <p className="mt-1 text-xs text-ink-400">
+                These yellow blind spots are saved — your Graded Final
+                Test will aim its toughest questions at them.
+              </p>
             </div>
           )}
 

@@ -695,3 +695,21 @@ body {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
+
+/* Wave 43 Job E — printing the on-screen worksheet (browser print /
+   Save as PDF / Notability): a question never splits from its blank
+   show-your-work lines across a page break. The standalone export
+   documents carry the same rules in lib/printExport.ts. */
+@media print {
+  @page {
+    margin: 18mm 16mm;
+  }
+  .worksheet-print > div {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .worksheet-print p {
+    orphans: 2;
+    widows: 2;
+  }
+}

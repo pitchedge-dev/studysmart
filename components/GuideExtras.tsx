@@ -21,7 +21,19 @@ import {
   UtensilsCrossed,
 } from "lucide-react";
 import { computeReadiness, revealNextHint, type HintLadderState } from "@/lib/readiness";
-import { brainDumpConceptsForGuide } from "@/lib/brainDump";
+import {
+  brainDumpConceptsForGuide,
+  latestBrainDumpGrade,
+  loadBrainDumpGrades,
+} from "@/lib/brainDump";
+import {
+  BLIND_SPOTS_EVENT,
+  CONFIDENCE_PULSE_EVENT,
+  confidencePulseCounts,
+  loadConfidencePulses,
+  loadConfidencePulsesMerged,
+  type ConfidencePulse,
+} from "@/lib/studySignals";
 import { BrainDump } from "./GuideSlots";
 import { ageLabelsFor } from "@/lib/ageLabels";
 import {
@@ -228,6 +240,43 @@ export default function GuideExtras({
   useEffect(() => { saveJson(`${storagePrefix}:modules-done`, modulesDone); }, [modulesDone, storagePrefix]);
   useEffect(() => { saveJson(`${storagePrefix}:brain-dumps`, brainDumps); }, [brainDumps, storagePrefix]);
 
+  /* --- Confidence Pulse + Brain Dump grade (Wave 43 Job E): real
+       per-section taps and the latest graded dump score feed the
+       gauge. Both reload live on their events — a pulse tap at the
+       end of a module moves this gauge on the same page, no
+       reload. --- */
+  const [pulses, setPulses] = useState<ConfidencePulse[]>(() =>
+    guideKey ? loadConfidencePulses(userId, guideKey) : []
+  );
+  const [brainDumpGradeScore, setBrainDumpGradeScore] = useState<number | null>(null);
+  useEffect(() => {
+    if (!guideKey) return;
+    const readPulses = () => setPulses(loadConfidencePulses(userId, guideKey));
+    const readGrade = () => {
+      const entries = loadBrainDumpGrades(userId).filter(
+        (e) => e.guideKey === guideKey
+      );
+      setBrainDumpGradeScore(latestBrainDumpGrade(entries)?.score ?? null);
+    };
+    readPulses();
+    readGrade();
+    void loadConfidencePulsesMerged(userId, guideKey).then(setPulses);
+    const onPulse = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { guideKey?: string } | undefined;
+      if (detail?.guideKey === guideKey) readPulses();
+    };
+    window.addEventListener(CONFIDENCE_PULSE_EVENT, onPulse);
+    window.addEventListener("studysmart:brain-dump-saved", readGrade);
+    // Grading a dump saves blind spots (and the grade) — refresh then too.
+    window.addEventListener(BLIND_SPOTS_EVENT, readGrade);
+    return () => {
+      window.removeEventListener(CONFIDENCE_PULSE_EVENT, onPulse);
+      window.removeEventListener("studysmart:brain-dump-saved", readGrade);
+      window.removeEventListener(BLIND_SPOTS_EVENT, readGrade);
+    };
+  }, [guideKey, userId]);
+  const pulseCounts = confidencePulseCounts(pulses);
+
   const readiness = computeReadiness({
     totalModules: modules.length,
     modulesDone: Object.values(modulesDone).filter(Boolean).length,
@@ -244,6 +293,15 @@ export default function GuideExtras({
     checkpointsTotal,
     checkpointsBonus,
     checkpointsBonusMax,
+    // Wave 43 Job E: pulses + graded recall (see lib/readiness.ts).
+    // Zero pulses = the pre-pulse formula exactly.
+    confidencePulses: {
+      confused: pulseCounts.confused,
+      getting: pulseCounts.getting,
+      mastered: pulseCounts.mastered,
+      totalSections: modules.length,
+    },
+    brainDumpGradeScore,
   });
 
   /* --- Brain Dump: the one shared implementation lives in

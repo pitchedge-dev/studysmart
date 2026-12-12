@@ -59,6 +59,28 @@ export type ReadinessInputs = {
    * 15/15 guide, never "29 / 15 pts".
    */
   checkpointsBonusMax?: number;
+  /**
+   * End-of-section Confidence Pulse taps (Wave 43 Job E —
+   * lib/studySignals.ts): how many sections the student marked
+   * Still confused / Getting it / Mastered, and how many sections
+   * the guide has. Optional: omitted or zero pulsed = the meter is
+   * exactly the pre-pulse formula (honest baseline, no invented
+   * confidence).
+   */
+  confidencePulses?: {
+    confused: number;
+    getting: number;
+    mastered: number;
+    /** Total sections that could be pulsed (0 = unknown). */
+    totalSections: number;
+  };
+  /**
+   * Latest AI-graded Brain Dump score 0–100 for this guide, when a
+   * real grade exists (Wave 43 Job E). Blends into the Brain Dump
+   * part: doing dumps earns half, the graded recall earns the rest.
+   * Omitted = count-only, as before.
+   */
+  brainDumpGradeScore?: number | null;
 };
 
 export type ReadinessResult = {
@@ -122,7 +144,19 @@ export function computeReadiness(input: ReadinessInputs): ReadinessResult {
   parts.push({ label: "Practice questions", earned: practicePart, max: 35, unit: "pts" });
 
   // Brain Dump recall: 15 points, one dump ≈ 5, capped at 3 dumps.
-  const dumpPart = Math.min(input.brainDumps, 3) * 5;
+  // Wave 43 Job E: when a real AI grade exists for this guide, the
+  // part blends effort and measured recall — half from dumps done,
+  // half from the graded score — so a dump that covered 40% of the
+  // guide no longer earns the same as one that covered 95%.
+  let dumpPart = Math.min(input.brainDumps, 3) * 5;
+  if (
+    typeof input.brainDumpGradeScore === "number" &&
+    Number.isFinite(input.brainDumpGradeScore) &&
+    input.brainDumps > 0
+  ) {
+    const grade = Math.max(0, Math.min(100, input.brainDumpGradeScore)) / 100;
+    dumpPart = Math.min(input.brainDumps, 3) * 2.5 + grade * 7.5;
+  }
   parts.push({ label: "Brain Dump recall", earned: dumpPart, max: 15, unit: "pts" });
 
   // Section checkpoints: 15 points, proportional (0/15 when the
@@ -140,12 +174,52 @@ export function computeReadiness(input: ReadinessInputs): ReadinessResult {
   const checkpointPart = checkpointBase + Math.max(0, input.checkpointsBonus ?? 0);
   parts.push({ label: "Section checkpoints", earned: checkpointPart, max: 15 + Math.max(0, input.checkpointsBonusMax ?? 0), unit: "pts" });
 
+  // Confidence Pulse (Wave 43 Job E): the student's own end-of-
+  // section taps are a real signal, so they earn a share of the
+  // meter — but only in proportion to coverage. The pulse part is
+  // worth up to 10 of the 100 points, scaled by pulsed/total
+  // sections (one tap on a 5-module guide moves the gauge a little;
+  // pulsing every section moves it the full 10). Inside the part,
+  // Mastered = 1, Getting it = 0.5, Still confused = 0, averaged
+  // over pulsed sections. The measured parts above scale down by
+  // the same share so the parts still sum to 100. No pulses: this
+  // block does nothing and the formula is byte-for-byte the old
+  // one — confidence is never invented.
+  const pulses = input.confidencePulses;
+  const pulsed = pulses
+    ? Math.max(0, pulses.confused) + Math.max(0, pulses.getting) + Math.max(0, pulses.mastered)
+    : 0;
+  if (pulses && pulsed > 0) {
+    const coverage =
+      pulses.totalSections > 0
+        ? Math.min(1, pulsed / pulses.totalSections)
+        : 1;
+    const pulseMax = 10 * coverage;
+    const pulseRatio =
+      (Math.max(0, pulses.mastered) + 0.5 * Math.max(0, pulses.getting)) / pulsed;
+    const scale = (100 - pulseMax) / 100;
+    for (const part of parts) {
+      part.earned *= scale;
+      part.max = Math.round(part.max * scale * 10) / 10;
+    }
+    parts.push({
+      label: "Confidence pulse",
+      earned: pulseMax * pulseRatio,
+      max: Math.round(pulseMax * 10) / 10,
+      unit: "pts",
+    });
+  }
+
   const raw = parts.reduce((s, p) => s + p.earned, 0);
   const score = Math.max(0, Math.min(100, Math.round(raw)));
 
   let nextStep: string;
   if (score >= 90) {
     nextStep = "You're test-ready — do one final Brain Dump, then rest.";
+  } else if (pulses && pulses.confused > 0) {
+    // Wave 43 Job E: a Still-confused tap is the student naming
+    // their own gap — it outranks the generic guidance.
+    nextStep = `Revisit the ${pulses.confused} section${pulses.confused === 1 ? "" : "s"} you marked Still confused — that's your fastest gain.`;
   } else if (modulePart < 35) {
     nextStep = "Finish the next study module — modules are the biggest chunk of readiness.";
   } else if (practicePart < 35) {

@@ -16,7 +16,7 @@ import {
   exactCumulativeQuestions,
   finalTestTargetCount,
   gradeFinalTest,
-  pickFinalTestQuestions,
+  pickFinalTestQuestionsWeighted,
   readCumulativeTestForFinalTest,
   readLocalGuideForFinalTest,
   type CumulativeTestPayload,
@@ -24,6 +24,11 @@ import {
 } from "@/lib/finalTest";
 import type { GenerateResult } from "@/app/page";
 import { announceReviewMilestone } from "@/lib/reviews";
+import {
+  loadBlindSpots,
+  loadBlindSpotsMerged,
+  type BlindSpot,
+} from "@/lib/studySignals";
 import ReviewPromptHost from "@/components/ReviewPromptHost";
 
 /**
@@ -93,6 +98,17 @@ export default function FinalTestPage() {
    *  across every merged guide by lib/finalTest.ts. */
   const [cumulative, setCumulative] = useState<CumulativeTestPayload | null>(null);
   const topUpTriedRef = useRef<string | null>(null);
+  /** Wave 43 Job E — the yellow Brain Dump blind spots for this
+   *  guide (empty when no dump was ever graded, or the last grade
+   *  missed nothing: the test then behaves exactly as before). */
+  const [blindSpots, setBlindSpots] = useState<BlindSpot[]>([]);
+  const blindSpotsLoadedRef = useRef(false);
+  /** True once the blind-spot load settled (found or not) — the
+   *  top-up waits for it so fresh questions can aim at the spots. */
+  const [blindSpotsReady, setBlindSpotsReady] = useState(false);
+  /** Blind spots frozen at test start: a late load must never swap
+   *  questions mid-test. */
+  const [frozenBlindSpots, setFrozenBlindSpots] = useState<BlindSpot[] | null>(null);
   const [started, setStarted] = useState(false);
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -201,13 +217,55 @@ export default function FinalTestPage() {
   // 3-module guide while 20 were served).
   const topicCount = cumulative ? cumulative.topics.length : 1;
 
+  // Load this guide's blind spots once the guide identity is known:
+  // guide:<id> for a saved guide, the content-hash key for a local
+  // one — the same identity the Brain Dump saved them under.
+  useEffect(() => {
+    if (!row || !id || cumulative || blindSpotsLoadedRef.current) return;
+    blindSpotsLoadedRef.current = true;
+    const guide = row.guide as Record<string, unknown>;
+    const guideKey = id.startsWith(FINAL_TEST_LOCAL_PREFIX)
+      ? localGuideKey(
+          (guide.guideTitle as string | undefined) || row.topic || "Study guide",
+          typeof guide.studyGuide === "string" ? guide.studyGuide : ""
+        )
+      : `guide:${id}`;
+    void (async () => {
+      try {
+        const sb = getSupabase();
+        const session = sb ? (await sb.auth.getSession()).data.session : null;
+        const userId = session?.user?.id ?? null;
+        setBlindSpots(loadBlindSpots(userId, guideKey));
+        setBlindSpots(await loadBlindSpotsMerged(userId, guideKey));
+      } catch {
+        // No blind spots loaded — the test is the plain test.
+      } finally {
+        setBlindSpotsReady(true);
+      }
+    })();
+  }, [row, id, cumulative]);
+
+  const picked = useMemo(() => {
+    if (!testGuide) {
+      return { questions: [] as FinalTestQuestion[], allocation: { reservedSlots: 0, targetedSpots: [] as string[] } };
+    }
+    return pickFinalTestQuestionsWeighted(
+      testGuide,
+      target,
+      frozenBlindSpots ?? blindSpots
+    );
+  }, [testGuide, target, blindSpots, frozenBlindSpots]);
+
+  useEffect(() => {
+    if (started && frozenBlindSpots === null) setFrozenBlindSpots(blindSpots);
+  }, [started, blindSpots, frozenBlindSpots]);
+
   const questions: FinalTestQuestion[] = useMemo(() => {
     // Exact means exact (Wave 37 Job A): even an oversized
     // stashed payload serves only its formula target.
     if (cumulative) return exactCumulativeQuestions(cumulative.questions, target);
-    if (!testGuide) return [];
-    return pickFinalTestQuestions(testGuide, target);
-  }, [cumulative, testGuide, target]);
+    return picked.questions;
+  }, [cumulative, picked, target]);
 
   /** Wave 34 Job D — top the guide up when its pool is short of
    *  the target. Runs once per guide, before the test starts:
@@ -230,7 +288,13 @@ export default function FinalTestPage() {
       const res = await fetch("/api/final-test-topup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ guide, target: wanted }),
+        body: JSON.stringify({
+          guide,
+          target: wanted,
+          // Wave 43 Job E: fresh questions aim their toughest at
+          // the yellow blind spots (empty = plain top-up).
+          blindSpots: blindSpots.map((spot) => spot.concept),
+        }),
       });
       const data = (await res.json()) as {
         guide?: GenerateResult;
@@ -260,6 +324,7 @@ export default function FinalTestPage() {
 
   useEffect(() => {
     if (!testGuide || !id || started || cumulative) return;
+    if (!blindSpotsReady) return;
     if (topUpState !== "idle") return;
     if (topUpTriedRef.current === id) return;
     if (questions.length >= target) {
@@ -271,7 +336,7 @@ export default function FinalTestPage() {
     // questions/target are derived from testGuide; re-running on
     // them would re-enter after the top-up lands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [testGuide, id, started, topUpState, target]);
+  }, [testGuide, id, started, topUpState, target, blindSpotsReady]);
 
   // Shortfall, from the real sampled pool (Wave 34 Job D; Wave 36
   // Job A): a single guide below the 20-question minimum cannot
@@ -514,6 +579,16 @@ export default function FinalTestPage() {
           &ldquo;show your work&rdquo; box; that work is shown in your results but not auto-graded — only the
           multiple-choice answers are scored.
         </p>
+        {!cumulative && picked.allocation.reservedSlots > 0 && (
+          <p className="mt-3 rounded-xl bg-yellow-50 px-3 py-2 text-sm font-medium text-yellow-900">
+            {picked.allocation.reservedSlots} of the toughest questions
+            target your yellow Brain Dump blind spots
+            {picked.allocation.targetedSpots.length > 0
+              ? `: ${picked.allocation.targetedSpots.slice(0, 3).join(" · ")}${picked.allocation.targetedSpots.length > 3 ? " · …" : ""}`
+              : ""}
+            . The rest still cover the whole guide.
+          </p>
+        )}
         {!meetsTarget && (
           <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
             This test is short of its {target}-question target — the guide only had{" "}

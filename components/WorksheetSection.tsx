@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { FileText, KeyRound, Printer, Share } from "lucide-react";
 import { buildWorksheet, WORKSHEET_LENGTHS, type WorksheetLength } from "@/lib/worksheet";
 import { guideQuestionTotal } from "@/lib/questionCount";
+import { escapePrintHtml, printExportDocument, workLinesHtml } from "@/lib/printExport";
 import type { GenerateResult } from "@/app/page";
 
 /**
@@ -40,13 +41,14 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
   // blockers may stop the window — the on-screen worksheet is still
   // there to copy from if that happens.
   function printWorksheet() {
-    const esc = (s: string) =>
-      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const esc = escapePrintHtml;
     const rows = worksheet.questions
       .map((q) => {
-        const lines = Array.from({ length: q.answerLines })
-          .map(() => '<div class="line">&nbsp;</div>')
-          .join("");
+        // Wave 43 Job E: the blank show-your-work box is one
+        // unbreakable unit inside the unbreakable .q unit
+        // (lib/printExport.ts) — a question never splits from its
+        // work lines across a page break.
+        const lines = workLinesHtml(q.answerLines);
         const key =
           showAnswerKey && q.answer
             ? `<p class="key"><strong>Answer:</strong> ${esc(q.answer)}${q.explanation ? ` — ${esc(q.explanation)}` : ""}${q.keyNote === "repaired" ? ` <em>(corrected to match the working)</em>` : q.keyNote === "mismatch" ? ` <em>(double-check: the working and this key disagree)</em>` : ""}</p>`
@@ -68,7 +70,10 @@ export default function WorksheetSection({ result }: { result: GenerateResult })
             )
             .join("")
         : "";
-    const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(worksheet.title)}</title><style>body{font-family:system-ui,sans-serif;max-width:700px;margin:32px auto;padding:0 24px;color:#111}h1{font-size:20px}h2{font-size:17px;margin-top:32px}.meta{color:#666;font-size:14px}.q{margin:20px 0;page-break-inside:avoid}.src{color:#888;font-size:12px}.line{border-bottom:1px solid #ccc;height:24px}.key{color:#047857;font-size:14px}</style></head><body><h1>${esc(worksheet.title)}</h1><p class="meta">Name: ______________________ &nbsp; Date: ______________</p>${rows}${keySection}</body></html>`;
+    const doc = printExportDocument(
+      worksheet.title,
+      `<h1>${esc(worksheet.title)}</h1><p class="meta">Name: ______________________ &nbsp; Date: ______________</p>${rows}${keySection}`
+    );
     const win = window.open("", "_blank");
     if (!win) return;
     win.document.write(doc);

@@ -18,6 +18,7 @@ import {
   type QuestionBlockType,
 } from "@/lib/assignmentBuilder";
 import { ASSIGNMENT_SUBJECTS, type AssignmentSubject } from "@/lib/symbolPalettes";
+import { printExportDocument, workLinesHtml } from "@/lib/printExport";
 import {
   createSchoolTask,
   createStudyModeSession,
@@ -450,8 +451,10 @@ export default function AssignmentBuilder({
       setError(problems.join(" "));
       return;
     }
-    const lines = (n: number) =>
-      Array.from({ length: n }, () => '<div class="line">&nbsp;</div>').join("");
+    // Wave 43 Job E: shared print CSS (lib/printExport.ts) — every
+    // question, and every part of a multi-part question, is an
+    // unbreakable unit with its show-your-work lines.
+    const lines = (n: number) => workLinesHtml(n);
     const body = doc.questions
       .map((q, i) => {
         const n = i + 1;
@@ -463,7 +466,10 @@ export default function AssignmentBuilder({
         } else if (q.type === "multi-part") {
           extra = q.parts
             .filter((p) => p.trim())
-            .map((p, pi) => `<p><strong>${"abc"[pi]})</strong> ${esc(p)}</p>${lines(2)}`)
+            .map(
+              (p, pi) =>
+                `<div class="q-part"><p><strong>${"abc"[pi]})</strong> ${esc(p)}</p>${lines(2)}</div>`
+            )
             .join("");
         } else if (q.type === "matching") {
           extra = `<table>${q.pairs
@@ -495,7 +501,10 @@ export default function AssignmentBuilder({
         return `<p><strong>${n}.</strong> ${a ? esc(a) : "—"}</p>`;
       })
       .join("");
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(doc.title)}</title><style>body{font-family:system-ui,sans-serif;max-width:700px;margin:32px auto;padding:0 24px;color:#111}h1{font-size:20px}.meta{color:#666;font-size:14px}.q{margin:20px 0;page-break-inside:avoid}.line{border-bottom:1px solid #ccc;height:24px}.opts{list-style-type:lower-alpha}.note{color:#666;font-size:13px}table{border-collapse:collapse}td{padding:4px 16px 4px 0}.key{page-break-before:always}</style></head><body><h1>${esc(doc.title)}</h1><p class="meta">${esc(doc.subject || "Assignment")} · Name: ______________________ &nbsp; Date: ______________</p>${body}<div class="key"><h2>Answer Key — ${esc(doc.title)}</h2><p class="meta">For the teacher — do not hand out with the worksheet.</p>${key}</div></body></html>`;
+    const html = printExportDocument(
+      doc.title,
+      `<h1>${esc(doc.title)}</h1><p class="meta">${esc(doc.subject || "Assignment")} · Name: ______________________ &nbsp; Date: ______________</p>${body}<div class="key-section"><h2>Answer Key — ${esc(doc.title)}</h2><p class="meta">For the teacher — do not hand out with the worksheet.</p>${key}</div>`
+    );
     const win = window.open("", "_blank");
     if (!win) {
       setError("The print window was blocked — allow pop-ups for this site, then try again.");

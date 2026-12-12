@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
   let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
-    const { guide, target, ageTier, topic, avoidQuestions } = body as {
+    const { guide, target, ageTier, topic, avoidQuestions, blindSpots } = body as {
       guide?: unknown;
       /** Real topic for generation when the guide carries no
        *  source material of its own (a saved game guide). */
@@ -89,6 +89,9 @@ export async function POST(req: NextRequest) {
        *  nothing). Single-guide callers pass 20. */
       target?: unknown;
       ageTier?: string;
+      /** Wave 43 Job E — yellow Brain Dump blind spots; fresh
+       *  questions aim their toughest at them. */
+      blindSpots?: unknown;
     };
     if (!guide || typeof guide !== "object") {
       return NextResponse.json({ error: "Provide the guide to top up." }, { status: 400 });
@@ -106,6 +109,12 @@ export async function POST(req: NextRequest) {
     if (!Array.isArray(guideRecord.quiz)) guideRecord.quiz = [];
     const topicText =
       typeof topic === "string" && topic.trim() ? topic.trim().slice(0, 200) : undefined;
+    const blindSpotTexts: string[] = Array.isArray(blindSpots)
+      ? blindSpots
+          .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+          .map((b) => b.trim().slice(0, 240))
+          .slice(0, 12)
+      : [];
     const avoidStems: string[] = Array.isArray(avoidQuestions)
       ? avoidQuestions
           .filter((q): q is string => typeof q === "string" && q.trim().length > 0)
@@ -229,6 +238,7 @@ export async function POST(req: NextRequest) {
               // attempt in this pass produced that filtering
               // rejected — a retry is never the identical call.
               avoidQuestions: [...avoidStems, ...rejectedStems],
+              blindSpots: blindSpotTexts,
             }
           );
           // Wave 10: the top-up questions are generated after the
