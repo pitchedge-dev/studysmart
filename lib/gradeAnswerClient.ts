@@ -1,6 +1,7 @@
 import {
   gradeTypedAnswerLocal,
   normalizeShortAnswer,
+  type AnswerEquivalenceOptions,
 } from "./typedAnswer";
 
 /**
@@ -54,14 +55,16 @@ export const GRADE_ANSWER_TIMEOUT_MS = 12000;
 export async function gradeShortAnswer(
   typed: string,
   correctAnswer: string,
-  question?: string
+  question?: string,
+  options: AnswerEquivalenceOptions = {}
 ): Promise<ShortAnswerGrade> {
-  const local = gradeTypedAnswerLocal(typed, correctAnswer);
+  const local = gradeTypedAnswerLocal(typed, correctAnswer, options);
   if (local.verdict === "correct") {
     return {
       correct: true,
       source:
-        normalizeShortAnswer(typed) === normalizeShortAnswer(correctAnswer)
+        normalizeShortAnswer(typed, options) ===
+          normalizeShortAnswer(correctAnswer, options)
           ? "exact"
           : "local",
     };

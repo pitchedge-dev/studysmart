@@ -173,7 +173,7 @@ export default function StudyModeBar({
         <ShieldAlert className="h-5 w-5" /> Live Classroom — Study Mode
       </h2>
       <p className="mt-1 text-sm text-rose-800/80 dark:text-rose-200/70">
-        Browser-limited lock, not OS lockdown: students see the lock badge and tab exits are logged with timestamps — but a student can always close the tab or switch apps. What you see here is what actually happened, never a claim that they could not leave.
+        Browser-limited lock, not OS lockdown: students see the lock badge and tab exits are logged with timestamps — but a student can always close the tab or switch apps. Pressing Esc gets a 3-second re-enter warning before it counts as leaving; switching tabs or apps flags immediately. What you see here is what actually happened, never a claim that they could not leave.
       </p>
       {!loaded ? (
         <p className="mt-3 text-sm">Loading…</p>

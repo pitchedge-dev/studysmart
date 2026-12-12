@@ -8,7 +8,7 @@ import { AlarmClock, Check, Send } from "lucide-react";
  *
  * Shows the teacher's live exit ticket on the Study Hub: one
  * question, 60 seconds from when it appears. The answer goes to
- * /api/exit-tickets, which grades it server-side by exact text match
+ * /api/exit-tickets, which grades it server-side by symbol-equivalence-aware text match
  * — the student client never receives the expected answer.
  * One answer per student per ticket; the timer is honest (it starts
  * when the ticket first appears on this device).
@@ -129,7 +129,7 @@ export default function ExitTicketStudent({
         <AlarmClock className="h-4 w-4" /> Exit ticket — {secondsLeft}s left
       </p>
       <p className="mt-2 text-sm font-semibold text-ink-900 dark:text-white">{ticket.question}</p>
-      <p className="mt-0.5 text-xs text-ink-500">One question, 60 seconds. Your answer is graded by exact match against your teacher&apos;s expected answer.</p>
+      <p className="mt-0.5 text-xs text-ink-500">One question, 60 seconds. Your answer is graded against your teacher&apos;s expected answer — equivalent forms count (1/2 = 0.5, x^2 = x²).</p>
       <div className="mt-2 flex gap-2">
         <input
           value={answerText}

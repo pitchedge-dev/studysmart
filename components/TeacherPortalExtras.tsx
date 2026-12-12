@@ -458,7 +458,7 @@ export function ExitTicketLive({ school, userId, token }: ToolProps) {
   return (
     <Card title="Live Classroom Pulse — 1-click Exit Ticket" icon={<GraduationCap className="h-5 w-5 text-indigo-600" />}>
       <p className="text-ink-600 dark:text-ink-300">
-        Final 3 minutes: one 60-second question to every student. Answers are graded by exact text match against your expected answer (labelled as such — it is a text match, not a judgement of understanding). Students who answer correctly are Ready to Move On; wrong answers need a Quick Review; no answer by close needs 1-on-1 Help.
+        Final 3 minutes: one 60-second question to every student. Answers are graded by symbol-equivalence-aware text match against your expected answer — 1/2 = 0.5 and x^2 = x² count (labelled as such — it is a text match, not a judgement of understanding). Students who answer correctly are Ready to Move On; wrong answers need a Quick Review; no answer by close needs 1-on-1 Help.
       </p>
       <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
         <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Exit ticket question — e.g. What is 7 × 8?" className={inputCls} />

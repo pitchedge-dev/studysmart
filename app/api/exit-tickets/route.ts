@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { z } from "zod";
+import { gradeTypedAnswer } from "@/lib/typedAnswer";
 
 export const maxDuration = 30;
 
@@ -14,10 +15,13 @@ function isTableMissing(error: { code?: string; message?: string } | null): bool
   );
 }
 
-/** Exact (case-insensitive, trimmed) text match — the only grading
- *  this route does, labelled as such in the UI. */
+/** Symbol-equivalence-aware match (Wave 43 Job H): 1/2 = 0.5,
+ *  x^2 = x², H2O = H₂O and unit/sig-fig variants count, while
+ *  provably different structured answers (x^2 vs x^3) do not.
+ *  Still a local text grade, labelled as such in the UI — no AI
+ *  judgement of understanding. */
 function matchesExpected(answer: string, expected: string): boolean {
-  return answer.trim().toLowerCase() === expected.trim().toLowerCase();
+  return gradeTypedAnswer(answer, expected);
 }
 
 /**
@@ -27,7 +31,7 @@ function matchesExpected(answer: string, expected: string): boolean {
  * expected answer: students see the question only, never the key.
  * POST { action: "respond", ticketId, studentId, studentName, answer,
  * secondsTaken } — the server fetches the ticket, grades the answer
- * by exact text match, and stores the response. One answer per
+ * by symbol-equivalence-aware text match, and stores the response. One answer per
  * student per ticket (upsert on ticket_id + student_id).
  *
  * Until migration 0019 is applied live the tables are missing: both

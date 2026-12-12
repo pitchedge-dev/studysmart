@@ -47,14 +47,17 @@ export type SignupCode =
 export const SIGNUP_CODE_INVALID_MESSAGE =
   "That code doesn't look right — check it and try again. School codes look like MENLO-TEACHER-4821, Scholar codes like SCHOLAR-ABCD-1234.";
 
-/** Unwrap a scanned QR payload: a URL with ?code= / ?join=, else raw text. */
+/** Unwrap a scanned QR payload: a URL with ?code= / ?classCode= /
+ *  ?join=, else raw text. */
 export function extractCodeFromQrText(text: string): string {
   const raw = (text ?? "").trim();
   if (!raw) return "";
   try {
     const url = new URL(raw);
     const fromQuery =
-      url.searchParams.get("code") ?? url.searchParams.get("join");
+      url.searchParams.get("code") ??
+      url.searchParams.get("classCode") ??
+      url.searchParams.get("join");
     if (fromQuery && fromQuery.trim()) return fromQuery.trim();
     // A bare StudySMART link with no code param is not a code.
     if (/^https?:$/i.test(url.protocol)) return "";
@@ -131,12 +134,13 @@ type StorageLike = {
 export function savePendingSignupCode(
   storage: StorageLike,
   pending: PendingSignupCode,
+  now: number = Date.now(),
 ): boolean {
   if (!storage) return false;
   try {
     storage.setItem(
       PENDING_SIGNUP_CODE_KEY,
-      JSON.stringify({ ...pending, at: Date.now() }),
+      JSON.stringify({ ...pending, at: now }),
     );
     return true;
   } catch {
@@ -146,6 +150,7 @@ export function savePendingSignupCode(
 
 export function readPendingSignupCode(
   storage: StorageLike,
+  now: number = Date.now(),
 ): PendingSignupCode | null {
   if (!storage) return null;
   try {
@@ -154,25 +159,33 @@ export function readPendingSignupCode(
     const parsed = JSON.parse(raw) as Partial<PendingSignupCode> & {
       at?: unknown;
     };
-    if (typeof parsed.code !== "string" || !parsed.code.trim()) return null;
+    // Expired (>24h), future-dated, or tampered copies are
+    // cleared, never returned: a stale scan must not bind later.
+    const discard = () => {
+      clearPendingSignupCode(storage);
+      return null;
+    };
+    if (typeof parsed.code !== "string" || !parsed.code.trim()) return discard();
     if (
       parsed.kind !== "scholar" &&
       parsed.kind !== "role" &&
       parsed.kind !== "vip"
     )
-      return null;
+      return discard();
     if (
-      typeof parsed.at === "number" &&
-      Date.now() - parsed.at > PENDING_SIGNUP_CODE_MAX_AGE_MS
+      typeof parsed.at !== "number" ||
+      now - parsed.at > PENDING_SIGNUP_CODE_MAX_AGE_MS ||
+      parsed.at > now
     )
-      return null;
+      return discard();
     // Re-parse: a tampered/stale copy must still be a real shape.
     const reparsed = parseSignupCode(parsed.code);
-    if (reparsed.kind === "invalid") return null;
+    if (reparsed.kind === "invalid") return discard();
     return reparsed.kind === "role"
       ? { code: reparsed.code, kind: "role", role: reparsed.role }
       : { code: reparsed.code, kind: reparsed.kind };
   } catch {
+    clearPendingSignupCode(storage);
     return null;
   }
 }

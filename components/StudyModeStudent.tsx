@@ -8,11 +8,16 @@ import {
   type StudyModeSession,
 } from "@/lib/schoolSupabase";
 import {
+  INITIAL_STUDY_MODE_PRESENCE,
   calculatorPermissionFor,
+  escGraceSecondsLeft,
   isSessionActive,
   locksFromSettings,
   settingsWithDefaults,
+  transitionStudyModePresence,
   type StudyModeLocks,
+  type StudyModePresenceEvent,
+  type StudyModePresenceState,
 } from "@/lib/studyMode";
 
 /**
@@ -22,6 +27,15 @@ import {
  * shows the "Study Mode Active (Locked by Teacher)" badge, a tab-exit
  * warning banner, and a full-screen button. Tab exits, tab returns
  * and fullscreen exits are logged with timestamps for the teacher.
+ *
+ * Wave 43 Job H — Esc is not a tab switch: pressing Esc drops
+ * fullscreen while the tab stays visible, so it gets a 3-second
+ * grace warning with a Re-Enter Full Screen button; re-entering in
+ * time logs nothing. A true tab switch (visibility hidden, or
+ * window blur to another app) flags the teacher immediately. The
+ * decision logic is the pure machine in lib/studyMode.ts
+ * (transitionStudyModePresence); this component only feeds it DOM
+ * events and performs its effects.
  *
  * HONEST SCOPING: this is browser-limited (Fullscreen API +
  * visibilitychange). The student can always close the tab or switch
@@ -50,6 +64,10 @@ export default function StudyModeStudent({
   const [lastExitAt, setLastExitAt] = useState<string | null>(null);
   const [fullscreenOn, setFullscreenOn] = useState(false);
   const [fullscreenError, setFullscreenError] = useState<string | null>(null);
+  const [presence, setPresence] = useState<StudyModePresenceState>(
+    INITIAL_STUDY_MODE_PRESENCE,
+  );
+  const [graceSeconds, setGraceSeconds] = useState<number | null>(null);
   const sessionRef = useRef<StudyModeSession | null>(null);
   const onSessionChangeRef = useRef(onSessionChange);
   onSessionChangeRef.current = onSessionChange;
@@ -102,46 +120,109 @@ export default function StudyModeStudent({
     };
   }, [schoolId]);
 
-  // Tab-exit / return + fullscreen-exit detection, only while a
-  // session is active.
+  // Presence detection, only while a session is active. Every DOM
+  // signal goes through the pure machine (lib/studyMode.ts): Esc
+  // (fullscreen exit while visible + focused) starts the 3s grace
+  // and logs nothing unless it expires; visibility-hidden and
+  // window blur flag the teacher immediately.
   useEffect(() => {
     if (!session) return;
-    const onVisibility = () => {
-      if (document.hidden) {
-        setLastExitAt(new Date().toLocaleTimeString());
-        void logStudyModeEvent({
-          session_id: session.id,
-          student_id: userId,
-          student_name: studentName,
-          kind: "tab-exit",
-        });
-      } else {
-        void logStudyModeEvent({
-          session_id: session.id,
-          student_id: userId,
-          student_name: studentName,
-          kind: "tab-return",
-        });
+    let state: StudyModePresenceState = {
+      ...INITIAL_STUDY_MODE_PRESENCE,
+      fullscreen: document.fullscreenElement !== null,
+    };
+    setPresence(state);
+    setFullscreenOn(state.fullscreen);
+    let graceTimer: number | null = null;
+    let graceTicker: number | null = null;
+    // Blur churn around a fullscreen transition (some browsers
+    // blur/focus while entering) is not an exit; a real app switch
+    // in that beat still fires visibilitychange.
+    let lastFullscreenChangeAt = 0;
+
+    const stopGraceTimers = () => {
+      if (graceTimer !== null) window.clearTimeout(graceTimer);
+      if (graceTicker !== null) window.clearInterval(graceTicker);
+      graceTimer = null;
+      graceTicker = null;
+      setGraceSeconds(null);
+    };
+
+    const dispatch = (event: StudyModePresenceEvent) => {
+      const transition = transitionStudyModePresence(state, event);
+      state = transition.state;
+      setPresence(state);
+      setFullscreenOn(state.fullscreen);
+      for (const effect of transition.effects) {
+        if (effect.type === "start-grace") {
+          stopGraceTimers();
+          setGraceSeconds(escGraceSecondsLeft(state, Date.now()));
+          graceTicker = window.setInterval(() => {
+            setGraceSeconds(escGraceSecondsLeft(state, Date.now()));
+          }, 100);
+          graceTimer = window.setTimeout(() => {
+            dispatch({ type: "grace-tick", at: Date.now() });
+          }, Math.max(0, effect.deadline - Date.now()));
+        } else if (effect.type === "cancel-grace") {
+          stopGraceTimers();
+        } else if (effect.type === "log") {
+          if (effect.kind !== "tab-return") {
+            stopGraceTimers();
+            setLastExitAt(new Date(effect.at).toLocaleTimeString());
+          }
+          void logStudyModeEvent({
+            session_id: session.id,
+            student_id: userId,
+            student_name: studentName,
+            kind: effect.kind,
+          });
+        }
       }
+    };
+
+    const onVisibility = () => {
+      dispatch({
+        type: document.hidden ? "visibility-hidden" : "visibility-visible",
+        at: Date.now(),
+      });
     };
     const onFullscreen = () => {
-      const on = document.fullscreenElement !== null;
-      setFullscreenOn(on);
-      if (!on) {
-        void logStudyModeEvent({
-          session_id: session.id,
-          student_id: userId,
-          student_name: studentName,
-          kind: "fullscreen-exit",
+      lastFullscreenChangeAt = Date.now();
+      if (document.fullscreenElement !== null) {
+        dispatch({ type: "fullscreen-enter", at: Date.now() });
+      } else {
+        dispatch({
+          type: "fullscreen-exit",
+          at: Date.now(),
+          visible: !document.hidden,
+          focused: document.hasFocus(),
         });
       }
     };
+    const onBlur = () => {
+      // Focus moving into an embedded iframe blurs the window but
+      // the student never left the tab.
+      const active = document.activeElement;
+      const intoIframe = active instanceof HTMLIFrameElement;
+      dispatch({
+        type: "window-blur",
+        at: Date.now(),
+        duringFullscreenTransition:
+          intoIframe || Date.now() - lastFullscreenChangeAt < 600,
+      });
+    };
+    const onFocus = () => dispatch({ type: "window-focus", at: Date.now() });
+
     document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("fullscreenchange", onFullscreen);
-    setFullscreenOn(document.fullscreenElement !== null);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("fullscreenchange", onFullscreen);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      stopGraceTimers();
     };
   }, [session, userId, studentName]);
 
@@ -174,7 +255,27 @@ export default function StudyModeStudent({
         )}
       </div>
       {fullscreenError && <p className="text-sm font-medium text-amber-700">{fullscreenError}</p>}
-      {lastExitAt && (
+      {presence.phase === "esc-grace" && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 dark:border-amber-600 dark:bg-amber-950/40"
+        >
+          <ShieldAlert className="h-5 w-5 shrink-0 text-amber-700" />
+          <p className="text-sm font-semibold text-amber-900 dark:text-amber-100">
+            You pressed Esc and left full-screen. Re-enter within{" "}
+            {graceSeconds ?? 3} second{graceSeconds === 1 ? "" : "s"} and
+            nothing is reported — after that your teacher is alerted.
+          </p>
+          <button
+            type="button"
+            onClick={enterFullscreen}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-extrabold text-white"
+          >
+            <Maximize className="h-4 w-4" /> Re-Enter Full Screen
+          </button>
+        </div>
+      )}
+      {lastExitAt && presence.phase !== "esc-grace" && (
         <div className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <p>

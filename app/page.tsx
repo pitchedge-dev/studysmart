@@ -308,7 +308,12 @@ import {
   shouldMountOnboardingWizard,
 } from "@/lib/accountModalUx";
 import { sectionFromQueryParam, urlWithoutQueryParam } from "@/lib/homeDeepLinks";
-import { classCodeFromQueryParam } from "@/lib/classCodeQr";
+import {
+  pendingCodeFromUrl,
+  savePendingClassCode,
+  stripPendingCodeParams,
+} from "@/lib/pendingCode";
+import { savePendingSignupCode } from "@/lib/signupCode";
 import {
   isIndividualLearner,
   shouldShowTasksForUser,
@@ -563,6 +568,13 @@ export default function Home() {
   // Cleared the moment JoinClassButton consumes it, so navigating
   // away from Tasks and back never re-opens the dialog.
   const [pendingClassCode, setPendingClassCode] = useState<string | null>(null);
+  // Wave 43 Job H — a code this landing URL carried (?classCode=
+  // class QR, ?code= role/Scholar QR or OAuth round-trip), saved
+  // pending in localStorage by the mount effect below. Once auth
+  // settles the Account modal opens: signed out it asks for
+  // sign-in with the code kept, signed in it binds the code and
+  // shows the outcome. One-shot latch, never render input.
+  const landingPendingCodeRef = useRef(false);
   const [resultView, setResultView] = useState<ResultView>("guide");
   const [menuOpen, setMenuOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -1000,12 +1012,42 @@ export default function Home() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    // Wave 34 Job E — remember a scanned class code even on a
-    // cold load, when the Tasks gate below cannot hold yet. The
-    // deferred effect after this one opens Tasks once detection
-    // has run; an unknown code value is ignored, never pre-filled.
-    const scanned = classCodeFromQueryParam(params.get("classCode"));
-    if (scanned) setPendingClassCode(scanned);
+    // Wave 43 Job H — a scanned code in the URL (class QR
+    // ?classCode=, role/Scholar QR or OAuth round-trip ?code=)
+    // is saved pending in localStorage at once, so it survives
+    // sign-in and binds automatically after; the params are
+    // stripped so a reload never re-binds. An unknown/invalid
+    // code value is ignored, never saved. (Wave 34's pre-filled
+    // Join dialog is superseded by the auto-bind: the Account
+    // modal applies the code and shows the plain outcome.)
+    const landingPending = pendingCodeFromUrl(window.location.search);
+    if (landingPending) {
+      try {
+        if (landingPending.kind === "class") {
+          savePendingClassCode(window.localStorage, landingPending.code);
+        } else {
+          savePendingSignupCode(
+            window.localStorage,
+            landingPending.kind === "role"
+              ? {
+                  code: landingPending.code,
+                  kind: "role",
+                  role: landingPending.role,
+                }
+              : { code: landingPending.code, kind: landingPending.kind },
+          );
+        }
+      } catch {
+        // Storage unavailable — the modal still opens below and
+        // the code box is the manual path.
+      }
+      landingPendingCodeRef.current = true;
+      window.history.replaceState(
+        null,
+        "",
+        stripPendingCodeParams(window.location.href),
+      );
+    }
     const linked = sectionFromQueryParam(params.get("section"));
     if (!linked) return;
     // Tasks respects the same gate as the nav — but the gate can
@@ -1263,6 +1305,19 @@ export default function Home() {
     setAuthInitialMode("signup");
     setAuthOpen(true);
   }
+  // Wave 43 Job H — landing with a scanned code: once auth has
+  // settled, open the Account modal exactly once. Signed out it
+  // is the sign-in form with the code saved pending (shown in
+  // the code box); signed in, the modal's pending-code effect
+  // binds it and shows the outcome. Closing the modal never
+  // navigates, and the code stays pending if they sign in later.
+  useEffect(() => {
+    if (!landingPendingCodeRef.current || !authSettled) return;
+    landingPendingCodeRef.current = false;
+    if (!user) setAuthInitialMode("signin");
+    setAuthOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authSettled, user?.id]);
   // Wave 36 Job B — NOTHING here closes the Account modal. The
   // effects that used to live at this spot are removed, all of
   // them: the wizard-mount effect that hid the modal when setup

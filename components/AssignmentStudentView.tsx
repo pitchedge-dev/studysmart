@@ -5,6 +5,7 @@ import { decodeAssignmentDescription } from "@/lib/assignmentBuilder";
 import type { AssignmentDoc } from "@/lib/assignmentBuilder";
 import type { SchoolTask, TaskProgress } from "@/lib/schoolSupabase";
 import SymbolPalette from "@/components/SymbolPalette";
+import { gradeTypedAnswer } from "@/lib/typedAnswer";
 
 /**
  * Student side of an Assignment Builder task (Dec 5). Rendered inside
@@ -17,9 +18,13 @@ import SymbolPalette from "@/components/SymbolPalette";
  * — there is no teacher-facing answer store for builder assignments
  * yet, so the teacher sees the task as done, not the answers. The
  * UI says so instead of pretending the teacher can read them.
- * Multiple-choice answers are checked against the teacher's key
- * (that grading is real, computed here); written answers are not
- * auto-graded.
+ * Multiple-choice, fill-in-the-blank (against the teacher's answer
+ * key) and matching answers are checked here — that grading is
+ * real, computed locally with symbol equivalence (Wave 43 Job H:
+ * 1/2 = 0.5, x^2 = x², H2O = H₂O; language subjects require
+ * accents, since there the accent is part of the answer).
+ * Free-response / multi-part / diagram writing is not auto-graded:
+ * there is no per-part key to grade it against honestly.
  */
 export default function AssignmentStudentView({
   task,
@@ -31,7 +36,11 @@ export default function AssignmentStudentView({
   const doc: AssignmentDoc | null = decodeAssignmentDescription(task.description);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
-  const [score, setScore] = useState<{ correct: number; total: number } | null>(null);
+  const [score, setScore] = useState<{
+    correct: number;
+    total: number;
+    autoChecked: number;
+  } | null>(null);
   const activeFieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
 
   const storageKey = `studysmart-assignment-answers:${task.id}`;
@@ -60,14 +69,49 @@ export default function AssignmentStudentView({
     } catch {
       // Storage unavailable — the task is still marked done below.
     }
+    // Language assignments: accents are part of the answer, so
+    // equivalence must not strip them. Everywhere else a missing
+    // accent is formatting, never a wrong answer.
+    const accentInsensitive = ![
+      "Spanish",
+      "French",
+      "German",
+      "Mandarin",
+      "Latin",
+    ].includes(doc.subject);
     let correct = 0;
     let total = 0;
+    let autoChecked = 0;
     for (const q of doc.questions) {
-      if (q.type !== "multiple-choice" || q.correctOption === null) continue;
-      total += 1;
-      if (answers[q.id] === String(q.correctOption)) correct += 1;
+      if (q.type === "multiple-choice" && q.correctOption !== null) {
+        total += 1;
+        if (answers[q.id] === String(q.correctOption)) correct += 1;
+      } else if (q.type === "fill-blank" && q.answerKey.trim()) {
+        total += 1;
+        autoChecked += 1;
+        if (
+          gradeTypedAnswer(answers[q.id] ?? "", q.answerKey, {
+            accentInsensitive,
+          })
+        )
+          correct += 1;
+      } else if (q.type === "matching") {
+        q.pairs.forEach((pair, pi) => {
+          if (!pair.right.trim()) return;
+          total += 1;
+          autoChecked += 1;
+          if (
+            gradeTypedAnswer(
+              answers[`${q.id}:pair:${pi}`] ?? "",
+              pair.right,
+              { accentInsensitive },
+            )
+          )
+            correct += 1;
+        });
+      }
     }
-    setScore({ correct, total });
+    setScore({ correct, total, autoChecked });
     setSubmitted(true);
     onSetProgress(task.id, "done");
   };
@@ -204,7 +248,11 @@ export default function AssignmentStudentView({
           Submitted — your answers are saved on this device, and the task is marked done for
           your teacher.
           {score && score.total > 0
-            ? ` Multiple-choice: ${score.correct} of ${score.total} right.`
+            ? ` Checked answers: ${score.correct} of ${score.total} right${
+                score.autoChecked > 0
+                  ? " (equivalent forms count — 1/2 = 0.5, x^2 = x²)"
+                  : ""
+              }.`
             : ""}
         </p>
       )}
