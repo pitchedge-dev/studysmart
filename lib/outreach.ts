@@ -296,7 +296,10 @@ export function validDripTemplates(value: unknown): DripTemplate[] | null {
 
 export function demoVideoUrl(): string {
   const value = process.env.OUTREACH_DEMO_VIDEO_URL;
-  return value && value.trim().length > 0 ? value.trim() : "";
+  if (value && value.trim().length > 0) return value.trim();
+  // Walkthrough recorded Dec 12 2026, served from public/. The
+  // env var still overrides (e.g. after the custom domain lands).
+  return `${siteUrl()}/walkthrough.mp4`;
 }
 
 /** Public site URL (the unlisted /schools-partner page lives here). */
