@@ -2256,6 +2256,7 @@ export default function Home() {
       : []),
     { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
+    { id: "go-mascot-room", label: "Open Silent Mascot Study Room", group: "Navigate", run: () => goToAnchor("generate", "mascot-study-room") },
     { id: "go-video-hub", label: "Open Video & Research Hub", group: "Navigate", hint: "G V", run: () => goToSection("video-hub") },
     { id: "go-video-studio", label: "Open Video Studio", group: "Navigate", hint: "G S", run: () => goToSection("video-studio") },
     { id: "go-achievements", label: "View Achievements", group: "Navigate", hint: "G C", run: () => goToSection("achievements") },

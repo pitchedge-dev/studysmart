@@ -139,16 +139,20 @@ export default function MascotStudyRoomHost({
         ? {
             pactId: pact.id,
             participantIds: [userId, pact.friend.userId],
-            accepted: pact.status === "accepted",
+            accepted: pact.status === "active",
             // Pacts are friends-only server-side (Job B create gate);
-            // an accepted pact row is the proof available here.
-            areFriends: pact.status === "accepted",
+            // an active pact row is the proof available here.
+            areFriends: pact.status === "active",
           }
         : null,
     [pact, userId]
   );
 
-  // ---- Accepted pact (first one; the desk is a two-seat room) ----
+  // ---- Active pact (first one; the desk is a two-seat room).
+  // Wave 43.3 root cause: this searched status "accepted", but
+  // Study Pact rows are "pending" | "active" | "declined" |
+  // "ended" (lib/studyPact.ts) — pact was always null and the
+  // room never rendered, even with an active pact. ----
   useEffect(() => {
     if (!userId) {
       setPact(null);
@@ -159,7 +163,7 @@ export default function MascotStudyRoomHost({
       const list = await fetchStudyPacts();
       if (cancelled || !list) return;
       const accepted =
-        list.pacts.find((p) => p.status === "accepted") ?? null;
+        list.pacts.find((p) => p.status === "active") ?? null;
       setPact((prev) =>
         prev?.id === accepted?.id ? prev : accepted
       );
@@ -444,8 +448,8 @@ export default function MascotStudyRoomHost({
         pact: {
           pactId: currentPact.id,
           participantIds: [userId, currentPact.friend.userId],
-          accepted: currentPact.status === "accepted",
-          areFriends: currentPact.status === "accepted",
+          accepted: currentPact.status === "active",
+          areFriends: currentPact.status === "active",
         },
         // Tab-Lock base: 50 XP stayed-on-tab, 25 otherwise.
         baseXp: record.leftTabDuringRun ? 25 : 50,
@@ -537,8 +541,12 @@ export default function MascotStudyRoomHost({
   return (
     <>
       {children(onTimerStateChange)}
-      {pact && selfPresence && (
-        <div className="mt-4">
+      {/* Wave 43.3: the room entry is ALWAYS visible under the
+          Focus Timer — with an active pact it is the desk; without
+          one it says plainly what is needed instead of vanishing. */}
+      <div className="mt-4" id="mascot-study-room">
+        {pact && selfPresence ? (
+          <>
           <MascotStudyRoom
             pact={pactRefValue}
             self={selfPresence}
@@ -559,8 +567,25 @@ export default function MascotStudyRoomHost({
               {pendingNote}
             </p>
           )}
-        </div>
-      )}
+          </>
+        ) : (
+          <section className="card p-4 sm:p-5" aria-label="Silent Mascot Study Room">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-extrabold tracking-tight text-ink-900">
+                Silent Mascot Study Room
+              </p>
+              <span className="chip">+25% XP together</span>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-ink-500">
+              {!userId
+                ? "Sign in and start a Study Pact with a friend to study side by side here — your mascots sit at one silent desk, no chat, and you both earn +25% XP when you each finish a full 25-minute session staying on this tab."
+                : pact
+                  ? "Your mascot is still loading — the desk appears here in a moment. Start the Focus Timer above when you're both ready; finish a full 25-minute session staying on this tab and you both earn +25% XP."
+                  : "Start a Study Pact with a friend below and your mascots get a silent shared desk here — no chat, just presence. When you both finish a full 25-minute Focus session staying on this tab, you both earn +25% XP (up to 4 bonuses a day). Leaving the tab loses the bonus for both; normal session XP still counts."}
+            </p>
+          </section>
+        )}
+      </div>
     </>
   );
 }

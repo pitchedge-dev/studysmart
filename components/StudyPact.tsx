@@ -444,6 +444,15 @@ export function StudyPactCard({ userId }: { userId: string | null }) {
         <Users className="h-5 w-5 text-brand-600" /> Study Pact
       </h3>
       {notice && <p className="feedback-neutral mt-3">{notice}</p>}
+      {/* Wave 43.3: visible door to the Silent Mascot Study Room
+          (mounted under the Focus Timer on the Study Hub). */}
+      <a
+        href="#mascot-study-room"
+        className="mt-3 flex items-center justify-between gap-2 rounded-2xl bg-brand-50 px-4 py-3 text-sm font-bold text-brand-700 ring-1 ring-inset ring-brand-100 transition hover:bg-brand-100"
+      >
+        <span>Silent Mascot Study Room — study side by side, no chat</span>
+        <span className="shrink-0">+25% XP together →</span>
+      </a>
 
       {loading && !list ? (
         <p className="mt-3 flex items-center gap-2 text-sm text-ink-400">

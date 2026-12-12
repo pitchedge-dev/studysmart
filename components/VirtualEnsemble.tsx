@@ -171,7 +171,10 @@ export default function VirtualEnsemble({
 
   const loadDetail = useCallback(async (ensembleId: string) => {
     const sb = getSupabase();
-    if (!sb) return;
+    if (!sb) {
+      setError("StudySMART isn't connected right now, so parts and takes can't be loaded.");
+      return;
+    }
     const [p, t] = await Promise.all([
       sb
         .from("ensemble_parts")
@@ -274,18 +277,26 @@ export default function VirtualEnsemble({
     setError(null);
     setNotice(null);
     const sb = getSupabase();
-    if (!sb || !userId) return;
+    if (!sb || !userId)
+      return setError("Sign in first — ensembles are created under your teacher account.");
     if (!title.trim()) return setError("Give the ensemble piece a title.");
     const tempoErr = validateTempo(tempo);
     if (tempoErr) return setError(tempoErr);
     const countErr = validateCountInBeats(countIn);
     if (countErr) return setError(countErr);
-    if (!scoreFile) return setError("Upload the one conductor score (PDF or photo).");
-    const scoreErr = validateScoreFile({
-      sizeBytes: scoreFile.size,
-      mimeType: scoreFile.type,
-    });
-    if (scoreErr) return setError(scoreErr);
+    // Wave 43.3: the conductor score is OPTIONAL at creation —
+    // parts can be named manually and the score uploaded later
+    // (score_path is nullable in 0069; the detail view already
+    // has Upload/Replace score). Requiring it here dead-ended
+    // creation, and the error rendered above the long form,
+    // off-screen, so the click looked like a silent no-op.
+    if (scoreFile) {
+      const scoreErr = validateScoreFile({
+        sizeBytes: scoreFile.size,
+        mimeType: scoreFile.type,
+      });
+      if (scoreErr) return setError(scoreErr);
+    }
     const { error: assignErr, unassignedKeys } = validateAssignments({
       parts: drafts,
       eligibleStudentIds: new Set(roster.map((r) => r.userId)),
@@ -310,19 +321,26 @@ export default function VirtualEnsemble({
         return;
       }
       const ensemble = created as EnsembleRow;
-      const scorePath = ensembleScorePath(ensemble.id, scoreFile.type);
-      const { error: uploadErr } = await sb.storage
-        .from(ENSEMBLE_BUCKET)
-        .upload(scorePath, scoreFile, { contentType: scoreFile.type, upsert: true });
-      if (uploadErr) {
-        setError(
-          `Ensemble created, but the score upload failed: ${friendlyError(uploadErr.message)}`
-        );
-      } else {
-        await sb
-          .from("ensembles")
-          .update({ score_path: scorePath, score_mime_type: scoreFile.type })
-          .eq("id", ensemble.id);
+      if (scoreFile) {
+        const scorePath = ensembleScorePath(ensemble.id, scoreFile.type);
+        const { error: uploadErr } = await sb.storage
+          .from(ENSEMBLE_BUCKET)
+          .upload(scorePath, scoreFile, { contentType: scoreFile.type, upsert: true });
+        if (uploadErr) {
+          setError(
+            `Ensemble created, but the score upload failed: ${friendlyError(uploadErr.message)} You can upload it from the ensemble below.`
+          );
+        } else {
+          const { error: scoreSaveErr } = await sb
+            .from("ensembles")
+            .update({ score_path: scorePath, score_mime_type: scoreFile.type })
+            .eq("id", ensemble.id);
+          if (scoreSaveErr) {
+            setError(
+              `Ensemble created and score uploaded, but saving it failed: ${friendlyError(scoreSaveErr.message)}`
+            );
+          }
+        }
       }
       const { error: partsErr } = await sb.from("ensemble_parts").insert(
         drafts.map((d, i) => ({
@@ -338,9 +356,12 @@ export default function VirtualEnsemble({
         setError(`Ensemble created, but saving parts failed: ${friendlyError(partsErr.message)}`);
       } else {
         setNotice(
-          unassignedKeys.length > 0
+          (unassignedKeys.length > 0
             ? `Ensemble created. ${unassignedKeys.length} part(s) still need a student assigned.`
-            : "Ensemble created — every part is assigned."
+            : "Ensemble created — every part is assigned.") +
+            (scoreFile
+              ? ""
+              : " No conductor score yet — upload it from the ensemble below whenever you're ready.")
         );
         setShowCreate(false);
         setDrafts([newDraft()]);
@@ -349,6 +370,8 @@ export default function VirtualEnsemble({
       }
       await loadEnsembles();
       setSelectedId(ensemble.id);
+    } catch {
+      setError("Creating the ensemble failed unexpectedly — nothing was saved. Try again.");
     } finally {
       setBusy(false);
     }
@@ -356,7 +379,10 @@ export default function VirtualEnsemble({
 
   async function assignPart(part: PartRow, studentId: string | null) {
     const sb = getSupabase();
-    if (!sb) return;
+    if (!sb) {
+      setError("StudySMART isn't connected right now, so the assignment wasn't saved.");
+      return;
+    }
     if (studentId && !roster.some((r) => r.userId === studentId)) {
       setError("That student is not in your class roster, school, or friends list.");
       return;
@@ -367,15 +393,32 @@ export default function VirtualEnsemble({
     // by the one-take-per-part row belonging to someone else.
     const existing = takeByPart.get(part.id);
     if (existing && existing.student_id !== studentId) {
-      await sb.from("ensemble_takes").delete().eq("id", existing.id);
+      const { error: takeDeleteErr } = await sb
+        .from("ensemble_takes")
+        .delete()
+        .eq("id", existing.id);
+      if (takeDeleteErr) {
+        setError(
+          `Reassigning failed — the previous take couldn't be removed: ${friendlyError(takeDeleteErr.message)}`
+        );
+        return;
+      }
       await sb.storage.from(ENSEMBLE_BUCKET).remove([existing.storage_path]);
     }
     const { error: err } = await sb
       .from("ensemble_parts")
       .update({ student_id: studentId })
       .eq("id", part.id);
-    if (err) setError(friendlyError(err.message));
-    else if (selectedId) await loadDetail(selectedId);
+    if (err) setError(`Assignment wasn't saved: ${friendlyError(err.message)}`);
+    else {
+      setError(null);
+      setNotice(
+        studentId
+          ? `${part.name} assigned — that student can now record their take here.`
+          : `${part.name} is now unassigned.`
+      );
+      if (selectedId) await loadDetail(selectedId);
+    }
   }
 
   /** Replace the conductor score on an existing ensemble
@@ -384,7 +427,11 @@ export default function VirtualEnsemble({
    *  in the UI; 0069 RLS is the real gate. */
   async function replaceScore(file: File | null) {
     const sb = getSupabase();
-    if (!sb || !selected || !file) return;
+    if (!file) return;
+    if (!sb || !selected) {
+      setError("StudySMART isn't connected right now, so the score wasn't uploaded.");
+      return;
+    }
     const scoreErr = validateScoreFile({
       sizeBytes: file.size,
       mimeType: file.type,
@@ -418,7 +465,14 @@ export default function VirtualEnsemble({
 
   async function openScore() {
     const sb = getSupabase();
-    if (!sb || !selected?.score_path) return;
+    if (!selected?.score_path) {
+      setError("No conductor score has been uploaded for this ensemble yet.");
+      return;
+    }
+    if (!sb) {
+      setError("StudySMART isn't connected right now, so the score can't be opened.");
+      return;
+    }
     const { data, error: err } = await sb.storage
       .from(ENSEMBLE_BUCKET)
       .createSignedUrl(selected.score_path, 3600);
@@ -456,12 +510,15 @@ export default function VirtualEnsemble({
         One conductor score, parts assigned to real students, takes recorded
         to a shared count-in, then mixed together. {ENSEMBLE_CAPS_MESSAGE}
       </p>
-      {error && (
+      {/* Wave 43.3: while the create form is open, feedback renders
+          inside it (above Create) — at the top of the section it sat
+          off-screen above the long form and clicks looked silent. */}
+      {!showCreate && error && (
         <p role="alert" className="mt-2 rounded-lg bg-red-50 p-2 text-sm text-red-800">
           {error}
         </p>
       )}
-      {notice && (
+      {!showCreate && notice && (
         <p className="mt-2 rounded-lg bg-green-50 p-2 text-sm text-green-800">{notice}</p>
       )}
       {rosterNote && <p className="mt-2 text-sm">{rosterNote}</p>}
@@ -501,7 +558,7 @@ export default function VirtualEnsemble({
               />
             </label>
             <label className="text-sm font-semibold">
-              Conductor score (PDF/photo, up to 10 MB)
+              Conductor score (optional — PDF/photo, up to 10 MB)
               <input
                 type="file"
                 accept="application/pdf,image/png,image/jpeg,image/webp"
@@ -601,6 +658,14 @@ export default function VirtualEnsemble({
               </p>
             )}
           </div>
+          {error && (
+            <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm font-semibold text-red-800">
+              {error}
+            </p>
+          )}
+          {notice && (
+            <p className="rounded-lg bg-green-50 p-2 text-sm text-green-800">{notice}</p>
+          )}
           <button
             type="button"
             disabled={busy}
@@ -609,6 +674,10 @@ export default function VirtualEnsemble({
           >
             {busy ? "Creating…" : "Create ensemble"}
           </button>
+          <p className="text-xs">
+            The conductor score is optional — name the parts yourself now
+            and upload the score later from the ensemble.
+          </p>
         </div>
       )}
 
@@ -853,9 +922,15 @@ function TakeRecorder({
   }
 
   async function submit() {
-    if (!blob) return;
+    if (!blob) {
+      setMessage("Record your take first, then submit it.");
+      return;
+    }
     const sb = getSupabase();
-    if (!sb) return;
+    if (!sb) {
+      setMessage("StudySMART isn't connected right now, so your take wasn't submitted.");
+      return;
+    }
     const submission = {
       blobSizeBytes: blob.size,
       mimeType: blob.type || "audio/webm",
@@ -1045,7 +1120,10 @@ function EnsembleMixer({
 
   async function loadAudio() {
     const sb = getSupabase();
-    if (!sb) return;
+    if (!sb) {
+      setLoadError("StudySMART isn't connected right now, so takes can't be loaded for mixing.");
+      return;
+    }
     setLoadingAudio(true);
     setLoadError(null);
     try {

@@ -235,7 +235,14 @@ export function formatNumericLike(original: ParsedNumeric, value: number): strin
  * "(". Returns null on anything else (variables, units, lists).
  */
 export function evaluateExpression(expr: string): number | null {
-  const s = expr.replace(/×/g, "*").replace(/÷/g, "/").replace(/·/g, "*");
+  const s = expr
+    .replace(/×/g, "*")
+    .replace(/÷/g, "/")
+    .replace(/·/g, "*")
+    // Wave 43.3: "2 x 5" / "2x5" — x/X between numeric operands is
+    // multiplication (school notation). Only digit-or-")"-to-
+    // digit-or-"(" so a variable x ("2x + 6") never evaluates.
+    .replace(/(\d|\))\s*[xX]\s*(?=[\d(])/g, "$1*");
   let i = 0;
   const peek = () => s[i];
   const skipWs = () => {
@@ -555,7 +562,17 @@ function formatLiteralLike(lit: NumericLiteral, value: number): string | null {
 function gluedToLetter(prompt: string, lit: NumericLiteral): boolean {
   const before = prompt[lit.start - 1] ?? "";
   const after = prompt[lit.end] ?? "";
-  return /[A-Za-z]/.test(before) || /[A-Za-z]/.test(after);
+  // Wave 43.3: an x/X with a digit on its other side is the
+  // multiplication operator ("2x5"), not a label glued to the
+  // number. "x2" / "2x + 6" (variable) stays glued.
+  const beforeIsOperator =
+    /[xX]/.test(before) && /\d/.test(prompt[lit.start - 2] ?? "");
+  const afterIsOperator =
+    /[xX]/.test(after) && /\d/.test(prompt[lit.end + 1] ?? "");
+  return (
+    (/[A-Za-z]/.test(before) && !beforeIsOperator) ||
+    (/[A-Za-z]/.test(after) && !afterIsOperator)
+  );
 }
 
 function findSwapPlan(
@@ -575,11 +592,11 @@ function findSwapPlan(
       (answer.kind === "percent" && closeTo(v * 100, answer.value)));
 
   // 1) Explicit arithmetic expression inside the prompt.
-  const runRe = /[0-9][0-9\s.,+\-*/×÷·^()%]*[0-9)%]/g;
+  const runRe = /[0-9][0-9\s.,+\-*/×÷·^()%xX]*[0-9)%]/g;
   let run: RegExpExecArray | null;
   while ((run = runRe.exec(prompt)) !== null) {
     const exprText = run[0];
-    if (!/[+\-*/×÷·^]/.test(exprText.slice(1))) continue;
+    if (!/[+\-*/×÷·^xX]/.test(exprText.slice(1))) continue;
     const value = evaluateExpression(exprText);
     if (!matchesAnswer(value)) continue;
     const exprStart = run.index;

@@ -1731,7 +1731,8 @@ export function ArenaSoloRealm({
                 className="rounded-2xl border border-ink-100 bg-ink-50 p-3 text-left disabled:opacity-50"
               >
                 <span className="block text-sm font-extrabold">{item.name} · {item.cost} {currencyName}</span>
-                <span className="mt-0.5 block text-xs text-ink-600">{item.description}</span>
+                {/* Wave 43.3: description IS the effect statement
+                    (43.2 alignment) — render it once, not twice. */}
                 <span className="mt-1 block text-xs font-bold text-brand-700">{item.effectLabel}</span>
               </button>
             ))}
