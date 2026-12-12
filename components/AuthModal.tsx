@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, LogOut, Mail, ShieldCheck, User, Wrench, X } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
+import { ShareACodeButton } from "@/components/FamilyCall";
+import { isParentCodeFormat, normalizeFamilyCode } from "@/lib/familyPortal";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 import { AGE_TIERS, ageTierById, type AgeTierId } from "@/lib/ageTier";
 import { SCHOLAR_PRICE_MONTHLY } from "@/lib/pricing";
@@ -455,6 +457,13 @@ export default function AuthModal({
   // for school / teacher / Scholar codes, verified before the
   // account is created and bound immediately after.
   const [signupCodeInput, setSignupCodeInput] = useState("");
+  // Wave 45 Part 5 — parent signup card: "I am a Parent" + FAM-PAR
+  // code. The code redeems via POST /api/redeem-code (Worker A)
+  // right after the account is created, then lands on
+  // /parent-portal. Minimal AuthModal footprint by design.
+  const [isParentSignup, setIsParentSignup] = useState(false);
+  const [parentCodeInput, setParentCodeInput] = useState("");
+  const [parentCodeMessage, setParentCodeMessage] = useState<string | null>(null);
   // Wave 43 Job H — a class code saved pending (scanned/typed
   // before sign-in) shown in the code box. It is excluded from
   // the sign-up pre-check: class codes bind by joining after
@@ -1623,6 +1632,13 @@ export default function AuthModal({
         // Wave 43 Job H — a class code typed/scanned in the box
         // is saved pending and joins after creation; it is not a
         // sign-up code and never blocks account creation.
+        if (isParentSignup && !isParentCodeFormat(parentCodeInput)) {
+          setParentCodeMessage(
+            "That doesn't look like a parent code — parent codes look like FAM-PAR-XXXX. Check the code, or untick “I am a Parent” to sign up as a student."
+          );
+          setBusy(false);
+          return;
+        }
         let signupInputForCollect = signupCodeInput;
         const typedPending = parsePendingCode(signupCodeInput);
         if (typedPending.kind === "class") {
@@ -1913,6 +1929,32 @@ export default function AuthModal({
           const pendingClassBefore = readPendingClassCode(scholarStorage());
       const classOutcome = await applyPendingClassCode();
           if (classOutcome) setSignupCodeMessage(classOutcome);
+        }
+      }
+      // Wave 45 Part 5 — parent signup: redeem the FAM-PAR code
+      // against the fresh session (Worker A's /api/redeem-code),
+      // then go straight to the Parent Portal. A failed redeem
+      // keeps the account and says so plainly — never a fake link.
+      if (mode === "signup" && isParentSignup && signedUpUserId) {
+        try {
+          const res = await authedFetch("/api/redeem-code", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: normalizeFamilyCode(parentCodeInput) }),
+          });
+          const data = await res.json().catch(() => null);
+          if (res.ok && data?.ok !== false) {
+            window.location.href = "/parent-portal";
+            return;
+          }
+          setParentCodeMessage(
+            data?.message ??
+              "Your account was created, but that parent code could not be applied — check it and try again from the Parent Portal link, or ask the family owner for a fresh code."
+          );
+        } catch {
+          setParentCodeMessage(
+            "Your account was created, but we could not reach the server to apply your parent code — sign in and try the code again."
+          );
         }
       }
       onAuthChanged();
@@ -2499,6 +2541,9 @@ export default function AuthModal({
             <div id="account-bookmarklet">
               <BookmarkletPanel />
             </div>
+            {/* Wave 45 Part 5 — student Share-a-Code (family children
+                only; renders nothing for anyone else). */}
+            <ShareACodeButton userId={user?.id ?? null} />
             {/* Leave a Review (Wave 38 Job B): a subtle manual link
                 in Profile Settings, always available — the
                 automatic milestone popup asks only once, ever. */}
@@ -2814,6 +2859,49 @@ export default function AuthModal({
                 </p>
               )}
             </div>
+            {mode === "signup" && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-bold text-emerald-900">
+                  <input
+                    type="checkbox"
+                    checked={isParentSignup}
+                    onChange={(e) => setIsParentSignup(e.target.checked)}
+                    className="h-5 w-5 accent-emerald-600"
+                  />
+                  I am a Parent
+                </label>
+                {isParentSignup && (
+                  <>
+                    <label
+                      className="mt-1 block text-sm font-bold"
+                      htmlFor="auth-parent-code"
+                    >
+                      Your parent code
+                    </label>
+                    <input
+                      id="auth-parent-code"
+                      value={parentCodeInput}
+                      onChange={(e) => setParentCodeInput(e.target.value)}
+                      placeholder="FAM-PAR-XXXX"
+                      autoCapitalize="characters"
+                      autoComplete="off"
+                      className="input mt-1 uppercase"
+                    />
+                    <p className="mt-1 text-xs text-ink-500">
+                      From your family plan. Create your account above and we
+                      will check the code and take you straight to the Parent
+                      Portal — your child&apos;s activity, permissions and
+                      family codes live there.
+                    </p>
+                    {parentCodeMessage && (
+                      <p className="mt-2 text-sm font-semibold text-rose-700">
+                        {parentCodeMessage}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
             {mode === "signup" && (
               <div className="rounded-xl border border-ink-100 bg-ink-100/50 p-3">
                 <p className="text-sm font-bold">

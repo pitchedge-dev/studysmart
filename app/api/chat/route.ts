@@ -146,7 +146,7 @@ export async function POST(req: NextRequest) {
   let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
-    const { messages, studyGuide, context, hintMode, homeworkMode, ageTier } = body as {
+    const { messages, studyGuide, context, hintMode, homeworkMode, strictHintOnly, ageTier } = body as {
       messages?: ChatMessage[];
       studyGuide?: string;
       context?: string;
@@ -154,6 +154,9 @@ export async function POST(req: NextRequest) {
       /** Homework Help: strict hint-first mode — never just gives the
        *  answer (see lib/homeworkTutor.ts). Wins over hintMode. */
       homeworkMode?: boolean;
+      /** Wave 45 Part 5 — parent-set strict hint-only; only ever
+       *  restricts the tutor further. */
+      strictHintOnly?: boolean;
       /** Attachments sent with the last user message (images as
        *  resized data URLs, text/PDF as extracted text). */
       attachments?: unknown;
@@ -248,6 +251,7 @@ export async function POST(req: NextRequest) {
       extraContext,
       hintMode,
       homeworkMode,
+      strictHintOnly: strictHintOnly === true,
       hasAttachments: attachments.length > 0,
       ageTier: tier,
     });

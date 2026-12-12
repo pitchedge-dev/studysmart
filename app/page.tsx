@@ -358,6 +358,8 @@ import MusicStudio from "@/components/MusicStudio";
 import VirtualEnsemble from "@/components/VirtualEnsemble";
 import SectionErrorBoundary from "@/components/SectionErrorBoundary";
 import MascotStudyRoomHost from "@/components/MascotStudyRoomHost";
+import { CallParentButton, useFamilyStatus } from "@/components/FamilyCall";
+import { hiddenSectionsForPermissions } from "@/lib/familyPortal";
 import VideoResearchHub from "@/components/VideoResearchHub";
 import MascotWidget from "@/components/MascotWidget";
 import PanicMode from "@/components/PanicMode";
@@ -964,6 +966,11 @@ export default function Home() {
 
   // Account / library state
   const [user, setUser] = useState<AppUser | null>(null);
+  // Wave 45 Part 5 — family status: a linked child's parent-set
+  // permissions hide nav sections (Battle Arena off = no Arena in
+  // the menu) and unlock Call Parent. Renders nothing / hides
+  // nothing for everyone else, incl. pre-migration.
+  const familyStatus = useFamilyStatus(user?.id ?? null);
   // Wave 33 Job D — whether refreshAuth has read the session at
   // least once in this tab (true forever after the first read:
   // after a sign-out it means "known signed-out"). The /?role=
@@ -1020,6 +1027,14 @@ export default function Home() {
   });
   // Ref mirror of showTasks for the goToSection / popstate guards,
   // which run outside the render that computes it.
+  // Wave 45 Part 5 — nav sections hidden by tasks gate + parent-set
+  // child permissions (arena/friends/video/music).
+  const navHiddenSections: Array<"tasks" | "arena" | "friends" | "video-studio" | "video-hub" | "music"> = [
+    ...(showTasks ? [] : ["tasks" as const]),
+    ...(hiddenSectionsForPermissions(
+      familyStatus.role === "child" ? familyStatus.permissions : null
+    ) as Array<"arena" | "friends" | "video-studio" | "video-hub" | "music">),
+  ];
   const showTasksRef = useRef(false);
   useEffect(() => {
     showTasksRef.current = showTasks;
@@ -5449,6 +5464,9 @@ export default function Home() {
             </div>
             {/* Pomodoro pill (Dec 3 restructure): live timer readout in
                 the header — tap it to jump to the Study Hub timer. */}
+            {/* Wave 45 Part 5 — Call Parent (linked family children
+                only; renders nothing otherwise). */}
+            <CallParentButton userId={user?.id ?? null} />
             <span className="hidden md:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}
@@ -5584,7 +5602,7 @@ export default function Home() {
           onGoToAnchor={goToAnchor}
           onOpenAccount={openAccountTo}
           ageTier={effectiveAgeTier}
-          hiddenSections={showTasks ? undefined : ["tasks"]}
+          hiddenSections={navHiddenSections.length ? navHiddenSections : undefined}
           signedIn={user !== null}
           canSeeTeacherPortal={canSeeTeacherPortal}
           onGiveFeedback={() => {
@@ -5639,7 +5657,7 @@ export default function Home() {
                 render NAV_GROUPS directly with raw labels, so a
                 K–2 learner saw "Study Hub" on their phone and
                 "Study Time" on desktop (Wave 14, Job 2). */}
-            {visibleNavGroups(showTasks ? undefined : ["tasks"], user !== null, { canSeeTeacherPortal }).map((group) => (
+            {visibleNavGroups(navHiddenSections.length ? navHiddenSections : undefined, user !== null, { canSeeTeacherPortal }).map((group) => (
               <div
                 key={group.id}
                 className={isDropdownGroup(group) ? "mt-3" : undefined}
@@ -6165,6 +6183,9 @@ export default function Home() {
           {/* Study Pact (Wave 43 Job B): friends-only daily goal,
               tracked from real activity — replaces the old manual
               check-in Study Buddy Pact card. */}
+          {/* Wave 45 Part 5 — Call Parent card by the mascot room
+              (linked family children only). */}
+          <CallParentButton userId={user?.id ?? null} variant="card" />
           <div id="study-buddy">
             <StudyPactCard
               key={user?.id ?? "signed-out"}
@@ -7967,6 +7988,10 @@ export default function Home() {
             requestedTool={homeworkToolRequest?.tool ?? null}
             requestedToolNonce={homeworkToolRequest?.nonce ?? 0}
             hintsBlocked={activeStudyMode?.locks.blockHints ?? false}
+            strictHintOnly={
+              familyStatus.role === "child" &&
+              familyStatus.permissions?.strictHintOnly === true
+            }
             ageTier={effectiveAgeTier}
           />
         </section>
