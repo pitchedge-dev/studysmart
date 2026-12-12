@@ -88,9 +88,14 @@ import {
   playerCountLabel,
   playerCountOverrideFor,
   powerUpTileKind,
+  lockConceptSelection,
   validateConcepts,
   type ArenaConcept,
 } from "@/lib/arenaConcepts";
+import {
+  assertArenaLaunch,
+  type BattleArenaGameSpec,
+} from "@/lib/arenaGameSpec";
 import { dedupeQuestions, sameAnswer } from "@/lib/arenaQuestions";
 import {
   readPendingArenaExport,
@@ -216,6 +221,11 @@ export type GameData = {
    * builds the game templates from the guide instead. Never saved.
    */
   exportSource?: ArenaExportSource;
+  /** Wave 43 Job S: the locked game spec for a picked concept
+   *  (ideaId/theme/mechanic/flavour/questions). Absent on classic
+   *  and pre-Wave-43 saved games. */
+  gameSpec?: BattleArenaGameSpec;
+  selectedIdeaId?: string;
 };
 
 /** Step 1 of the two-step Arena flow: a fast, INCOMPLETE game idea — just a
@@ -448,6 +458,10 @@ export default function BattleArena({
   const [chosenConcept, setChosenConcept] = useState<ArenaConcept | null>(
     null
   );
+  /** Wave 43 Job S: the validated spec that passed the launch
+   *  gate for the picked idea (null on classic games). D3 hook:
+   *  mechanic state/HUD derive from this, never from free text. */
+  const [gameSpec, setGameSpec] = useState<BattleArenaGameSpec | null>(null);
   /** Set when a concept pick lands the game — the game opens in the
    *  Realm instead of trivia. A ref, not state, like the Blitz/Lie
    *  launch flags below. */
@@ -1709,6 +1723,14 @@ export default function BattleArena({
   // concept (same runFullGame as every other path) and open it in
   // the Realm when it lands.
   async function chooseConcept(concept: ArenaConcept) {
+    // Wave 43 Job S: lock the FULL blueprint into active state.
+    // No blueprint = no build (never a generic substitute).
+    if (!lockConceptSelection(concept)) {
+      setError(
+        "That idea is from an older set and can't be locked in — tap New ideas and pick a fresh one."
+      );
+      return;
+    }
     setChosenConcept(concept);
     realmAfterGenerateRef.current = true;
     let parts;
@@ -1839,6 +1861,22 @@ export default function BattleArena({
         retried = true;
       }
       if (!data) throw new Error("Failed to generate the game.");
+      // Wave 43 Job S pre-launch gate: a picked-idea build must
+      // return a spec whose ideaId is the pick and whose question
+      // count is exactly the requested 10-100. Failure blocks
+      // launch with the gate's plain error (retry), it never
+      // launches a generic/short game under the picked name.
+      if (typeof body.selectedIdeaId === "string") {
+        const gate = assertArenaLaunch(data.gameSpec, {
+          selectedIdeaId: body.selectedIdeaId,
+          requestedCount:
+            typeof body.questionCount === "number" ? body.questionCount : 0,
+        });
+        if (!gate.ok) throw new Error(gate.error);
+        setGameSpec(gate.spec);
+      } else {
+        setGameSpec(null);
+      }
       const g = cleanGame(data as GameData);
       setGame(g);
       // A new game means a new ghost: the old one raced a different
@@ -5265,6 +5303,7 @@ export default function BattleArena({
               {arenaWorldMode === "3d" ? (
                 <ArenaWorld3D
               concept={chosenConcept}
+              gameSpec={gameSpec}
               questions={game.questions}
               current={current}
               turn={turn}
@@ -5308,6 +5347,7 @@ export default function BattleArena({
                   </p>
                   <ArenaRealm
               concept={chosenConcept}
+              gameSpec={gameSpec}
               questions={game.questions}
               current={current}
               turn={turn}

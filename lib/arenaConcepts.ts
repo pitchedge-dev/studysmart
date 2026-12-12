@@ -25,6 +25,13 @@
  * faked as 3-D.
  */
 import { z } from "zod";
+import {
+  ArenaConceptBlueprintSchema,
+  ideaIdForConceptName,
+  type ArenaConceptBlueprint,
+} from "./arenaGameSpec";
+
+export type { ArenaConceptBlueprint };
 
 /** One game concept, generated from the study material. */
 export type ArenaConcept = {
@@ -46,6 +53,14 @@ export type ArenaConcept = {
    *  this on every idea card, so the student picks a mechanic they
    *  understand — not just a name. */
   pointsAndPowerUps: string;
+  /** Wave 43 Job S — stable idea id + FULL blueprint. Fresh
+   *  brainstorm output always carries both (validateConcepts
+   *  requireBlueprint, enforced by the route); optional in the
+   *  type only so pre-Wave-43 cached/saved concepts still parse.
+   *  A pick without a blueprint is refused at generation, never
+   *  silently turned into a generic game. */
+  ideaId?: string;
+  blueprint?: ArenaConceptBlueprint;
 };
 
 /** How many concepts the generator is asked for (4); 3 is accepted
@@ -119,6 +134,14 @@ export const ArenaConceptSchema = z.object({
     .describe(
       "One or two sentences: how points, power-ups/upgrades, and strategy work in this game — how points are earned, what power-ups do, and what smart play looks like."
     ),
+  // Wave 43 Job S: the full blueprint. Optional in the zod schema
+  // so a pre-Wave-43 cached concept still parses; REQUIRED for
+  // fresh generations by validateConcepts(requireBlueprint) in
+  // the route, and required to build a full game from a pick.
+  ideaId: z.string().optional().describe("Stable lowercase slug id, unique in this set."),
+  blueprint: ArenaConceptBlueprintSchema.optional().describe(
+    "FULL game blueprint: ideaId, title (= name), theme, coreMechanic, currencyName, exactly 4 upgradeShopItems, exactly 3 sabotageActions, announcerCallouts, winCondition, environmentPreset3d (= theme). Themed to the topic; effect kinds from the enums."
+  ),
 });
 
 export const ArenaConceptsSchema = z.object({
@@ -171,7 +194,10 @@ export function mechanicsDetailProblems(
  * are not four concepts. Returns the cleaned concepts only when
  * fully valid; a malformed set is never shown to the picker.
  */
-export function validateConcepts(data: unknown): {
+export function validateConcepts(
+  data: unknown,
+  opts: { requireBlueprint?: boolean } = {}
+): {
   concepts: ArenaConcept[] | null;
   problems: string[];
 } {
@@ -189,6 +215,8 @@ export function validateConcepts(data: unknown): {
     );
   }
   const mechanics = new Set<string>();
+  const mechanicTypes = new Set<string>();
+  const ideaIds = new Set<string>();
   const clean: ArenaConcept[] = [];
   list.forEach((c, i) => {
     const obj = (c ?? {}) as Record<string, unknown>;
@@ -219,7 +247,47 @@ export function validateConcepts(data: unknown): {
       }
       mechanics.add(key);
     }
-    clean.push({ name, pitch, mechanic, howItPlays, realmLook, pointsAndPowerUps });
+    // Wave 43 Job S — blueprint lock fields. When present they
+    // must be a valid blueprint whose ideaId/title match the card;
+    // fresh sets must carry one (route passes requireBlueprint).
+    const rawBlueprint = (obj as { blueprint?: unknown }).blueprint;
+    const parsedBlueprint =
+      rawBlueprint !== undefined
+        ? ArenaConceptBlueprintSchema.safeParse(rawBlueprint)
+        : null;
+    let blueprint: ArenaConceptBlueprint | undefined;
+    if (parsedBlueprint && !parsedBlueprint.success) {
+      problems.push(
+        `Concept ${i + 1}'s blueprint is invalid: ${parsedBlueprint.error.issues[0]?.message ?? "bad blueprint"}`
+      );
+    } else if (parsedBlueprint?.success) {
+      blueprint = parsedBlueprint.data;
+      if (blueprint.title.trim().toLowerCase() !== name.toLowerCase()) {
+        problems.push(`Concept ${i + 1}'s blueprint title does not match its name.`);
+      }
+      if (ideaIds.has(blueprint.ideaId)) {
+        problems.push(`Concept ${i + 1} repeats ideaId "${blueprint.ideaId}".`);
+      }
+      ideaIds.add(blueprint.ideaId);
+      if (mechanicTypes.has(blueprint.coreMechanic)) {
+        problems.push(
+          `Concept ${i + 1} repeats the "${blueprint.coreMechanic}" core mechanic — each idea needs its own.`
+        );
+      }
+      mechanicTypes.add(blueprint.coreMechanic);
+    } else if (opts.requireBlueprint) {
+      problems.push(`Concept ${i + 1} has no game blueprint.`);
+    }
+    const ideaId =
+      blueprint?.ideaId ??
+      (typeof obj.ideaId === "string" && obj.ideaId.trim()
+        ? obj.ideaId.trim()
+        : undefined);
+    clean.push({
+      name, pitch, mechanic, howItPlays, realmLook, pointsAndPowerUps,
+      ...(ideaId ? { ideaId } : {}),
+      ...(blueprint ? { blueprint } : {}),
+    });
   });
   if (problems.length > 0) return { concepts: null, problems };
   return { concepts: clean, problems: [] };
@@ -375,17 +443,54 @@ export function conceptGameInstruction(
     pointsAndPowerUps?: string;
   }
 ): string {
+  const b = concept.blueprint;
+  const lock = b
+    ? `LOCKED BLUEPRINT (ideaId "${b.ideaId}"): environmentTheme=${b.theme}, ` +
+      `mechanicType=${b.coreMechanic}, currency="${b.currencyName}", ` +
+      `shop upgrades=[${b.upgradeShopItems.map((u) => u.name).join("; ")}], ` +
+      `power-ups/sabotages=[${b.sabotageActions.map((p) => p.name).join("; ")}], ` +
+      `win condition: ${b.winCondition} ` +
+      `Build EXACTLY this game: do not rename it, do not change the mechanic, theme, currency, upgrades or win condition, and do not substitute generic labels (no generic points/coins/Freeze/50/50 unless those exact names are in the blueprint). `
+    : ``;
   return (
     `The user chose this game concept — build the FULL game as this concept, keeping its name, mechanic, and style: ` +
     `concept "${concept.name}" (${concept.mechanic}) — ${concept.pitch} ` +
     `How it plays: ${concept.howItPlays} ` +
     (concept.pointsAndPowerUps
-      ? `Points, power-ups, and strategy: ${concept.pointsAndPowerUps} ` +
-        `Build the game so those points and power-ups are real: questions carry 100–500 points by difficulty, and every 5th question is a power-up tile (50/50, Double Points Shield, Freeze). ` +
-        ``
+      ? `Points, power-ups, and strategy: ${concept.pointsAndPowerUps} `
       : ``) +
+    lock +
     `The world looks like: ${concept.realmLook || "a game board"}. ` +
     `Keep the concept's title and mechanic; the questions must still come strictly from the supplied material.`
+  );
+}
+
+/**
+ * Wave 43 Job S — the picker callback contract: a click writes
+ * the FULL blueprint into active state. Returns null when the
+ * concept carries no blueprint (pre-Wave-43 cache) — the caller
+ * must refuse/regenerate, never launch a generic substitute.
+ */
+export function lockConceptSelection(concept: ArenaConcept): {
+  selectedIdeaId: string;
+  blueprint: ArenaConceptBlueprint;
+  concept: ArenaConcept;
+} | null {
+  if (!concept.blueprint) return null;
+  return {
+    selectedIdeaId: concept.blueprint.ideaId,
+    blueprint: concept.blueprint,
+    concept,
+  };
+}
+
+/** The selected idea id for a concept (blueprint first, then the
+ *  card's ideaId, then a deterministic legacy slug). */
+export function selectedIdeaIdForConcept(concept: ArenaConcept): string {
+  return (
+    concept.blueprint?.ideaId ??
+    concept.ideaId ??
+    ideaIdForConceptName(concept.name, concept.mechanic)
   );
 }
 

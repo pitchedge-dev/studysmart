@@ -18,10 +18,16 @@ import {
   type ArenaPowerUpKind,
 } from "@/lib/arenaConcepts";
 import {
+  ARENA_WORLD_THEMES,
   classifyArenaConcept,
   type ArenaWorldPropKind,
   type ArenaWorldTheme,
 } from "@/lib/arenaWorldThemes";
+import { powerUpLabelFor, type BattleArenaGameSpec } from "@/lib/arenaGameSpec";
+import {
+  assembleArenaScene,
+  legacyWorldThemeIdFor,
+} from "@/lib/arenaSceneAssembler";
 import { resolveTapTarget } from "@/lib/arenaWorldTap";
 import {
   hopPosition,
@@ -318,6 +324,7 @@ function buildProp(
 
 export default function ArenaWorld3D({
   concept,
+  gameSpec = null,
   questions,
   current,
   turn,
@@ -357,6 +364,10 @@ export default function ArenaWorld3D({
   onQuestionPanelReady,
 }: {
   concept: ArenaConcept | null;
+  /** Wave 43 Job S: locked spec — theme/mechanic/HUD derive from
+   *  it via the scene assembler; keyword classification is only
+   *  the legacy no-spec path. */
+  gameSpec?: BattleArenaGameSpec | null;
   questions: ArenaRealmQuestion[];
   current: number;
   turn: number;
@@ -391,8 +402,43 @@ export default function ArenaWorld3D({
 }) {
   const total = questions.length;
   const question = questions[current];
-  const theme = useMemo(() => classifyArenaConcept(concept), [concept]);
+  const sceneConfig = useMemo(
+    () =>
+      gameSpec
+        ? assembleArenaScene(gameSpec, {
+            webglAvailable: true,
+            reducedMotion:
+              typeof window !== "undefined" &&
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+            devicePixelRatio:
+              typeof window !== "undefined" ? window.devicePixelRatio : 1,
+            playerCount: playerLabels.length,
+          })
+        : null,
+    [gameSpec, playerLabels.length]
+  );
+  const theme = useMemo<ArenaWorldTheme>(() => {
+    if (!gameSpec || !sceneConfig) return classifyArenaConcept(concept);
+    const base = ARENA_WORLD_THEMES[legacyWorldThemeIdFor(gameSpec.environmentTheme)];
+    const preset = sceneConfig.theme;
+    return {
+      ...base,
+      label: `${gameSpec.title} — ${preset.label}`,
+      description: `${sceneConfig.mechanic.actionLabel}. Win: ${gameSpec.winCondition}`,
+      sky: preset.sky, fog: preset.fog, ground: preset.ground,
+      path: preset.path, accent: preset.accent,
+      lightSky: preset.lightSky, lightGround: preset.lightGround, sun: preset.sun,
+      props: preset.props as ArenaWorldPropKind[],
+    };
+  }, [concept, gameSpec, sceneConfig]);
   const mountRef = useRef<HTMLDivElement | null>(null);
+  // Wave 43 Job S: spec games start full-screen (100vw x 100dvh
+  // stage from the assembler) with corner exit/pause; exit drops
+  // back to the inline card, pause overlays without touching the
+  // question engine state (D3 wires pause to the timer).
+  const [stageFull, setStageFull] = useState(false);
+  const [stagePaused, setStagePaused] = useState(false);
+  useEffect(() => { if (gameSpec) setStageFull(true); }, [gameSpec]);
   const sceneRef = useRef<SceneHandles | null>(null);
   /** Wave 23 Job C — the tile-advance hop + camera lag (see the
    *  animation loop): the hop runs from the tile the avatar is
@@ -469,7 +515,7 @@ export default function ArenaWorld3D({
     const height = mount.clientHeight || 420;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, sceneConfig?.rendering.pixelRatioCap ?? 1.5));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -1163,14 +1209,21 @@ export default function ArenaWorld3D({
   }
 
   return (
-    <div className="arena-slide-in mt-4 space-y-4">
+    <div
+      className={
+        stageFull && sceneConfig
+          ? "fixed inset-0 z-50 overflow-y-auto bg-white p-2"
+          : "arena-slide-in mt-4 space-y-4"
+      }
+      style={stageFull && sceneConfig ? { width: "100vw", height: "100dvh" } : undefined}
+    >
       {/* The 3D world. */}
       <div className="overflow-hidden rounded-2xl border border-ink-100 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 bg-ink-900 px-4 py-2.5 text-white">
           <div>
             <h4 className="flex items-center gap-1.5 text-base font-extrabold tracking-tight">
               <Sparkles className="h-4 w-4 text-amber-300" />
-              {concept ? `${concept.name} — 3D World` : "Battle Realm — 3D World"}
+              {gameSpec ? `${gameSpec.title} — 3D World` : concept ? `${concept.name} — 3D World` : "Battle Realm — 3D World"}
             </h4>
             <p className="mt-0.5 text-xs leading-relaxed text-white/70">
               {theme.description}
@@ -1178,7 +1231,8 @@ export default function ArenaWorld3D({
           </div>
           <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-xs font-bold">
             <Coins className="h-3.5 w-3.5 text-amber-300" /> {coinsFound} of{" "}
-            {coinTotal} coins found
+            {coinTotal}{" "}
+            {gameSpec ? gameSpec.customFlavorText.currencyName : "coins"} found
           </span>
         </div>
 
@@ -1187,9 +1241,31 @@ export default function ArenaWorld3D({
           tabIndex={0}
           role="application"
           onPointerDown={() => mountRef.current?.focus({ preventScroll: true })}
+          style={
+            sceneConfig
+              ? { width: sceneConfig.stage.width, height: "min(100dvh, 720px)", maxWidth: "100%" }
+              : undefined
+          }
           className="relative h-[420px] w-full touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-400 sm:h-[480px]"
           aria-label={`${theme.label} — interactive 3D world. Move with WASD or arrow keys, drag to look around, tap coins to collect them.`}
         >
+          {sceneConfig && (
+            <>
+              <button type="button" onClick={() => setStageFull(false)}
+                className="absolute left-3 top-14 z-20 rounded-full bg-ink-900/85 px-3 py-1.5 text-xs font-bold text-white shadow-lg">
+                Exit full screen
+              </button>
+              <button type="button" onClick={() => setStagePaused((v) => !v)}
+                className="absolute right-3 top-14 z-20 rounded-full bg-ink-900/85 px-3 py-1.5 text-xs font-bold text-white shadow-lg">
+                {stagePaused ? "Resume" : "Pause"}
+              </button>
+              {stagePaused && (
+                <p className="absolute inset-x-0 top-24 z-20 mx-auto w-fit rounded-full bg-ink-900/90 px-4 py-2 text-sm font-bold text-white shadow-lg">
+                  Paused — {gameSpec?.customFlavorText.announcerCallouts[0] ?? ""}
+                </p>
+              )}
+            </>
+          )}
           {/* Scoreboard + lives + timer, over the world. z-10 puts
               it above the canvas (Wave 19 Job D — the canvas is
               z-0; without this the overlays painted underneath it). */}
@@ -1257,7 +1333,7 @@ export default function ArenaWorld3D({
                     disabled={disabled}
                     className="inline-flex items-center gap-1.5 rounded-full bg-violet-100 px-3 py-1.5 text-xs font-bold text-violet-800 shadow-md transition hover:bg-violet-200 disabled:opacity-50"
                   >
-                    🎁 {POWER_UP_LABELS[kind]}
+                    {powerUpLabelFor(gameSpec, kind, POWER_UP_LABELS[kind])}
                     {count > 1 ? ` ×${count}` : ""}
                   </button>
                 );

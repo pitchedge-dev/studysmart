@@ -196,6 +196,20 @@ export function buildFullGameRequest(
   }
   if (input.chosenConcept !== undefined) {
     body.chosenConcept = input.chosenConcept;
+    // Wave 43 Job S: the picked idea id travels explicitly so the
+    // route can assert it against the blueprint (mismatch = 400,
+    // never a generic build).
+    const c = input.chosenConcept as {
+      ideaId?: unknown;
+      blueprint?: { ideaId?: unknown };
+    } | null;
+    const selectedIdeaId =
+      typeof c?.blueprint?.ideaId === "string"
+        ? c.blueprint.ideaId
+        : typeof c?.ideaId === "string"
+          ? c.ideaId
+          : undefined;
+    if (selectedIdeaId) body.selectedIdeaId = selectedIdeaId;
   }
   return body;
 }

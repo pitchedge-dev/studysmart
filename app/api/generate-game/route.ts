@@ -54,6 +54,7 @@ import {
   mergeAvoidConceptNames,
   validateConcepts,
 } from "@/lib/arenaConcepts";
+import { buildSpecFromBlueprint } from "@/lib/arenaGameSpec";
 // Free-plan enforcement (Dec 5, plans job): server-side usage check
 // before serving, usage recorded only after a game is served.
 import { enforcePlanLimit, recordUsageEvent, type PlanContext } from "@/lib/planServer";
@@ -240,6 +241,7 @@ export async function POST(req: NextRequest) {
       step,
       chosenTemplate,
       chosenConcept,
+      selectedIdeaId,
       educationLevel,
       testTiming,
       studyHours,
@@ -256,6 +258,7 @@ export async function POST(req: NextRequest) {
       step?: string;
       chosenTemplate?: unknown;
       chosenConcept?: unknown;
+      selectedIdeaId?: unknown;
       educationLevel?: string;
       testTiming?: string;
       studyHours?: string;
@@ -429,6 +432,7 @@ export async function POST(req: NextRequest) {
       topicText,
       chosenTemplate,
       chosenConcept,
+      selectedIdeaId,
       educationLevel,
       testTiming,
       studyHours,
@@ -459,7 +463,25 @@ export async function POST(req: NextRequest) {
         (step === undefined || step === "full") &&
         typeof questionCount === "number" &&
         cachedQuestions.length < questionCount;
-      if (!cachedShort) {
+      // Wave 43 Job S: a cached concept game with no locked spec
+      // (pre-Wave-43 record) or a spec for a different idea is
+      // stale — rebuild instead of serving a generic game under
+      // the picked idea's name.
+      const cachedSpec = cachedRecord.gameSpec as { ideaId?: unknown } | undefined;
+      const cachedSpecStale =
+        chosenConcept !== undefined &&
+        (step === undefined || step === "full") &&
+        (!cachedSpec ||
+          (typeof selectedIdeaId === "string" &&
+            cachedSpec.ideaId !== selectedIdeaId));
+      const cachedConcepts = cachedRecord.concepts as
+        | Array<{ blueprint?: unknown }>
+        | undefined;
+      const cachedConceptsStale =
+        step === "concepts" &&
+        Array.isArray(cachedConcepts) &&
+        cachedConcepts.some((c) => !c?.blueprint);
+      if (!cachedShort && !cachedSpecStale && !cachedConceptsStale) {
         // A cached game still serves a game — count it (full step only).
         await recordArenaUse();
         // Wave 25 Job B — a cached game is served as stored, so a
@@ -740,11 +762,11 @@ export async function POST(req: NextRequest) {
               generateObjectSafe({
                 model,
                 zodSchema: ArenaConceptsSchema,
-                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${avoidNote}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
+                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${avoidNote}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. EACH concept must also carry a full blueprint: ideaId (unique lowercase slug), title exactly equal to its name, theme and environmentPreset3d (the same value, one of cyber_vault, fantasy_castle, space_station, volcano_island, underwater_lab, neon_city), coreMechanic (one of mystery_chest_heist, tower_defense_waves, factory_tycoon_upgrades, vertical_race_climb, boss_hp_raid — a DIFFERENT coreMechanic per concept), a topic-tailored currencyName, exactly 4 upgradeShopItems (themed name, description, cost, effect kind, magnitude), exactly 3 sabotageActions (themed name, description, kind), 3-8 topic-tailored announcerCallouts, and a winCondition. The blueprint IS the game that will be built if picked — no generic points/coins/Freeze labels unless themed to this topic. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
                 ...(attachImages
                   ? { messages: buildImageMessage(conceptPrompt, images) }
                   : { prompt: conceptPrompt }),
-                maxTokens: 1536,
+                maxTokens: 4096,
                 maxRetries: 0,
                 abortSignal: AbortSignal.timeout(
                   Math.min(10000, Math.max(1000, deadlineLeft()))
@@ -777,7 +799,7 @@ export async function POST(req: NextRequest) {
         // the same catch, where the non-retryable message broke
         // the chain after the first model. Now it tries the next
         // provider instead.
-        const { concepts, problems } = validateConcepts(object);
+        const { concepts, problems } = validateConcepts(object, { requireBlueprint: true });
         if (!concepts) {
           lastErr = new Error(
             problems[0] ??
@@ -875,14 +897,39 @@ export async function POST(req: NextRequest) {
       templateInstruction = `The user chose this game template — build the FULL game from it, keeping its title, game type, and style: title "${t.title}", game type "${t.gameType}", how it plays: "${t.description}".${sampleText ? `\nSample questions to match in style and difficulty:\n${sampleText}` : ""} Expand it into the full game below; do not switch to a different game type. `;
     }
 
-    // A chosen CONCEPT (Wave 9, item 4): the user picked one of the
-    // generated concepts, so the full game is built AS that concept —
-    // its name, mechanic and style — on top of the same template
-    // instruction when both are present. An invalid concept object
-    // is ignored (the game builds from the topic alone) rather than
-    // failing the build.
+    // A chosen CONCEPT (Wave 9; Wave 43 Job S lock): the pick is
+    // binding. The old code IGNORED an invalid chosenConcept and
+    // built a generic game from the topic — the picked idea was
+    // silently dropped. Now a present-but-invalid pick, a pick
+    // with no blueprint, or an ideaId mismatch is a plain 400 +
+    // retry; there is no generic fallback for a picked idea.
     const parsedConcept = ArenaConceptSchema.safeParse(chosenConcept);
-    if (parsedConcept.success) {
+    let lockedBlueprint: import("@/lib/arenaGameSpec").ArenaConceptBlueprint | null = null;
+    if (chosenConcept !== undefined) {
+      if (!parsedConcept.success || !parsedConcept.data.blueprint) {
+        return NextResponse.json(
+          {
+            error:
+              "That game idea couldn't be locked in — tap New ideas, pick again, and we'll build exactly that game.",
+            retryable: true,
+          },
+          { status: 400 }
+        );
+      }
+      lockedBlueprint = parsedConcept.data.blueprint;
+      if (
+        typeof selectedIdeaId === "string" &&
+        selectedIdeaId !== lockedBlueprint.ideaId
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "The picked idea didn't match the game being built — pick it again and we'll build exactly that game.",
+            retryable: true,
+          },
+          { status: 400 }
+        );
+      }
       templateInstruction += conceptGameInstruction(parsedConcept.data);
     }
 
@@ -962,7 +1009,7 @@ export async function POST(req: NextRequest) {
     }
 
     const basePrompt = `Topic / notes to build the game from:\n\n${topicText}`;
-    const baseSystem = `You are StudySMART's Battle Arena game generator. ${topicHint}${templateInstruction}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}First decide the game type that fits this topic — for example a timed speed drill for quantitative material, matching or flashcards for vocabulary material, or a quiz race for other material — then build that game strictly from the topic or notes the user supplies. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Vary the difficulty and assign points between 100 and 500 per question based on difficulty. When the chosen game type is timed, set seconds per question — at least 15 seconds, so the player has time to read the question and all four options. When the chosen game type uses cards, also provide front/back cards taken from the supplied material. Every question must have EXACTLY ONE correct option — before returning, check each question: if two options could both be right, fix it, either by asking for the distinguishing fact (largest, first, only, closest…) or by replacing the extra option with one that is clearly wrong. Never ask "which of these is a …" when more than one option belongs to that category, and never ask a question with several valid answers unless the question names what makes one of them the answer. A "known for" claim must be true and unique to the answer: only call something "known for" a trait when that trait really belongs to it and sets it apart (Saturn, not Titan, is known for its ring system; Titan is known for its thick atmosphere) — if you are not sure the trait belongs to the answer, ask a different question. Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic. ${ARENA_FACT_SELF_CHECK}`;
+    const baseSystem = `You are StudySMART's Battle Arena game generator. ${topicHint}${templateInstruction}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${lockedBlueprint ? `The game type is already decided by the locked blueprint above (mechanicType=${lockedBlueprint.coreMechanic}, theme=${lockedBlueprint.theme}) — do NOT choose a different game type. Build that game strictly` : `First decide the game type that fits this topic — for example a timed speed drill for quantitative material, matching or flashcards for vocabulary material, or a quiz race for other material — then build that game strictly`} from the topic or notes the user supplies. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Vary the difficulty and assign points between 100 and 500 per question based on difficulty. When the chosen game type is timed, set seconds per question — at least 15 seconds, so the player has time to read the question and all four options. When the chosen game type uses cards, also provide front/back cards taken from the supplied material. Every question must have EXACTLY ONE correct option — before returning, check each question: if two options could both be right, fix it, either by asking for the distinguishing fact (largest, first, only, closest…) or by replacing the extra option with one that is clearly wrong. Never ask "which of these is a …" when more than one option belongs to that category, and never ask a question with several valid answers unless the question names what makes one of them the answer. A "known for" claim must be true and unique to the answer: only call something "known for" a trait when that trait really belongs to it and sets it apart (Saturn, not Titan, is known for its ring system; Titan is known for its thick atmosphere) — if you are not sure the trait belongs to the answer, ask a different question. Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic. ${ARENA_FACT_SELF_CHECK}`;
 
     let merged: z.infer<typeof GameSchema> | null = null;
     let lastErr: unknown = null;
@@ -1262,8 +1309,33 @@ export async function POST(req: NextRequest) {
     // `shortfall` says plainly how many questions are missing when
     // the model could not fill it — the Arena shows that instead of
     // pretending a 17-question game is the Marathon 30 asked for.
+    // Wave 43 Job S: assemble the strict spec from the locked
+    // blueprint + verified questions. Title is the picked idea's
+    // title, never a model-invented slice title. A short/invalid
+    // build carries specProblems + shortfall honestly; the client
+    // launch gate blocks it instead of launching generic.
+    const specBuild = lockedBlueprint
+      ? buildSpecFromBlueprint(
+          lockedBlueprint,
+          questions.map((q) => ({
+            question: q.question,
+            options: q.options,
+            correctAnswer: q.correctAnswer,
+            explanation: q.explanation ?? "",
+            points: Math.min(500, Math.max(100, Math.round(q.points ?? 200))),
+          }))
+        )
+      : null;
     const response = {
-      title: object.title,
+      title: lockedBlueprint ? lockedBlueprint.title : object.title,
+      ...(lockedBlueprint
+        ? {
+            selectedIdeaId: lockedBlueprint.ideaId,
+            ...(specBuild?.spec
+              ? { gameSpec: specBuild.spec }
+              : { specProblems: specBuild?.problems ?? ["spec did not build"] }),
+          }
+        : {}),
       gameType: object.gameType,
       // P2 fix (live re-test Dec 5): the model's description came
       // from the first slice, so a 20-question game was described
