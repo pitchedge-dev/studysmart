@@ -381,6 +381,29 @@ export function isOwnerMasterCode(input: string): boolean {
   return constantTimeEqual(code, ACCESS_CODE_TEACHER);
 }
 
+/** Role-alias prefixes (Dec 11 spec): STU-/TCH-/ADM-/TECH-… name
+ *  the role in the prefix instead of the middle word. Format
+ *  only — an alias binds a role only when that exact code is a
+ *  stored school_role_codes row, verified server-side exactly
+ *  like a shared code (Wave 39 Job C: the verify route used to
+ *  reject alias shapes before the lookup, so a stored alias code
+ *  could never verify at all). */
+const ROLE_ALIAS_PREFIXES: Record<string, OnboardingRole> = {
+  STU: "student",
+  TCH: "teacher",
+  ADM: "administration",
+  TECH: "tech_department",
+  PRINCIPAL: "administration",
+};
+
+export function roleForAliasCode(input: string): OnboardingRole | null {
+  const code = (input ?? "").trim().toUpperCase().replace(/\s+/g, "");
+  const alias = code.match(
+    /^(STU|TCH|ADM|TECH|PRINCIPAL)-([A-Z0-9][A-Z0-9-]{2,})$/,
+  );
+  return alias ? ROLE_ALIAS_PREFIXES[alias[1]] : null;
+}
+
 /**
  * The membership-level role a successfully onboarded user gets.
  * "administration" stays "school_admin" at membership level (the
