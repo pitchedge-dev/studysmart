@@ -3,6 +3,8 @@ import { getSupabaseServiceRole } from "@/lib/supabase";
 import { isOutreachAuthed, configuredPasscode } from "@/lib/outreachAuth";
 import {
   isMissingReviewsTable,
+  reviewDbErrorLog,
+  REVIEWS_TABLE,
   type AdminReview,
   type ReviewMilestone,
   type ReviewRoleGroup,
@@ -87,7 +89,7 @@ export async function GET(req: NextRequest) {
     );
   }
   const { data, error } = await sb
-    .from("reviews")
+    .from(REVIEWS_TABLE)
     .select(ADMIN_COLUMNS)
     .order("created_at", { ascending: false })
     .limit(500);
@@ -98,7 +100,7 @@ export async function GET(req: NextRequest) {
         { headers: NO_STORE }
       );
     }
-    console.error("[/api/reviews/admin] list failed:", error.message);
+    console.error("[/api/reviews/admin] list failed:", reviewDbErrorLog(error));
     return NextResponse.json(
       { error: "Could not load reviews." },
       { status: 500, headers: NO_STORE }
@@ -154,7 +156,7 @@ export async function POST(req: NextRequest) {
   }
 
   const { data: current, error: readError } = await sb
-    .from("reviews")
+    .from(REVIEWS_TABLE)
     .select("id, status, pinned")
     .eq("id", id)
     .maybeSingle();
@@ -165,7 +167,7 @@ export async function POST(req: NextRequest) {
         { status: 503, headers: NO_STORE }
       );
     }
-    console.error("[/api/reviews/admin] read failed:", readError.message);
+    console.error("[/api/reviews/admin] read failed:", reviewDbErrorLog(readError));
     return NextResponse.json(
       { error: "Could not update that review." },
       { status: 500, headers: NO_STORE }
@@ -196,9 +198,9 @@ export async function POST(req: NextRequest) {
   if (action === "hide") patch.status = "hidden";
   if (action === "unhide") patch.status = "published";
 
-  const { error } = await sb.from("reviews").update(patch).eq("id", id);
+  const { error } = await sb.from(REVIEWS_TABLE).update(patch).eq("id", id);
   if (error) {
-    console.error("[/api/reviews/admin] update failed:", error.message);
+    console.error("[/api/reviews/admin] update failed:", reviewDbErrorLog(error));
     return NextResponse.json(
       { error: "Could not update that review." },
       { status: 500, headers: NO_STORE }

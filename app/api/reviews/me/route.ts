@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   EMPTY_REVIEW_PROMPT_STATE,
   isMissingReviewsTable,
+  reviewDbErrorLog,
+  REVIEWS_TABLE,
+  REVIEW_POPUP_STATE_TABLE,
   isReviewMilestone,
   type ReviewPromptState,
 } from "@/lib/reviews";
@@ -19,7 +22,7 @@ import { authenticateReviewCaller } from "@/lib/reviewsServer";
  *       once-per-account popup never re-asks on a second device.
  *   { action: "prompt-state", shown?, dontAskAgain?, milestone?,
  *     accessToken }
- *     → upserts the account's review_prompt_state row (shown_at
+ *     → upserts the account's review_popup_state row (shown_at
  *       stamps once — the first show is the one that counts).
  *
  * Missing table (0058 not applied yet) degrades honestly:
@@ -63,7 +66,7 @@ export async function POST(req: NextRequest) {
     // Read-then-upsert so shown_at keeps the FIRST show time and a
     // later "Don't ask again" never erases it.
     const { data: existing, error: readError } = await sb
-      .from("review_prompt_state")
+      .from(REVIEW_POPUP_STATE_TABLE)
       .select("shown_at, dont_ask_again, milestone")
       .eq("user_id", userId)
       .maybeSingle();
@@ -74,7 +77,7 @@ export async function POST(req: NextRequest) {
           { headers: NO_STORE }
         );
       }
-      console.error("[/api/reviews/me] prompt-state read failed:", readError.message);
+      console.error("[/api/reviews/me] prompt-state read failed:", reviewDbErrorLog(readError));
       return NextResponse.json(
         { ok: false, error: "Could not save prompt state." },
         { status: 500, headers: NO_STORE }
@@ -96,7 +99,7 @@ export async function POST(req: NextRequest) {
       updated_at: new Date().toISOString(),
     };
     const { error } = await sb
-      .from("review_prompt_state")
+      .from(REVIEW_POPUP_STATE_TABLE)
       .upsert(row, { onConflict: "user_id" });
     if (error) {
       if (isMissingReviewsTable(error)) {
@@ -105,7 +108,7 @@ export async function POST(req: NextRequest) {
           { headers: NO_STORE }
         );
       }
-      console.error("[/api/reviews/me] prompt-state write failed:", error.message);
+      console.error("[/api/reviews/me] prompt-state write failed:", reviewDbErrorLog(error));
       return NextResponse.json(
         { ok: false, error: "Could not save prompt state." },
         { status: 500, headers: NO_STORE }
@@ -116,9 +119,9 @@ export async function POST(req: NextRequest) {
 
   // action: "state" (default)
   const [reviewRes, promptRes] = await Promise.all([
-    sb.from("reviews").select("id, status").eq("user_id", userId).maybeSingle(),
+    sb.from(REVIEWS_TABLE).select("id, status").eq("user_id", userId).maybeSingle(),
     sb
-      .from("review_prompt_state")
+      .from(REVIEW_POPUP_STATE_TABLE)
       .select("shown_at, dont_ask_again")
       .eq("user_id", userId)
       .maybeSingle(),
