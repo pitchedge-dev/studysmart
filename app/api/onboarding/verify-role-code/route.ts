@@ -11,6 +11,7 @@ import {
   isOwnerMasterCode,
   parseRoleCode,
   roleCodeExpiryReason,
+  roleForAliasCode,
   type OnboardingRole,
   type RoleCodeKind,
 } from "@/lib/roleCodes";
@@ -291,9 +292,15 @@ export async function POST(req: NextRequest) {
 
   // Format only: a string that is not one of the three code formats
   // (shared / permanent teacher / freetrial — lib/roleCodes.ts) is
-  // not a code at all.
+  // not a code at all. Role aliases (STU-/TCH-/ADM-/TECH-…, Dec 11
+  // spec) are the exception (Wave 39 Job C): the alias names the
+  // role, and the exact code is then looked up like any other —
+  // before this, alias shapes were rejected here on format alone,
+  // so a stored alias code could never verify. An alias with no
+  // stored row gets the same NOT_RECOGNISED as any unknown code.
   const parsed = parseRoleCode(code);
-  if (!parsed) {
+  const aliasRole = parsed ? null : roleForAliasCode(code);
+  if (!parsed && !aliasRole) {
     return NextResponse.json({
       ok: false,
       reason:
@@ -304,9 +311,13 @@ export async function POST(req: NextRequest) {
   // code typed on the teacher screen is not a teacher code. Same
   // message as an unknown code: never reveal which role a code
   // belongs to.
-  if (parsed.role !== role) {
+  if ((parsed?.role ?? aliasRole) !== role) {
     return NextResponse.json({ ok: false, reason: NOT_RECOGNISED });
   }
+  // Expiry kind fallback when the stored kind is unrecognised:
+  // alias codes carry no kind in their format, so they follow the
+  // shared-code rule (the stored row's kind still wins when known).
+  const parsedKind: RoleCodeKind = parsed?.kind ?? "shared";
 
   // Primary path (Wave 12): the SECURITY DEFINER RPC through the
   // anon client — no service key needed. The function returns only
@@ -326,7 +337,7 @@ export async function POST(req: NextRequest) {
     if (!row) {
       return NextResponse.json({ ok: false, reason: NOT_RECOGNISED });
     }
-    return finishVerification(row, role, parsed.kind);
+    return finishVerification(row, role, parsedKind);
   }
   if (!isRpcFunctionMissing(error)) {
     // The function exists but the lookup itself failed — a
@@ -361,5 +372,5 @@ export async function POST(req: NextRequest) {
   if (fallback.status === "not-found") {
     return NextResponse.json({ ok: false, reason: NOT_RECOGNISED });
   }
-  return finishVerification(fallback.row, role, parsed.kind);
+  return finishVerification(fallback.row, role, parsedKind);
 }

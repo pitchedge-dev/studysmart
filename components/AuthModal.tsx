@@ -79,11 +79,17 @@ import {
 } from "@/lib/nameFilter";
 import {
   clearPendingSignupCode,
-  parseSignupCode,
   readPendingSignupCode,
   savePendingSignupCode,
   type PendingSignupCode,
 } from "@/lib/signupCode";
+import {
+  classifySignupCodeVerifyResponse,
+  collectSignupCodesToVerify,
+  SIGNUP_CODE_CHECK_FAILED_MESSAGE,
+  signupCodeVerifyEndpoint,
+  type SignupCodeSource,
+} from "@/lib/signupCodeVerify";
 import { saveVerifiedTrialCodeLocally } from "@/lib/onboarding";
 import {
   canSeeFounderAdminLink,
@@ -1355,40 +1361,75 @@ export default function AuthModal({
           setBusy(false);
           return;
         }
-        // Sign-up code box (Wave 38): parse + verify BEFORE the
-        // account exists, so an invalid code creates no account
-        // and no wrong role. A verified school code is saved as
-        // the verified-trial-code handoff AND the pending sign-up
-        // code, then bound immediately after creation below.
-        const rawSignupCode = signupCodeInput.trim() || scholarCode.trim();
-        let pendingSignup: PendingSignupCode | null = null;
-        if (rawSignupCode) {
-          const parsed = parseSignupCode(rawSignupCode);
-          if (parsed.kind === "invalid") {
-            setSignupCodeMessage({ ok: false, message: parsed.message });
-            setMessage(parsed.message);
-            setBusy(false);
-            return;
+        // Sign-up codes (Wave 38, fixed Wave 39 Job C): EVERY code
+        // that would be applied after creation — the sign-up code
+        // box, the separate Scholar access-code box, and any
+        // pending code saved on this device — is verified
+        // server-side BEFORE the account exists, so an invalid
+        // code creates no account and no wrong role/plan. (Wave 38
+        // verified only role codes; a Scholar/VIP code was
+        // format-checked alone and only failed after signUp().)
+        // The check is read-only — it never consumes the code,
+        // which still binds immediately after creation below. A
+        // verified school code is saved as the verified-trial-code
+        // handoff AND the pending sign-up code. Empty everywhere =
+        // normal sign-up, unchanged.
+        const collected = collectSignupCodesToVerify({
+          signupInput: signupCodeInput,
+          scholarInput: scholarCode,
+          pendingSignupCode: readPendingSignupCode(scholarStorage()),
+          pendingScholarCode: readPendingScholarCode(scholarStorage()),
+        });
+        const showCodeError = (source: SignupCodeSource, text: string) => {
+          if (source === "scholar-box") {
+            setScholarCodeMessage({ ok: false, message: text });
+          } else {
+            setSignupCodeMessage({ ok: false, message: text });
           }
+          setMessage(text);
+        };
+        // A definitively-invalid SAVED code is cleared so the next
+        // attempt is not blocked by a code the user cannot see in
+        // either box; an entered code stays put to fix or clear.
+        const clearSavedCode = (source: SignupCodeSource) => {
+          if (source === "pending-signup") {
+            clearPendingSignupCode(scholarStorage());
+          } else if (source === "pending-scholar") {
+            clearPendingScholarCode(scholarStorage());
+          }
+        };
+        if (!collected.ok) {
+          clearSavedCode(collected.source);
+          showCodeError(collected.source, collected.message);
+          setBusy(false);
+          return;
+        }
+        let pendingSignup: PendingSignupCode | null = null;
+        for (const { parsed, source } of collected.codes) {
           if (parsed.kind === "role") {
             let verify: RoleCodeVerifyResult;
+            let verifyStatus = 0;
             try {
-              const res = await fetch("/api/onboarding/verify-role-code", {
+              const res = await fetch(signupCodeVerifyEndpoint(parsed), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ code: parsed.code, role: parsed.role }),
               });
+              verifyStatus = res.status;
               verify =
                 ((await res.json().catch(() => null)) as RoleCodeVerifyResult | null) ??
-                { ok: false, reason: "Something went wrong — try again in a moment." };
+                { ok: false, reason: SIGNUP_CODE_CHECK_FAILED_MESSAGE };
             } catch {
-              setMessage("Couldn't reach the server to check that code — check your connection and try again.");
+              showCodeError(source, SIGNUP_CODE_CHECK_FAILED_MESSAGE);
               setBusy(false);
               return;
             }
             if (!verify.ok) {
-              setSignupCodeMessage({ ok: false, message: verify.reason });
-              setMessage(verify.reason);
+              // 5xx = the check could not run (keep any saved
+              // code for a retry); anything else is a verdict on
+              // the code itself.
+              if (verifyStatus < 500) clearSavedCode(source);
+              showCodeError(source, verify.reason);
               setBusy(false);
               return;
             }
@@ -1398,10 +1439,40 @@ export default function AuthModal({
               schoolId: verify.schoolId,
               schoolName: verify.schoolName,
             });
-            pendingSignup = { code: parsed.code, kind: "role", role: parsed.role };
+            // First entered code wins the pending slot (the
+            // Scholar box code also rides the pending-Scholar
+            // path below, so both still bind).
+            if (!pendingSignup && source !== "pending-signup" && source !== "pending-scholar") {
+              pendingSignup = { code: parsed.code, kind: "role", role: parsed.role };
+            }
           } else {
-            pendingSignup = { code: parsed.code, kind: parsed.kind };
+            let outcome;
+            try {
+              const res = await fetch(signupCodeVerifyEndpoint(parsed), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ code: parsed.code }),
+              });
+              outcome = classifySignupCodeVerifyResponse(
+                await res.json().catch(() => null),
+              );
+            } catch {
+              showCodeError(source, SIGNUP_CODE_CHECK_FAILED_MESSAGE);
+              setBusy(false);
+              return;
+            }
+            if (!outcome.ok) {
+              if (!outcome.checkFailed) clearSavedCode(source);
+              showCodeError(source, outcome.message);
+              setBusy(false);
+              return;
+            }
+            if (!pendingSignup && source !== "pending-signup" && source !== "pending-scholar") {
+              pendingSignup = { code: parsed.code, kind: parsed.kind };
+            }
           }
+        }
+        if (pendingSignup) {
           savePendingSignupCode(scholarStorage(), pendingSignup);
         }
         const taken = await getProfileByUsername(cleanUsername);
@@ -1415,10 +1486,14 @@ export default function AuthModal({
         // pending BEFORE the account is created — when email
         // confirmation is on, sign-up returns no session, so the
         // code can only be redeemed after the user confirms and
-        // signs in (the Account view retries it on open). Only a
-        // format-valid code is saved; anything else is dropped.
-        if (scholarCode.trim()) {
-          savePendingScholarCode(scholarStorage(), scholarCode);
+        // signs in (the Account view retries it on open). The code
+        // was verified above; save its normalised form so the
+        // SCH-XXXX-XXXX short spelling survives too.
+        const enteredScholar = collected.codes.find(
+          (c) => c.source === "scholar-box" && c.parsed.kind === "scholar",
+        );
+        if (enteredScholar) {
+          savePendingScholarCode(scholarStorage(), enteredScholar.parsed.code);
         }
         const { data, error } = await sb.auth.signUp({
           email: email.trim(),
@@ -2537,7 +2612,7 @@ export default function AuthModal({
                         setScholarCodeMessage({
                           ok: true,
                           message:
-                            "Saved — Scholar will switch on as soon as your account is created and you're signed in.",
+                            "Saved — it will be checked before your account is created, and Scholar switches on as soon as you're signed in.",
                         });
                       } else {
                         setScholarCodeMessage({

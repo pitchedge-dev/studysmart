@@ -20,12 +20,21 @@
  *  - A QR payload that is a URL carrying ?code=… (or ?join=…)
  *    unwraps to the code inside.
  *
- * Parsing is format-only. Validity is always the server's call
- * (/api/onboarding/verify-role-code, /api/scholar-code/redeem,
- * /api/school/pilot-redeem).
+ * Parsing is format-only. Validity is always the server's call,
+ * checked BEFORE the account is created for every kind (Wave 39
+ * Job C — Scholar/VIP used to skip the pre-check and only fail
+ * after sign-up): role codes via /api/onboarding/verify-role-code,
+ * Scholar/VIP via the read-only /api/signup-code/verify. Binding
+ * after creation still goes through /api/scholar-code/redeem,
+ * /api/school/pilot-redeem, and the role verify → complete path.
  */
 
-import { isOwnerMasterCode, parseRoleCode, type OnboardingRole } from "./roleCodes";
+import {
+  isOwnerMasterCode,
+  parseRoleCode,
+  roleForAliasCode,
+  type OnboardingRole,
+} from "./roleCodes";
 import { isScholarCodeFormat, normalizeScholarCode } from "./scholarCodes";
 import { normalizeVipCode } from "./school";
 
@@ -54,14 +63,6 @@ export function extractCodeFromQrText(text: string): string {
   }
   return raw;
 }
-
-const ROLE_ALIASES: Record<string, OnboardingRole> = {
-  STU: "student",
-  TCH: "teacher",
-  ADM: "administration",
-  TECH: "tech_department",
-  PRINCIPAL: "administration",
-};
 
 export function parseSignupCode(input: string): SignupCode {
   const extracted = extractCodeFromQrText(input ?? "");
@@ -95,9 +96,9 @@ export function parseSignupCode(input: string): SignupCode {
   // Dec 11 aliases: STU-/TCH-/ADM-/TECH-… (role named by prefix;
   // the remainder must look like a code body, and the server still
   // verifies the exact code before any role binds).
-  const alias = code.match(/^(STU|TCH|ADM|TECH|PRINCIPAL)-([A-Z0-9][A-Z0-9-]{2,})$/);
-  if (alias) {
-    return { kind: "role", code, role: ROLE_ALIASES[alias[1]] };
+  const aliasRole = roleForAliasCode(code);
+  if (aliasRole) {
+    return { kind: "role", code, role: aliasRole };
   }
 
   return { kind: "invalid", message: SIGNUP_CODE_INVALID_MESSAGE };
