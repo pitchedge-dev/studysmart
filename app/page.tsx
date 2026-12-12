@@ -261,6 +261,7 @@ import { isLimitError, streamGenerate } from "@/lib/generationStream";
 import { authedFetch } from "@/lib/authedFetch";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import UpgradeScholarModal from "@/components/UpgradeScholarModal";
+import FreePlanHeader from "@/components/FreePlanHeader";
 import { dispatchUpgradeModal } from "@/lib/scholarUpgrade";
 import {
   clearOnboardingChoiceLocally,
@@ -3239,8 +3240,10 @@ export default function Home() {
         return;
       }
       const row = data as { plan?: string; status?: string };
+      // Wave 45: a Family subscription is paid too — the Free
+      // pill/nav/Upgrade button must hide for family accounts.
       setIsScholar(
-        row.plan === "scholar" &&
+        (row.plan === "scholar" || row.plan === "family") &&
           (row.status === "active" || row.status === "trialing"),
       );
     })();
@@ -5538,11 +5541,17 @@ export default function Home() {
                 Scholars never see it. The button is the shared
                 ScholarCheckoutButton (real Stripe Checkout). */}
             {showUpgradeButton && (
-              <span className="hidden sm:inline-flex">
-                <button type="button" onClick={() => dispatchUpgradeModal("upgrade-badge")} className="btn-primary btn-sm">
-                  Upgrade to Scholar
-                </button>
-              </span>
+              <>
+                {/* Wave 45: Free pill (X/2 guides left → modal) +
+                    free-only Upgrade & Pricing nav. Hidden for
+                    scholar/family/school via showUpgradeButton. */}
+                <FreePlanHeader />
+                <span className="hidden sm:inline-flex">
+                  <button type="button" onClick={() => dispatchUpgradeModal("upgrade-badge")} className="btn-primary btn-sm">
+                    Upgrade to Scholar
+                  </button>
+                </span>
+              </>
             )}
             {!user && (
               <button

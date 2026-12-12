@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
 import { generateText, type CoreMessage } from "ai";
 import {
   isOverloadedError,
@@ -90,6 +91,10 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+    // Wave 45: Free = 1 lifetime Music Studio preview (server
+    // enforced for signed-in users; see lib/planServer.ts).
+    const planGate = await enforcePlanLimit(req.headers, "music");
+    if (!planGate.allowed) return planGate.response;
     const cleanTitle =
       typeof title === "string" && title.trim().length > 0
         ? title.trim().slice(0, 200)
@@ -238,6 +243,9 @@ export async function POST(req: NextRequest) {
         // The success response names the SERVICE that served it
         // ("Music AI"), never the provider/model that answered —
         // no client reads a model label here.
+        if (planGate.ctx.serverEnforced && planGate.ctx.user && planGate.ctx.sb) {
+          await recordUsageEvent(planGate.ctx.sb, planGate.ctx.user.id, "music");
+        }
         return NextResponse.json({ notes, service: getService("music").name });
       } catch (err) {
         lastErr = err;

@@ -22,24 +22,31 @@ import {
 import { freshUsage } from "./pricing";
 
 // --- The matrix pins the existing limits ----------------------------------
-assert.deepStrictEqual(PLAN_IDS, ["free", "scholar", "school"]);
+assert.deepStrictEqual(PLAN_IDS, ["free", "scholar", "family", "school"]);
 assert.strictEqual(PLAN_MATRIX.free.priceLabel, "$0");
 assert.strictEqual(PLAN_MATRIX.scholar.priceLabel, "$5.99/month");
 assert.deepStrictEqual(PLAN_MATRIX.free.limits, {
   guidesPerWeek: 2,
   homeworkPerDay: 4,
   arenasPerWeek: 10,
+  videoPreviews: 1,
+  musicPreviews: 1,
 });
 assert.deepStrictEqual(PLAN_MATRIX.scholar.limits, {
   guidesPerWeek: null,
   homeworkPerDay: null,
   arenasPerWeek: null,
+  videoPreviews: null,
+  musicPreviews: null,
 });
 assert.deepStrictEqual(PLAN_MATRIX.school.limits, {
   guidesPerWeek: null,
   homeworkPerDay: null,
   arenasPerWeek: null,
+  videoPreviews: null,
+  musicPreviews: null,
 });
+assert.deepStrictEqual(PLAN_MATRIX.family.limits, PLAN_MATRIX.scholar.limits);
 
 // --- Scholar benefits: the unlimited trio + everything in Free ------------
 assert.ok(

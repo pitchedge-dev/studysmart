@@ -74,14 +74,19 @@ export type UsageBucket = {
  *  weekly, homework resets daily. */
 export function bucketFor(kind: UsageKind, now: Date = new Date()): UsageBucket {
   if (kind === "homework") return { column: "day_key", value: dayKeyUTC(now) };
+  // video/music are LIFETIME previews (Wave 45): counted across all
+  // time in countUsageInWindow; the bucket value is unused for them.
   return { column: "week_key", value: weekKeyUTC(now) };
 }
+export const isLifetimePreviewKind = (kind: UsageKind) => kind === "video" || kind === "music";
 
 /** The Free limit for one kind (null = unlimited on this plan). */
 export function limitForKind(plan: PlanId, kind: UsageKind): number | null {
   const limits = TIER_LIMITS[plan];
   if (kind === "guide") return limits.guidesPerWeek;
   if (kind === "homework") return limits.homeworkPerDay;
+  if (kind === "video") return limits.videoPreviews;
+  if (kind === "music") return limits.musicPreviews;
   return limits.arenasPerWeek;
 }
 
@@ -95,13 +100,15 @@ export function usageAllowed(plan: PlanId, kind: UsageKind, used: number): boole
 function kindLabel(kind: UsageKind): string {
   if (kind === "guide") return "study guides";
   if (kind === "homework") return "homework problems";
+  if (kind === "video") return "Video Studio previews";
+  if (kind === "music") return "Music Studio previews";
   return "arena games";
 }
 
 /** Honest limit message: what ran out, when it resets, and the
  *  upgrade path. Never claims a payment went through. */
 export function limitMessage(kind: UsageKind, limit: number): string {
-  const bucket = kind === "homework" ? "today" : "this week";
+  const bucket = kind === "homework" ? "today" : isLifetimePreviewKind(kind) ? "on the Free plan" : "this week";
   return (
     `You've used your ${limit} free ${kindLabel(kind)} for ${bucket}. ` +
     `Upgrade to Scholar ($${SCHOLAR_PRICE_MONTHLY}/month) for unlimited ${kindLabel(kind)}, ` +
@@ -137,11 +144,26 @@ export type SchoolMembershipRowLike = {
  * free. A cancelled subscription therefore reverts the user cleanly
  * to Free limits.
  */
+export type FamilyRowLike = {
+  /** profiles.plan (migration 0076), null pre-migration/unknown. */
+  profilePlan?: string | null;
+  /** True when the user holds a seat in an active/trialing family group. */
+  familyGroupActive?: boolean;
+} | null;
+
 export function resolvePlanFromRows(
   subscription: SubscriptionRowLike,
   memberships: SchoolMembershipRowLike[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  family: FamilyRowLike = null
 ): PlanId {
+  // Wave 45 Family: unlimited. A profiles.plan='family' stamp or an
+  // active family-group seat wins (the stamp is written by
+  // redeem_family_code / checkout; the seat check covers a stamp
+  // that has not landed yet).
+  if (family && (family.profilePlan === "family" || family.familyGroupActive)) {
+    return "family";
+  }
   // "active" and "trialing" both grant: a trialing subscription is a
   // Stripe trial with access (the webhook maps Stripe "trialing" to
   // our "trialing"); only a stopped-paying row (past_due, cancelled)
@@ -149,6 +171,7 @@ export function resolvePlanFromRows(
   if (subscription && (subscription.status === "active" || subscription.status === "trialing")) {
     if (subscription.plan === "scholar") return "scholar";
     if (subscription.plan === "school") return "school";
+    if (subscription.plan === "family") return "family";
   }
   const schoolMember = (memberships ?? []).some((m) => {
     if (m.schoolSubscriptionStatus === "active") return true;
@@ -269,9 +292,36 @@ export async function getPlanContext(
   } catch {
     planResolved = false;
   }
+  // Wave 45 family check — best-effort and NON-fatal: pre-0076 the
+  // profiles.plan column / family_groups table do not exist, the
+  // queries error, and the user simply resolves as before (never
+  // wrongly blocked, never pretended family).
+  let family: FamilyRowLike = null;
+  try {
+    const { data: profile } = await sb
+      .from("profiles").select("plan, family_group_id")
+      .eq("user_id", user.id).maybeSingle();
+    const profilePlan = (profile as { plan?: string } | null)?.plan ?? null;
+    let familyGroupActive = false;
+    const groupId = (profile as { family_group_id?: string } | null)?.family_group_id;
+    if (groupId) {
+      const { data: group } = await sb
+        .from("family_groups").select("status")
+        .eq("id", groupId).maybeSingle();
+      const status = (group as { status?: string } | null)?.status;
+      familyGroupActive = status === "active" || status === "trialing";
+      // A cancelled group revokes the stamp's effect.
+      if (group && !familyGroupActive) {
+        family = { profilePlan: null, familyGroupActive: false };
+      }
+    }
+    if (!family) family = { profilePlan, familyGroupActive };
+  } catch { /* pre-migration: family stays null */ }
   const plan = planResolved
-    ? resolvePlanFromRows(subscription, memberships)
-    : "free";
+    ? resolvePlanFromRows(subscription, memberships, new Date(), family)
+    : family && (family.profilePlan === "family" || family.familyGroupActive)
+      ? "family"
+      : "free";
   return { user, plan, sb, serverEnforced: planResolved };
 }
 
@@ -290,12 +340,13 @@ export async function countUsageInWindow(
 ): Promise<number | null> {
   const bucket = bucketFor(kind, now);
   try {
-    const { count, error } = await sb
+    let query = sb
       .from("usage_events")
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId)
-      .eq("kind", kind)
-      .eq(bucket.column, bucket.value);
+      .eq("kind", kind);
+    if (!isLifetimePreviewKind(kind)) query = query.eq(bucket.column, bucket.value);
+    const { count, error } = await query;
     if (error) {
       console.error("[planServer] usage count failed:", error.message);
       return null;
@@ -380,12 +431,64 @@ export async function recordUsageEvent(
       day_key: dayKeyUTC(now),
     });
     if (error) {
+      // Pre-0076 the kind check rejects video/music rows: logged,
+      // never thrown, and enforcement already counted what exists.
       console.error("[planServer] usage record failed:", error.message);
       return false;
     }
+    await syncUserUsage(sb, userId, kind, now);
     return true;
   } catch (err) {
     console.error("[planServer] usage record threw:", err);
     return false;
   }
+}
+
+/**
+ * Best-effort user_usage snapshot sync (migration 0076): the
+ * counter row the header pill / pricing card read. usage_events
+ * stays the enforcement ledger; a failed sync (pre-migration
+ * table missing, RLS) is logged and swallowed. Weekly counters
+ * reset when week_reset_timestamp has passed; lifetime preview
+ * flags never reset. Read-modify-write: a rare concurrent race
+ * can undercount the SNAPSHOT by one — enforcement is unaffected.
+ */
+export async function syncUserUsage(
+  sb: SupabaseClient, userId: string, kind: UsageKind, now: Date = new Date()
+): Promise<boolean> {
+  try {
+    const { data } = await sb.from("user_usage").select("*")
+      .eq("user_id", userId).maybeSingle();
+    const row = (data ?? {}) as Record<string, unknown>;
+    const resetAt = typeof row.week_reset_timestamp === "string"
+      ? new Date(row.week_reset_timestamp) : null;
+    const stale = !resetAt || resetAt.getTime() <= now.getTime();
+    const num = (v: unknown) => (typeof v === "number" && !stale ? v : 0);
+    const next = {
+      user_id: userId,
+      guides_count: num(row.guides_count) + (kind === "guide" ? 1 : 0),
+      homework_count: num(row.homework_count) + (kind === "homework" ? 1 : 0),
+      arena_count: num(row.arena_count) + (kind === "arena" ? 1 : 0),
+      video_preview_used: row.video_preview_used === true || kind === "video",
+      music_preview_used: row.music_preview_used === true || kind === "music",
+      week_reset_timestamp: stale
+        ? nextMondayResetUTC(now).toISOString()
+        : (row.week_reset_timestamp as string),
+      updated_at: now.toISOString(),
+    };
+    const { error } = await sb.from("user_usage").upsert(next, { onConflict: "user_id" });
+    if (error) { console.error("[planServer] user_usage sync failed:", error.message); return false; }
+    return true;
+  } catch (err) {
+    console.error("[planServer] user_usage sync threw:", err);
+    return false;
+  }
+}
+
+/** Next Monday 00:00 UTC (weekly reset; mirrors lib/familyPlan). */
+export function nextMondayResetUTC(now: Date = new Date()): Date {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const dow = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + (8 - dow));
+  return d;
 }

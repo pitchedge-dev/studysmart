@@ -18,7 +18,7 @@
  * testable without a browser or a database.
  */
 
-export type PlanId = "free" | "scholar" | "school";
+export type PlanId = "free" | "scholar" | "school" | "family";
 
 // Prices are the single source of truth in lib/school.ts (Batch 2,
 // Dec 4 spec) — re-exported here so the tier code never drifts from
@@ -40,15 +40,21 @@ export type TierLimits = {
   homeworkPerDay: number | null;
   /** Arena games a Free plan may play per ISO week (null = unlimited). */
   arenasPerWeek: number | null;
+  /** Wave 45: lifetime Video Studio previews on Free (null = unlimited). */
+  videoPreviews: number | null;
+  /** Wave 45: lifetime Music Studio previews on Free (null = unlimited). */
+  musicPreviews: number | null;
 };
 
 export const TIER_LIMITS: Record<PlanId, TierLimits> = {
-  free: { guidesPerWeek: 2, homeworkPerDay: 4, arenasPerWeek: 10 },
-  scholar: { guidesPerWeek: null, homeworkPerDay: null, arenasPerWeek: null },
-  school: { guidesPerWeek: null, homeworkPerDay: null, arenasPerWeek: null },
+  free: { guidesPerWeek: 2, homeworkPerDay: 4, arenasPerWeek: 10, videoPreviews: 1, musicPreviews: 1 },
+  scholar: { guidesPerWeek: null, homeworkPerDay: null, arenasPerWeek: null, videoPreviews: null, musicPreviews: null },
+  school: { guidesPerWeek: null, homeworkPerDay: null, arenasPerWeek: null, videoPreviews: null, musicPreviews: null },
+  // Wave 45 Family ($9.99/mo, 4 accounts): unlimited like Scholar.
+  family: { guidesPerWeek: null, homeworkPerDay: null, arenasPerWeek: null, videoPreviews: null, musicPreviews: null },
 };
 
-export type UsageKind = "guide" | "homework" | "arena";
+export type UsageKind = "guide" | "homework" | "arena" | "video" | "music";
 
 export type UsageRecord = {
   /** ISO week key, e.g. "2026-W49". */
@@ -58,6 +64,9 @@ export type UsageRecord = {
   guides: number;
   homework: number;
   arenas: number;
+  /** Wave 45 lifetime previews (optional: older stored records lack them). */
+  videoPreviews?: number;
+  musicPreviews?: number;
 };
 
 export const USAGE_STORAGE_KEY = "studysmart-usage-v1";
@@ -88,7 +97,7 @@ export function dayKey(date: Date): string {
 
 /** A fresh usage record for the given moment (new week/day resets counts). */
 export function freshUsage(now: Date = new Date()): UsageRecord {
-  return { week: isoWeekKey(now), day: dayKey(now), guides: 0, homework: 0, arenas: 0 };
+  return { week: isoWeekKey(now), day: dayKey(now), guides: 0, homework: 0, arenas: 0, videoPreviews: 0, musicPreviews: 0 };
 }
 
 /**
@@ -100,7 +109,9 @@ export function rollUsage(record: UsageRecord, now: Date = new Date()): UsageRec
   const week = isoWeekKey(now);
   const day = dayKey(now);
   if (record.week !== week) {
-    return { week, day, guides: 0, homework: 0, arenas: 0 };
+    // Lifetime video/music previews never reset with the week.
+    return { week, day, guides: 0, homework: 0, arenas: 0,
+      videoPreviews: record.videoPreviews ?? 0, musicPreviews: record.musicPreviews ?? 0 };
   }
   if (record.day !== day) {
     return { ...record, day, homework: 0 };
@@ -112,12 +123,16 @@ function limitFor(plan: PlanId, kind: UsageKind): number | null {
   const limits = TIER_LIMITS[plan];
   if (kind === "guide") return limits.guidesPerWeek;
   if (kind === "homework") return limits.homeworkPerDay;
+  if (kind === "video") return limits.videoPreviews;
+  if (kind === "music") return limits.musicPreviews;
   return limits.arenasPerWeek;
 }
 
 function usedCount(record: UsageRecord, kind: UsageKind): number {
   if (kind === "guide") return record.guides;
   if (kind === "homework") return record.homework;
+  if (kind === "video") return record.videoPreviews ?? 0;
+  if (kind === "music") return record.musicPreviews ?? 0;
   return record.arenas;
 }
 
@@ -138,8 +153,9 @@ export function checkLimit(plan: PlanId, kind: UsageKind, record: UsageRecord, n
   const remaining = Math.max(0, limit - used);
   if (used < limit) return { allowed: true, remaining, message: null };
   const kindLabel =
-    kind === "guide" ? "study guides" : kind === "homework" ? "homework problems" : "arena games";
-  const bucket = kind === "homework" ? "today" : "this week";
+    kind === "guide" ? "study guides" : kind === "homework" ? "homework problems"
+    : kind === "video" ? "Video Studio previews" : kind === "music" ? "Music Studio previews" : "arena games";
+  const bucket = kind === "homework" ? "today" : kind === "video" || kind === "music" ? "on the Free plan" : "this week";
   return {
     allowed: false,
     remaining: 0,
@@ -156,6 +172,8 @@ export function recordUsage(plan: PlanId, kind: UsageKind, record: UsageRecord, 
   const next = { ...rolled };
   if (kind === "guide") next.guides += 1;
   else if (kind === "homework") next.homework += 1;
+  else if (kind === "video") next.videoPreviews = (next.videoPreviews ?? 0) + 1;
+  else if (kind === "music") next.musicPreviews = (next.musicPreviews ?? 0) + 1;
   else next.arenas += 1;
   void plan; // limits do not change how usage is counted
   return next;
@@ -165,6 +183,7 @@ export function recordUsage(plan: PlanId, kind: UsageKind, record: UsageRecord, 
 export function planLabel(plan: PlanId): string {
   if (plan === "scholar") return `Scholar ($${SCHOLAR_PRICE_MONTHLY}/month)`;
   if (plan === "school") return "School (pilot)";
+  if (plan === "family") return "Family ($9.99/month)";
   return "Free";
 }
 

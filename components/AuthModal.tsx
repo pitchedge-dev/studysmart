@@ -112,6 +112,7 @@ import BookmarkletPanel from "@/components/BookmarkletPanel";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import ManageSubscriptionButton from "@/components/ManageSubscriptionButton";
 import LeaveReviewModal from "@/components/LeaveReviewModal";
+import RedeemCodeBox from "@/components/RedeemCodeBox";
 import type { StyleId } from "@/lib/style";
 
 function isValidUsername(value: string): boolean {
@@ -2499,6 +2500,9 @@ export default function AuthModal({
             <div id="account-bookmarklet">
               <BookmarkletPanel />
             </div>
+            {/* Wave 45: universal Redeem box in Profile Settings
+                (family / Scholar / school codes). */}
+            <RedeemCodeBox compact />
             {/* Leave a Review (Wave 38 Job B): a subtle manual link
                 in Profile Settings, always available — the
                 automatic milestone popup asks only once, ever. */}

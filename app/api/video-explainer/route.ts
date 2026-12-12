@@ -28,6 +28,7 @@ import {
   buildVideoExplainerSystemPrompt,
   resolveAgeTierId,
 } from "@/lib/wave10-age-tier-c";
+import { enforcePlanLimit, recordUsageEvent } from "@/lib/planServer";
 export const maxDuration = 60;
 
 /**
@@ -101,6 +102,11 @@ export async function POST(req: NextRequest) {
     if (!cleanTopic && !cleanNotes) {
       return NextResponse.json({ error: "Give a topic or some notes to explain." }, { status: 400 });
     }
+    // Wave 45: Free = 1 lifetime Video Studio preview (server
+    // enforced for signed-in users; signed-out/pre-migration
+    // degrade is documented in lib/planServer.ts).
+    const planGate = await enforcePlanLimit(req.headers, "video");
+    if (!planGate.allowed) return planGate.response;
     const chosenStyle: ExplainerStyle =
       style === "quick" || style === "deep-dive" || style === "story" ? style : "quick";
     // The StudySMART Brain routes video scripts to the Complex tier
@@ -156,6 +162,9 @@ export async function POST(req: NextRequest) {
         ),
         chosenStyle
       );
+      if (planGate.ctx.serverEnforced && planGate.ctx.user && planGate.ctx.sb) {
+        await recordUsageEvent(planGate.ctx.sb, planGate.ctx.user.id, "video");
+      }
       return NextResponse.json({
         ...(cached as { title: string; scenes: unknown[] }),
         scenes: cachedScenes,
@@ -224,6 +233,9 @@ export async function POST(req: NextRequest) {
           title: object.title,
           scenes,
         });
+        if (planGate.ctx.serverEnforced && planGate.ctx.user && planGate.ctx.sb) {
+          await recordUsageEvent(planGate.ctx.sb, planGate.ctx.user.id, "video");
+        }
         return NextResponse.json(response);
       } catch (err) {
         lastErr = err;

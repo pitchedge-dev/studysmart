@@ -165,6 +165,18 @@ export const PLAN_MATRIX: Record<PlanId, PlanDetails> = {
     features: SCHOLAR_BENEFITS,
     blurb: "Everything unlimited, for one learner.",
   },
+  family: {
+    id: "family",
+    name: "Family",
+    priceLabel: "$9.99/month",
+    limits: TIER_LIMITS.family,
+    features: [
+      "Everything in Scholar, unlimited",
+      "4 accounts: 2 parents + 2 children",
+      "Parent portal with permissions + activity",
+    ],
+    blurb: "Everything unlimited, for the whole family.",
+  },
   school: {
     id: "school",
     name: "School",
@@ -176,7 +188,7 @@ export const PLAN_MATRIX: Record<PlanId, PlanDetails> = {
 };
 
 /** The three plans, in display order. */
-export const PLAN_IDS: PlanId[] = ["free", "scholar", "school"];
+export const PLAN_IDS: PlanId[] = ["free", "scholar", "family", "school"];
 
 // ---------------------------------------------------------------------------
 // Gating decisions.
@@ -199,12 +211,13 @@ export type FeatureGate = {
  *  never disagree. */
 export function meteredUpgradeMessage(kind: UsageKind, limit: number): string {
   const kindLabel =
-    kind === "guide"
-      ? "study guides"
-      : kind === "homework"
-        ? "homework problems"
-        : "arena games";
-  const bucket = kind === "homework" ? "today" : "this week";
+    kind === "guide" ? "study guides"
+    : kind === "homework" ? "homework problems"
+    : kind === "video" ? "Video Studio previews"
+    : kind === "music" ? "Music Studio previews"
+    : "arena games";
+  const bucket = kind === "homework" ? "today"
+    : kind === "video" || kind === "music" ? "on the Free plan" : "this week";
   return (
     `You've used your ${limit} free ${kindLabel} for ${bucket}. ` +
     `Upgrade to Scholar ($${SCHOLAR_PRICE_MONTHLY}/month) for unlimited ${kindLabel}, ` +
