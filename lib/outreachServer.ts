@@ -211,7 +211,7 @@ export function launchGateReport(ownerStarted: boolean): LaunchGateReport {
 }
 
 /**
- * Bounce/unsubscribe suppressions (migration 0063). When the table
+ * Bounce/unsubscribe suppressions (migration 0073). When the table
  * does not exist yet the read fails and this returns
  * { suppressions: [], tableReady: false } — the pre-flight banner
  * reports that plainly, and the existing blocklist + do_not_contact

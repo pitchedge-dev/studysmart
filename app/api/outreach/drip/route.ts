@@ -104,7 +104,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * blocker. Dry-run is the default until every gate passes. The
  * partner + demo-video links are live-checked at send time; a
  * failed link blocks the run. Bounce/unsubscribe suppressions
- * (migration 0063) are honoured alongside the blocklist.
+ * (migration 0073) are honoured alongside the blocklist.
  * - Sends are staggered 4 minutes apart (the slot assignment adds
  *   the offset) and capped at 45/day (the campaign's daily_cap).
  * - The scheduled run sends NOTHING while the campaign is paused

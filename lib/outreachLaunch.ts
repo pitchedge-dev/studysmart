@@ -468,7 +468,7 @@ export function ledgerHasSent(
  * Dedupe a draft list against the ledger and within itself: the
  * first draft per (contact, step) wins, later duplicates and
  * already-sent steps are dropped. This is the code-level twin of
- * the partial unique index in migration 0063.
+ * the partial unique index in migration 0073.
  */
 export function dedupeDrafts<T extends { email: string; step: 1 | 2 | 3 }>(
   drafts: T[],
