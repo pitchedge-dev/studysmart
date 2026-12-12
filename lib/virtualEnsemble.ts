@@ -653,3 +653,92 @@ export function parseSuggestedPartsJson(text: string): {
   }
   return { parts, error: null };
 }
+
+// ---------------------------------------------------------------------------
+// Wave 43.4 — create payload + plain-English DB errors.
+//
+// ROOT CAUSE of the preview create failure ("new row violates
+// row-level security policy for table ensembles", shown raw):
+// the client inserted with .select("*").single() (INSERT ...
+// RETURNING) while the ensembles SELECT policy was ONLY
+// is_ensemble_member(id) — a SECURITY DEFINER subquery back into
+// ensembles. A policy subquery runs on the statement snapshot, so
+// it cannot see the row being inserted in that same statement;
+// membership read as false, RETURNING failed the SELECT policy,
+// and Postgres reported the whole insert as an RLS violation —
+// even though teacher_id = auth.uid() satisfied the INSERT check.
+// Fix is belt-and-suspenders: migration 0075 adds direct-column
+// shortcuts to the SELECT policies (teacher_id/student_id =
+// auth.uid(), evaluated on the new row itself), AND the client
+// generates the id and inserts WITHOUT returning, so creation
+// works even before 0075 is applied live.
+// ---------------------------------------------------------------------------
+
+export interface EnsembleInsert {
+  id: string;
+  teacher_id: string;
+  title: string;
+  tempo_bpm: number;
+  count_in_beats: number;
+}
+
+/** Exact ensembles INSERT payload. teacher_id MUST be the caller's
+ *  auth uid (0069 INSERT policy: teacher_id = auth.uid()); the id
+ *  is client-generated so no RETURNING is needed (see above). */
+export function buildEnsembleInsert(args: {
+  id: string;
+  teacherId: string;
+  title: string;
+  tempoBpm: number;
+  countInBeats: number;
+}): EnsembleInsert {
+  if (!isUuid(args.id)) throw new Error("Invalid ensemble id.");
+  if (!isUuid(args.teacherId)) throw new Error("Invalid teacher id.");
+  return {
+    id: args.id,
+    teacher_id: args.teacherId,
+    title: args.title.trim(),
+    tempo_bpm: args.tempoBpm,
+    count_in_beats: args.countInBeats,
+  };
+}
+
+export const ENSEMBLE_SETUP_MESSAGE =
+  "Virtual Ensemble isn't set up yet — its database tables and private file storage must be applied in Supabase first.";
+
+/** Map ANY Supabase/Postgres/storage error to plain copy. Raw DB
+ *  text (RLS policy names, table names, SQL) must never reach the
+ *  screen — the preview showed the raw RLS sentence to the user. */
+export function ensembleFriendlyError(message: string): string {
+  const m = (message ?? "").toLowerCase();
+  if (
+    /relation .* does not exist|bucket not found|schema cache|could not find the table/.test(m)
+  ) {
+    return ENSEMBLE_SETUP_MESSAGE;
+  }
+  if (/row-level security|permission denied|42501|not authorized|unauthorized/.test(m)) {
+    return "You don't have permission to do that here. Ensembles belong to the teacher who created them, and only assigned students can submit takes — sign in with that account and try again.";
+  }
+  if (/jwt|not authenticated|auth session missing|invalid claim/.test(m)) {
+    return "Your sign-in has expired. Sign in again, then retry.";
+  }
+  if (/duplicate key|unique constraint|already exists/.test(m)) {
+    return "That already exists — part names must be different within one ensemble, and each part has one current take.";
+  }
+  if (/foreign key/.test(m)) {
+    return "That student or ensemble no longer exists, so this couldn't be saved. Reload and try again.";
+  }
+  if (/check constraint|violates check|value too long|invalid input/.test(m)) {
+    return "Some of those values aren't allowed (check the title, tempo, count-in, and file type/size), so nothing was saved.";
+  }
+  if (/payload too large|file size|exceeded.*size|mime type|invalid mime/.test(m)) {
+    return "That file is too large or the wrong type — scores up to 10 MB (PDF/photo), takes up to 8 MB (audio).";
+  }
+  if (/could not (download|load) a take/.test(m)) {
+    return "A take couldn't be loaded for mixing. Reload and try again.";
+  }
+  if (/fetch|network|failed to load|timeout|timed out/.test(m)) {
+    return "The connection dropped, so this didn't save. Check your internet and try again.";
+  }
+  return "Something went wrong and this didn't save. Try again in a moment.";
+}

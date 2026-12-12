@@ -30,6 +30,7 @@ import {
   ENSEMBLE_CAPS_MESSAGE,
   MAX_PARTS,
   SCORE_NOT_MEASURED_MESSAGE,
+  buildEnsembleInsert,
   canManageEnsemble,
   canSubmitTake,
   clampPan,
@@ -39,6 +40,7 @@ import {
   countInDurationSec,
   defaultTrackMix,
   effectiveGain,
+  ensembleFriendlyError,
   ensembleScorePath,
   ensembleTakePath,
   formatClock,
@@ -88,14 +90,11 @@ interface TakeRow {
   submitted_at: string;
 }
 
-const SETUP_MESSAGE =
-  "Virtual Ensemble isn't set up yet — migration 0069 (ensembles + the private ensemble-files bucket) must be applied in Supabase first.";
-
+/** Wave 43.4: NEVER show raw DB text (the preview showed the raw
+ *  RLS sentence). All ensemble errors map to plain copy in
+ *  lib/virtualEnsemble.ts. */
 function friendlyError(message: string): string {
-  if (/relation .* does not exist|bucket not found/i.test(message)) {
-    return SETUP_MESSAGE;
-  }
-  return message;
+  return ensembleFriendlyError(message);
 }
 
 let draftSeq = 0;
@@ -306,21 +305,37 @@ export default function VirtualEnsemble({
 
     setBusy(true);
     try {
-      const { data: created, error: createErr } = await sb
-        .from("ensembles")
-        .insert({
-          teacher_id: userId,
-          title: title.trim(),
-          tempo_bpm: tempo,
-          count_in_beats: countIn,
+      // Wave 43.4: client-generated id + insert WITHOUT returning.
+      // The old .select("*").single() (INSERT ... RETURNING) failed
+      // the SELECT policy, whose membership subquery cannot see the
+      // row being inserted in the same statement — Postgres then
+      // reported an RLS violation even though teacher_id =
+      // auth.uid() passed the INSERT check. Migration 0075 also
+      // adds direct-column SELECT shortcuts; this works either way.
+      const ensembleId = crypto.randomUUID();
+      const { error: createErr } = await sb.from("ensembles").insert(
+        buildEnsembleInsert({
+          id: ensembleId,
+          teacherId: userId,
+          title,
+          tempoBpm: tempo,
+          countInBeats: countIn,
         })
-        .select("*")
-        .single();
-      if (createErr || !created) {
-        setError(friendlyError(createErr?.message ?? "Could not create the ensemble."));
+      );
+      if (createErr) {
+        setError(friendlyError(createErr.message));
         return;
       }
-      const ensemble = created as EnsembleRow;
+      const ensemble: EnsembleRow = {
+        id: ensembleId,
+        teacher_id: userId,
+        title: title.trim(),
+        tempo_bpm: tempo,
+        count_in_beats: countIn,
+        score_path: null,
+        score_mime_type: null,
+        created_at: new Date().toISOString(),
+      };
       if (scoreFile) {
         const scorePath = ensembleScorePath(ensemble.id, scoreFile.type);
         const { error: uploadErr } = await sb.storage
@@ -1143,7 +1158,11 @@ function EnsembleMixer({
         setLoaded((prev) => ({ ...prev, [part.id]: buffer.duration }));
       }
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Could not load the takes.");
+      setLoadError(
+        e instanceof Error
+          ? friendlyError(e.message)
+          : "Could not load the takes."
+      );
     } finally {
       setLoadingAudio(false);
     }
