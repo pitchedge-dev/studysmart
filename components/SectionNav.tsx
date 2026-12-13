@@ -233,13 +233,13 @@ export default function SectionNav({
     <nav
       ref={navRef}
       aria-label="Sections"
-      className="hidden border-t border-ink-100/80 lg:block"
+      className="relative z-[60] hidden overflow-visible border-t border-ink-100/80 lg:block"
     >
       {/* Eight headings fit on one row at 1366px (tight lg padding) without scrolling, so no overflow-x
           here — an overflow container would clip the dropdown panels
           below. */}
-      <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-center gap-0.5 overflow-x-auto px-4 py-1.5 sm:px-6 xl:gap-1">
-        {visibleGroups.map((group) => {
+      <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-center gap-0.5 overflow-visible px-4 py-1.5 sm:px-6 xl:gap-1">
+        {visibleGroups.map((group, groupIndex) => {
           const GroupIcon = group.icon;
           // Single-item groups are a direct button, not a dropdown.
           if (!isDropdownGroup(group)) {
@@ -342,7 +342,7 @@ export default function SectionNav({
                 // pt-1 (not mt-1) bridges the gap between the heading
                 // and the panel, so hovering down into the menu never
                 // crosses dead space that would close it.
-                <div className="absolute left-0 top-full z-40 min-w-56 pt-1">
+                <div className={`absolute top-full z-[70] min-w-56 pt-1 ${groupIndex >= visibleGroups.length - 2 ? "right-0" : "left-0"}`}>
                   <div
                     role="menu"
                     aria-label={groupLabel}
