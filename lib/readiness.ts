@@ -210,6 +210,8 @@ export function computeReadiness(input: ReadinessInputs): ReadinessResult {
     });
   }
 
+  const totalMax = parts.reduce((s, p) => s + p.max, 0);
+  if (totalMax > 100) { const k = 100 / totalMax; for (const part of parts) { part.earned *= k; part.max = Math.round(part.max * k * 10) / 10; } }
   const raw = parts.reduce((s, p) => s + p.earned, 0);
   const score = Math.max(0, Math.min(100, Math.round(raw)));
 

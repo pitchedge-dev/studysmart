@@ -249,7 +249,7 @@ export async function getPlanContext(
       .from("subscriptions")
       .select("plan, status")
       .eq("user_id", user.id)
-      .eq("status", "active")
+      .in("status", ["active", "trialing"])
       .maybeSingle();
     if (error) {
       planResolved = false;

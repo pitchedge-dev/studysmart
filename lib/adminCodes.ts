@@ -89,7 +89,7 @@ export function adminCodeQrPayload(
     const url = buildClassJoinUrl(origin, row.code);
     if (url) return url;
   }
-  return row.code;
+  try { return `${new URL(origin).origin}/?code=${encodeURIComponent(row.code)}`; } catch { return row.code; }
 }
 
 /** Download filename for a row's QR PNG. */
