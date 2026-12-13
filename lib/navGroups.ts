@@ -163,7 +163,8 @@ export type NavItem = {
   arenaSetup?: ArenaSetup;        // (section must be "arena")
   anchor?: string;                // element id to scroll to after landing (section must be set)
   accountSection?: AccountSection; // opens the Account modal to that section (no section/href)
-  action?: NavAction;             // account action: give-feedback | sign-out (no section/href)
+  action?: NavAction;
+  staffOnly?: boolean;             // account action: give-feedback | sign-out (no section/href)
 };
 export type NavGroup = {
   id: string;
@@ -231,13 +232,12 @@ export function visibleNavGroups(
   // no Teacher links at all; the caller passes true only for a
   // settled staff account (lib/portalGuard.ts).
   const canSeeTeacherPortal = opts?.canSeeTeacherPortal === true;
-  return NAV_GROUPS.filter(
-    (group) => canSeeTeacherPortal || group.id !== "teacher",
-  )
+  return NAV_GROUPS
     .map((group) => ({
       ...group,
       items: group.items.filter(
         (item) =>
+          (canSeeTeacherPortal || !item.staffOnly) &&
           isNavItemVisible(item, signedIn) &&
           (item.section === undefined || !hidden.has(item.section)),
       ),
@@ -266,7 +266,13 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Study Hub",
     icon: Wand2,
     items: [
-      { key: "study-hub", label: "Study Hub", icon: Wand2, section: "generate" },
+      { key: "study-hub", label: "Study Hub", subheading: "Create", icon: Wand2, section: "generate" },
+      { key: "your-study-guides", label: "Your Study Guides", icon: Library, subheading: "My Class Binder", section: "my-guides" },
+      { key: "browse", label: "Browse", icon: Globe, subheading: "My Class Binder", section: "browse" },
+      { key: "flashcards", label: "Flashcards", icon: Layers, subheading: "Practice", section: "flashcards" },
+      { key: "review", label: "Review", icon: RotateCcw, subheading: "Practice", section: "review" },
+      { key: "practice-worksheet", label: "Practice Worksheets + Answer Keys", icon: ClipboardList, subheading: "Practice", section: "generate", anchor: "practice-worksheet" },
+      { key: "brain-dump", label: "60-Second Brain Dump", icon: Zap, subheading: "Practice", section: "generate", anchor: "brain-dump" },
       { key: "hub-study-buddy", label: "Study Buddy", icon: Users, subheading: "On the hub", section: "generate", anchor: "study-buddy" },
       { key: "hub-focus-timer", label: "Focus Timer", icon: Timer, subheading: "On the hub", section: "generate", anchor: "focus-timer" },
       { key: "hub-panic-mode", label: "Panic Mode", icon: Siren, subheading: "On the hub", section: "generate", anchor: "panic-mode" },
@@ -277,26 +283,11 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: "learn",
-    label: "Learn",
-    icon: GraduationCap,
-    items: [
-      { key: "your-study-guides", label: "Your Study Guides", icon: Library, subheading: "Guides", section: "my-guides" },
-      { key: "browse", label: "Browse", icon: Globe, subheading: "Guides", section: "browse" },
-      { key: "flashcards", label: "Flashcards", icon: Layers, subheading: "Memory", section: "flashcards" },
-      { key: "review", label: "Review", icon: RotateCcw, subheading: "Memory", section: "review" },
-      { key: "video-hub", label: "Video & Research Hub", icon: Clapperboard, subheading: "Research", section: "video-hub" },
-    ],
-  },
-  {
     id: "homework",
     label: "Homework Help",
     icon: NotebookPen,
     items: [
       { key: "homework-ask", label: "Ask a question", icon: NotebookPen, subheading: "Ask", section: "homework" },
-      // Dec 5 fix — the calculator only existed as a button on the
-      // Homework Help page itself, never in this dropdown, so the
-      // live test found no calculator entry in the top nav.
       { key: "homework-calculator", label: "Graphing & Scientific Calculator", icon: Calculator, subheading: "Ask", section: "homework", homeworkTool: "calculator" },
       { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Write", section: "homework", homeworkTool: "roast-essay" },
       { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Write", section: "homework", homeworkTool: "thesis" },
@@ -312,8 +303,8 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: "play",
-    label: "Play",
+    id: "battle-arena",
+    label: "Battle Arena",
     icon: Swords,
     items: [
       { key: "battle-arena", label: "Battle Arena", icon: Swords, subheading: "Battle Arena", section: "arena" },
@@ -323,67 +314,48 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "arena-bounty-hunter", label: "Bounty Hunter", icon: Crosshair, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer", bounty: true } },
       { key: "arena-boss-battle", label: "Boss Battle", icon: Skull, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "1 Player", boss: true } },
       { key: "arena-tournament", label: "Tournament Bracket", icon: Crown, subheading: "Battle Arena", section: "arena", arenaSetup: { tournament: true } },
-      { key: "music-studio", label: "Music Studio", icon: Music, subheading: "Make music & video", section: "music" },
-      { key: "music-tuner", label: "Smart Tuner", icon: Gauge, subheading: "Make music & video", section: "music", anchor: "music-tuner" },
-      { key: "music-sight-reading", label: "Sight-Reading Challenge", icon: Eye, subheading: "Make music & video", section: "music", anchor: "music-sight-reading" },
-      { key: "music-warmup", label: "Warmup & Scale Builder", icon: Activity, subheading: "Make music & video", section: "music", anchor: "music-warmup" },
-      { key: "music-tricky-loop", label: "Tricky Measure Loop", icon: Repeat, subheading: "Make music & video", section: "music", anchor: "music-tricky-loop" },
-      { key: "music-duet", label: "Duet Accompaniment", icon: Users, subheading: "Make music & video", section: "music", anchor: "music-duet" },
-      { key: "video-studio", label: "Video Studio", icon: Clapperboard, subheading: "Make music & video", section: "video-studio" },
+      { key: "infinite-practice", label: "Infinite Practice", icon: Repeat, subheading: "Battle Arena", section: "arena", anchor: "infinite-practice" },
+      { key: "daily-news", label: "Daily News +50 XP Hub", icon: Globe, subheading: "Current Events", href: "/news" },
     ],
   },
   {
-    id: "friends",
-    label: "Friends",
-    icon: Users,
+    id: "studios",
+    label: "Studios",
+    icon: Clapperboard,
     items: [
-      { key: "friends", label: "Friends", icon: Users, section: "friends" },
+      { key: "music-studio", label: "Music Studio", icon: Music, subheading: "Music Studio", section: "music" },
+      { key: "music-tuner", label: "Smart Tuner", icon: Gauge, subheading: "Music Studio", section: "music", anchor: "music-tuner" },
+      { key: "music-sight-reading", label: "Sight-Reading Challenge", icon: Eye, subheading: "Music Studio", section: "music", anchor: "music-sight-reading" },
+      { key: "music-warmup", label: "Warmup & Scale Builder", icon: Activity, subheading: "Music Studio", section: "music", anchor: "music-warmup" },
+      { key: "music-tricky-loop", label: "Tricky Measure Loop", icon: Repeat, subheading: "Music Studio", section: "music", anchor: "music-tricky-loop" },
+      { key: "music-duet", label: "Duet Accompaniment", icon: Users, subheading: "Music Studio", section: "music", anchor: "music-duet" },
+      { key: "video-studio", label: "Video Studio", icon: Clapperboard, subheading: "Video Studio", section: "video-studio" },
+      { key: "video-hub", label: "Video & Research Hub", icon: Clapperboard, subheading: "Video Studio", section: "video-hub" },
     ],
   },
   {
-    id: "founder",
-    label: "Founder's Story",
-    icon: Feather,
+    id: "tasks",
+    label: "Tasks",
+    icon: ClipboardList,
     items: [
-      { key: "founder-story", label: "Founder's Story", icon: Feather, href: "/founder" },
-    ],
-  },
-  {
-    id: "teacher",
-    label: "Teacher",
-    icon: ShieldCheck,
-    items: [
-      { key: "teacher-dashboard", label: "Teacher Dashboard", icon: LayoutDashboard, subheading: "Classroom", href: "/school-admin" },
-      { key: "teacher-assignment-builder", label: "Assignment Builder", icon: ClipboardList, subheading: "Classroom", href: "/school-admin?tab=assignment-builder" },
-      { key: "teacher-student-tracker", label: "Student Tracker", icon: Users, subheading: "Classroom", href: "/school-admin?tab=tracker" },
-      { key: "teacher-class-tools", label: "Class Tools", icon: Wrench, subheading: "Classroom", href: "/school-admin?tab=class-tools" },
-      { key: "teacher-schedules", label: "Schedules & Rosters", icon: CalendarClock, subheading: "Classroom", href: "/school-admin?tab=schedule" },
-      { key: "teacher-ai-material", label: "AI Material", icon: Sparkles, subheading: "Classroom", href: "/school-admin?tab=ai" },
-      { key: "for-schools", label: "For Schools", icon: School, subheading: "School", href: "/schools" },
-    ],
-  },
-  {
-    id: "you",
-    label: "You",
-    icon: User,
-    items: [
+      { key: "my-tasks", label: "Teacher Assignments & Study Pacts", icon: ClipboardList, subheading: "Assignments & Pacts", section: "tasks" },
+      { key: "friends", label: "Friends", subheading: "People", icon: Users, section: "friends" },
       { key: "progress", label: "Progress", icon: TrendingUp, subheading: "Progress", section: "progress" },
       { key: "achievements", label: "Achievements", icon: Trophy, subheading: "Progress", section: "achievements" },
-      { key: "my-tasks", label: "My Tasks", icon: ClipboardList, subheading: "Progress", section: "tasks" },
+      { key: "teacher-dashboard", label: "Teacher Dashboard", icon: LayoutDashboard, subheading: "Classroom (staff)", href: "/school-admin" , staffOnly: true },
+      { key: "teacher-assignment-builder", label: "Assignment Builder", icon: ClipboardList, subheading: "Classroom (staff)", href: "/school-admin?tab=assignment-builder" , staffOnly: true },
+      { key: "teacher-student-tracker", label: "Student Tracker", icon: Users, subheading: "Classroom (staff)", href: "/school-admin?tab=tracker" , staffOnly: true },
+      { key: "teacher-class-tools", label: "Class Tools", icon: Wrench, subheading: "Classroom (staff)", href: "/school-admin?tab=class-tools" , staffOnly: true },
+      { key: "teacher-schedules", label: "Schedules & Rosters", icon: CalendarClock, subheading: "Classroom (staff)", href: "/school-admin?tab=schedule" , staffOnly: true },
+      { key: "teacher-ai-material", label: "AI Material", icon: Sparkles, subheading: "Classroom (staff)", href: "/school-admin?tab=ai" , staffOnly: true },
+      { key: "for-schools", label: "For Schools", icon: School, subheading: "Classroom (staff)", href: "/schools" , staffOnly: true },
+      { key: "founder-story", label: "Founder's Story", subheading: "About", icon: Feather, href: "/founder" },
       { key: "your-account", label: "Your Account", icon: User, subheading: "Account", accountSection: "account" },
       { key: "change-avatar", label: "Change avatar", icon: Smile, subheading: "Account", accountSection: "avatar" },
       { key: "plan-billing", label: "Plan & billing", icon: CreditCard, subheading: "Account", accountSection: "plan" },
       { key: "pricing", label: "Pricing", icon: Tag, subheading: "Account", section: "pricing" },
       { key: "ai-health", label: "AI services health", icon: Activity, subheading: "Account", accountSection: "ai-health" },
       { key: "grade-level", label: "Grade level", icon: GraduationCap, subheading: "Account", accountSection: "grade" },
-      // Wave 19 Job C — permanent account actions at the foot of
-      // the You menu. "Give feedback" always opens the full
-      // feedback modal (never the toast, never capped); "Sign out"
-      // is always there while signed in (hidden for signed-out
-      // visitors by visibleNavGroups). Both rows are data here, so
-      // the desktop dropdown and the mobile menu render the same
-      // menu — the Dec 8 re-test found them gone because neither
-      // row existed in this group at all.
       { key: "give-feedback", label: "Give feedback", icon: MessageSquareHeart, subheading: "Account", action: "give-feedback" },
       { key: "sign-out", label: "Sign out", icon: LogOut, subheading: "Account", action: "sign-out" },
     ],

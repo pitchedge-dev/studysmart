@@ -238,7 +238,7 @@ export default function SectionNav({
       {/* Eight headings fit on one row at 1366px (tight lg padding) without scrolling, so no overflow-x
           here — an overflow container would clip the dropdown panels
           below. */}
-      <div className="mx-auto flex max-w-5xl flex-nowrap items-center gap-0.5 px-4 py-1.5 sm:px-6 xl:gap-1">
+      <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-center gap-0.5 overflow-x-auto px-4 py-1.5 sm:px-6 xl:gap-1">
         {visibleGroups.map((group) => {
           const GroupIcon = group.icon;
           // Single-item groups are a direct button, not a dropdown.

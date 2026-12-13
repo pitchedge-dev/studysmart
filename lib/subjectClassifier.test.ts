@@ -1,0 +1,13 @@
+import assert from "node:assert";
+import { autoClassifySubject, binderTabFor } from "./subjectClassifier";
+import { generateItemCover } from "./itemCover";
+let n=0; const check=(name:string,fn:()=>void)=>{fn();n++;console.log("ok",name);};
+check("biology",()=>{const c=autoClassifySubject({title:"Cell mitosis and DNA"});assert.strictEqual(c.subject_tag,"Science");assert.match(c.badge,/Biology/);});
+check("quadratics",()=>assert.strictEqual(autoClassifySubject({title:"Quadratic equations factoring"}).subject_tag,"Math"));
+check("graph kind",()=>assert.strictEqual(autoClassifySubject({title:"y=x",kind:"graph"}).subject_tag,"Math"));
+check("music kind",()=>assert.strictEqual(autoClassifySubject({title:"My piece",kind:"music"}).subject_tag,"Music & Arts"));
+check("ssat",()=>assert.strictEqual(autoClassifySubject({title:"SSAT vocabulary list"}).subject_tag,"Test Prep / SSAT"));
+check("binder tab",()=>assert.strictEqual(binderTabFor("History & Social Studies"),"History"));
+check("cover svg 16:9 data url per palette",()=>{const c=generateItemCover({title:"Photosynthesis <test>",subject:"Science",subtopic:"Biology"});assert.ok(c.startsWith("data:image/svg+xml"));assert.ok(decodeURIComponent(c).includes('viewBox="0 0 1280 720"'));assert.ok(!decodeURIComponent(c).includes("<test>"));});
+check("arena realm cover",()=>assert.ok(decodeURIComponent(generateItemCover({title:"Fractions",subject:"Math",kind:"arena",realm:"Crystal Vault"})).includes("CRYSTAL VAULT")));
+console.log(`${n} checks passed`);

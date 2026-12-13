@@ -1,4 +1,6 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
+import { autoClassifySubject } from "./subjectClassifier";
+import { generateItemCover } from "./itemCover";
 
 /**
  * Supabase client for StudySMART accounts, saved guides, Browse, favorites,
@@ -399,6 +401,9 @@ export type StudyGuideRow = {
   /** Optional course label (migration 0006). Null = Uncategorized.
    *  Undefined when the column has not been applied live yet. */
   course?: string | null;
+  subject_tag?: string | null;
+  subtopic?: string | null;
+  cover_image_url?: string | null;
   guide: Record<string, unknown>;
   quiz?: unknown;
   kind: "guide" | "game";
@@ -769,6 +774,12 @@ export async function saveGuideToAccount(args: {
     author_name: displayNameOf(args.user, args.profile),
   };
   if (args.course) insertRow.course = args.course;
+  // Auto-subject + cover (migration 0081): classify on save, cache cover.
+  // Also mirrored into guide JSON so cards work before migration applies.
+  const _cls = autoClassifySubject({ title: args.topic, text: JSON.stringify(args.guide).slice(0,3000), kind: args.kind === "game" ? "arena" : "guide" });
+  const _cover = generateItemCover({ title: args.topic, subject: _cls.subject_tag, subtopic: _cls.subtopic, kind: args.kind === "game" ? "arena" : "guide" });
+  insertRow.subject_tag = _cls.subject_tag; insertRow.subtopic = _cls.subtopic; insertRow.cover_image_url = _cover;
+  if (args.guide && typeof args.guide === "object") { (args.guide as Record<string,unknown>).subject_tag = _cls.subject_tag; (args.guide as Record<string,unknown>).subtopic = _cls.subtopic; if(!(args.guide as Record<string,unknown>).coverImage) (args.guide as Record<string,unknown>).coverImage = _cover; }
   const insertOnce = () =>
     sb.from("study_guides").insert(insertRow).select().single();
   let { data, error } = await insertOnce();
@@ -789,8 +800,8 @@ export async function saveGuideToAccount(args: {
   // The course column comes from migration 0006, which may not be
   // applied live yet. If the insert failed because the column does not
   // exist, retry without it — the guide still gets saved.
-  if (isMissingCourseColumn(error)) {
-    delete insertRow.course;
+  if (isMissingCourseColumn(error) || /subject_tag|subtopic|cover_image_url/i.test(error.message ?? "")) {
+    delete insertRow.course; delete insertRow.subject_tag; delete insertRow.subtopic; delete insertRow.cover_image_url;
     const retry = await insertOnce();
     if (!retry.error) return retry.data as StudyGuideRow;
     error = retry.error;
@@ -1213,6 +1224,17 @@ function isMissingCourseColumn(error: { code?: string; message?: string }): bool
   );
 }
 
+/** 1-click subject override; regenerates cover. Falls back to guide JSON pre-migration. */
+export async function setGuideSubject(row: StudyGuideRow, subject: string): Promise<boolean> {
+  const sb = getSupabase(); if (!sb) return false;
+  const cover = generateItemCover({ title: row.topic, subject: subject as never, subtopic: subject, kind: row.kind === "game" ? "arena" : "guide" });
+  const guide = { ...(row.guide||{}), subject_tag: subject, coverImage: cover };
+  let { error } = await sb.from("study_guides").update({ subject_tag: subject, cover_image_url: cover, guide }).eq("id", row.id);
+  if (error && /subject_tag|cover_image_url/i.test(error.message)) {
+    ({ error } = await sb.from("study_guides").update({ guide }).eq("id", row.id));
+  }
+  return !error;
+}
 /** Move one guide into a course (null = Uncategorized). */
 export async function setGuideCourse(
   id: string,

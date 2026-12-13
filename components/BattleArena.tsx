@@ -3623,7 +3623,7 @@ export default function BattleArena({
               (topic + Survival/Chill Zen) at the top of the Arena hub.
               Self-contained in components/InfinitePractice.tsx; uses
               the guide material / uploaded notes already loaded here. */}
-          <InfinitePracticeQuickStart
+          <div id="infinite-practice" /><InfinitePracticeQuickStart
             guideTopic={guideTopic}
             guideContent={guideContent}
             uploadedText={arenaFiles

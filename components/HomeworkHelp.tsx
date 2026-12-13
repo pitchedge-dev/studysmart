@@ -24,6 +24,7 @@ import Sketchpad from "./Sketchpad";
 import Calculator from "./Calculator";
 import MathText from "./MathText";
 import HomeworkSubTools, { type HomeworkToolId } from "./HomeworkSubTools";
+import { recordBinderItem } from "@/lib/binderItems";
 import { HOMEWORK_CHAT_KEY, HOMEWORK_SKETCH_KEY, dedupeTutorReply } from "@/lib/homeworkTutor";
 import { snippetImportText } from "@/lib/bookmarklet";
 import type { AgeTierId } from "@/lib/ageTier";
@@ -402,6 +403,7 @@ export default function HomeworkHelp({
           : {}),
       },
     ];
+    recordBinderItem("homework", text.slice(0,80), text);
     setMessages(next);
     setPending([]);
     setLoading(true);

@@ -36,8 +36,8 @@ const ALL_SECTIONS: SectionId[] = [
   // Nav order (first appearance in NAV_GROUPS), NOT the SectionId
   // declaration order — ALL_NAV_SECTIONS derives from nav order.
   "generate", "my-guides", "browse", "flashcards", "review",
-  "video-hub", "homework", "arena", "music", "video-studio",
-  "friends", "progress", "achievements", "tasks", "pricing",
+  "homework", "arena", "music", "video-studio", "video-hub",
+  "tasks", "friends", "progress", "achievements", "pricing",
 ];
 
 const ALL_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
@@ -49,10 +49,10 @@ const isPlain = (i: (typeof ALL_ITEMS)[number]) =>
   i.href === undefined &&
   i.accountSection === undefined;
 
-check("eight top-level groups in the spec order", () => {
+check("five top-level groups in the spec order", () => {
   assert.deepStrictEqual(
     NAV_GROUPS.map((g) => g.id),
-    ["study-hub", "learn", "homework", "play", "friends", "founder", "teacher", "you"],
+    ["study-hub", "homework", "battle-arena", "studios", "tasks"],
   );
 });
 
@@ -131,7 +131,7 @@ check("href values are only /school-admin, /schools, /founder, or /school-admin?
   ]);
   for (const i of ALL_ITEMS) {
     if (i.href === undefined) continue;
-    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder") continue;
+    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || i.href === "/news") continue;
     const m = /^\/school-admin\?tab=([a-z-]+)$/.exec(i.href);
     assert.ok(m, `${i.key}: invalid href ${i.href}`);
     assert.ok(validTabs.has(m[1]), `${i.key}: unknown school-admin tab ${m[1]}`);
@@ -159,6 +159,8 @@ check("music anchors only on section music; hub anchors only on section generate
     if (i.anchor === undefined) continue;
     if (i.anchor.startsWith("music-")) {
       assert.strictEqual(i.section, "music", `${i.key}: music anchor on section ${i.section}`);
+    } else if (i.anchor === "infinite-practice") {
+      assert.strictEqual(i.section, "arena", `${i.key}: arena anchor`);
     } else {
       assert.strictEqual(i.section, "generate", `${i.key}: hub anchor on section ${i.section}`);
     }
@@ -190,16 +192,15 @@ check("every section id has a non-empty nav label in every tier", () => {
   assert.strictEqual(AGE_LABELS["middle"].nav.tasks, "My Tasks");
 });
 
-check("My Tasks lives once, under You → Progress", () => {
-  const you = NAV_GROUPS.find((g) => g.id === "you");
-  assert.ok(you, "You group missing");
+check("My Tasks lives once, under Tasks", () => {
+  const you = NAV_GROUPS.find((g) => g.id === "tasks");
+  assert.ok(you, "Tasks group missing");
   const tasksItems = you.items.filter((i) => i.section === "tasks");
   assert.strictEqual(tasksItems.length, 1, "tasks must appear exactly once in You");
-  assert.strictEqual(tasksItems[0].label, "My Tasks");
-  assert.strictEqual(tasksItems[0].subheading, "Progress");
+  assert.strictEqual(tasksItems[0].subheading, "Assignments & Pacts");
   // No other group lists it — one home for the section.
   for (const g of NAV_GROUPS) {
-    if (g.id === "you") continue;
+    if (g.id === "tasks") continue;
     assert.ok(
       !g.items.some((i) => i.section === "tasks"),
       `tasks also listed in group ${g.id}`
@@ -238,12 +239,13 @@ check("action items keep their own name in every tier; plain home items take the
   // Spot checks on the exact rows the live test caught.
   const middle = AGE_LABELS["middle"].nav;
   const studyHub = NAV_GROUPS.find((g) => g.id === "study-hub")!;
-  assert.strictEqual(navItemDisplayLabel(studyHub.items[1], middle), "Study Buddy");
-  assert.strictEqual(navItemDisplayLabel(studyHub.items[2], middle), "Focus Timer");
-  const play = NAV_GROUPS.find((g) => g.id === "play")!;
+  assert.strictEqual(navItemDisplayLabel(studyHub.items.find(i=>i.key==="hub-study-buddy")!, middle), "Study Buddy");
+  assert.strictEqual(navItemDisplayLabel(studyHub.items.find(i=>i.key==="hub-focus-timer")!, middle), "Focus Timer");
+  const play = NAV_GROUPS.find((g) => g.id === "battle-arena")!;
   assert.strictEqual(navItemDisplayLabel(play.items[1], middle), "Co-Op Relay");
-  assert.strictEqual(navItemDisplayLabel(play.items[7], middle), "Music Studio");
-  assert.strictEqual(navItemDisplayLabel(play.items[8], middle), "Smart Tuner");
+  const studios = NAV_GROUPS.find((g) => g.id === "studios")!;
+  assert.strictEqual(navItemDisplayLabel(studios.items[0], middle), "Music Studio");
+  assert.strictEqual(navItemDisplayLabel(studios.items[1], middle), "Smart Tuner");
   // And the tier label still applies to the home entries.
   assert.strictEqual(navItemDisplayLabel(studyHub.items[0], middle), "Study Hub");
   assert.strictEqual(
@@ -256,8 +258,7 @@ check("action items keep their own name in every tier; plain home items take the
 check("visibleNavGroups: default hides the staff Teacher group (Wave 38)", () => {
   // Students/guests/unknown accounts see NO Teacher links; only an
   // explicit staff flag reveals the group, and then it is complete.
-  assert.ok(!visibleNavGroups().some((g) => g.id === "teacher"));
-  assert.ok(!visibleNavGroups([]).some((g) => g.id === "teacher"));
+  assert.ok(!visibleNavGroups().flatMap((g)=>g.items).some((i) => i.staffOnly));
   const staff = visibleNavGroups(undefined, true, { canSeeTeacherPortal: true });
   assert.deepStrictEqual(
     staff.map((g) => g.id),
@@ -284,9 +285,9 @@ check("visibleNavGroups: hiding tasks drops only the My Tasks row", () => {
 // Account modal). They are data now, in the You group, in both
 // renderers — and the only thing that ever hides one is being
 // signed out (Sign out has nothing to sign out of).
-check("You menu ends with Give feedback + Sign out, in that order", () => {
-  const you = NAV_GROUPS.find((g) => g.id === "you");
-  assert.ok(you, "You group missing");
+check("Tasks menu ends with Give feedback + Sign out, in that order", () => {
+  const you = NAV_GROUPS.find((g) => g.id === "tasks");
+  assert.ok(you, "Tasks group missing");
   const tail = you.items.slice(-2);
   assert.deepStrictEqual(
     tail.map((i) => i.key),
@@ -301,7 +302,7 @@ check("You menu ends with Give feedback + Sign out, in that order", () => {
   assert.strictEqual(tail[1].subheading, "Account");
   // No other group carries them — one home each.
   for (const g of NAV_GROUPS) {
-    if (g.id === "you") continue;
+    if (g.id === "tasks") continue;
     assert.ok(
       !g.items.some((i) => i.action !== undefined),
       `action item also listed in group ${g.id}`,
@@ -323,7 +324,7 @@ check("visibleNavGroups: signed out hides Sign out, keeps Give feedback", () => 
   assert.ok(keys.includes("give-feedback"), "guests can still give feedback");
   assert.ok(!keys.includes("sign-out"), "guests must not see Sign out");
   // Sign out + the staff Teacher group go; everything else survives.
-  const teacherItems = NAV_GROUPS.find((g) => g.id === "teacher")!.items.length;
+  const teacherItems = NAV_GROUPS.flatMap((g)=>g.items).filter((i)=>i.staffOnly).length;
   assert.strictEqual(
     keys.length,
     NAV_GROUPS.flatMap((g) => g.items).length - 1 - teacherItems,

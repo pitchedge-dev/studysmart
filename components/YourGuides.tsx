@@ -72,7 +72,11 @@ import {
   buildArenaExportSourceFromRow,
   type ArenaExportSource,
 } from "@/lib/arenaExport";
-import EmptyState from "./EmptyState";
+import EmptyState, { QuickStart } from "./EmptyState";
+import { autoClassifySubject, binderTabFor, BINDER_TABS, SUBJECT_TAGS, type SubjectTag } from "@/lib/subjectClassifier";
+import { generateItemCover } from "@/lib/itemCover";
+import { listBinderItems, overrideBinderItem, type BinderItem } from "@/lib/binderItems";
+import { setGuideSubject } from "@/lib/supabase";
 
 type Friend = FriendEntry;
 
@@ -96,6 +100,13 @@ function titleOf(row: StudyGuideRow): string {
   return title || row.topic || (row.kind === "game" ? "Battle Arena game" : "Study guide");
 }
 
+export function subjectOf(row: StudyGuideRow): {tag:SubjectTag;sub:string;cover:string} {
+  const g=row.guide as Record<string,unknown>|null;
+  const stored=(row.subject_tag||g?.subject_tag) as SubjectTag|undefined;
+  const cls=stored?{subject_tag:stored,subtopic:String(row.subtopic||g?.subtopic||stored)}:autoClassifySubject({title:row.topic,kind:row.kind==="game"?"arena":"guide"});
+  const cover=row.cover_image_url||coverImageOf(row.guide)||generateItemCover({title:titleOf(row),subject:cls.subject_tag,subtopic:cls.subtopic,kind:row.kind==="game"?"arena":"guide"});
+  return {tag:cls.subject_tag,sub:cls.subtopic,cover};
+}
 /** "Built for a 2-hour session" — read from the saved guide JSON, where
  *  /api/generate stores the study time the guide was built for. */
 function studyHoursOf(row: StudyGuideRow): string | null {
@@ -214,6 +225,9 @@ export default function YourGuides({
   // --- Courses -----------------------------------------------------------
   const [knownCourses, setKnownCourses] = useState<string[]>([]);
   const [filterCourse, setFilterCourse] = useState<string | null>(null);
+  const [binderTab, setBinderTab] = useState<string>("All");
+  const [binderItems, setBinderItems] = useState<BinderItem[]>([]);
+  useEffect(()=>{ setBinderItems(listBinderItems()); },[]);
   const [search, setSearch] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [newCourseName, setNewCourseName] = useState("");
@@ -255,6 +269,7 @@ export default function YourGuides({
 
   const query = search.trim().toLowerCase();
   const visibleGuides = guides.filter((row) => {
+    if (binderTab!=="All" && binderTabFor(subjectOf(row).tag)!==binderTab) return false;
     if (filterCourse && courseOf(row) !== filterCourse) return false;
     if (!query) return true;
     return `${titleOf(row)} ${row.topic}`.toLowerCase().includes(query);
@@ -425,7 +440,7 @@ export default function YourGuides({
     return (
       <div className="card p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
-          <BookOpen className="h-5 w-5 text-brand-600" /> Your Study Guides
+          <BookOpen className="h-5 w-5 text-brand-600" /> My Class Binder
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-ink-500">
           Sign in to save your guides — every guide you generate is
@@ -661,15 +676,29 @@ export default function YourGuides({
             <Loader2 className="h-4 w-4 animate-spin" /> Loading your guides…
           </p>
         )}
-        {!loading && guides.length === 0 && (
+        <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter by subject">
+          {BINDER_TABS.map(t=><button key={t} role="tab" aria-selected={binderTab===t} onClick={()=>setBinderTab(t)} className={`rounded-full px-3 py-1.5 text-xs font-bold ${binderTab===t?"bg-brand-600 text-white":"bg-ink-100 text-ink-600"}`}>{t}</button>)}
+        </div>
+        {binderItems.filter(i=>binderTab==="All"||binderTabFor(i.subject_tag)===binderTab).length>0 && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {binderItems.filter(i=>binderTab==="All"||binderTabFor(i.subject_tag)===binderTab).map(i=>(
+              <article key={i.id} className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={i.cover_image_url} alt="" className="aspect-video w-full object-cover" />
+                <div className="p-3"><p className="truncate font-bold">{i.title}</p>
+                <p className="text-xs text-ink-400">{i.kind} · {i.subject_tag} • {i.subtopic}</p>
+                <select aria-label="Change subject" className="input mt-2 w-auto py-1 text-xs" value={i.subject_tag} onChange={e=>{overrideBinderItem(i.id,e.target.value as SubjectTag);setBinderItems(listBinderItems());}}>
+                  {SUBJECT_TAGS.map(t=><option key={t} value={t}>{t}</option>)}
+                </select></div>
+              </article>))}
+          </div>)}
+        {!loading && guides.length === 0 && binderItems.length===0 && (
           <div className="mt-4">
-            <EmptyState
-              icon={<BookOpen className="h-6 w-6" />}
-              headline="Your study guides will live here"
-              outcome="Generate a study guide or a Battle Arena game and it is saved here automatically — open it anytime, publish it, or send it to a friend."
-              buttonLabel="Generate your first guide"
-              onAction={() => onGenerate?.()}
-            />
+            <QuickStart title="Start your Class Binder — everything auto-sorts by subject with its own cover" cards={[
+              {icon:<BookOpen className="h-5 w-5"/>,label:"Generate a study guide",hint:"Notes or a topic → guide, sorted + covered automatically.",onAction:()=>onGenerate?.()},
+              {icon:<Swords className="h-5 w-5"/>,label:"Play Battle Arena",hint:"Turn any topic into a 3D arena game.",onAction:()=>onGenerate?.()},
+              {icon:<Globe className="h-5 w-5"/>,label:"Browse public guides",hint:"See what other students published.",onAction:()=>onViewInBrowse?.()},
+            ]} />
           </div>
         )}
         {/* Organize by course: create, search, filter */}
@@ -899,6 +928,14 @@ export default function YourGuides({
               key={row.id}
               className="rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
             >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={subjectOf(row).cover} alt="" className="mb-3 aspect-video w-full rounded-xl object-cover" />
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">{subjectOf(row).tag} • {subjectOf(row).sub}</span>
+                <select aria-label="Change subject" className="input w-auto py-1 text-xs" value={subjectOf(row).tag} onChange={async e=>{const v=e.target.value as SubjectTag; await setGuideSubject(row,v); setGuides(gs=>gs.map(g=>g.id===row.id?{...g,subject_tag:v,cover_image_url:generateItemCover({title:titleOf(g),subject:v,kind:g.kind==="game"?"arena":"guide"})}:g));}}>
+                  {SUBJECT_TAGS.map(t=><option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="flex items-center gap-2 font-bold text-ink-900">

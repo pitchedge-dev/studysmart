@@ -27,6 +27,7 @@ import {
 import { authedFetch } from "@/lib/authedFetch";
 import { getSupabase } from "@/lib/supabase";
 import Confetti from "@/components/Confetti";
+import { QuickStart } from "@/components/EmptyState";
 import { ParentCallReceiver } from "@/components/FamilyCall";
 import { AGE_TIERS, type AgeTierId } from "@/lib/ageTier";
 import {
@@ -496,13 +497,11 @@ function PermissionsTab({
 
   if (!children.length) {
     return (
-      <section className="card p-6 text-center">
-        <h2 className="text-xl font-extrabold">No child linked yet</h2>
-        <p className="mx-auto mt-2 max-w-md text-ink-500">
-          Once your child joins with a child code, you can choose exactly what
-          they can use here.
-        </p>
-      </section>
+      <QuickStart title="No child linked yet — quick start" cards={[
+        {icon:<Ticket className="h-5 w-5"/>,label:"Share the child code",hint:"Your child redeems it to link this portal.",onAction:()=>window.scrollTo({top:0,behavior:"smooth"})},
+        {icon:<ShieldCheck className="h-5 w-5"/>,label:"Set permissions",hint:"Choose exactly what they can use, incl. the news ticker.",onAction:()=>window.scrollTo({top:0,behavior:"smooth"})},
+        {icon:<Trophy className="h-5 w-5"/>,label:"See progress & quests",hint:"XP, streaks and family quests appear here.",onAction:()=>window.scrollTo({top:0,behavior:"smooth"})},
+      ]} />
     );
   }
 

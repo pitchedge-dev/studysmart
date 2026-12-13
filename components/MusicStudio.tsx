@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { recordActivityNow, XP_PER_SECTION } from "@/lib/activity";
+import { recordBinderItem } from "@/lib/binderItems";
 import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import MusicStudioExtras from "@/components/MusicStudioExtras";
@@ -673,6 +674,7 @@ export default function MusicStudio({
         ("dataUrl" in a && typeof a.dataUrl === "string" ? a.dataUrl.length : 0) +
         ("text" in a && typeof a.text === "string" ? a.text.length : 0),
       );
+      recordBinderItem("music", pieceTitle.trim() || "Untitled piece", instrument);
       const mergedNotes: MusicNote[] = [];
       const seenNotes = new Set<string>();
       for (const batch of batches.length > 0 ? batches : [[]]) {

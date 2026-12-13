@@ -12,6 +12,7 @@ import {
   Table2,
   Trash2,
 } from "lucide-react";
+import { recordBinderItem } from "@/lib/binderItems";
 import {
   decimalToFraction,
   describeData,
@@ -229,7 +230,7 @@ function GraphTab({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) => void
     if (equations.length >= 4) { setExprError("Up to 4 equations at once."); return; }
     const params: Record<string, number> = {};
     for (const p of normalised.params) params[p] = 1;
-    setEquations((prev) => [...prev, { id: Date.now(), expr: normalised.expr, color: GRAPH_COLORS[prev.length % GRAPH_COLORS.length], params }]);
+    recordBinderItem("graph", `Graph: y = ${normalised.expr}`, normalised.expr); setEquations((prev) => [...prev, { id: Date.now(), expr: normalised.expr, color: GRAPH_COLORS[prev.length % GRAPH_COLORS.length], params }]);
     setNewExpr("");
     setExprError(null);
   }

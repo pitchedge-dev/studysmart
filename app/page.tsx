@@ -5,7 +5,11 @@ import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import {
+  Bell,
   BookOpen,
+  ClipboardList,
+  Music,
+  NotebookPen,
   Bot,
   Brain,
   CheckCircle2,
@@ -202,7 +206,7 @@ import { MasteryBadge, MasterySummary } from "@/components/MasteryBadge";
 import StudyPlan from "@/components/StudyPlan";
 import ConfidencePulse from "@/components/ConfidencePulse";
 import ExplainButtons from "@/components/ExplainButtons";
-import EmptyState from "@/components/EmptyState";
+import EmptyState, { QuickStart } from "@/components/EmptyState";
 import Pronunciation from "@/components/Pronunciation";
 import ShowYourReasoning from "@/components/ShowYourReasoning";
 import SectionCheckpoint from "@/components/SectionCheckpoint";
@@ -5498,7 +5502,7 @@ export default function Home() {
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <NextTestPill /><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
+            <NextTestPill /><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{dueCount>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{dueCount}</span>}</button><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
             <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}
@@ -5847,7 +5851,7 @@ export default function Home() {
 
       {!activeStudyMode && <NewsTicker />}
       <main
-        className="mx-auto max-w-5xl px-4 sm:px-6"
+        className="mx-auto max-w-5xl px-4 pb-24 sm:px-6 md:pb-0"
         // Study Mode (Batch 4, B6): when the teacher blocked copy /
         // paste & right-click, the main content blocks them (browser
         // events only — a student can still screenshot or retype, and
@@ -5957,9 +5961,11 @@ export default function Home() {
                   your teacher gave you.
                 </p>
               </div>
-              {/* Keyed per account (Wave 36 Job C): an account switch
-                  remounts, so the joined-classes list (and any
-                  just-joined entry) never carries across accounts. */}
+              <QuickStart title="Quick start" cards={[
+                {icon:<ClipboardList className="h-5 w-5"/>,label:"Join your class",hint:"Enter the class code from your teacher.",onAction:()=>document.querySelector<HTMLInputElement>("input[placeholder*=code i]")?.focus()},
+                {icon:<BookOpen className="h-5 w-5"/>,label:"Make a study guide",hint:"Assignments become guides in one click.",onAction:()=>goToSection("generate")},
+                {icon:<Users className="h-5 w-5"/>,label:"Study Pact",hint:"Daily accountability with a friend.",onAction:()=>goToSection("friends")},
+              ]} />
               <JoinClassButton
                 key={user?.id ?? "signed-out"}
                 initialCode={pendingClassCode}
@@ -6066,7 +6072,7 @@ export default function Home() {
       {section === "generate" && !result && !loading && (
         <div className="mt-6 space-y-6">
           <MeetYourBots />
-          <PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
+          <div id="brain-dump" /><PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
         </div>
       )}
 
@@ -8283,6 +8289,14 @@ export default function Home() {
       )}
 
       </main>
+      <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+        {([
+          ["generate","Study",BookOpen],["homework","Homework",NotebookPen],["arena","Arena",Swords],["music","Studios",Music],["tasks","Tasks",ClipboardList],
+        ] as const).map(([sec,label,Icon])=>(
+          <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
+            <Icon className="h-5 w-5"/>{label}
+          </button>))}
+      </nav>
 
       {/* Main footer (Wave 38 Job B): the "Praise for StudySMART"
           band is the footer's top band — real curated reviews

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { FileText, Printer, Eye, EyeOff } from "lucide-react";
 import { friendlyError, celebrate } from "@/lib/ux51";
+import { recordBinderItem } from "@/lib/binderItems";
 type Q={type:string;question:string;options?:string[];answer:string;steps:string[]};
 export default function PracticeWorksheet({ageTier,onUseGuideAllowance}:{ageTier?:string;onUseGuideAllowance?:()=>boolean}){
  const [topic,setTopic]=useState("");const [count,setCount]=useState(15);const [format,setFormat]=useState("mixed");const [difficulty,setDifficulty]=useState("grade-level");
@@ -13,11 +14,11 @@ export default function PracticeWorksheet({ageTier,onUseGuideAllowance}:{ageTier
    try{
      const r=await fetch("/api/guide-extra",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:"worksheet",text:topic,count,format,difficulty,ageTier})});
      const d=await r.json(); if(!r.ok) throw new Error(d.error||"busy");
-     setQs(d.questions||[]);setTitle(d.title||"Practice Worksheet");setTab("student");celebrate("worksheet");
+     recordBinderItem("worksheet", d.title||topic, topic); setQs(d.questions||[]);setTitle(d.title||"Practice Worksheet");setTab("student");celebrate("worksheet");
    }catch(e){setErr(friendlyError(e));}finally{setBusy(false);}
  }
  function printKey(){setTab("key");setReveal(true);setTimeout(()=>window.print(),150);}
- return <section className="card bento p-6" aria-label="Practice Worksheet Generator">
+ return <section id="practice-worksheet" className="card bento p-6" aria-label="Practice Worksheet Generator">
   <h3 className="flex items-center gap-2 text-lg font-extrabold"><FileText className="h-5 w-5 text-brand-600"/> Practice Worksheet Generator</h3>
   <p className="mt-1 text-sm text-ink-500">Generated on demand from your notes or topic — counts toward the free weekly guide allowance, unlimited on paid plans.</p>
   <textarea value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Paste notes or type a topic (photos: paste the text from your photos, or generate a guide from photos first)" className="input mt-3 min-h-24"/>
