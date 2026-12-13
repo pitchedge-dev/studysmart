@@ -3,14 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Captions, Check, Pause, Play, SkipForward, Volume2, VolumeX, X } from "lucide-react";
 import {
-  describeVoiceChoice,
-  naturalVoiceSettings,
-  pickBestVoice,
-  SPEECH_PAUSE_BETWEEN_SENTENCES_MS,
-  splitNarrationForSpeech,
-  voiceRowState,
-} from "@/lib/explainerVoice";
-import {
   equalizerBarHeights,
   EXPLAINER_SPEEDS,
   isPracticeScene,
@@ -126,15 +118,6 @@ export default function ExplainerPlayer({
   const [showCaptions, setShowCaptions] = useState(true);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
-  /** Voices the browser actually offers (loads async in Chrome). */
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  /** Whether this browser has speech synthesis at all. */
-  const [speechSupported, setSpeechSupported] = useState(true);
-  /** True once the browser has finished reporting its voices —
-   *  needed to tell "still loading" apart from "none". */
-  const [voicesReady, setVoicesReady] = useState(false);
-  /** Name of the voice the student picked, or null for "best". */
-  const [voiceName, setVoiceName] = useState<string | null>(null);
   /** Practice state for the current practice scene. */
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [answered, setAnswered] = useState(false);
@@ -178,20 +161,7 @@ export default function ExplainerPlayer({
   const isPractice = isPracticeScene(scene);
   const practiceDone = answered || revealed;
 
-  // The voice actually speaking: the student's pick, or the most
-  // natural voice the device offers.
-  const chosenVoice =
-    (voiceName ? voices.find((v) => v.name === voiceName) ?? null : null) ??
-    pickBestVoice(voices);
-  const voiceRef = useRef<SpeechSynthesisVoice | null>(null);
-  voiceRef.current = chosenVoice;
 
-  // Load voices — Chrome fills getVoices() asynchronously, so
-  // listen for voiceschanged as well as reading them once. If
-  // voiceschanged never fires (some headless browsers), stop
-  // waiting after a short delay so the voice row can say honestly
-  // that there are no voices instead of "loading" forever.
-  useEffect(()=>{setSpeechSupported(true);setVoicesReady(true);},[]);
 
   function stopTimers() {
     if (sceneTimerRef.current !== null) window.clearTimeout(sceneTimerRef.current);
@@ -211,15 +181,20 @@ export default function ExplainerPlayer({
     stopNaturalVoice();
   }
 
-  function speakText(text: string, rate: number) {
+  function speakText(text: string, rate: number, onDone?: () => void) {
     stopSpeech();const session=speechSessionRef.current+1;speechSessionRef.current=session;
-    const chunks=splitNarrationForSpeech(text);let i=0;
-    const next=async()=>{if(speechSessionRef.current!==session||i>=chunks.length)return;const r=await playNaturalVoice(chunks[i],rate);if(!r.ok){setVoiceNote(r.error||"Natural voice unavailable — captions shown, no robotic voice.");return;}setVoiceNote(null);if(r.audio)r.audio.onended=()=>{i++;speechGapRef.current=window.setTimeout(next,SPEECH_PAUSE_BETWEEN_SENTENCES_MS)};};
-    void next();
+    // One natural-voice request for the WHOLE scene (like News
+    // MotionPlayer) — sentence-by-sentence requests fragmented
+    // the audio and the scene timer truncated it mid-word.
+    void (async()=>{const r=await playNaturalVoice(text,rate);if(speechSessionRef.current!==session)return;
+      if(!r.ok){setVoiceNote(r.error||"Natural voice unavailable — captions shown, no robotic voice.");speechGapRef.current=window.setTimeout(()=>{if(speechSessionRef.current===session)onDone?.()},Math.max(4000,text.length*70));return;}
+      setVoiceNote(null);
+      if(r.audio)r.audio.onended=()=>{if(speechSessionRef.current===session)onDone?.()};
+      else onDone?.();})();
   }
 
-  function speakScene(index: number, rate: number) {
-    speakText(scenes[index].narration, rate);
+  function speakScene(index: number, rate: number, onDone?: () => void) {
+    speakText(scenes[index].narration, rate, onDone);
   }
 
   /** The concept scene right before a practice scene — what the
@@ -282,7 +257,16 @@ export default function ExplainerPlayer({
     setAnswered(false);
     setRevealed(false);
     setPlaying(true);
-    speakScene(index, speed);
+    // Advance when narration actually ends (never truncate it);
+    // the timer below is only a fallback if audio never ends.
+    if (!isPracticeScene(scenes[index])) {
+      speakScene(index, speed, () => {
+        if (index + 1 < scenes.length) playFrom(index + 1);
+        else finishVideo();
+      });
+    } else {
+      speakScene(index, speed);
+    }
     const startElapsed = captions[index].start;
     setProgress(startElapsed);
     stopTimers();
@@ -295,13 +279,12 @@ export default function ExplainerPlayer({
     progressTimerRef.current = window.setInterval(() => {
       const elapsed = startElapsed + (Date.now() - startedAt) / 1000;
       setProgress(Math.min(total, elapsed));
-      if (elapsed >= total) finishVideo();
     }, 100);
     const dur = sceneDurationSeconds(scenes[index].narration, scenes[index]) * 1000;
     sceneTimerRef.current = window.setTimeout(() => {
       if (index + 1 < scenes.length) playFrom(index + 1);
       else finishVideo();
-    }, dur);
+    }, dur + 30000);
   }
 
   /** The student answered the practice — move to the next concept,
@@ -343,11 +326,6 @@ export default function ExplainerPlayer({
   const revealedSteps = revealedStepsForProgress(sceneElapsed, sceneDur, steps.length);
   const conceptTitle = isPractice ? conceptBefore(sceneIndex)?.title : null;
   const correct = selectedOption !== null && selectedOption === scene.correctAnswer;
-  const voiceLabel = describeVoiceChoice(chosenVoice);
-  /** What the voice row under the controls shows (Wave 12 Fix 5)
-   *  — a real picker when there is a choice, never a silently
-   *  missing row. */
-  const voiceRow = voiceRowState(speechSupported, voicesReady, voices);
   /** The Wave 41 styled frame for this instant: dressed set,
    *  expression, gag, punch-in zoom, crossfade alpha, and the
    *  burned-in caption sentence synced to the narration. */
@@ -793,7 +771,6 @@ export default function ExplainerPlayer({
         <p className="mt-1 text-[11px] font-medium text-white/60">
           {title} · about {Math.round(total)}s · {playing ? "Playing" : "Paused"}
         </p>
-        <p className="mt-0.5 text-[11px] font-medium text-white/50">{voiceLabel}</p>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {scenes.map((s, i) => (
             <button
