@@ -8300,6 +8300,7 @@ export default function Home() {
           <a href="/features/graphing-calculator">Graphing Calculator</a>
           <a href="/browse">Browse Guides</a>
           <a href="/about">Our Story</a>
+          <a href="/founder">Founder&apos;s Story</a>
         </nav>
       </footer>
 

@@ -16,6 +16,7 @@ export const SAME_AS = [
 export const PUBLIC_PATHS = [
   "/",
   "/about",
+  "/founder",
   "/browse",
   "/features/study-guides",
   "/features/battle-arena",
