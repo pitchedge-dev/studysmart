@@ -29,6 +29,7 @@ import {
   loadBlindSpotsMerged,
   type BlindSpot,
 } from "@/lib/studySignals";
+import TrophyCard from "@/components/TrophyCard";
 import ReviewPromptHost from "@/components/ReviewPromptHost";
 import { createAutosaveStore, type AutosaveStore } from "@/lib/studyModeAutosave";
 
@@ -694,6 +695,7 @@ export default function FinalTestPage() {
             >
               Retake the test
             </button>
+            {score.scorePct>=85&&<TrophyCard title="Final Test Achievement" score={`${score.scorePct}%`} detail={`${score.mcqCorrect}/${score.mcqTotal} correct`} />}
           </div>
         </div>
         <div className="mt-6 space-y-4">

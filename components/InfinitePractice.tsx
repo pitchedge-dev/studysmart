@@ -1,4 +1,5 @@
 "use client";
+import TrophyCard from "@/components/TrophyCard";
 
 /**
  * Infinite Practice — Endless Mode (Wave 43 Job J).
@@ -459,6 +460,7 @@ export default function InfinitePractice({
           >
             <RotateCcw className="h-4 w-4" /> Play again
           </button>
+          {summary.xp>0&&(!personalBest||summary.xp>=personalBest.bestXp)&&<TrophyCard title="Infinite Practice High Score" score={`+${summary.xp} XP`} detail={`${summary.answered} questions • best streak ${summary.bestStreak}`} />}
           {onExit && (
             <button type="button" onClick={onExit} className="btn-secondary">
               <X className="h-4 w-4" /> Close

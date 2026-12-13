@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import FounderNoteBox from "@/components/FounderNoteBox";
 import { SAME_AS, SITE_URL } from "@/lib/seo";
+import { ogImageUrl } from "@/lib/og";
 
 export const metadata: Metadata = {
   title: "Founder's Story — A Letter from Aarav Khanna | StudySMART",
@@ -14,7 +15,9 @@ export const metadata: Metadata = {
       "Why 8th-grade founder Aarav Khanna built StudySMART: to help reduce test stress and improve mental wellness across his school community and beyond.",
     url: "/founder",
     type: "profile",
+    images:[{url:ogImageUrl("Founder's Story — Aarav Khanna"),width:1200,height:630}],
   },
+  twitter:{card:"summary_large_image",title:"Founder's Story — Aarav Khanna | StudySMART",description:"Why Aarav built StudySMART.",images:[ogImageUrl("Founder's Story — Aarav Khanna")]},
 };
 
 /** Person + Organization schema so Google can tie the founder to the

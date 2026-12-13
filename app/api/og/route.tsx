@@ -1,0 +1,4 @@
+import {ImageResponse} from "next/og";
+export const runtime="edge";
+export function GET(req:Request){const u=new URL(req.url);const title=(u.searchParams.get("title")||"StudySMART").slice(0,120);const subject=u.searchParams.get("subject")||"";const colors:Record<string,string>={Science:"#065f46",Math:"#3730a3",History:"#92400e",English:"#881337"};const bg=colors[subject]||"#312e81";
+return new ImageResponse(<div style={{width:"100%",height:"100%",display:"flex",flexDirection:"column",justifyContent:"space-between",padding:64,background:`linear-gradient(135deg,${bg},#0f172a)`,color:"white",fontFamily:"sans-serif"}}><div style={{fontSize:34,fontWeight:800}}>StudySMART {subject?`• ${subject}`:""}</div><div style={{fontSize:64,fontWeight:800,lineHeight:1.1}}>{title}</div><div style={{fontSize:28,opacity:.85}}>All-in-One AI Study Platform • 3D Battle Arena • Music Studio</div></div>,{width:1200,height:630});}

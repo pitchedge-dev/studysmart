@@ -5,14 +5,16 @@ import "./globals.css";
 import FounderPreviewBar from "@/components/FounderPreviewBar";
 import GlobalUx from "@/components/GlobalUx";
 import { SITE_URL, SITE_TITLE, SITE_DESCRIPTION, jsonLdGraph } from "@/lib/seo";
+import { ogImageUrl } from "@/lib/og";
+import SpotlightTour from "@/components/SpotlightTour";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
   alternates: { canonical: "/" },
-  openGraph: { title: SITE_TITLE, description: SITE_DESCRIPTION, url: SITE_URL, siteName: "StudySMART", type: "website" },
-  twitter: { card: "summary_large_image", title: SITE_TITLE, description: SITE_DESCRIPTION },
+  openGraph: { title: SITE_TITLE, description: SITE_DESCRIPTION, url: SITE_URL, siteName: "StudySMART", type: "website", images:[{url:ogImageUrl(SITE_TITLE),width:1200,height:630,alt:SITE_TITLE}] },
+  twitter: { card: "summary_large_image", title: SITE_TITLE, description: SITE_DESCRIPTION, images:[ogImageUrl(SITE_TITLE)] },
   robots: { index: true, follow: true },
 };
 
@@ -41,7 +43,7 @@ export default function RootLayout({
         <script type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph()) }} />
         {children}
-        <GlobalUx /><FounderPreviewBar />
+        <GlobalUx /><SpotlightTour /><FounderPreviewBar />
         <Analytics />
         <SpeedInsights />
       </body>

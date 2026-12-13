@@ -1,4 +1,5 @@
 "use client";
+import TrophyCard from "@/components/TrophyCard";
 
 import { useEffect, useRef, useState } from "react";
 import {
@@ -2108,6 +2109,7 @@ export default function MusicStudio({
                 >
                   Copy scorecard summary
                 </button>
+                {scorecard.overall!==null&&scorecard.overall>=90&&<TrophyCard title="Music Studio Achievement" score={`${scorecard.overall}/100`} />}
                 {copyStatus && (
                   <span className="self-center text-sm text-ink-500">
                     {copyStatus}
