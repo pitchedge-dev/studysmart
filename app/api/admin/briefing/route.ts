@@ -26,6 +26,6 @@ export async function GET(req:NextRequest){
     "Outreach locked until Jan 12, 2027; marketing queue holds for approval.",
   ];
   return NextResponse.json({ok:true,connected:true,since,metrics,topSubject,stripeConnected,resendConnected,
-    emailNote:resendConnected?"8pm briefing email can send via Resend.":"Email sender NOT-CONNECTED (Resend) — briefing not sent, never claimed sent.",
+    emailNote:resendConnected?"8pm EST briefing email to a.khanna@rivers.org can send via Resend.":"Email sender NOT-CONNECTED (Resend) — briefing not sent, never claimed sent.",
     outreach:"Armed, locked until Jan 12 2027 7:30am recipient-local, gates apply.",tldr});
 }
