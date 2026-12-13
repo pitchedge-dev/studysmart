@@ -16,7 +16,7 @@ import {
   handleStripeWebhookEvent, scholarPriceIdForInterval,
 } from "./checkout";
 import { claimFamilySeat, ensureFamilyGroup, type FamilyGroupClient } from "./familyGroupServer";
-import { FAMILY_AGE_STAGES, familyPriceLabel } from "./familyUpgrade";
+import { FAMILY_AGE_STAGES, FAMILY_ANNUAL_USD, FAMILY_MONTHLY_USD, familyPriceLabel } from "./familyUpgrade";
 
 let n = 0; const ok = (c: unknown, m: string) => { assert.ok(c, m); n++; };
 
@@ -53,6 +53,10 @@ ok(familyPriceIdForInterval("annual") === "price_fam_a_env", "family annual env 
 delete process.env.STRIPE_FAMILY_MONTHLY_PRICE_ID;
 delete process.env.STRIPE_FAMILY_ANNUAL_PRICE_ID;
 ok(familyPriceLabel("monthly") === "$9.99/month" && familyPriceLabel("annual") === "$89.99/year", "family labels");
+ok(FAMILY_MONTHLY_USD === 9.99 && FAMILY_ANNUAL_USD === 89.99, "family price constants 9.99/89.99");
+for (const f of ["components/UpgradeFamilyClient.tsx","components/UpgradeScholarModal.tsx","components/UpgradePricingClient.tsx","lib/familyUpgrade.ts","lib/familyPlan.ts","lib/checkout.ts"]) {
+  ok(!readFileSync(join(process.cwd(), f), "utf8").includes("29.99"), `no $29.99 family price in ${f}`);
+}
 const fp = familySessionParams("https://x.test", "user-1", "a@b.c", { interval: "annual" });
 ok(fp.mode === "subscription" && fp.line_items?.[0]?.price === "price_1UlxgaPeQ3qt5sThrgEwSolL", "family session price");
 ok(fp.metadata?.plan === "family" && fp.metadata?.user_id === "user-1", "family metadata");

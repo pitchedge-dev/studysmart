@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { getSupabase } from "@/lib/supabase";
 import { detectCodePrefix } from "@/lib/familyPlan";
-import { redeemCode, savePendingConnectCode } from "@/components/RedeemCodeBox";
+import { clearPendingConnectCodes, redeemCode, savePendingConnectCode } from "@/components/RedeemCodeBox";
 
 export default function ConnectClient() {
   const [state, setState] = useState<"working" | "signup" | "error">("working");
@@ -56,9 +56,15 @@ export default function ConnectClient() {
         {message}
       </p>
       {state === "signup" && (
-        <a href={`/?code=${encodeURIComponent(code)}`} className="btn-primary mt-6">
-          Create free account / sign in
-        </a>
+        <>
+          <a href={`/?code=${encodeURIComponent(code)}`} className="btn-primary mt-6">
+            Create free account / sign in
+          </a>
+          <button type="button" className="btn-secondary btn-sm mt-3"
+            onClick={() => { clearPendingConnectCodes(); setCode(""); setState("error"); setMessage("Saved code removed — you can create a Free account with no code applied."); }}>
+            Remove saved code
+          </button>
+        </>
       )}
       {state === "error" && (
         <a href="/upgrade-pricing" className="btn-primary mt-6">Enter a code manually</a>

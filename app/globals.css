@@ -856,3 +856,7 @@ header,.glass-strip,.frosted{backdrop-filter:blur(20px);-webkit-backdrop-filter:
 @keyframes qrSlide{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
 .qr-slide{animation:qrSlide .5s ease-out both}
 .zen-mode{background:#0b1120!important;color:#e2e8f0}.zen-mode .card{background:#111827;border-color:#1f2937;color:#e2e8f0}
+
+/* Sticky header never covers anchored headings */
+html{scroll-padding-top:9.5rem}
+h1,h2,h3,[id]{scroll-margin-top:9.5rem}

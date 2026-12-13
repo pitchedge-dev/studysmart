@@ -67,14 +67,14 @@ export default function FreePlanHeader() {
       <button
         type="button"
         onClick={() => dispatchUpgradeModal("upgrade-badge")}
-        className="hidden rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 ring-1 ring-inset ring-amber-300 transition hover:bg-amber-200 sm:inline-flex"
+        className="hidden shrink-0 whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 ring-1 ring-inset ring-amber-300 transition hover:bg-amber-200 sm:inline-flex"
         aria-label={`${freePlanPillLabel(guidesLeft)} — see upgrade options`}
       >
         {freePlanPillLabel(guidesLeft)}
       </button>
       <a
         href="/upgrade-pricing"
-        className="hidden items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold text-brand-700 ring-1 ring-inset ring-brand-200 transition hover:bg-brand-50 lg:inline-flex"
+        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-extrabold text-brand-700 ring-1 ring-inset ring-brand-200 transition hover:bg-brand-50"
       >
         <Crown className="h-3.5 w-3.5 text-amber-500" /> Upgrade &amp; Pricing
       </a>

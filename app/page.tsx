@@ -5468,7 +5468,7 @@ export default function Home() {
               individuals and Scholars. */}
           {matchedSchool && (
             <span
-              className="hidden items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 ring-1 ring-inset ring-indigo-100 sm:inline-flex"
+              className="hidden max-w-48 shrink items-center gap-1.5 truncate whitespace-nowrap rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 ring-1 ring-inset ring-indigo-100 xl:inline-flex"
               title={`School Plan — ${matchedSchool.name}`}
             >
               <GraduationCap className="h-3.5 w-3.5" aria-hidden />
@@ -5477,7 +5477,7 @@ export default function Home() {
           )}
 
           <div className="ml-auto flex min-w-0 items-center gap-2">
-            <div className="hidden md:block">
+            <div className="hidden shrink-0 xl:block">
               <StreakWidget
                 streak={activity.streak}
                 xp={activity.xp}
@@ -5498,13 +5498,13 @@ export default function Home() {
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
             <NextTestPill /><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
-            <span className="hidden md:inline-flex">
+            <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}
                 userId={user?.id ?? null}
               />
             </span>
-            <div className="hidden lg:block">
+            <div className="hidden shrink-0 xl:block">
               <ThemePicker
                 style={style}
                 onStyleChange={setStyle}
@@ -5527,7 +5527,7 @@ export default function Home() {
             <button
               type="button"
               onClick={openSignIn}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700"
             >
               <User className="h-3.5 w-3.5" />
               <span className="max-w-16 truncate sm:max-w-24">
@@ -5592,8 +5592,8 @@ export default function Home() {
                     free-only Upgrade & Pricing nav. Hidden for
                     scholar/family/school via showUpgradeButton. */}
                 <FreePlanHeader />
-                <span className="hidden sm:inline-flex">
-                  <button type="button" onClick={() => dispatchUpgradeModal("upgrade-badge")} className="btn-primary btn-sm">
+                <span className="hidden shrink-0 whitespace-nowrap xl:inline-flex">
+                  <button type="button" onClick={() => dispatchUpgradeModal("upgrade-badge")} className="btn-primary btn-sm whitespace-nowrap">
                     Upgrade to Scholar
                   </button>
                 </span>
@@ -5684,6 +5684,12 @@ export default function Home() {
               >
                 <UserPlus className="h-4 w-4" /> Make an account
               </button>
+            )}
+            {showUpgradeButton && (
+              <a href="/upgrade-pricing" onClick={() => setMenuOpen(false)}
+                className="mt-2 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-extrabold text-brand-700 hover:bg-brand-50">
+                Upgrade &amp; Pricing
+              </a>
             )}
             {/* Same grouping as the desktop bar — the main heading
                 above its sub-items, with small-caps subheading rows

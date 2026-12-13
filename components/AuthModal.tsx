@@ -102,7 +102,7 @@ import {
   signupCodeVerifyEndpoint,
   type SignupCodeSource,
 } from "@/lib/signupCodeVerify";
-import { saveVerifiedTrialCodeLocally } from "@/lib/onboarding";
+import { clearVerifiedTrialCodeLocally, saveVerifiedTrialCodeLocally } from "@/lib/onboarding";
 import {
   canSeeFounderAdminLink,
   classifyPortalAccount,
@@ -1378,6 +1378,20 @@ export default function AuthModal({
     return true;
   }
 
+  /** Remove every saved/pending code on this device so a fresh
+   *  sign-up stays Free and no stale code binds or blocks it. */
+  function clearAllSavedCodes() {
+    clearPendingSignupCode(scholarStorage());
+    clearPendingClassCode(scholarStorage());
+    clearPendingScholarCode(scholarStorage());
+    clearPendingConnectCodes();
+    clearVerifiedTrialCodeLocally(scholarStorage());
+    setSavedClassCode(null);
+    setSignupCodeInput("");
+    setScholarCode("");
+    setSignupCodeMessage({ ok: true, message: "Saved code removed — your new account will start on the Free plan." });
+  }
+
   /** Join the class a pending class code names, now signed in.
    *  The join route verifies membership + code server-side; its
    *  plain reason is shown and the pending copy cleared on any
@@ -2441,7 +2455,10 @@ export default function AuthModal({
                   <input
                     id="auth-scholar-code"
                     value={scholarCode}
-                    onChange={(e) => setScholarCode(e.target.value)}
+                    onChange={(e) => {
+                      setScholarCode(e.target.value);
+                      if (!e.target.value.trim()) clearPendingScholarCode(scholarStorage());
+                    }}
                     placeholder="SCHOLAR-XXXX-XXXX"
                     autoCapitalize="characters"
                     autoComplete="off"
@@ -2901,7 +2918,10 @@ export default function AuthModal({
                   <input
                     id="auth-signup-code"
                     value={signupCodeInput}
-                    onChange={(e) => setSignupCodeInput(e.target.value)}
+                    onChange={(e) => {
+                      setSignupCodeInput(e.target.value);
+                      if (!e.target.value.trim()) clearAllSavedCodes();
+                    }}
                     placeholder="ALGEBRA-P2, MENLO-TEACHER-4821 or SCHOLAR-ABCD-1234"
                     autoCapitalize="characters"
                     autoComplete="off"
@@ -2930,6 +2950,15 @@ export default function AuthModal({
                 >
                   Save code for sign-in
                 </button>
+                {(signupCodeInput.trim() || savedClassCode) && (
+                  <button
+                    type="button"
+                    onClick={clearAllSavedCodes}
+                    className="btn-secondary btn-sm ml-2 mt-2"
+                  >
+                    Remove saved code
+                  </button>
+                )}
               {signupCodeMessage && (
                 <p className={joinMessageClassName(signupCodeMessage.ok)}>
                   {signupCodeMessage.message}
