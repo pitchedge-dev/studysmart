@@ -91,7 +91,7 @@ export default function ArenaQuestionPanel({
             let cls = "";
             if (selected) {
               if (isCorrect) cls = "option-correct arena-flash";
-              else if (isPicked) cls = "option-wrong arena-shake";
+              else if (isPicked) cls = "option-wrong";
               else cls = "option-dimmed";
             }
             return (

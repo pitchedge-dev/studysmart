@@ -38,7 +38,7 @@ export type FamilyStatus = {
   permissions: ChildPermissions | null;
 };
 
-let statusCache: { at: number; value: FamilyStatus } | null = null;
+let statusCache: { at: number; userId: string; value: FamilyStatus } | null = null;
 
 export function useFamilyStatus(userId: string | null): FamilyStatus {
   const [status, setStatus] = useState<FamilyStatus>({
@@ -52,7 +52,7 @@ export function useFamilyStatus(userId: string | null): FamilyStatus {
       setStatus({ loading: false, live: false, role: null, permissions: null });
       return;
     }
-    if (statusCache && Date.now() - statusCache.at < 30_000) {
+    if (statusCache && statusCache.userId === userId && Date.now() - statusCache.at < 30_000) {
       setStatus(statusCache.value);
       return;
     }
@@ -67,7 +67,7 @@ export function useFamilyStatus(userId: string | null): FamilyStatus {
           role: data?.role === "parent" || data?.role === "child" ? data.role : null,
           permissions: (data?.permissions as ChildPermissions | null) ?? null,
         };
-        statusCache = { at: Date.now(), value };
+        statusCache = { at: Date.now(), userId, value };
         setStatus(value);
       })
       .catch(() => {

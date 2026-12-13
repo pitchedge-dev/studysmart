@@ -22,26 +22,31 @@ export type PaletteAction = {
 export default function CommandPalette({
   actions,
   shortcuts,
+  onSearch,
 }: {
   actions: PaletteAction[];
-  /** Rows for the `?` help overlay: [keys, what it does]. */
   shortcuts: Array<{ keys: string; description: string }>;
+  onSearch?: (q: string) => Promise<PaletteAction[]>;
 }) {
+  const [remote, setRemote] = useState<PaletteAction[]>([]);
   const [open, setOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!onSearch || query.trim().length < 2) { setRemote([]); return; }
+    const id = setTimeout(() => { onSearch(query.trim()).then(setRemote).catch(() => setRemote([])); }, 180);
+    return () => clearTimeout(id);
+  }, [query, onSearch]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return actions;
-    return actions.filter(
-      (a) =>
-        a.label.toLowerCase().includes(q) ||
-        a.group.toLowerCase().includes(q)
-    );
-  }, [actions, query]);
+    const local = actions.filter((a) => a.label.toLowerCase().includes(q) || a.group.toLowerCase().includes(q));
+    const seen = new Set(local.map((a) => a.id));
+    return [...remote.filter((a) => !seen.has(a.id)), ...local];
+  }, [actions, query, remote]);
 
   useEffect(() => {
     setSelected(0);
@@ -130,7 +135,7 @@ export default function CommandPalette({
           <div
             role="dialog"
             aria-label="Command palette"
-            className="card w-full max-w-lg overflow-hidden p-0 shadow-lift"
+            className="spring-modal card w-full max-w-lg overflow-hidden p-0 shadow-lift"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2 border-b border-ink-100 px-4 py-3">
@@ -139,7 +144,7 @@ export default function CommandPalette({
                 ref={inputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Jump to a section, open a guide, toggle dark mode…"
+                placeholder="Search guides, flashcards, tasks, arena, music, browse…"
                 aria-label="Search commands"
                 className="w-full bg-transparent text-base outline-none sm:text-sm placeholder:text-ink-400"
               />

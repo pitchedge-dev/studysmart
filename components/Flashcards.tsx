@@ -1,5 +1,6 @@
 "use client";
 
+import { isTypingTarget, saveResume, chime } from "@/lib/ux51";
 import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Layers, Loader2, RotateCcw, Zap } from "lucide-react";
 import { listMyGuides, type StudyGuideRow } from "@/lib/supabase";
@@ -167,6 +168,15 @@ export default function Flashcards({ userId }: { userId: string | null }) {
   }
 
   const current = queue[0] ?? null;
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target) || !current) return;
+      if (e.code === "Space") { e.preventDefault(); setFlipped((v) => !v); }
+      if (flipped && ["1","2","3","4"].includes(e.key)) grade(GRADE_LABELS[Number(e.key)-1].grade);
+    };
+    window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
+  });
+  useEffect(() => { if (current) saveResume({kind:"Flashcards",id:current.id,title:current.front.slice(0,60),index:doneCount,total:doneCount+queue.length}); }, [current?.id]);
 
   function grade(grade: Sm2Grade) {
     if (!current) return;
@@ -353,7 +363,7 @@ export default function Flashcards({ userId }: { userId: string | null }) {
             aria-label={flipped ? "Show question" : "Flip card to see answer"}
           >
             <span className="text-xs font-bold uppercase tracking-wider text-ink-400">
-              {flipped ? "Answer — tap to flip back" : "Tap to flip"}
+              {flipped ? "Answer — tap to flip back" : "Tap or Space to flip"}
             </span>
             <span className="mt-3 text-xl font-bold leading-snug text-ink-900">{flipped ? current.back : current.front}</span>
           </button>

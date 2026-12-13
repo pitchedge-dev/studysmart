@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isTypingTarget } from "@/lib/ux51";
 import { Calculator as CalculatorIcon, X } from "lucide-react";
 import Calculator from "./Calculator";
 
@@ -26,6 +27,11 @@ export default function FloatingCalculator({
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const resizeRef = useRef<{ startX: number; startY: number; origW: number; origH: number } | null>(null);
 
+  useEffect(() => {
+    if (permission === "none") return;
+    const h = (e: KeyboardEvent) => { if (!isTypingTarget(e.target) && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "c") setOpen((v) => !v); };
+    window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
+  }, [permission]);
   if (permission === "none") return null;
 
   function onDragStart(e: React.PointerEvent) {
@@ -74,11 +80,11 @@ export default function FloatingCalculator({
         title="Calculator"
       >
         <CalculatorIcon className="h-5 w-5" />
-        Calculator
+        Calculator <span className="keycap">C</span>
       </button>
       {open && (
         <div
-          className="fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-lift dark:border-ink-700 dark:bg-ink-800"
+          className="spring-modal frosted fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-lift dark:border-ink-700 dark:bg-ink-800"
           style={{ right: pos.x, bottom: pos.y, width: size.w, maxWidth: "calc(100vw - 16px)", height: size.h, maxHeight: "calc(100vh - 16px)" }}
           role="dialog"
           aria-label="Calculator"

@@ -764,12 +764,15 @@ export default function MusicStudio({
         video: { facingMode: "user" },
         audio: false,
       });
+      cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
       cameraStreamRef.current = stream;
       setCameraOn(true);
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => undefined);
-      }
+      requestAnimationFrame(() => {
+        if (videoRef.current && cameraStreamRef.current) {
+          videoRef.current.srcObject = cameraStreamRef.current;
+          videoRef.current.play().catch(() => undefined);
+        }
+      });
     } catch {
       setCameraError(
         "The camera couldn't be opened — check the browser permission and try again. You can still do the self-check below without video."
@@ -796,7 +799,7 @@ export default function MusicStudio({
     try {
       if (!micStreamRef.current) {
         micStreamRef.current = await navigator.mediaDevices.getUserMedia({
-          audio: true,
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         });
       }
       const ctx = getAudioCtx();

@@ -3,6 +3,7 @@ import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import FounderPreviewBar from "@/components/FounderPreviewBar";
+import GlobalUx from "@/components/GlobalUx";
 import { SITE_URL, SITE_TITLE, SITE_DESCRIPTION, jsonLdGraph } from "@/lib/seo";
 
 export const metadata: Metadata = {
@@ -26,7 +27,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <head>
+      <head><link rel="preconnect" href="https://fonts.googleapis.com"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet"/>
         {/* Apply the saved style + dark mode before first paint — no flash.
             Style key: lib/style.ts (studysmart-style, one of 5 ids).
             Dark key: lib/theme.ts (studysmart-theme, "dark" or unset). */}
@@ -40,7 +41,7 @@ export default function RootLayout({
         <script type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph()) }} />
         {children}
-        <FounderPreviewBar />
+        <GlobalUx /><FounderPreviewBar />
         <Analytics />
         <SpeedInsights />
       </body>

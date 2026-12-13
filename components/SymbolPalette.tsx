@@ -50,9 +50,9 @@ export default function SymbolPalette({
             title={s.title ?? s.label}
             aria-label={`Insert ${s.title ?? s.label}`}
             onClick={() => insertTextAtCursor(targetRef.current, s.insert)}
-            className="min-w-8 rounded-lg border border-ink-200 bg-white px-2 py-1 text-sm font-semibold text-ink-800 hover:border-indigo-400 hover:bg-indigo-50 active:bg-indigo-100 dark:border-ink-600 dark:bg-ink-800 dark:text-ink-100 dark:hover:bg-indigo-950"
+            className="symbol-key min-w-8 rounded-lg border border-ink-200 bg-white px-2 py-1 text-sm font-semibold text-ink-800 hover:border-indigo-400 hover:bg-indigo-50 active:bg-indigo-100 dark:border-ink-600 dark:bg-ink-800 dark:text-ink-100 dark:hover:bg-indigo-950"
           >
-            {s.label}
+            {s.label}<span className="symbol-tip">{s.title ?? s.label}</span>
           </button>
         ))}
       </div>

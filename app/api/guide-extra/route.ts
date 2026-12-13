@@ -70,6 +70,7 @@ const KIND_SCHEMAS: Record<string, z.ZodTypeAny> = {
   }),
   "source-decode": z.object({ modern: z.string(), context: z.array(z.string()).min(1).max(5) }),
   "dinner-quiz": z.object({ questions: z.array(z.object({ q: z.string(), a: z.string() })).length(5) }),
+  worksheet: z.object({ title: z.string(), questions: z.array(z.object({ type: z.string(), question: z.string(), options: z.array(z.string()).optional(), answer: z.string(), steps: z.array(z.string()).min(1) })).min(10).max(32) }),
   "roast-essay": z.object({
     scores: z.array(z.object({ criterion: z.string(), score: z.number().min(0).max(10), comment: z.string() })).min(3).max(6),
     strengths: z.array(z.string()).min(1).max(3),
@@ -134,6 +135,10 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
         typeof body.rubric === "string" ? body.rubric : undefined
       );
       return base + `Grade this essay against a rubric — critique it, do NOT rewrite it:\n${String(body.essay ?? "").slice(0, 8000)}\n${rubricBlock}Score 3–6 criteria (thesis, evidence, structure, clarity, mechanics…) out of 10 with a one-sentence comment each, list 1–3 genuine strengths, and 1–5 concrete fixes the student should make themselves. Never write replacement sentences for them. Return { "scores": [{ "criterion", "score", "comment" }], "strengths": [], "fixes": [] }.`;
+    }
+    case "worksheet": {
+      const count = [10,15,20,25,30].includes(Number(body.count)) ? Number(body.count) : 15;
+      return base + `Create a practice worksheet from this material/topic: ${String(body.text ?? body.topic ?? "").slice(0,8000)}. Exactly ${count} questions plus exactly 2 application questions (${count+2} total, last 2 type=application). Format: ${String(body.format ?? "mixed")} (mc/short/fill/mixed). Difficulty: ${String(body.difficulty ?? "grade-level")}. MC questions need 4 options. Every question needs answer + step-by-step steps. Generated on demand from supplied material only. Return {title, questions:[{type,question,options?,answer,steps[]}]}.`;
     }
     default:
       return base;
@@ -229,7 +234,7 @@ export async function POST(req: NextRequest) {
               zodSchema: schema,
               system,
               messages: [{ role: "user", content: "Generate it from the supplied material." }],
-              maxTokens: 2048,
+              maxTokens: kind === "worksheet" ? 6000 : 2048,
               maxRetries: 0,
               abortSignal: AbortSignal.timeout(
                 Math.min(

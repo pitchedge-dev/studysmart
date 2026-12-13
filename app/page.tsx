@@ -149,6 +149,9 @@ import {
 import ThemePicker from "@/components/ThemePicker";
 import StreakWidget from "@/components/StreakWidget";
 import CommandPalette, { type PaletteAction } from "@/components/CommandPalette";
+import { ClassroomMute, ResumeBanner } from "@/components/GlobalUx";
+import PracticeWorksheet from "@/components/PracticeWorksheet";
+import { TryItLive, DemoTours, EmergencySubPlan, NextTestPill } from "@/components/Wave51Extras";
 import SectionNav from "@/components/SectionNav";
 import ReviewQueue, { BrainSaverDrip } from "@/components/ReviewQueue";
 import FocusTimer, { FOCUS_TIMER_STORAGE_KEY } from "@/components/FocusTimer";
@@ -384,6 +387,8 @@ import { todayKey } from "@/lib/activity";
 import type { AutopsyAttempt } from "@/lib/autopsy";
 import {
   getGuideById,
+  listMyGuides,
+  listPublicGuides,
   getProfilesByIds,
   getSupabase,
   listFriendships,
@@ -467,6 +472,9 @@ const SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: "G then C", description: "Go to Achievements" },
   { keys: "1–4", description: "Answer a Review question (in the Review queue)" },
   { keys: "Enter", description: "Continue to the next Review question" },
+  { keys: "Space", description: "Flip flashcard" },
+  { keys: "1–4", description: "Grade flashcard Again/Hard/Good/Easy" },
+  { keys: "C", description: "Toggle calculator" },
 ];
 
 /** The top nav bar is the section navigation — one section at a time.
@@ -2272,6 +2280,26 @@ export default function Home() {
   }
 
   // Command palette actions — every one of these really works.
+  const globalSearch = async (q: string): Promise<PaletteAction[]> => {
+    const out: PaletteAction[] = [];
+    try {
+      const [mine, pub] = await Promise.all([
+        user?.id ? listMyGuides(user.id).catch(() => []) : Promise.resolve([]),
+        listPublicGuides().catch(() => []),
+      ]);
+      const match = (t: string) => t.toLowerCase().includes(q.toLowerCase());
+      for (const g of mine as any[]) {
+        if (!match(g.topic || "")) continue;
+        const cat = g.kind === "game" ? "Arena Sets" : "My Study Guides";
+        out.push({ id: `g-${g.id}`, label: g.topic, group: cat, run: () => openGuideDetail(g.id) });
+        out.push({ id: `f-${g.id}`, label: `${g.topic} flashcards`, group: "Flashcard Decks", run: () => goToSection("flashcards") });
+      }
+      for (const g of pub as any[]) if (match(g.topic || "")) out.push({ id: `b-${g.id}`, label: g.topic, group: "Public Browse", run: () => openGuideDetail(g.id) });
+    } catch {}
+    const sections: Array<[string,string,Section]> = [["Assignments & Tasks","tasks","tasks"],["Music Studio pieces","music","music"],["Battle Arena","arena","arena"]];
+    for (const [label,,sec] of sections) if (label.toLowerCase().includes(q.toLowerCase())) out.push({ id:`s-${sec}`, label, group:"Sections", run:()=>goToSection(sec) });
+    return out.slice(0, 30);
+  };
   const paletteActions: PaletteAction[] = [
     { id: "go-generate", label: "Go to Generate", group: "Navigate", hint: "G D", run: () => goToSection("generate") },
     { id: "go-flashcards", label: "Open Flashcards", group: "Navigate", hint: "G L", run: () => goToSection("flashcards") },
@@ -5463,13 +5491,13 @@ export default function Home() {
                 header fitting — the palette is keyboard-first, and the
                 style picker also lives in the Account modal. */}
             <div className="hidden md:block">
-              <CommandPalette actions={paletteActions} shortcuts={SHORTCUTS} />
+              <CommandPalette actions={paletteActions} shortcuts={SHORTCUTS} onSearch={globalSearch} />
             </div>
             {/* Pomodoro pill (Dec 3 restructure): live timer readout in
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <CallParentButton userId={user?.id ?? null} />
+            <NextTestPill /><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
             <span className="hidden md:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}
@@ -5976,10 +6004,19 @@ export default function Home() {
           <p className="chip mx-auto">
             <Brain className="h-3.5 w-3.5" /> Your notes in · A full study kit out
           </p>
-          <h2 className="mx-auto mt-4 max-w-2xl text-4xl font-extrabold leading-[1.08] tracking-tight text-ink-900 sm:text-5xl">
-            Turn any topic into a{" "}
-            <span className="gradient-text">beautiful study guide</span>
-          </h2>
+          <h1 className="mx-auto mt-4 max-w-3xl text-4xl font-extrabold leading-[1.08] tracking-tight text-ink-900 sm:text-5xl">
+            The All-in-One AI Study &amp; Classroom Platform{" "}
+            <span className="gradient-text">Built by an 8th-Grade Founder</span>
+          </h1>
+          <div className="hero-merge mt-5 flex flex-wrap items-center justify-center gap-2" aria-label="Five apps in one">
+            {["Study Guides","Battle Arena","Music Studio","Calculator","Classroom Tools"].map((x,i)=>(<span key={x} className="hero-merge-chip chip" style={{["--x" as any]:`${(i-2)*36}px`,["--y" as any]:"-18px",animationDelay:`${i*0.12}s`}}>{x}</span>))}
+          </div>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <button type="button" onClick={openSignUp} className="btn-primary px-6 py-3 text-base">Start Free</button>
+            <a href="/schools-partner" className="btn-secondary px-6 py-3 text-base">For Schools &amp; Families</a>
+            <button type="button" onClick={() => setInputText("Photosynthesis — how plants turn sunlight into energy")} className="btn-secondary px-6 py-3 text-base">Try a sample topic</button>
+          </div>
+          <ResumeBanner onResume={(r)=>{ if(r.kind==="Flashcards") goToSection("flashcards"); else if(r.href) window.location.href=r.href; }} />
           <p className="mx-auto mt-3 max-w-xl text-base leading-relaxed text-ink-500 sm:text-lg">
             Paste your notes, snap a photo, or just type a topic. StudySMART
             builds your guide, practice, and game — fresh, every time.
@@ -6019,8 +6056,9 @@ export default function Home() {
       {/* Meet your bots — the three AI helpers, introduced up front on
           the Generate landing page, not buried in menus. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-6">
+        <div className="mt-6 space-y-6">
           <MeetYourBots />
+          <PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
         </div>
       )}
 

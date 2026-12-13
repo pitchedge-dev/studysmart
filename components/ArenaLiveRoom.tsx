@@ -1361,7 +1361,7 @@ export function ArenaLiveRoom({
                           revealed && isCorrect
                             ? "option-correct arena-flash"
                             : revealed && isPicked
-                              ? "option-wrong arena-shake"
+                              ? "option-wrong"
                               : isPicked
                                 ? "ring-2 ring-brand-500"
                                 : ""
@@ -1848,7 +1848,7 @@ export function ArenaSoloRealm({
                     picked !== null && isCorrect
                       ? "option-correct arena-flash"
                       : picked !== null && isPicked
-                        ? "option-wrong arena-shake"
+                        ? "option-wrong"
                         : ""
                   }`}
                 >

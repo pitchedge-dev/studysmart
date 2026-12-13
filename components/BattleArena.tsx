@@ -4763,7 +4763,7 @@ export default function BattleArena({
                   let cls = "";
                   if (overtime.selected) {
                     if (isCorrect) cls = "option-correct arena-flash";
-                    else if (isPicked) cls = "option-wrong arena-shake";
+                    else if (isPicked) cls = "option-wrong";
                     else cls = "option-dimmed";
                   }
                   return (
@@ -5414,7 +5414,7 @@ export default function BattleArena({
                   let cls = "";
                   if (selected) {
                     if (isCorrect) cls = "option-correct arena-flash";
-                    else if (isPicked) cls = "option-wrong arena-shake";
+                    else if (isPicked) cls = "option-wrong";
                     else cls = "option-dimmed";
                   }
                   return (

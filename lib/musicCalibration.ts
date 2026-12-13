@@ -84,7 +84,7 @@ export function summarizeNoiseFloor(
   rmsSamples: number[]
 ): NoiseFloorSummary | null {
   const clean = rmsSamples.filter((r) => Number.isFinite(r) && r >= 0);
-  if (clean.length === 0) return null;
+  if (clean.length < 10 || Math.max(...clean) <= 0) return null; // digital silence = muted mic, never a quiet pass
   const sorted = [...clean].sort((a, b) => a - b);
   const at = (q: number) =>
     sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];

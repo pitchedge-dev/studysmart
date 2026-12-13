@@ -247,6 +247,7 @@ export async function POST(req: NextRequest) {
     // success-verify path (GET /api/checkout) is the authoritative
     // grant — a retry storm helps nobody.
     console.error("[checkout webhook]", handling.detail);
+    return NextResponse.json({ error: "retry" }, { status: 500 });
   }
   return NextResponse.json({ received: true });
 }
