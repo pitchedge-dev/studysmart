@@ -52,6 +52,8 @@ export default function AdminCodesPage() {
   const [kindFilter, setKindFilter] = useState<AdminCodeKind | "all">("all");
   const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [sandboxSchool, setSandboxSchool] = useState("");
+  const [sandboxResult, setSandboxResult] = useState("");
 
   // Create form
   const [createKind, setCreateKind] = useState<AdminCodeKind>("scholar");
@@ -135,6 +137,21 @@ export default function AdminCodesPage() {
         : body?.error ?? "That didn't work.");
       if (body?.ok) void load();
     } catch { setNotice("That didn't work — check your connection."); }
+    setBusyId(null);
+  }
+
+  async function sandbox(action: string) {
+    setBusyId(action); setSandboxResult("");
+    try {
+      const res = await fetch("/api/admin/health-actions", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, schoolName: sandboxSchool.trim() || undefined }) });
+      const body = await res.json().catch(() => null);
+      setSandboxResult(body?.report
+        ? `${body.report.subject}\n\n${body.report.body}`
+        : JSON.stringify(body, null, 2));
+      if (body?.ok) void load();
+    } catch { setSandboxResult("Sandbox request failed — check your connection."); }
     setBusyId(null);
   }
 
@@ -372,6 +389,28 @@ export default function AdminCodesPage() {
               </div>
             ))}
           </div>
+        )}
+      </section>
+
+      <section className="mt-6 rounded-xl border border-amber-300 p-4">
+        <h2 className="text-base font-bold">Test Sandbox — time-travel (test schools only)</h2>
+        <p className="mt-1 text-sm text-gray-600">
+          Simulate Day 25 (Pilot Impact Report preview from real usage) or
+          Day 30 expiration (all 4 codes expire, lock screen triggers) on a
+          TEST school set. Real schools are refused. Reset restores the set.
+        </p>
+        <input className={inputCls + " mt-3"} placeholder="Test school name (blank = the only test set)"
+          value={sandboxSchool} onChange={(e) => setSandboxSchool(e.target.value)} />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button className={btnSmall} disabled={busyId !== null}
+            onClick={() => sandbox("sandbox-day25")}>Simulate Day 25 (Pilot Impact Report)</button>
+          <button className={btnSmall} disabled={busyId !== null}
+            onClick={() => sandbox("sandbox-day30")}>Simulate Day 30 Expiration</button>
+          <button className={btnSmall} disabled={busyId !== null}
+            onClick={() => sandbox("sandbox-reset")}>Reset test set</button>
+        </div>
+        {sandboxResult && (
+          <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-gray-50 p-3 text-xs">{sandboxResult}</pre>
         )}
       </section>
 

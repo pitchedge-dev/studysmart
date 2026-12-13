@@ -38,6 +38,12 @@ const TABS = [
       "Viral marketing engine: Sunday trend scan, series, formats, 7-day ready-to-post queue. Nothing auto-posts.",
   },
   {
+    href: "/admin/health",
+    label: "System Health",
+    blurb:
+      "1-click flight check across all 8 engines, stress + crawler, code sandbox, watchdog.",
+  },
+  {
     href: "/admin/name-flags",
     label: "Name Flags",
     blurb: "Blocked username and display-name attempts, flagged for review.",

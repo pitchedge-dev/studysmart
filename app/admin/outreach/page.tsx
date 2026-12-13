@@ -275,6 +275,7 @@ export default function OutreachDashboardPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [ownerEmail, setOwnerEmail] = useState("");
   const [testMessage, setTestMessage] = useState("");
+  const [samplePreview, setSamplePreview] = useState("");
   const [testBusy, setTestBusy] = useState(false);
 
   const [vipCount, setVipCount] = useState(10);
@@ -820,6 +821,22 @@ export default function OutreachDashboardPage() {
     }
   }
 
+  async function sendSample4Code() {
+    setTestBusy(true); setTestMessage(""); setSamplePreview("");
+    try {
+      const res = await fetch("/api/admin/health-actions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sample-email" }) });
+      const body = await readJson(res);
+      setTestMessage(typeof body.note === "string" && body.note ? body.note
+        : typeof body.error === "string" && body.error ? body.error
+        : body.ok ? "Sample sent to your inbox." : "Sample could not be sent.");
+      const pv = body.preview as { subject?: string; body?: string } | undefined;
+      if (pv?.body) setSamplePreview(`${pv.subject ?? ""}\n\n${pv.body}`);
+    } catch { setTestMessage("Couldn't reach the sample-email endpoint."); }
+    finally { setTestBusy(false); }
+  }
+
   function generateCodes() {
     setVipError("");
     setCopied(false);
@@ -1068,6 +1085,10 @@ export default function OutreachDashboardPage() {
               <button type="button" className={btnSecondary} onClick={() => void loadPreflight()}>
                 Re-check pre-flight
               </button>
+              <button type="button" className={btnSecondary} disabled={testBusy}
+                onClick={() => void sendSample4Code()}>
+                Send Sample 4-Code School Email to My Inbox
+              </button>
             </div>
             <p className="text-gray-600">
               The test renders Email 1 for a sample tracker contact and goes only to the address
@@ -1076,6 +1097,9 @@ export default function OutreachDashboardPage() {
                 ` Sender is not configured yet (set ${preflight.sender.missing.join(" and ")} in Vercel), so the test will explain that and send nothing.`}
             </p>
             {testMessage && <p>{testMessage}</p>}
+            {samplePreview && (
+              <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-white p-3 text-xs">{samplePreview}</pre>
+            )}
           </div>
         )}
       </section>

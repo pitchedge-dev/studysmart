@@ -22,6 +22,7 @@ import {
   staggerMinutes,
 } from "@/lib/outreachSchedule";
 import { missingMailConfig, sendOutreachEmail } from "@/lib/outreachMail";
+import { validateOutreachEmail } from "@/lib/outreachValidator";
 import {
   checkLinkLive,
   isOutreachAuthorized,
@@ -224,6 +225,8 @@ type Draft = {
   subject: string;
   body: string;
   row: OutreachSchool;
+  /** Wave 48 pre-send validator problems; non-empty = never sends. */
+  validationProblems: string[];
 };
 
 async function dueDrafts(
@@ -293,6 +296,13 @@ async function dueDrafts(
       demoVideoUrl: demoVideoUrl(),
       partnerLink: partnerLink(),
     });
+    // Wave 48 Pre-Send Validator: unreplaced {{...}} or any of the
+    // 4 pilot codes missing/invalid blocks this email outright.
+    const validation = validateOutreachEmail({
+      subject: rendered.subject,
+      body: rendered.body,
+      codes: pilot.codes ?? {},
+    });
     drafts.push({
       schoolId: row.id,
       schoolName: row.name,
@@ -301,6 +311,7 @@ async function dueDrafts(
       subject: rendered.subject,
       body: rendered.body,
       row,
+      validationProblems: validation.problems,
     });
   }
   drafts.sort((a, b) => {
@@ -474,6 +485,16 @@ async function executeSend(
         step: draft.step,
         reason:
           "Contact replied or activated their pilot after this run's draft list was built — follow-up stopped, nothing sent.",
+      });
+      continue;
+    }
+    if (draft.validationProblems.length > 0) {
+      stopped.push({
+        schoolId: draft.schoolId,
+        schoolName: draft.schoolName,
+        to: draft.to,
+        step: draft.step,
+        reason: `Pre-send validator blocked this email: ${draft.validationProblems.join("; ")}`,
       });
       continue;
     }

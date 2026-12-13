@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
+import FounderPreviewBar from "@/components/FounderPreviewBar";
 
 export const metadata: Metadata = {
   title: "StudySMART — Learn Anything, Smarter",
@@ -32,6 +33,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen font-sans text-ink-900 antialiased">
         {children}
+        <FounderPreviewBar />
         <Analytics />
         <SpeedInsights />
       </body>

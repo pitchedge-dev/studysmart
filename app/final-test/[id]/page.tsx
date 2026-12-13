@@ -30,6 +30,7 @@ import {
   type BlindSpot,
 } from "@/lib/studySignals";
 import ReviewPromptHost from "@/components/ReviewPromptHost";
+import { createAutosaveStore, type AutosaveStore } from "@/lib/studyModeAutosave";
 
 /**
  * Graded Final Test (Dec 1–3 mega-spec, item 7) — its own page at
@@ -116,6 +117,39 @@ export default function FinalTestPage() {
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const submittedRef = useRef(false);
+  // Wave 48 keystroke autosave: answers + work saved locally on
+  // every change (400ms debounce, inside the 1s watchdog target),
+  // restored after a crash/refresh, cleared on submit.
+  const autosaveRef = useRef<AutosaveStore | null>(null);
+  if (!autosaveRef.current && typeof window !== "undefined") {
+    autosaveRef.current = createAutosaveStore(window.localStorage);
+  }
+  const autosaveRestoredRef = useRef(false);
+  useEffect(() => {
+    if (!id || autosaveRestoredRef.current) return;
+    autosaveRestoredRef.current = true;
+    const rec = autosaveRef.current?.restore(`final-test:${id}`, "this-device");
+    if (!rec) return;
+    const a: Record<number, string> = {}; const w: Record<number, string> = {};
+    for (const [k, v] of Object.entries(rec.answers)) {
+      const m = /^([aw]):(\d+)$/.exec(k);
+      if (m) (m[1] === "a" ? a : w)[Number(m[2])] = v;
+    }
+    if (Object.keys(a).length) setAnswers(a);
+    if (Object.keys(w).length) setWork(w);
+    const flush = () => autosaveRef.current?.flush();
+    window.addEventListener("pagehide", flush);
+    return () => { window.removeEventListener("pagehide", flush); flush(); };
+  }, [id]);
+  useEffect(() => {
+    if (!id || submittedRef.current) return;
+    if (!Object.keys(answers).length && !Object.keys(work).length) return;
+    const merged: Record<string, string> = {};
+    for (const [k, v] of Object.entries(answers)) merged[`a:${k}`] = v;
+    for (const [k, v] of Object.entries(work)) merged[`w:${k}`] = v;
+    autosaveRef.current?.scheduleSave({
+      assignmentId: `final-test:${id}`, studentId: "this-device", answers: merged });
+  }, [answers, work, id]);
   /** Calculator toggle (Batch 4, B7.3) in the test header. The
    *  permission comes from the teacher's assignment setting when the
    *  test was launched from an assignment (?calculator=scientific or
@@ -382,6 +416,7 @@ export default function FinalTestPage() {
   function submit() {
     if (submittedRef.current) return;
     submittedRef.current = true;
+    if (id) autosaveRef.current?.clearOnSubmit(`final-test:${id}`, "this-device");
     setSubmitted(true);
   }
 
