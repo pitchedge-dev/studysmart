@@ -3,11 +3,16 @@ import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import FounderPreviewBar from "@/components/FounderPreviewBar";
+import { SITE_URL, SITE_TITLE, SITE_DESCRIPTION, jsonLdGraph } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "StudySMART — Learn Anything, Smarter",
-  description:
-    "Paste your notes, upload an image, or type a topic and StudySMART generates a study guide, practice quiz, and trivia game with AI.",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  alternates: { canonical: "/" },
+  openGraph: { title: SITE_TITLE, description: SITE_DESCRIPTION, url: SITE_URL, siteName: "StudySMART", type: "website" },
+  twitter: { card: "summary_large_image", title: SITE_TITLE, description: SITE_DESCRIPTION },
+  robots: { index: true, follow: true },
 };
 
 export const viewport = {
@@ -32,6 +37,8 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen font-sans text-ink-900 antialiased">
+        <script type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph()) }} />
         {children}
         <FounderPreviewBar />
         <Analytics />

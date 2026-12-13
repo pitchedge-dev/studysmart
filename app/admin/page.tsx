@@ -44,6 +44,12 @@ const TABS = [
       "1-click flight check across all 8 engines, stress + crawler, code sandbox, watchdog.",
   },
   {
+    href: "/admin/seo",
+    label: "SEO & Brand",
+    blurb:
+      "Brand presence tracker, search-engine submission checklist, directory launch kit.",
+  },
+  {
     href: "/admin/name-flags",
     label: "Name Flags",
     blurb: "Blocked username and display-name attempts, flagged for review.",

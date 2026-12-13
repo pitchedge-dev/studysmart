@@ -8249,6 +8249,14 @@ export default function Home() {
           real verified accounts; nobody is paid or prompted to write a
           positive one.
         </p>
+        <nav className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs underline">
+          <a href="/features/study-guides">AI Study Guides</a>
+          <a href="/features/battle-arena">3D Battle Arena</a>
+          <a href="/features/music-studio">Music Studio</a>
+          <a href="/features/graphing-calculator">Graphing Calculator</a>
+          <a href="/browse">Browse Guides</a>
+          <a href="/about">Our Story</a>
+        </nav>
       </footer>
 
       {/* Wave 38 Job B — milestone review popup host (Brain Dump /
