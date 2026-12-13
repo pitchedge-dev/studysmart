@@ -203,9 +203,9 @@ export default function UpgradeScholarClient({ checkoutConfigured = false }: { c
                 </p>
                 <div className="relative mt-8 hidden h-44 sm:block" aria-hidden>
                   {[
-                    { icon: BookOpen, label: "Study Guide · Test Readiness Meter", cls: "left-0 top-0 -rotate-3" },
-                    { icon: Swords, label: "Battle Arena · Crystal Vault Heist", cls: "left-40 top-14 rotate-2" },
-                    { icon: Calculator, label: "Graphing Calculator · live sliders", cls: "left-10 top-28 rotate-1" },
+                    { icon: BookOpen, label: "Study Guide · Test Readiness Meter", cls: "left-0 top-0 " },
+                    { icon: Swords, label: "Battle Arena · Crystal Vault Heist", cls: "left-40 top-14 " },
+                    { icon: Calculator, label: "Graphing Calculator · live sliders", cls: "left-10 top-28 " },
                   ].map(({ icon: Icon, label, cls }) => (
                     <div key={label} className={`absolute flex items-center gap-2 rounded-2xl border border-white/20 bg-white/10 px-4 py-3 text-xs font-bold shadow-xl backdrop-blur-xl ${cls}`}>
                       <Icon className="h-4 w-4 text-amber-300" /> {label}

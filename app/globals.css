@@ -724,29 +724,36 @@ h1,h2,h3,.font-display{font-family:"Plus Jakarta Sans",Inter,sans-serif;letter-s
 .bento{position:relative;overflow:hidden}
 .bento::before{content:"";position:absolute;inset:0;background:radial-gradient(320px circle at var(--mx,50%) var(--my,50%),rgb(var(--brand-500)/.14),transparent 65%);opacity:0;transition:opacity 180ms;pointer-events:none}
 .bento:hover::before{opacity:1}
-.bento:hover{transform:perspective(900px) rotateX(.6deg) rotateY(-.6deg) translateY(-2px)}
+/* Animation rules: large containers NEVER tilt; .bento is spotlight-only and stays flat. Small cards may opt into .bento-tilt (max 1.5deg, resets on leave via CSS :hover end + 200ms transition). */
+.bento{transform:none}
+.bento::before{background:radial-gradient(200px circle at var(--mouse-x,var(--mx,50%)) var(--mouse-y,var(--my,50%)),rgb(var(--brand-500)/.16),transparent 65%)}
+.flat-container{transform:none!important}
+.bento-tilt{transition:transform 200ms cubic-bezier(.16,1,.3,1)}
+.bento-tilt:hover{transform:perspective(1000px) rotateX(1deg) rotateY(-1deg) translateY(-2px)}
+@keyframes enterUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.enter-up{animation:enterUp 240ms cubic-bezier(.16,1,.3,1) both}
 header,.glass-strip,.frosted{backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
 .dark header{background:rgba(2,6,23,.8)!important}
 .role-student{--role:#4f46e5}.role-teacher{--role:#0d9488}.role-parent{--role:#059669;background:#faf8f5}.role-admin{--role:#d97706;background:#0f172a;color:#fff}.role-tech{--role:#06b6d4;background:#090d16;color:#e2e8f0}
 .role-tech code,.mono-badge{font-family:"JetBrains Mono",monospace}
 .activate-study-mode{background:linear-gradient(180deg,#dc2626,#b91c1c);animation:lockPulse 1.6s ease-out infinite}
 @keyframes lockPulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.45)}100%{box-shadow:0 0 0 14px rgba(220,38,38,0)}}
-@keyframes heroMerge{0%{transform:translate(var(--x),var(--y)) scale(.8);opacity:0}35%{opacity:1}100%{transform:translate(0,0) scale(1);opacity:1}}
-.hero-merge-chip{animation:heroMerge 2.2s cubic-bezier(.22,1,.36,1) both}
+@keyframes heroMerge{0%{transform:translate(var(--x),var(--y)) scale(.9);opacity:0}35%{opacity:1}100%{transform:translate(0,0) scale(1);opacity:1}}
+.hero-merge-chip{animation:heroMerge 1.8s cubic-bezier(.22,1,.36,1) both}
 .hero-merge:hover .hero-merge-chip{animation:none;transform:translate(0,0)}
-@keyframes highlightSweep{from{background-size:0% 45%}to{background-size:100% 45%}}
-.highlighter{background:linear-gradient(transparent 55%,rgba(250,204,21,.55) 55%) no-repeat;background-size:100% 45%;animation:highlightSweep .9s ease-out both}
+@keyframes highlightSweep{from{background-size:0% 100%}to{background-size:100% 100%}}
+.highlighter{background:linear-gradient(transparent 55%,rgba(250,204,21,.55) 55%) no-repeat;background-size:100% 100%;animation:highlightSweep 300ms ease-out both}
 .gauge-anim{transition:stroke-dashoffset 900ms cubic-bezier(.22,1,.36,1)}
 @keyframes shutter{from{transform:scaleY(0)}to{transform:scaleY(1)}}
 .lockdown-shutter{transform-origin:top;animation:shutter 450ms cubic-bezier(.22,1,.36,1) both}
 @keyframes mascotBreathe{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}
 @keyframes mascotHop{0%,100%{transform:translateY(0)}40%{transform:translateY(-10px)}}
-.mascot-breathe{animation:mascotBreathe 3s ease-in-out infinite}.mascot-hop{animation:mascotHop .7s ease-out}.mascot-sleepy{opacity:.75;filter:saturate(.6)}
-.flashcard-3d{perspective:1000px}.flashcard-inner{transform-style:preserve-3d;transition:transform 420ms cubic-bezier(.22,1,.36,1)}.flashcard-inner.flipped{transform:rotateY(180deg)}
+@keyframes mascotFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}.mascot-float,.mascot-breathe{animation:mascotFloat 3s ease-in-out infinite}.mascot-hop{animation:mascotHop .7s ease-out}.mascot-sleepy{opacity:.75;filter:saturate(.6)}
+.flashcard-3d{perspective:1000px}.flashcard-inner{transform-style:preserve-3d;transition:transform 350ms cubic-bezier(.16,1,.3,1)}.flashcard-inner.flipped{transform:rotateY(180deg)}.flashcard-face{backface-visibility:hidden;-webkit-backface-visibility:hidden}.flashcard-back{transform:rotateY(180deg)}
 @keyframes noteLock{0%{box-shadow:0 0 0 0 rgba(34,197,94,.5)}100%{box-shadow:0 0 0 16px rgba(34,197,94,0)}}
 .note-locked{animation:noteLock .8s ease-out;color:#16a34a}
 .activity-ring{transition:stroke-dashoffset 800ms ease-out}
-@keyframes springIn{0%{opacity:0;transform:translateY(10px) scale(.97)}100%{opacity:1;transform:none}}
+@keyframes springIn{0%{opacity:0;transform:translateY(8px) scale(.96)}100%{opacity:1;transform:none}}
 .spring-modal{animation:springIn 160ms cubic-bezier(.34,1.56,.64,1) both}
 .skeleton{position:relative;overflow:hidden;background:var(--surface-3)}.skeleton::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);animation:shimmer 1.4s infinite}
 .keycap{font-family:"JetBrains Mono",monospace;font-size:10px;border:1px solid var(--border);border-bottom-width:2px;border-radius:6px;padding:1px 5px;background:var(--surface-2)}
@@ -796,8 +803,8 @@ header,.glass-strip,.frosted{backdrop-filter:blur(20px);-webkit-backdrop-filter:
 .highlight-pill{background:linear-gradient(transparent 55%,rgba(250,204,21,.6) 55%);border-radius:4px;padding:0 2px}
 @keyframes foil{0%{background-position:-200% 0}100%{background-position:200% 0}}
 .foil-badge{background:linear-gradient(110deg,#b45309,#facc15 40%,#fff7cc 50%,#facc15 60%,#b45309);background-size:200% 100%;animation:foil 6s linear infinite;color:#451a03}
-@keyframes pageCurl{0%{transform:perspective(800px) rotateY(0)}100%{transform:perspective(800px) rotateY(-8deg)}}
-.page-curl{transform-origin:left;animation:pageCurl .8s ease-out both}
+@keyframes pageCurl{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.page-curl{transform:none;animation:pageCurl 240ms cubic-bezier(.16,1,.3,1) both}
 .check-sweep{stroke-dasharray:60;stroke-dashoffset:60;animation:curveDraw .6s ease-out forwards}
 @keyframes amberPulse{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.5)}50%{box-shadow:0 0 0 8px rgba(245,158,11,0)}}
 .error-pulse{animation:amberPulse 1.2s ease-in-out infinite;border-color:#f59e0b!important}
@@ -832,7 +839,7 @@ header,.glass-strip,.frosted{backdrop-filter:blur(20px);-webkit-backdrop-filter:
 .roleplay-dots i{display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin:0 2px;animation:eqBar .8s infinite}
 .accent-viz{transition:height 120ms}
 .citation-morph{transition:all 300ms}
-.unit-tilt{transition:transform 250ms}.unit-tilt:hover{transform:perspective(700px) rotateX(3deg) rotateY(-3deg)}
+.unit-tilt{transition:transform 200ms cubic-bezier(.16,1,.3,1)}.unit-tilt:hover{transform:perspective(1000px) rotateX(1.5deg) rotateY(-1.5deg)}
 .lobby-avatar{animation:arena-pop .4s cubic-bezier(.34,1.56,.64,1) both}
 @keyframes mysteryBurst{0%{transform:scale(.8);opacity:.6}60%{transform:scale(1.12)}100%{transform:scale(1);opacity:1}}
 .mystery-burst{animation:mysteryBurst .6s ease-out both}

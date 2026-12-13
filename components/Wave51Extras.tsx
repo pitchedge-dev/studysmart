@@ -14,7 +14,7 @@ export function NextTestPill() {
 export function TryItLive({ onPreset }: { onPreset: (t: string) => void }) {
   const [hint, setHint] = useState(0); const [x, setX] = useState(2);
   const presets = ["Photosynthesis", "Quadratic equations", "The water cycle"];
-  return <section className="card bento p-6" aria-label="Try it live">
+  return <section className="card bento flat-container p-6" aria-label="Try it live">
     <h3 className="text-lg font-extrabold">Try It Live</h3>
     <p className="text-sm text-ink-500">Pick a preset — your guide is generated on demand, never premade. The mini demos below are clearly-labelled samples.</p>
     <div className="mt-3 flex flex-wrap gap-2">{presets.map(p => <button key={p} className="btn-secondary" onClick={() => onPreset(p)}>{p}</button>)}</div>
@@ -33,7 +33,7 @@ export function TryItLive({ onPreset }: { onPreset: (t: string) => void }) {
 }
 export function DemoTours() {
   const [tab, setTab] = useState<"teacher" | "parent">("teacher");
-  return <section className="card bento p-6" aria-label="Demo tours">
+  return <section className="card bento flat-container p-6" aria-label="Demo tours">
     <h3 className="text-lg font-extrabold">See it in action <span className="chip">SAMPLE — read-only demo, no real data</span></h3>
     <div className="mt-3 flex gap-2"><button className={tab === "teacher" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("teacher")}>Teacher tour</button><button className={tab === "parent" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("parent")}>Parent tour</button></div>
     {tab === "teacher" ? <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm"><li>Create a class code + QR</li><li>Assign a guide or worksheet</li><li>Activate Study Mode — tabs lock, alerts appear here</li></ol>
@@ -46,7 +46,7 @@ export function ActivityHeatmap({ days }: { days: Record<string, { questionsAnsw
 }
 export function EmergencySubPlan() {
   const [topic, setTopic] = useState("");
-  return <section className="card bento p-6"><h3 className="font-extrabold">Emergency Sub Plan (45 min)</h3>
+  return <section className="card bento flat-container p-6"><h3 className="font-extrabold">Emergency Sub Plan (45 min)</h3>
     <p className="text-sm text-ink-500">Enter today&apos;s topic — students generate a guide, run Brain Dump, then Arena review. Print this packet for the sub.</p>
     <div className="mt-3 flex flex-wrap gap-2"><input className="input max-w-sm" value={topic} onChange={e => setTopic(e.target.value)} placeholder="Today's topic" aria-label="Sub plan topic" />
     <button className="btn-primary" onClick={() => window.print()}>Print packet</button></div>

@@ -48,8 +48,8 @@ module.exports = {
       },
       keyframes: {
         "fade-up": {
-          "0%": { opacity: "0", transform: "translateY(10px)" },
-          "100%": { opacity: "1", transform: "translateY(0)" },
+          "0%": { opacity: "0", transform: "translateY(12px)" },
+          "100%": { opacity: "1", transform: "none" },
         },
         pop: {
           "0%": { opacity: "0", transform: "scale(0.96)" },
@@ -88,7 +88,7 @@ module.exports = {
         },
       },
       animation: {
-        "fade-up": "fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both",
+        "fade-up": "fade-up 240ms cubic-bezier(0.16, 1, 0.3, 1) both",
         pop: "pop 0.25s cubic-bezier(0.22, 1, 0.36, 1) both",
         float: "float 5s ease-in-out infinite",
         shimmer:

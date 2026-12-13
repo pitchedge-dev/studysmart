@@ -5447,7 +5447,7 @@ export default function Home() {
       )}
       {/* Top navigation bar — the section navigation for the whole app */}
       <header className="sticky top-0 z-50 border-b border-ink-100/70 bg-white/90 backdrop-blur-lg">
-        <div className="mx-auto flex max-w-5xl flex-nowrap items-center gap-2 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex w-full max-w-[1440px] flex-nowrap items-center gap-1.5 px-3 py-3 sm:px-4 xl:gap-2">
           <button
             type="button"
             onClick={() => goToSection("generate")}
@@ -5461,7 +5461,7 @@ export default function Home() {
               <span className="block text-lg font-extrabold leading-tight tracking-tight sm:text-xl">
                 Study<span className="gradient-text">SMART</span>
               </span>
-              <span className="hidden text-xs font-medium text-ink-400 lg:block">
+              <span className="hidden text-xs font-medium text-ink-400 2xl:block">
                 Learn anything, smarter — powered by AI.
               </span>
             </span>
@@ -5535,7 +5535,7 @@ export default function Home() {
               className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700"
             >
               <User className="h-3.5 w-3.5" />
-              <span className="max-w-16 truncate sm:max-w-24">
+              <span className="max-w-20 truncate" title={user ? (profile?.display_name ?? "Account") : "Sign in"}>
                 {user ? (profile?.display_name ?? "Account") : "Sign in"}
               </span>
               {/* Site version (Wave 6): once the switcher is unlocked,

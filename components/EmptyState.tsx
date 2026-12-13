@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import SpotlightCard from "./SpotlightCard";
 
 /**
  * Onboarding empty state (Notion pattern, without premade content):
@@ -49,11 +50,11 @@ export function QuickStart({ title, cards }: { title: string; cards: { icon: Rea
       <h3 className="text-base font-extrabold tracking-tight text-ink-900">{title}</h3>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         {cards.slice(0, 3).map((c) => (
-          <button key={c.label} type="button" onClick={c.onAction} className="rounded-2xl border border-ink-100 bg-white p-4 text-left shadow-sm transition hover:border-brand-300 hover:shadow">
+          <SpotlightCard key={c.label} className="rounded-2xl"><button type="button" onClick={c.onAction} className="h-full w-full rounded-2xl border border-ink-100 bg-white p-4 text-left shadow-sm transition hover:border-brand-300 hover:shadow">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white">{c.icon}</span>
             <span className="mt-3 block font-extrabold text-ink-900">{c.label}</span>
             <span className="mt-1 block text-sm text-ink-500">{c.hint}</span>
-          </button>
+          </button></SpotlightCard>
         ))}
       </div>
     </div>
