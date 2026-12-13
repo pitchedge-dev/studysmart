@@ -1,5 +1,5 @@
-import {playNaturalVoice} from "@/lib/naturalVoice";
 "use client";
+import { playNaturalVoice } from "@/lib/naturalVoice";
 import { useEffect, useState } from "react";
 import { Volume2, CalendarClock, Sparkles } from "lucide-react";
 export function ReadAloud({ text }: { text: string }) {

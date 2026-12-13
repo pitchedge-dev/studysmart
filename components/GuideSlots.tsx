@@ -31,6 +31,7 @@ import {
   SPEECH_PAUSE_BETWEEN_SENTENCES_MS,
   splitNarrationForSpeech,
 } from "@/lib/explainerVoice";
+import { playNaturalVoice, stopNaturalVoice } from "@/lib/naturalVoice";
 import { humanizeNarration } from "@/lib/videoExplainer";
 import { announceReviewMilestone } from "@/lib/reviews";
 import {
@@ -729,6 +730,14 @@ export default function GuideSlots({
     }
   }
 
+  async function toggleCram() {
+    if (speaking) { stopNaturalVoice(); setSpeaking(false); return; }
+    setSpeaking(true);
+    const r = await playNaturalVoice(cramText().slice(0, 4000));
+    if (!r.ok) setSpeaking(false);
+    else if (r.audio) r.audio.onended = () => setSpeaking(false);
+  }
+
   function cramText(): string {
     const parts: string[] = [];
     if (result.summary) parts.push(result.summary);
@@ -741,7 +750,7 @@ export default function GuideSlots({
     return parts.filter(Boolean).join(" ");
   }
 
-
+  return (
     <div className="space-y-4">
       {/* Top bar: reading themes + pin-to-top */}
       <div className="card p-4 sm:p-5">
