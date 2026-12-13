@@ -153,6 +153,7 @@ import { ClassroomMute, ResumeBanner } from "@/components/GlobalUx";
 import PracticeWorksheet from "@/components/PracticeWorksheet";
 import { TryItLive, DemoTours, EmergencySubPlan, NextTestPill } from "@/components/Wave51Extras";
 import SectionNav from "@/components/SectionNav";
+import NewsTicker from "@/components/NewsTicker";
 import ReviewQueue, { BrainSaverDrip } from "@/components/ReviewQueue";
 import FocusTimer, { FOCUS_TIMER_STORAGE_KEY } from "@/components/FocusTimer";
 import PomodoroPill from "@/components/PomodoroPill";
@@ -5844,6 +5845,7 @@ export default function Home() {
         />
       )}
 
+      {!activeStudyMode && <NewsTicker />}
       <main
         className="mx-auto max-w-5xl px-4 sm:px-6"
         // Study Mode (Batch 4, B6): when the teacher blocked copy /

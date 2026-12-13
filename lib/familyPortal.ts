@@ -57,6 +57,7 @@ export type ChildPermissions = {
   allowFriendsAndPacts: boolean;
   allowVideoStudio: boolean;
   allowMusicStudio: boolean;
+  allowNewsTicker: boolean;
   strictHintOnly: boolean;
   /** Parent-locked age tier, or null = no lock (child's own tier). */
   lockedAgeTier: AgeTierId | null;
@@ -68,6 +69,7 @@ export const DEFAULT_CHILD_PERMISSIONS: ChildPermissions = {
   allowFriendsAndPacts: true,
   allowVideoStudio: true,
   allowMusicStudio: true,
+  allowNewsTicker: true,
   strictHintOnly: false,
   lockedAgeTier: null,
 };
@@ -135,6 +137,7 @@ export function parseChildPermissions(
     allowFriendsAndPacts: bool(row.allow_friends_and_pacts, true),
     allowVideoStudio: bool(row.allow_video_studio, true),
     allowMusicStudio: bool(row.allow_music_studio, true),
+    allowNewsTicker: bool(row.allow_news_ticker, true),
     strictHintOnly: bool(row.strict_hint_only, false),
     lockedAgeTier: AGE_TIERS.some((t) => t.id === tier)
       ? (tier as AgeTierId)
@@ -149,6 +152,7 @@ export function childPermissionsToRow(p: ChildPermissions): Record<string, unkno
     allow_friends_and_pacts: p.allowFriendsAndPacts,
     allow_video_studio: p.allowVideoStudio,
     allow_music_studio: p.allowMusicStudio,
+    allow_news_ticker: p.allowNewsTicker,
     strict_hint_only: p.strictHintOnly,
     locked_age_tier: p.lockedAgeTier,
   };
@@ -165,6 +169,7 @@ export function normalizeChildPermissions(input: unknown): ChildPermissions {
     allowFriendsAndPacts: bool(o.allowFriendsAndPacts, true),
     allowVideoStudio: bool(o.allowVideoStudio, true),
     allowMusicStudio: bool(o.allowMusicStudio, true),
+    allowNewsTicker: bool(o.allowNewsTicker, true),
     strictHintOnly: bool(o.strictHintOnly, false),
     lockedAgeTier: AGE_TIERS.some((t) => t.id === tier)
       ? (tier as AgeTierId)

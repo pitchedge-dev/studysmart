@@ -475,6 +475,7 @@ const PERMISSION_ROWS: Array<{
   { key: "allowFriendsAndPacts", label: "Friends & Study Pacts", plain: "Turn off to hide Friends and study pacts." },
   { key: "allowVideoStudio", label: "Video Studio", plain: "Turn off to hide the video tools." },
   { key: "allowMusicStudio", label: "Music Studio", plain: "Turn off to hide Music Studio." },
+  { key: "allowNewsTicker", label: "Allow Daily Student News Ticker", plain: "School-safe current events ticker on their dashboard. On by default." },
   { key: "strictHintOnly", label: "Strict hint-only homework help", plain: "The homework helper gives hints only — it never reveals a final answer, even if asked." },
 ];
 
