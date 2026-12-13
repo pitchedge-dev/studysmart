@@ -26,6 +26,7 @@ import {
 import { eyebrowForScene, styledFrameAt } from "@/lib/videoStyle";
 import { VideoAudioEngine } from "@/lib/videoAudio";
 import { ExplainerCharacterArt, ExplainerSetArt } from "@/components/ExplainerArt";
+import {playNaturalVoice,stopNaturalVoice} from "@/lib/naturalVoice";
 
 /**
  * ExplainerPlayer — shared player for the Video Studio (Batch 3,
@@ -190,28 +191,7 @@ export default function ExplainerPlayer({
   // voiceschanged never fires (some headless browsers), stop
   // waiting after a short delay so the voice row can say honestly
   // that there are no voices instead of "loading" forever.
-  useEffect(() => {
-    if (!("speechSynthesis" in window)) {
-      setSpeechSupported(false);
-      return;
-    }
-    const load = () => {
-      const list = window.speechSynthesis.getVoices();
-      setVoices(list);
-      if (list.length > 0) setVoicesReady(true);
-    };
-    load();
-    const onChanged = () => {
-      load();
-      setVoicesReady(true);
-    };
-    window.speechSynthesis.addEventListener("voiceschanged", onChanged);
-    const fallback = window.setTimeout(() => setVoicesReady(true), 1500);
-    return () => {
-      window.speechSynthesis.removeEventListener("voiceschanged", onChanged);
-      window.clearTimeout(fallback);
-    };
-  }, []);
+  useEffect(()=>{setSpeechSupported(true);setVoicesReady(true);},[]);
 
   function stopTimers() {
     if (sceneTimerRef.current !== null) window.clearTimeout(sceneTimerRef.current);
@@ -228,52 +208,14 @@ export default function ExplainerPlayer({
       window.clearTimeout(speechGapRef.current);
       speechGapRef.current = null;
     }
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopNaturalVoice();
   }
 
   function speakText(text: string, rate: number) {
-    if (!("speechSynthesis" in window)) {
-      setVoiceNote("This browser has no speech synthesis, so the video plays silently — the captions still show the narration.");
-      return;
-    }
-    // Speak one sentence at a time with a real beat between them
-    // (Wave 17 Job 2): a single long utterance is read as a flat
-    // run-on, and on Chrome a long utterance can stall outright —
-    // chunking is what makes the narration breathe like a person
-    // talking. Each chunk is its own utterance, chained onend
-    // with a 300ms gap; the session token is what stops the chain
-    // when the student pauses or the scene changes.
-    stopSpeech();
-    const session = speechSessionRef.current + 1;
-    speechSessionRef.current = session;
-    const chunks = splitNarrationForSpeech(text);
-    if (chunks.length === 0) return;
-    const voice = voiceRef.current;
-    const settings = naturalVoiceSettings(voice);
-    const speakChunk = (index: number) => {
-      if (speechSessionRef.current !== session) return;
-      if (index >= chunks.length) return;
-      const utter = new SpeechSynthesisUtterance(chunks[index]);
-      if (voice) utter.voice = voice;
-      // Playback speed multiplies the voice's own natural pace (1×
-      // for a natural voice — slowing it would make it sound less
-      // human).
-      utter.rate = rate * settings.rate;
-      utter.pitch = settings.pitch;
-      utter.onend = () => {
-        if (speechSessionRef.current !== session) return;
-        if (index + 1 >= chunks.length) return;
-        speechGapRef.current = window.setTimeout(
-          () => speakChunk(index + 1),
-          SPEECH_PAUSE_BETWEEN_SENTENCES_MS
-        );
-      };
-      // An error on one chunk ends the chain quietly — the video
-      // keeps playing and the captions carry the narration.
-      utter.onerror = () => undefined;
-      window.speechSynthesis.speak(utter);
-    };
-    speakChunk(0);
+    stopSpeech();const session=speechSessionRef.current+1;speechSessionRef.current=session;
+    const chunks=splitNarrationForSpeech(text);let i=0;
+    const next=async()=>{if(speechSessionRef.current!==session||i>=chunks.length)return;const r=await playNaturalVoice(chunks[i],rate);if(!r.ok){setVoiceNote(r.error||"Natural voice unavailable — captions shown, no robotic voice.");return;}setVoiceNote(null);if(r.audio)r.audio.onended=()=>{i++;speechGapRef.current=window.setTimeout(next,SPEECH_PAUSE_BETWEEN_SENTENCES_MS)};};
+    void next();
   }
 
   function speakScene(index: number, rate: number) {

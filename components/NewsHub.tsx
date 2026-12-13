@@ -5,12 +5,14 @@ import { Volume2,Play,Pause,BookOpen,Video,Images,Gamepad2,HelpCircle,Graduation
 import { articleFor,quizFor,spotLieFor,vocabFor,type NewsStory } from "@/lib/news";
 import { AGE_TIERS,type AgeTierId } from "@/lib/ageTier";
 import { authedFetch } from "@/lib/authedFetch";
+import MotionPlayer from "@/components/MotionPlayer";
+import {playNaturalVoice} from "@/lib/naturalVoice";
 const TABS=[["read","Read",BookOpen],["watch","Watch",Video],["images","Images",Images],["play","Play",Gamepad2],["quiz","Quiz +50 XP",HelpCircle]] as const;
 export default function NewsHub({story,others}:{story:NewsStory;others:NewsStory[]}){
  const [tab,setTab]=useState<string>("read");const [tier,setTier]=useState<AgeTierId>("middle");
  useEffect(()=>{try{const t=localStorage.getItem("studysmart-age-tier");if(t)setTier(t as AgeTierId)}catch{}},[]);
  const article=useMemo(()=>articleFor(story,tier),[story,tier]);const vocab=vocabFor(story);const quiz=useMemo(()=>quizFor(story,others),[story,others]);
- const speak=(text:string)=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.rate=.95;speechSynthesis.speak(u)}catch{}};
+ const speak=(text:string)=>{void playNaturalVoice(text)};
  const [assignMsg,setAssignMsg]=useState("");
  async function assign(){setAssignMsg("Creating bell-ringer…");try{const r=await authedFetch("/api/bell-ringer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lessonSummary:`${story.title}. ${story.summary}`,className:"Current Events",ageTier:tier})});const d=await r.json();setAssignMsg(d.questions?`Bell-ringer ready: ${d.questions.map((q:any)=>q.question).join(" · ")}`:(d.error||"Could not create bell-ringer."))}catch{setAssignMsg("Could not reach server.")}}
  return <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
@@ -44,18 +46,7 @@ function ReadTab({article,vocab,tier,setTier,speak}:any){
  <div className="prose mt-4 max-w-none whitespace-pre-wrap leading-8 text-ink-800">{parts}</div>
  <h3 className="mt-6 font-extrabold">Key Vocabulary</h3><div className="mt-2 grid gap-2 sm:grid-cols-2">{vocab.map((v:any)=><button key={v.term} onClick={()=>setOpen(v.term)} className="rounded-2xl border border-ink-100 p-3 text-left"><strong>{v.term}</strong> <span className="text-ink-400">({v.pronunciation})</span><span className="block text-sm text-ink-500">{v.definition}</span></button>)}</div></div>;
 }
-function WatchTab({story,speak}:any){
- const scenes=[story.title,story.summary,"Why it matters: evidence, checking, and better questions.","What next? Follow-up work confirms, refines, or challenges the first report."];
- const [i,setI]=useState(0);const [playing,setPlaying]=useState(false);const timer=useRef<any>(null);
- useEffect(()=>()=>{clearInterval(timer.current);try{speechSynthesis.cancel()}catch{}},[]);
- function play(){if(playing){setPlaying(false);clearInterval(timer.current);try{speechSynthesis.cancel()}catch{}return}setPlaying(true);setI(0);speak(scenes.join(" "));timer.current=setInterval(()=>setI(v=>{if(v>=scenes.length-1){clearInterval(timer.current);setPlaying(false);return v}return v+1}),9000);}
- return <div><div className="relative aspect-video overflow-hidden rounded-3xl bg-slate-950 text-white">
-  <div className="absolute inset-0 opacity-40" style={{background:"radial-gradient(circle at 25% 30%,#4f46e5,transparent 45%),radial-gradient(circle at 80% 70%,#0ea5e9,transparent 45%)"}}/>
-  <div key={i} className="news-scene absolute inset-0 flex flex-col items-center justify-center p-8 text-center"><p className="text-xs font-extrabold uppercase tracking-widest text-sky-300">{story.category} · Scene {i+1}/4</p><p className="mt-3 max-w-2xl text-xl font-extrabold leading-snug sm:text-3xl">{scenes[i]}</p></div>
-  <p className="absolute inset-x-0 bottom-0 bg-black/70 p-3 text-center text-sm font-bold">{scenes[i]}</p></div>
- <div className="mt-3 flex items-center gap-3"><button className="btn-primary" onClick={play}>{playing?<Pause className="h-4 w-4"/>:<Play className="h-4 w-4"/>}{playing?"Pause":"Play 36-second explainer"}</button><span className="text-sm text-ink-500">Animated explainer with browser voiceover + burned-in captions (not a pre-rendered video file).</span></div>
- <style jsx>{`.news-scene{animation:zoom 9s ease-out}@keyframes zoom{from{transform:scale(1.06);opacity:.4}to{transform:scale(1);opacity:1}}`}</style></div>;
-}
+function WatchTab({story}:any){const scenes=[story.title,story.summary,"Why it matters: evidence, checking, and better questions.","What next? Follow-up work confirms, refines, or challenges the first report."];return <MotionPlayer title={story.category} scenes={scenes}/>}
 function ImagesTab({story}:any){
  const imgs=story.images?.length?story.images:(story.imageUrl?[{url:story.imageUrl,caption:story.title}]:[]);
  if(!imgs.length)return <div><p className="font-bold">Source image</p><p className="mt-2 text-ink-500">This source feed did not provide a reusable image. View the original article for its verified photos and diagrams — we do not substitute stock or AI images.</p><a className="btn-primary mt-4 inline-flex" href={story.sourceUrl} target="_blank" rel="noreferrer">View images at {story.source} ↗</a>

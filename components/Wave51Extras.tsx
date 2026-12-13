@@ -1,8 +1,9 @@
+import {playNaturalVoice} from "@/lib/naturalVoice";
 "use client";
 import { useEffect, useState } from "react";
 import { Volume2, CalendarClock, Sparkles } from "lucide-react";
 export function ReadAloud({ text }: { text: string }) {
-  return <button type="button" aria-label="Read aloud" title="Read aloud" className="btn-ghost" onClick={() => { try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/[$#*_`]/g, ""))); } catch {} }}><Volume2 className="h-4 w-4" /></button>;
+  return <button type="button" aria-label="Read aloud" title="Read aloud" className="btn-ghost" onClick={() => void playNaturalVoice(text.replace(/[$#*_`]/g, ""))}><Volume2 className="h-4 w-4" /></button>;
 }
 export function NextTestPill() {
   const [label, setLabel] = useState("");

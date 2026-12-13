@@ -691,7 +691,7 @@ export default function GuideSlots({
   }, [theme]);
 
   useEffect(() => {
-    setSpeechSupported("speechSynthesis" in window);
+    setSpeechSupported(true);
     return () => {
       cramSessionRef.current += 1;
       if (cramGapRef.current !== null) {
@@ -699,7 +699,7 @@ export default function GuideSlots({
         cramGapRef.current = null;
       }
       try {
-        window.speechSynthesis?.cancel();
+        stopNaturalVoice();
       } catch {
         // Ignore.
       }
@@ -741,66 +741,7 @@ export default function GuideSlots({
     return parts.filter(Boolean).join(" ");
   }
 
-  function toggleCram() {
-    if (!("speechSynthesis" in window)) {
-      setSpeechSupported(false);
-      return;
-    }
-    // Stop: invalidate the session so no chained sentence speaks
-    // after the student pauses, clear the pending gap timer, and
-    // cancel the utterance queue.
-    if (speaking) {
-      cramSessionRef.current += 1;
-      if (cramGapRef.current !== null) {
-        window.clearTimeout(cramGapRef.current);
-        cramGapRef.current = null;
-      }
-      window.speechSynthesis.cancel();
-      setSpeaking(false);
-      return;
-    }
-    const text = cramText();
-    if (!text.trim()) return;
-    // Same human delivery as the explainer narration (Wave 17
-    // Job 2): humanized text, best available voice at its natural
-    // pace, one sentence at a time with a real beat between ideas —
-    // not one flat default-voice run-on.
-    const chunks = splitNarrationForSpeech(humanizeNarration(text));
-    if (chunks.length === 0) return;
-    const voice = pickBestVoice(window.speechSynthesis.getVoices());
-    const settings = naturalVoiceSettings(voice);
-    const session = cramSessionRef.current + 1;
-    cramSessionRef.current = session;
-    const speakChunk = (index: number) => {
-      if (cramSessionRef.current !== session) return;
-      if (index >= chunks.length) {
-        setSpeaking(false);
-        return;
-      }
-      const utter = new SpeechSynthesisUtterance(chunks[index]);
-      if (voice) utter.voice = voice;
-      utter.rate = settings.rate;
-      utter.pitch = settings.pitch;
-      utter.onend = () => {
-        if (cramSessionRef.current !== session) return;
-        if (index + 1 >= chunks.length) {
-          setSpeaking(false);
-          return;
-        }
-        cramGapRef.current = window.setTimeout(
-          () => speakChunk(index + 1),
-          SPEECH_PAUSE_BETWEEN_SENTENCES_MS
-        );
-      };
-      utter.onerror = () => setSpeaking(false);
-      window.speechSynthesis.speak(utter);
-    };
-    window.speechSynthesis.cancel();
-    speakChunk(0);
-    setSpeaking(true);
-  }
 
-  return (
     <div className="space-y-4">
       {/* Top bar: reading themes + pin-to-top */}
       <div className="card p-4 sm:p-5">
