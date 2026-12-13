@@ -13,6 +13,7 @@ import {
   Crosshair,
   Crown,
   Eye,
+  Feather,
   FlaskConical,
   Gauge,
   Globe,
@@ -58,7 +59,7 @@ import type { NavLabels } from "./ageLabels";
  * Nav bar (Dec 5 nav rework, Wave 5): the nav is data-driven —
  * NAV_GROUPS below is rendered by components/SectionNav.tsx
  * (desktop, lg+) and the hamburger menu in app/page.tsx (mobile).
- * Seven top-level groups, with subheadings inside the dropdowns:
+ * Eight top-level groups, with subheadings inside the dropdowns:
  *
  *   Study Hub     → Study Hub + its on-hub tools (Study Buddy,
  *                    Focus Timer, Panic Mode, Syllabus Scanner,
@@ -157,7 +158,7 @@ export type NavItem = {
   icon: LucideIcon;
   subheading?: string;            // small-caps heading rendered above this item in dropdowns
   section?: SectionId;            // section to open (omit for href/account-only items)
-  href?: string;                  // real route: ONLY "/school-admin", "/schools", or "/school-admin?tab=<valid tab id>"
+  href?: string;                  // real route: ONLY "/school-admin", "/schools", "/founder", or "/school-admin?tab=<valid tab id>"
   homeworkTool?: HomeworkToolId;  // (section must be "homework")
   arenaSetup?: ArenaSetup;        // (section must be "arena")
   anchor?: string;                // element id to scroll to after landing (section must be set)
@@ -337,6 +338,14 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: Users,
     items: [
       { key: "friends", label: "Friends", icon: Users, section: "friends" },
+    ],
+  },
+  {
+    id: "founder",
+    label: "Founder's Story",
+    icon: Feather,
+    items: [
+      { key: "founder-story", label: "Founder's Story", icon: Feather, href: "/founder" },
     ],
   },
   {

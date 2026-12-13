@@ -49,10 +49,10 @@ const isPlain = (i: (typeof ALL_ITEMS)[number]) =>
   i.href === undefined &&
   i.accountSection === undefined;
 
-check("seven top-level groups in the spec order", () => {
+check("eight top-level groups in the spec order", () => {
   assert.deepStrictEqual(
     NAV_GROUPS.map((g) => g.id),
-    ["study-hub", "learn", "homework", "play", "friends", "teacher", "you"],
+    ["study-hub", "learn", "homework", "play", "friends", "founder", "teacher", "you"],
   );
 });
 
@@ -124,14 +124,14 @@ check("subheadings non-empty, contiguous per group; only the first item may lack
   }
 });
 
-check("href values are only /school-admin, /schools, or /school-admin?tab=<valid tab>", () => {
+check("href values are only /school-admin, /schools, /founder, or /school-admin?tab=<valid tab>", () => {
   const validTabs = new Set([
     "schedule", "tracker", "ai", "tasks", "lounge", "plan",
     "teaching", "alerts", "class-tools", "assignment-builder",
   ]);
   for (const i of ALL_ITEMS) {
     if (i.href === undefined) continue;
-    if (i.href === "/school-admin" || i.href === "/schools") continue;
+    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder") continue;
     const m = /^\/school-admin\?tab=([a-z-]+)$/.exec(i.href);
     assert.ok(m, `${i.key}: invalid href ${i.href}`);
     assert.ok(validTabs.has(m[1]), `${i.key}: unknown school-admin tab ${m[1]}`);

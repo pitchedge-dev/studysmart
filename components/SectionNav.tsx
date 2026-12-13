@@ -235,10 +235,10 @@ export default function SectionNav({
       aria-label="Sections"
       className="hidden border-t border-ink-100/80 lg:block"
     >
-      {/* Six headings now fit without scrolling, so no overflow-x
+      {/* Eight headings fit on one row at 1366px (tight lg padding) without scrolling, so no overflow-x
           here — an overflow container would clip the dropdown panels
           below. */}
-      <div className="mx-auto flex max-w-5xl items-center gap-1 px-4 py-1.5 sm:px-6">
+      <div className="mx-auto flex max-w-5xl flex-nowrap items-center gap-0.5 px-4 py-1.5 sm:px-6 xl:gap-1">
         {visibleGroups.map((group) => {
           const GroupIcon = group.icon;
           // Single-item groups are a direct button, not a dropdown.
@@ -247,7 +247,7 @@ export default function SectionNav({
             const Icon = item.icon;
             const isCurrent =
               isPlainNavItem(item) && section === item.section;
-            const className = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-2.5 text-sm font-semibold transition ${
+            const className = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2.5 xl:px-2.5 text-sm font-semibold transition ${
               isCurrent
                 ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100"
                 : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
@@ -320,7 +320,7 @@ export default function SectionNav({
                 aria-haspopup="true"
                 aria-expanded={isOpen}
                 aria-current={groupActive ? "page" : undefined}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-2.5 text-sm font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2.5 xl:px-2.5 text-sm font-semibold transition ${
                   groupActive
                     ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100"
                     : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
