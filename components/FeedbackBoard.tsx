@@ -97,7 +97,7 @@ function SuggestionCard({ row }: { row: FeedbackRow }) {
           {row.triage_implementation}
         </p>
       ) : null}
-      <p className="mt-2 text-xs text-ink-300">
+      <p className="mt-2 text-xs text-ink-500 dark:text-ink-300">
         {new Date(row.created_at).toLocaleDateString(undefined, {
           year: "numeric",
           month: "short",
