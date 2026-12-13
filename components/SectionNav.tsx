@@ -346,7 +346,7 @@ export default function SectionNav({
                   <div
                     role="menu"
                     aria-label={groupLabel}
-                    className="overflow-hidden rounded-2xl border border-ink-100 bg-white py-1.5 shadow-lg"
+                    className="max-h-[calc(100dvh-9rem)] overflow-y-auto overscroll-contain rounded-2xl border border-ink-100 bg-white py-1.5 shadow-lg"
                   >
                     {group.items.map((item, index) => {
                       const Icon = item.icon;

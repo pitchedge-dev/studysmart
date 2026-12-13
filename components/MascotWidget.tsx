@@ -276,7 +276,7 @@ export default function MascotWidget({
             <p className="mt-0.5 text-sm font-medium text-ink-500">{display.blurb}</p>
           )}
           <p className="mt-1 text-xs font-semibold text-ink-400">
-            {balance.toLocaleString()} XP · {shownStreak}-day streak
+            {userId ? `${balance.toLocaleString()} XP · ${shownStreak}-day streak` : "Sign in to start your streak"}
             {next && !dead ? ` · ${remaining} XP to ${next.tier}` : dead || !userId || (eggActive && egg && !egg.hatched) ? "" : " · Top tier reached!"}
           </p>
           {eggActive && egg && egg.hatched && !dead && (

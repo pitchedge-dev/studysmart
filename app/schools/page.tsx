@@ -62,7 +62,7 @@ export default function SchoolsPage() {
         <h2 className="text-xl font-bold tracking-tight">School Plan pricing</h2>
         <p className="mt-2 text-3xl font-bold tracking-tight">
           ${SCHOOL_PRICE_MONTHLY_USD}/month{" "}
-          <span className="text-base font-semibold text-ink-500">or ${SCHOOL_PRICE_YEARLY_USD}/year</span>
+          <span className="text-base font-semibold text-ink-500">or ${SCHOOL_PRICE_YEARLY_USD.toLocaleString()}/year</span>
         </p>
         <p className="mt-1 text-sm leading-relaxed text-ink-600">
           The first 10 schools lock the ${SCHOOL_PRICE_MONTHLY_USD}/month rate permanently. After the Founding 10,
