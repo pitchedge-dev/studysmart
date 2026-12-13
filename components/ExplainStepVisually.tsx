@@ -30,7 +30,7 @@ import type { AgeTierId } from "@/lib/ageTier";
  * checker's text hint, and a repeat tap on the same step is
  * served from the session cache (rule + step pattern + numbers).
  *
- * Narration is ONLY the browser's built-in speechSynthesis voice
+ * Narration is the natural neural voice (ExplainerPlayer)
  * inside ExplainerPlayer — no recorded voice, no server TTS —
  * and the copy under the player says exactly that.
  */
@@ -170,8 +170,7 @@ export default function ExplainStepVisually({
           <ExplainerPlayer title={video.title} scenes={video.scenes} />
           <span className="mt-1.5 block text-xs text-ink-500">
             Captions are on. Narration is your browser&apos;s built-in
-            speechSynthesis voice only — no recorded voice; if this
-            device has no voices, the video plays silently and the
+            natural neural voice; if voice is busy, captions show the
             captions carry it.
           </span>
         </span>

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { AudioLines, Mic } from "lucide-react";
+import { playNaturalVoice } from "@/lib/naturalVoice";
 
 function normalize(value: string) {
   return value
@@ -31,18 +32,7 @@ export default function Pronunciation({
     (typeof navigator !== "undefined" ? navigator.language : "") ||
     "en-US";
 
-  function speak() {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      setError("Your browser does not support spoken audio.");
-      return;
-    }
-    setError(null);
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(term);
-    utterance.lang = lang;
-    utterance.rate = 0.9;
-    window.speechSynthesis.speak(utterance);
-  }
+  async function speak() { setError(null); const r=await playNaturalVoice(term,0.9); if(!r.ok) setError(r.error||"Natural voice unavailable."); }
 
   function listen() {
     if (typeof window === "undefined") return;

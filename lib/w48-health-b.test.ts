@@ -62,17 +62,17 @@ async function main() {
   assert.deepEqual(
     FOUNDER_PREVIEW_STATES.map((s) => [s.id, s.route]),
     [
-      ["free", "/"],
-      ["scholar", "/"],
-      ["family-child", "/"],
+      ["free", "/study-hub"],
+      ["scholar", "/study-hub"],
+      ["family-child", "/study-hub"],
       ["parent", "/parent-portal"],
-      ["teacher", "/school-admin"],
-      ["admin", "/school-admin/executive"],
-      ["tech", "/school-admin/tech"],
+      ["teacher", "/teacher"],
+      ["admin", "/school-admin"],
+      ["tech", "/tech-portal"],
     ],
   );
   assert.ok(FOUNDER_PREVIEW_COOKIE.length > 0);
-  assert.equal(routeForPreviewState("tech"), "/school-admin/tech");
+  assert.equal(routeForPreviewState("tech"), "/tech-portal");
   assert.equal(parsePreviewCookie("teacher"), "teacher");
   assert.equal(parsePreviewCookie("superadmin"), null);
   assert.equal(parsePreviewCookie(""), null);

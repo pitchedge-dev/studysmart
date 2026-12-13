@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import Calculator from "./Calculator";
 import ExplainStepVisually from "./ExplainStepVisually";
+import { playNaturalVoice } from "@/lib/naturalVoice";
 import { formatCitation, CITATION_STYLES, type CitationSource, type CitationStyle } from "@/lib/citationBuilder";
 import { convertUnits, UNIT_TABLE, type UnitCategory } from "@/lib/sightReading";
 import { formatNumber, lineOfBestFit } from "@/lib/calculator";
@@ -408,16 +409,7 @@ function RoleplayTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [heard, setHeard] = useState<string | null>(null);
   const call = useExtraCall(ageTier);
 
-  function speak(text: string, lang: string) {
-    if (!("speechSynthesis" in window)) { setHeard("Speech playback isn't available in this browser."); return; }
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = lang;
-    setSpeaking(text);
-    utter.onend = () => setSpeaking(null);
-    utter.onerror = () => setSpeaking(null);
-    window.speechSynthesis.speak(utter);
-  }
+  async function speak(text: string, _lang: string) { setSpeaking(text); const r=await playNaturalVoice(text); if(!r.ok){setHeard(r.error||"Natural voice unavailable.");setSpeaking(null);} else if(r.audio) r.audio.onended=()=>setSpeaking(null); }
 
   function listen(expected: string, lang: string) {
     const SR = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition

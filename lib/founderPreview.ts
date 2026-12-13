@@ -47,13 +47,13 @@ export type FounderPreviewState = {
  * plan. Parent / teacher / admin / tech land on their portals.
  */
 export const FOUNDER_PREVIEW_STATES: readonly FounderPreviewState[] = [
-  { id: "free", label: "Free", route: "/", description: "Free-plan student home" },
-  { id: "scholar", label: "Scholar", route: "/", description: "Scholar-plan student home" },
-  { id: "family-child", label: "Family Child", route: "/", description: "Family-plan child home" },
+  { id: "free", label: "Free", route: "/study-hub", description: "Free-plan student home" },
+  { id: "scholar", label: "Scholar", route: "/study-hub", description: "Scholar-plan student home" },
+  { id: "family-child", label: "Family Child", route: "/study-hub", description: "Family-plan child home" },
   { id: "parent", label: "Parent", route: "/parent-portal", description: "Parent Portal" },
-  { id: "teacher", label: "Teacher", route: "/school-admin", description: "Teacher / school-admin home" },
-  { id: "admin", label: "Admin", route: "/school-admin/executive", description: "School administration executive view" },
-  { id: "tech", label: "Tech", route: "/school-admin/tech", description: "Tech department view" },
+  { id: "teacher", label: "Teacher", route: "/teacher", description: "Teacher / school-admin home" },
+  { id: "admin", label: "Admin", route: "/school-admin", description: "School administration executive view" },
+  { id: "tech", label: "Tech", route: "/tech-portal", description: "Tech department view" },
 ] as const;
 
 export function isFounderPreviewState(

@@ -780,35 +780,9 @@ export default function ExplainerPlayer({
           voice changes the voice of the next scene's narration
           (voiceRef is read fresh for every utterance). */}
       <div className="flex flex-wrap items-center gap-2 bg-ink-950 px-4 pb-3">
-        <span className="text-xs font-bold text-white/70">Voice:</span>
-        {voiceRow.kind === "choice" ? (
-          <select
-            id="explainer-voice"
-            value={voiceName ?? ""}
-            onChange={(e) => setVoiceName(e.target.value || null)}
-            className="max-w-full rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white"
-            aria-label="Narration voice"
-          >
-            <option value="">Best voice (auto)</option>
-            {voiceRow.voices.map((v) => (
-              <option key={v.name} value={v.name}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-        ) : voiceRow.kind === "single" ? (
-          <span className="text-xs font-bold text-white">
-            {voiceRow.voice.name} — the only voice on this device
-          </span>
-        ) : (
-          <span className="text-xs font-medium text-white/70">
-            {voiceRow.kind === "unsupported"
-              ? "This browser has no speech synthesis, so the video plays silently — the captions still show the narration."
-              : voiceRow.kind === "none"
-                ? "No voices on this device — the video plays silently, captions still show the narration."
-                : "Loading voices…"}
-          </span>
-        )}
+        <span className="text-xs font-bold text-white/70">Voice: Natural neural voice</span>
+        {playing&&<span className="eq-bars text-emerald-300" aria-label="Voice playing"><i/><i/><i/><i/></span>}
+        {voiceNote&&<span className="text-xs font-semibold text-amber-200">{voiceNote}</span>}
       </div>
 
       {/* Progress + chapters */}

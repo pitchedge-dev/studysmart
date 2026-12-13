@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Ear, Loader2, Mic, Volume2 } from "lucide-react";
+import { playNaturalVoice, stopNaturalVoice } from "@/lib/naturalVoice";
 
 /**
  * Walk-to-School voice-only oral quiz (Batch 3, item 19).
@@ -62,18 +63,11 @@ export default function WalkQuiz({ questions }: { questions: WalkQuestion[] }) {
       } catch {
         // Already stopped.
       }
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      stopNaturalVoice();
     };
   }, []);
 
-  function speak(text: string) {
-    if (!("speechSynthesis" in window)) {
-      setNote("This browser has no speech synthesis, so questions are shown as text instead.");
-      return;
-    }
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
-  }
+  async function speak(text: string) { const r=await playNaturalVoice(text); if(!r.ok) setNote(r.error||"Natural voice unavailable — questions shown as text."); }
 
   function listen() {
     const Ctor = getRecognitionCtor();

@@ -3,6 +3,7 @@ import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import FounderPreviewBar from "@/components/FounderPreviewBar";
+import FounderPreviewProvider from "@/components/FounderPreviewContext";
 import GlobalUx from "@/components/GlobalUx";
 import { SITE_URL, SITE_TITLE, SITE_DESCRIPTION, jsonLdGraph } from "@/lib/seo";
 import { ogImageUrl } from "@/lib/og";
@@ -42,7 +43,7 @@ export default function RootLayout({
       <body className="min-h-screen font-sans text-ink-900 antialiased">
         <script type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph()) }} />
-        {children}
+        <FounderPreviewProvider>{children}</FounderPreviewProvider>
         <GlobalUx /><SpotlightTour /><FounderPreviewBar />
         <Analytics />
         <SpeedInsights />

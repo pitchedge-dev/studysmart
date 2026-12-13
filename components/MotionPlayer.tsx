@@ -18,7 +18,7 @@ export default function MotionPlayer({title,scenes}:{title:string;scenes:string[
  }raf=requestAnimationFrame(draw)};raf=requestAnimationFrame(draw);return()=>cancelAnimationFrame(raf)},[playing,scenes,title]);
  async function playScene(i:number){sceneRef.current=i;setScene(i);start.current=performance.now();setPlaying(true);
   const r=await playNaturalVoice(scenes[i],speed);if(!r.ok)setNote(r.error||"Natural voice unavailable — captions shown, no robotic voice.");
-  else setNote("");if(r.audio)r.audio.onended=()=>{if(i+1<scenes.length)playScene(i+1);else setPlaying(false)};}
+  else setNote("");if(!r.ok){setTimeout(()=>{if(i+1<scenes.length)playScene(i+1);else setPlaying(false)},9000/speed);}if(r.audio)r.audio.onended=()=>{if(i+1<scenes.length)playScene(i+1);else setPlaying(false)};}
  function toggle(){if(playing){stopNaturalVoice();setPlaying(false)}else playScene(scene)}
  return <div><div className="relative overflow-hidden rounded-3xl bg-slate-950"><canvas ref={canvas} width={960} height={540} className="aspect-video w-full"/>
  {cap&&<p className="absolute inset-x-0 bottom-0 bg-black/75 p-3 text-center text-sm font-bold text-white">{scenes[scene]}</p>}</div>
@@ -27,5 +27,5 @@ export default function MotionPlayer({title,scenes}:{title:string;scenes:string[
  <input aria-label="Scrub scene" type="range" min={0} max={scenes.length-1} value={scene} onChange={e=>{stopNaturalVoice();setPlaying(false);sceneRef.current=+e.target.value;setScene(+e.target.value)}}/>
  <button className="btn-secondary" onClick={()=>setCap(!cap)}>Captions {cap?"on":"off"}</button>
  <select aria-label="Speed" className="input" value={speed} onChange={e=>setSpeed(+e.target.value)}><option value={0.75}>0.75×</option><option value={1}>1×</option><option value={1.25}>1.25×</option><option value={1.5}>1.5×</option></select>
- <span className="text-xs text-ink-500">60fps motion • natural neural voice • captions</span></div></div>;
+ {playing&&<span className="eq-bars text-indigo-500" aria-label="Voice playing"><i/><i/><i/><i/></span>}<span className="text-xs text-ink-500">60fps motion • natural neural voice • captions</span></div></div>;
 }

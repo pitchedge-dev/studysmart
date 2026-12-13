@@ -21,6 +21,7 @@ import {
   previewBadgeLabel,
   type FounderPreviewStateId,
 } from "@/lib/founderPreview";
+import { setFounderPreviewSession } from "./FounderPreviewContext";
 
 type PreviewStateResponse = {
   ok: boolean;
@@ -71,7 +72,7 @@ export default function FounderPreviewBar() {
           setBusy(false);
           return;
         }
-        setState(data.state);
+        setState(data.state); setFounderPreviewSession(data.state);
         if (data.state && data.route) {
           // Full navigation so server-rendered pages re-render for
           // the new view.
