@@ -114,7 +114,15 @@ import BookmarkletPanel from "@/components/BookmarkletPanel";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
 import ManageSubscriptionButton from "@/components/ManageSubscriptionButton";
 import LeaveReviewModal from "@/components/LeaveReviewModal";
-import RedeemCodeBox from "@/components/RedeemCodeBox";
+import RedeemCodeBox, {
+  PENDING_CONNECT_CODE_KEY,
+  clearPendingConnectCodeSession,
+  clearPendingConnectCodes,
+  readPendingConnectCode,
+  redeemCode as redeemConnectCode,
+  savePendingConnectCode,
+} from "@/components/RedeemCodeBox";
+import { detectCodePrefix } from "@/lib/familyPlan";
 import type { StyleId } from "@/lib/style";
 
 function isValidUsername(value: string): boolean {
@@ -726,6 +734,24 @@ export default function AuthModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, user?.id]);
 
+  // Wave 50 — OAuth return: the provider redirect lands back on
+  // the origin with the modal CLOSED, so the open-effect above
+  // never fires. A connect code waiting in sessionStorage (saved
+  // before the redirect, or by /connect?code=) binds now that a
+  // signed-in user exists. Gated on the session copy so ordinary
+  // page loads don't change when Scholar/class codes apply; the
+  // ref in applyAllPendingCodes dedupes against the open-effect.
+  useEffect(() => {
+    if (open || !user) return;
+    let sessionCode: string | null = null;
+    try {
+      sessionCode = sessionStorage.getItem(PENDING_CONNECT_CODE_KEY);
+    } catch { /* storage unavailable: local binder still applies */ }
+    if (!sessionCode) return;
+    void applyAllPendingCodes(user.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, user?.id]);
+
   // Wave 43 Job H — on open while signed out, show a code saved
   // pending from an earlier scan/landing in the code box, so the
   // visitor sees it is kept and will apply after sign-in.
@@ -1103,6 +1129,18 @@ export default function AuthModal({
     // honestly not-connected until a parent sets it up; this is
     // the persistence half, never a faked sign-in.)
     if (signupCodeInput.trim()) savePendingFromCodeText(signupCodeInput);
+    // Wave 50 — any pending connect code (from /connect?code=, or
+    // a family/Scholar/school code typed in the box) is saved to
+    // sessionStorage BEFORE the provider redirect, so it survives
+    // the round trip to Google and auto-redeems on return
+    // (applyAllPendingCodes). localStorage keeps its copy too.
+    const pendingConnect = readPendingConnectCode();
+    if (pendingConnect) {
+      savePendingConnectCode(pendingConnect);
+    } else if (signupCodeInput.trim()) {
+      const detected = detectCodePrefix(signupCodeInput);
+      if (detected.kind !== "unknown") savePendingConnectCode(detected.code);
+    }
     const pendingClass = readPendingClassCode(scholarStorage());
     const pendingSignup = readPendingSignupCode(scholarStorage());
     const pendingForRedirect: PendingCode | null = pendingClass
@@ -1409,6 +1447,35 @@ export default function AuthModal({
       const pendingClassBefore = readPendingClassCode(scholarStorage());
       const classOutcome = await applyPendingClassCode();
       if (classOutcome) outcomes.push(classOutcome);
+      // Wave 50 — pending connect code (/connect?code= QR, saved
+      // in sessionStorage + localStorage before sign-in / the
+      // OAuth redirect) redeems through the same /api/redeem-code
+      // flow as the Redeem box. Skipped when the Scholar/sign-up
+      // paths above already applied the very same code. The
+      // session copy is cleared on any final server answer; only
+      // a network failure keeps it (and the local copy) for the
+      // next attempt, matching pendingAfterBindAttempt's rule.
+      let connectRedirect: string | undefined;
+      const pendingConnect = readPendingConnectCode();
+      if (pendingConnect) {
+        const alreadyApplied = [pendingScholar, pendingSignup?.code]
+          .filter(Boolean)
+          .some((c) => String(c).toUpperCase() === pendingConnect.toUpperCase());
+        if (alreadyApplied) {
+          clearPendingConnectCodes();
+        } else {
+          const result = await redeemConnectCode(pendingConnect);
+          const networkError =
+            !result.ok && result.message.startsWith("Couldn't reach the server");
+          if (result.ok) {
+            clearPendingConnectCodes();
+            connectRedirect = result.redirect;
+          } else if (!networkError) {
+            clearPendingConnectCodeSession();
+          }
+          outcomes.push({ ok: result.ok, message: result.message });
+        }
+      }
       if (outcomes.length > 0) {
         // Clear a bound code from the box so a later sign-in in
         // this tab never re-applies a spent code.
@@ -1427,6 +1494,12 @@ export default function AuthModal({
           message: outcomes.map((o) => o.message).join(" "),
         });
         if (outcomes.some((o) => o.ok)) onAuthChanged();
+      }
+      // A redeemed connect code lands in its portal (parent /
+      // family / school), same as redeeming it in the Redeem box.
+      if (connectRedirect && connectRedirect !== "/") {
+        const target = connectRedirect;
+        window.setTimeout(() => { window.location.href = target; }, 900);
       }
     } finally {
       applyingPendingRef.current = false;

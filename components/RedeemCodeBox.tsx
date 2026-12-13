@@ -11,6 +11,39 @@ import { detectCodePrefix } from "@/lib/familyPlan";
 
 export const PENDING_FAMILY_CODE_KEY = "studysmart-pending-family-code-v1";
 
+/** Wave 50 — sessionStorage twin of the pending connect code.
+ *  localStorage survives a closed tab, but some browsers clear it
+ *  across the OAuth provider redirect / in private windows;
+ *  sessionStorage survives the same-tab redirect to Google and
+ *  back. Both are written; either one binds after sign-in, and
+ *  both are cleared once the code is applied. */
+export const PENDING_CONNECT_CODE_KEY = "studysmart-pending-connect-code";
+
+/** Save a /connect?code= code pending in BOTH stores. */
+export function savePendingConnectCode(code: string): void {
+  try { localStorage.setItem(PENDING_FAMILY_CODE_KEY, code); } catch { /* ignore */ }
+  try { sessionStorage.setItem(PENDING_CONNECT_CODE_KEY, code); } catch { /* ignore */ }
+}
+
+/** The pending connect code, session copy first (freshest — it
+ *  was written for this tab's sign-in), then the local copy. */
+export function readPendingConnectCode(): string | null {
+  try {
+    const session = sessionStorage.getItem(PENDING_CONNECT_CODE_KEY);
+    if (session) return session;
+  } catch { /* ignore */ }
+  try { return localStorage.getItem(PENDING_FAMILY_CODE_KEY); } catch { return null; }
+}
+
+export function clearPendingConnectCodeSession(): void {
+  try { sessionStorage.removeItem(PENDING_CONNECT_CODE_KEY); } catch { /* ignore */ }
+}
+
+export function clearPendingConnectCodes(): void {
+  clearPendingConnectCodeSession();
+  try { localStorage.removeItem(PENDING_FAMILY_CODE_KEY); } catch { /* ignore */ }
+}
+
 async function authHeader(): Promise<Record<string, string>> {
   const sb = getSupabase();
   const { data } = sb ? await sb.auth.getSession() : { data: null };
@@ -55,15 +88,15 @@ export default function RedeemCodeBox({ compact = false }: { compact?: boolean }
     const result = await redeemCode(detected.code);
     setBusy(false); setOk(result.ok); setMessage(result.message);
     if (result.ok) {
-      try { localStorage.removeItem(PENDING_FAMILY_CODE_KEY); } catch { /* ignore */ }
+      clearPendingConnectCodes();
       if (result.redirect) window.setTimeout(() => { window.location.href = result.redirect!; }, 900);
     }
   }, []);
 
-  // A /connect?code= code saved before sign-in binds now.
+  // A /connect?code= code saved before sign-in binds now
+  // (sessionStorage copy first, then localStorage — Wave 50).
   useEffect(() => {
-    let pending: string | null = null;
-    try { pending = localStorage.getItem(PENDING_FAMILY_CODE_KEY); } catch { /* ignore */ }
+    const pending = readPendingConnectCode();
     if (!pending) return;
     void (async () => {
       const header = await authHeader();

@@ -14,7 +14,11 @@ import { getSupabase } from "@/lib/supabase";
 import { dispatchUpgradeModal } from "@/lib/scholarUpgrade";
 import { freePlanPillLabel, remainingAllowances } from "@/lib/familyPlan";
 import { USAGE_STORAGE_KEY, freshUsage, type UsageRecord } from "@/lib/pricing";
-import { PENDING_FAMILY_CODE_KEY, redeemCode } from "@/components/RedeemCodeBox";
+import {
+  clearPendingConnectCodes,
+  readPendingConnectCode,
+  redeemCode,
+} from "@/components/RedeemCodeBox";
 
 function localGuidesLeft(): number | null {
   try {
@@ -32,12 +36,11 @@ export default function FreePlanHeader() {
     // Bind a pending /connect?code= code now that this Free
     // account is signed in (same server verification).
     void (async () => {
-      let pending: string | null = null;
-      try { pending = localStorage.getItem(PENDING_FAMILY_CODE_KEY); } catch { /* ignore */ }
+      const pending = readPendingConnectCode();
       if (!pending) return;
       const result = await redeemCode(pending);
       if (result.ok) {
-        try { localStorage.removeItem(PENDING_FAMILY_CODE_KEY); } catch { /* ignore */ }
+        clearPendingConnectCodes();
         if (result.redirect && result.redirect !== "/") window.location.href = result.redirect;
         else window.location.reload();
       }

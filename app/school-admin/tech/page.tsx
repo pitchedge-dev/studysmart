@@ -28,6 +28,7 @@ import { applyStyle, getStyle, type StyleId } from "@/lib/style";
 import { portalRedirectForAccount } from "@/lib/portalGuard";
 import TeacherPortalNav from "@/components/TeacherPortalNav";
 import AuthModal from "@/components/AuthModal";
+import SsoControls from "@/components/SsoControls";
 import {
   CALCULATOR_MODES,
   CONTENT_FILTER_STRICTNESSES,
@@ -329,6 +330,7 @@ export default function TechPortalPage() {
           </p>
         )}
         <SettingsSection school={school} />
+        <SsoControls />
         <AuditLogSection />
         <TelemetrySection school={school} />
         <PrivacySection />

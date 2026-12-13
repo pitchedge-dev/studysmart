@@ -168,6 +168,13 @@ export type ProfileStore = {
    *  in tests omit it, and a missing implementation just skips the
    *  backfill. Never blocks sign-in. */
   updateAvatarUrl?: (userId: string, avatarUrl: string) => Promise<boolean>;
+  /** Best-effort backfill of a Google display name onto an
+   *  existing profile whose display_name is blank (Wave 50).
+   *  Optional, same contract as updateAvatarUrl. Note there is
+   *  deliberately no email backfill: profiles has no email
+   *  column — the address lives on the Supabase auth record,
+   *  which Google sign-in already populates. */
+  updateDisplayName?: (userId: string, displayName: string) => Promise<boolean>;
 };
 
 /**
@@ -196,6 +203,7 @@ export async function ensureProfileWithDeps(
     // only when the update actually lands. A failed backfill
     // (column not live yet, network down) returns the profile
     // unchanged and the next sign-in retries it.
+    let repaired = existing;
     if (
       !existing.avatar_url &&
       identity.avatarUrl &&
@@ -204,9 +212,31 @@ export async function ensureProfileWithDeps(
       const saved = await store
         .updateAvatarUrl(user.id, identity.avatarUrl)
         .catch(() => false);
-      if (saved) return { ...existing, avatar_url: identity.avatarUrl };
+      if (saved) repaired = { ...repaired, avatar_url: identity.avatarUrl };
     }
-    return existing;
+    // Wave 50: same backfill for the name — an existing profile
+    // with a BLANK display_name gets the Google full_name/name
+    // (or typed display_name) from auth metadata. A name already
+    // on the profile is theirs and is never overwritten, and the
+    // username fallback in deriveProfileIdentity is never written
+    // as if it were a supplied name.
+    const meta = user.user_metadata ?? {};
+    const metaName =
+      (typeof meta.full_name === "string" && meta.full_name.trim()) ||
+      (typeof meta.name === "string" && meta.name.trim()) ||
+      (typeof meta.display_name === "string" && meta.display_name.trim()) ||
+      "";
+    if (
+      !existing.display_name?.trim() &&
+      metaName &&
+      store.updateDisplayName
+    ) {
+      const saved = await store
+        .updateDisplayName(user.id, identity.displayName)
+        .catch(() => false);
+      if (saved) repaired = { ...repaired, display_name: identity.displayName };
+    }
+    return repaired;
   }
   for (const username of usernameCandidates(identity.username)) {
     const result: {
@@ -368,6 +398,22 @@ export async function ensureProfile(
             return false;
           }
           console.error("[profileRepair] avatar backfill failed:", error.message);
+          return false;
+        } catch {
+          return false;
+        }
+      },
+      // Wave 50: backfill a blank display_name from Google
+      // metadata. display_name predates every migration, so any
+      // failure is transient — return false, retry next sign-in.
+      updateDisplayName: async (userId, displayName) => {
+        try {
+          const { error } = await sb
+            .from("profiles")
+            .update({ display_name: displayName })
+            .eq("user_id", userId);
+          if (!error) return true;
+          console.error("[profileRepair] display-name backfill failed:", error.message);
           return false;
         } catch {
           return false;

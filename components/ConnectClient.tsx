@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { getSupabase } from "@/lib/supabase";
 import { detectCodePrefix } from "@/lib/familyPlan";
-import { PENDING_FAMILY_CODE_KEY, redeemCode } from "@/components/RedeemCodeBox";
+import { redeemCode, savePendingConnectCode } from "@/components/RedeemCodeBox";
 
 export default function ConnectClient() {
   const [state, setState] = useState<"working" | "signup" | "error">("working");
@@ -29,7 +29,9 @@ export default function ConnectClient() {
       const sb = getSupabase();
       const { data } = sb ? await sb.auth.getSession() : { data: null };
       if (!data?.session) {
-        try { localStorage.setItem(PENDING_FAMILY_CODE_KEY, detected.code); } catch { /* URL still carries it */ }
+        // Wave 50: both stores — sessionStorage survives the
+        // same-tab OAuth redirect, localStorage a closed tab.
+        savePendingConnectCode(detected.code);
         setState("signup");
         setMessage("Create your free account (or sign in) and this code will be applied automatically.");
         return;
