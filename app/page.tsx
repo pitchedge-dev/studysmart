@@ -325,7 +325,7 @@ import {
   loadActiveArenaRoom,
 } from "@/lib/arenaRoomRestore";
 import { hasBrowseUrlParams } from "@/lib/browseCriteriaUrl";
-import { moduleOnePreviewReady } from "@/lib/guideQuality";
+import { sanitizeGuide, moduleOnePreviewReady } from "@/lib/guideQuality";
 import {
   pendingCodeFromUrl,
   savePendingClassCode,
@@ -4699,6 +4699,7 @@ export default function Home() {
       // The guide appears now — at the floor whenever the top-up
       // could deliver, thin with its honest note only when the
       // providers genuinely could not add more.
+      guideToShow = sanitizeGuide(guideToShow as never) as typeof guideToShow;
       setResult(guideToShow);
       setAnswers({});
       setPracticeProgress({ answered: 0, correct: 0 });
@@ -4800,6 +4801,7 @@ export default function Home() {
       ? `guide:${guideId}`
       : localGuideKey(saved.guideTitle ?? "Study guide", saved.studyGuide);
     setCurrentGuideId(guideKey);
+    saved = sanitizeGuide(saved as never) as typeof saved;
     setResult(saved);
     setGrowthNote(null);
     // Wave 23 Job A — a saved guide opened from the library

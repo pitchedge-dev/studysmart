@@ -1,3 +1,4 @@
+import { sanitizeGuide } from "@/lib/guideQuality";
 import { NextRequest, NextResponse } from "next/server";
 import { isRetryableProviderError, MISSING_KEY_MESSAGE } from "@/lib/gemini";
 import { generateObjectSafe } from "@/lib/safeGenerate";
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
   let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
-    const { guide, target, ageTier, topic, avoidQuestions, blindSpots } = body as {
+    const { guide: rawGuide, target, ageTier, topic, avoidQuestions, blindSpots } = body as {
       guide?: unknown;
       /** Real topic for generation when the guide carries no
        *  source material of its own (a saved game guide). */
@@ -93,7 +94,7 @@ export async function POST(req: NextRequest) {
        *  questions aim their toughest at them. */
       blindSpots?: unknown;
     };
-    if (!guide || typeof guide !== "object") {
+    if (!rawGuide || typeof rawGuide !== "object") {
       return NextResponse.json({ error: "Provide the guide to top up." }, { status: 400 });
     }
     // Wave 38 Job A — a saved GAME guide has no modules array
@@ -104,7 +105,7 @@ export async function POST(req: NextRequest) {
     // unrepresented. Normalise instead: placement already
     // lands fresh questions in the standalone quiz when a
     // guide has no modules.
-    const guideRecord = guide as Record<string, unknown>;
+    const guideRecord = sanitizeGuide(rawGuide as never) as Record<string, unknown>; const guide = guideRecord;
     if (!Array.isArray(guideRecord.modules)) guideRecord.modules = [];
     if (!Array.isArray(guideRecord.quiz)) guideRecord.quiz = [];
     const topicText =
@@ -203,7 +204,7 @@ export async function POST(req: NextRequest) {
     // error falls through to the next, and up to 2 consecutive
     // zero batches are tolerated before giving up honestly —
     // all still inside the deadline above.
-    const maxRounds = topUpBatchSizes(missing).length + 4;
+    const maxRounds = topUpBatchSizes(missing).length + 10;
     let zeroBatchStreak = 0;
     for (let round = 0; round < maxRounds; round++) {
       const stillMissing = missingAutoGradeableQuestions(
@@ -225,7 +226,7 @@ export async function POST(req: NextRequest) {
               ...candidates.slice(0, round % candidates.length),
             ]
           : candidates;
-      for (const model of rotated.slice(0, 4)) {
+      for (const model of rotated) {
         const remainingMs = TOP_UP_DEADLINE_MS - (Date.now() - topUpStartedAt);
         if (remainingMs < 4000) break;
         try {
@@ -258,7 +259,7 @@ export async function POST(req: NextRequest) {
                 messages: [{ role: "user", content: user }],
                 maxTokens: 3072,
                 maxRetries: 0,
-                abortSignal: AbortSignal.timeout(Math.min(15000, remainingMs - 2000)),
+                abortSignal: AbortSignal.timeout(Math.min(12000, remainingMs - 2000)),
               }),
             { isRetryable: isRetryableProviderError }
           );
@@ -290,7 +291,7 @@ export async function POST(req: NextRequest) {
       }
       if (placedInBatch === 0) {
         zeroBatchStreak += 1;
-        if (zeroBatchStreak >= 3) break;
+        if (zeroBatchStreak >= 6) break;
       } else {
         zeroBatchStreak = 0;
       }
@@ -305,7 +306,8 @@ export async function POST(req: NextRequest) {
       console.error("[/api/final-test-topup] all attempts failed:", lastErr);
       return NextResponse.json(
         {
-          error: "Couldn't add more questions right now — the AI providers didn't answer. Your guide is unchanged; try again in a moment.",
+          error: "Couldn't add more questions right now — the AI providers didn't answer after the full retry chain. Showing every reusable guide question; honest shortfall remains if below target.",
+          guide: toppedGuide,
           added: 0,
           autoGradeable: finalAutoGradeable,
           target: wanted,

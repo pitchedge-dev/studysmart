@@ -29,6 +29,7 @@ import {
   loadBlindSpotsMerged,
   type BlindSpot,
 } from "@/lib/studySignals";
+import { sanitizeGuide } from "@/lib/guideQuality";
 import TrophyCard from "@/components/TrophyCard";
 import ReviewPromptHost from "@/components/ReviewPromptHost";
 import { createAutosaveStore, type AutosaveStore } from "@/lib/studyModeAutosave";
@@ -216,7 +217,7 @@ export default function FinalTestPage() {
           author_name: "",
           created_at: new Date().toISOString(),
         });
-        setTestGuide(local as unknown as GenerateResult);
+        setTestGuide(sanitizeGuide(local as never) as unknown as GenerateResult);
         setStatus("ready");
       } else {
         setLocalMissing(true);
@@ -231,7 +232,7 @@ export default function FinalTestPage() {
     getGuideById(id)
       .then((r) => {
         setRow(r);
-        if (r) setTestGuide(r.guide as unknown as GenerateResult);
+        if (r) setTestGuide(sanitizeGuide(r.guide as never) as unknown as GenerateResult);
         setStatus(r ? "ready" : "not-found");
       })
       .catch(() => setStatus("not-found"));
@@ -340,6 +341,7 @@ export default function FinalTestPage() {
         autoGradeable?: number;
         error?: string;
       };
+      if (data.guide) setTestGuide(sanitizeGuide(data.guide as never) as typeof data.guide);
       if (!res.ok || !data.guide) {
         setTopUpState("failed");
         setTopUpMessage(
@@ -347,7 +349,7 @@ export default function FinalTestPage() {
         );
         return;
       }
-      setTestGuide(data.guide);
+      setTestGuide(sanitizeGuide(data.guide as never) as typeof data.guide);
       setTopUpState("done");
       setTopUpMessage(
         typeof data.added === "number" && data.added > 0

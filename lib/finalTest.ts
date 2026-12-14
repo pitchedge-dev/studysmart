@@ -293,6 +293,36 @@ type TestQuestionSource = {
  * matches no option the question cannot be rubric-graded honestly
  * and is skipped, never guessed at.
  */
+
+/** Reuse EVERY existing question-like item in the guide, transformed
+ * open-ended (options stripped by push): nested lists, worksheet,
+ * worked examples, reasoning examples, FAQ. No invented facts —
+ * stems/answers are the guide's own. */
+export function collectReusableGuideQuestions(guide: unknown): TestQuestionSource[] {
+  const out: TestQuestionSource[] = []; const seen=new Set<string>();
+  const add=(question:unknown,answer:unknown,explanation?:unknown)=>{
+    if(typeof question!=="string"||typeof answer!=="string")return;
+    const q=question.trim(),a=answer.trim(); if(!q||!a||seen.has(q.toLowerCase()))return;
+    seen.add(q.toLowerCase()); out.push({question:q,correctAnswer:a,explanation:typeof explanation==="string"?explanation:undefined});
+  };
+  const walk=(v:unknown,depth=0)=>{
+    if(depth>8||!v||typeof v!=="object")return;
+    if(Array.isArray(v)){v.forEach(x=>walk(x,depth+1));return;}
+    const o=v as Record<string,unknown>;
+    if(typeof o.question==="string") add(o.question,o.correctAnswer??o.answer,o.explanation);
+    if(o.workedExample&&typeof o.workedExample==="object"){const w=o.workedExample as Record<string,unknown>;
+      add(w.problem,w.answer,Array.isArray(w.steps)?w.steps.join(" "):undefined);}
+    if(o.reasoningExample&&typeof o.reasoningExample==="object"){const r=o.reasoningExample as Record<string,unknown>;
+      add(r.question,r.solution??r.answer,r.explanation);}
+    if(typeof o.term==="string"&&typeof o.definition==="string")
+      add(`Explain ${o.term} in your own words, give a scenario example, and state an edge case where it breaks down.`,o.definition);
+    if(typeof o.title==="string"&&typeof o.formulaOrDefinition==="string"&&o.formulaOrDefinition.trim().length>=20)
+      add(`Explain ${o.title}: state the mechanism step by step, work a scenario example, and name a common mistake.`,o.formulaOrDefinition,typeof o.explanation==="string"?o.explanation:undefined);
+    Object.values(o).forEach(x=>walk(x,depth+1));
+  };
+  walk(guide); return out;
+}
+
 export function pickFinalTestQuestions(
   guide: {
     modules?: Array<{
@@ -423,6 +453,8 @@ export function pickFinalTestQuestionsWeighted(
     push(q, "Final review", { origin: "final-review" });
   for (const q of guide.curveballQuestions ?? [])
     push(q, "Curveball", { origin: "curveball" });
+  // Exhaust reuse before any AI top-up / honest shortfall.
+  for (const q of collectReusableGuideQuestions(guide)) push(q, "Guide question", { origin: "quiz" });
   // Wave 43 Job E — blind-spot weighting over the FULL pool (the
   // toughest matching questions may sit past the plain slice).
   // selectWeightedQuestions returns pool.slice(0, wanted) untouched

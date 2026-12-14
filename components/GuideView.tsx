@@ -57,6 +57,7 @@ import {
   topUpMissing,
 } from "@/lib/questionTopUpClient";
 import { countAutoGradeableQuestions } from "@/lib/finalTest";
+import { sanitizeGuide } from "@/lib/guideQuality";
 import Avatar from "@/components/Avatar";
 import MessageTeacherCard from "@/components/MessageTeacherCard";
 import TargetedPractice, { type StudyModule } from "./TargetedPractice";
@@ -150,7 +151,7 @@ function formatDate(value?: string): string {
  * Self-contained — used by the dedicated /guide/[id] page.
  */
 export default function GuideView({
-  result,
+  result: rawResult,
   meta,
   backHref = "/",
   guideKey = null,
@@ -213,6 +214,7 @@ export default function GuideView({
   ageTier?: import("@/lib/ageTier").AgeTierId;
   schoolId?: string | null;
 }) {
+  const result = useMemo(() => sanitizeGuide(rawResult as never) as typeof rawResult, [rawResult]);
   const modules: StudyModule[] = result.modules ?? [];
   const quiz: QuizQuestion[] = result.quiz ?? [];
   /** Honest thin-guide label (see lib/studyTime.ts thinGuideNote):

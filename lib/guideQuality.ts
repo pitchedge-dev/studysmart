@@ -807,6 +807,19 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
     ) as never;
   }
 
+  // Cached/local legacy guides: deep-strip MC options anywhere
+  // (nested module quiz, worksheet, unknown legacy fields) so no
+  // load/render path can ever show A/B/C/D again.
+  const stripDeep = (v: unknown): void => {
+    if (Array.isArray(v)) { v.forEach(stripDeep); return; }
+    if (!v || typeof v !== "object") return;
+    const o = v as Record<string, unknown>;
+    if ("options" in o) delete o.options;
+    if ("whyWrong" in o) delete o.whyWrong;
+    if (typeof o.type === "string" && /multiple|true.?false/i.test(o.type)) o.type = "open-ended";
+    Object.values(o).forEach(stripDeep);
+  };
+  stripDeep(g);
   return g as T;
 }
 
