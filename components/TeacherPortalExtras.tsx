@@ -70,11 +70,11 @@ function shortId(id: string): string {
   return `${id.slice(0, 8)}…`;
 }
 
-/* ---------------- Differentiated Reading Level Class Splitter ---------------- */
+/* ---------------- Above-Test Depth Class Splitter ---------------- */
 
 const READING_LEVELS = [
-  { id: "eli5", label: "Foundational / Guided", hint: "Very simple words, everyday examples — for students still building the basics." },
-  { id: "standard", label: "Grade-Level Standard", hint: "Standard school level — the version most of the class gets." },
+  { id: "above", label: "1.2× Above-Test", hint: "Harder than the real test: edge cases and causal mechanisms." },
+  { id: "honors2", label: "Honors / AP Depth", hint: "Precise academic language, multi-step derivations." },
   { id: "honors", label: "Honors / Extension", hint: "Precise academic language, deeper detail — for students ready for more." },
 ] as const;
 
@@ -118,9 +118,9 @@ export function ReadingLevelSplitter() {
   }
 
   return (
-    <Card title="Differentiated Reading Level Class Splitter" icon={<BookOpen className="h-5 w-5 text-indigo-600" />}>
+    <Card title="Above-Test Depth Class Splitter" icon={<BookOpen className="h-5 w-5 text-indigo-600" />}>
       <p className="text-ink-600 dark:text-ink-300">
-        Paste a study kit once — get three versions in one click: Foundational / Guided, Grade-Level Standard, and Honors / Extension. Same facts, different reading level. Copy each version into the task it belongs to.
+        Paste a study kit once — get three above-test versions in one click: 1.2× Above-Test, Honors / AP Depth, and Honors / Extension. No watered-down version exists. Copy each version into the task it belongs to.
       </p>
       <textarea
         value={text}
@@ -130,7 +130,7 @@ export function ReadingLevelSplitter() {
         className={inputCls}
       />
       <button type="button" onClick={split} disabled={busy} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
-        {busy ? <><Loader2 className="inline h-4 w-4 animate-spin" /> Splitting…</> : "Split into 3 reading levels"}
+        {busy ? <><Loader2 className="inline h-4 w-4 animate-spin" /> Splitting…</> : "Split into 3 above-test depths"}
       </button>
       {error && <p className="font-medium text-red-600">{error}</p>}
       {versions && (

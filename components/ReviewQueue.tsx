@@ -551,7 +551,7 @@ export default function ReviewQueue({
                       [
                         { g: "hard", label: "Hard", hint: "Barely got it" },
                         { g: "good", label: "Good", hint: "Got it, with a pause" },
-                        { g: "easy", label: "Easy", hint: "Instant recall" },
+                        { g: "easy", label: "Instant", hint: "Instant recall" },
                       ] as const
                     ).map(({ g, label, hint }) => (
                       <button

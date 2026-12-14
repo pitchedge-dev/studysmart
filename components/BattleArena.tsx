@@ -4288,7 +4288,7 @@ export default function BattleArena({
                           : "bg-ink-100 text-ink-700 hover:bg-ink-200"
                       }`}
                     >
-                      {d} · {d === "easy" ? "50 HP" : d === "medium" ? "100 HP" : "150 HP"}
+                      {d === "easy" ? "Boss" : d === "medium" ? "Elite Boss" : "Final Boss"} · {d === "easy" ? "50 HP" : d === "medium" ? "100 HP" : "150 HP"}
                     </button>
                   ))}
                 </div>

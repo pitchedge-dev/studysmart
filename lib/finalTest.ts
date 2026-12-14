@@ -2,7 +2,7 @@
  * Graded Final Test — scoring (Dec 1–3 mega-spec, item 7).
  *
  * The final test lives on its own page (/final-test/[id]): timed,
- * multiple-choice + show-your-work questions, auto-graded. This module
+ * open-ended multi-step free-response questions, rubric-graded. This module
  * is the pure scoring half: letter grades, the breakdown, and the
  * sampling that picks the test's questions from a guide. The page
  * itself (timing, rendering, show-work capture) lives in
@@ -35,7 +35,7 @@ export type { BlindSpotAllocation };
 // test was coming back with 5 questions. The Graded Final Test
 // sampled from its guide with a FIXED cap of 20 and no regard for
 // how many topics the guide covers — and when the guide held few
-// auto-gradeable questions it served the short test anyway, with
+// rubric-gradeable questions it served the short test anyway, with
 // only a warning under 10 questions.
 //
 // Wave 34 sized tests clamp(topics * 8, 20, 60) — 7 topics -> 56.
@@ -180,60 +180,61 @@ export function letterGrade(pct: number): string {
 }
 
 export type FinalTestScore = {
-  /** Multiple-choice questions answered. */
-  mcqTotal: number;
-  mcqCorrect: number;
-  /** Show-your-work questions submitted (counted as attempted, not auto-scored). */
-  showWorkTotal: number;
-  showWorkSubmitted: number;
-  /** Overall percentage across the auto-graded (MCQ) questions. */
-  scorePct: number;
-  letter: string;
-  /** Pass is 70% — the same bar as a C. */
-  passed: boolean;
-  /** Plain-language summary for the results screen. */
-  summary: string;
+  total: number; pointsEarned: number; graded: number; pending: number;
+  /** Legacy aliases (points, rounded) for older callers/tests. */
+  mcqTotal: number; mcqCorrect: number;
+  showWorkTotal: number; showWorkSubmitted: number;
+  scorePct: number; letter: string; passed: boolean; summary: string;
 };
 
-/**
- * Grade a finished test. Show-your-work answers are NOT auto-scored
- * (an auto-grader cannot honestly judge working) — they count as
- * submitted work shown in the breakdown, and the letter grade comes
- * from the auto-graded questions only. The summary says this plainly
- * so a student never mistakes a submitted answer for a correct one.
- */
-export function gradeFinalTest(args: {
-  mcqTotal: number;
-  mcqCorrect: number;
-  showWorkTotal: number;
-  showWorkSubmitted: number;
-}): FinalTestScore {
-  const { mcqTotal, mcqCorrect, showWorkTotal, showWorkSubmitted } = args;
-  const scorePct = mcqTotal > 0 ? Math.round((mcqCorrect / mcqTotal) * 100) : 0;
+/** Grade from rubric points (0..1 per question, partial credit).
+ *  Pending (AI busy) questions are NEVER scored: caller must not
+ *  present a final grade while pending>0 — summary says so. */
+export function gradeFinalTest(args:
+  | { total: number; pointsEarned: number; graded?: number; pending?: number }
+  | { mcqTotal: number; mcqCorrect: number; showWorkTotal?: number; showWorkSubmitted?: number }
+): FinalTestScore {
+  const total = "total" in args ? args.total : args.mcqTotal;
+  const points = "total" in args ? args.pointsEarned : args.mcqCorrect;
+  const graded = "total" in args ? (args.graded ?? total) : total;
+  const pending = "total" in args ? (args.pending ?? 0) : 0;
+  const scorePct = total > 0 ? Math.round((points / total) * 100) : 0;
   const letter = letterGrade(scorePct);
-  const passed = scorePct >= 70;
-  const showWorkNote =
-    showWorkTotal > 0
-      ? ` You submitted ${showWorkSubmitted} of ${showWorkTotal} show-your-work answer${showWorkTotal === 1 ? "" : "s"} — those aren't auto-graded; check them against the worked solutions.`
-      : "";
   return {
-    mcqTotal,
-    mcqCorrect,
-    showWorkTotal,
-    showWorkSubmitted,
-    scorePct,
-    letter,
-    passed,
-    summary:
-      `You scored ${mcqCorrect} out of ${mcqTotal} on the auto-graded questions (${scorePct}%, grade ${letter}).` +
-      showWorkNote,
+    total, pointsEarned: points, graded, pending,
+    mcqTotal: total, mcqCorrect: Math.round(points),
+    showWorkTotal: total, showWorkSubmitted: graded,
+    scorePct, letter, passed: pending === 0 && scorePct >= 70,
+    summary: pending > 0
+      ? `${pending} answer${pending === 1 ? "" : "s"} still waiting for rubric grading — no final score yet. Your answers are saved; retry grading.`
+      : `You earned ${points.toFixed(points % 1 ? 1 : 0)} of ${total} points on the open-ended rubric-graded questions (${scorePct}%, grade ${letter}).`,
   };
+}
+
+/** Scenario/data heuristic: lab/data/table/real-world/what-if or
+ *  a stem carrying concrete numbers to work with. */
+export function isScenarioQuestion(text: string): boolean {
+  const t = text.toLowerCase();
+  if (/\b(scenario|experiment|lab|data|table|graph|chart|measured|observation|trial|sample|survey|real[- ]world|what happens if|what if|suppose|imagine|a student|a scientist|a farmer|a city|a company|a tank|a circuit|fails?|changes? from|increases? from|decreases? from)\b/.test(t)) return true;
+  const numbers = t.match(/\d+(\.\d+)?/g) ?? [];
+  return numbers.length >= 2 && /\b(calculate|compute|determine|predict|explain why|how much|how many|derive|balance)\b/.test(t);
+}
+export function isTrueFalseQuestion(text: string, options?: string[], answer?: string): boolean {
+  if (/^\s*(true or false|true\/false)\b/i.test(text)) return true;
+  const opts = (options ?? []).map((o) => o.trim().toLowerCase());
+  if (opts.length >= 2 && opts.every((o) => o === "true" || o === "false")) return true;
+  return /^(true|false)$/i.test((answer ?? "").trim());
 }
 
 export type FinalTestQuestion = {
   question: string;
+  /** Always [] — final test is open-ended, options are stripped. */
   options: string[];
+  format?: "open-ended";
+  scenario?: boolean;
+  /** Model answer the rubric grader marks against. */
   correctAnswer: string;
+  rubric?: string;
   explanation?: string;
   source: string;
   /**
@@ -289,7 +290,7 @@ type TestQuestionSource = {
  * "1,800 m³ (corrected to match the working)" while the final
  * test graded against the stale 900). A repaired key is used
  * only when it is one of the options; when the effective key
- * matches no option the question cannot be auto-graded honestly
+ * matches no option the question cannot be rubric-graded honestly
  * and is skipped, never guessed at.
  */
 export function pickFinalTestQuestions(
@@ -341,6 +342,7 @@ export function pickFinalTestQuestionsWeighted(
     const options = Array.isArray(q.options) ? q.options.filter((o) => typeof o === "string" && o.trim()) : [];
     const rawAnswer = (q.correctAnswer ?? q.answer ?? "").trim();
     if (!rawAnswer) return;
+    if (isTrueFalseQuestion(text, options, rawAnswer)) return;
     // Wave 32 Job C — same corrected key as the worksheet (see
     // above): repair the guide's key against its own working,
     // and grade against the repaired key when it is an option.
@@ -349,14 +351,17 @@ export function pickFinalTestQuestionsWeighted(
     // match the working)" note next to the corrected value.
     const repair = checkWorksheetArithmetic(rawAnswer, q.explanation?.trim() || undefined);
     const answer = repair.status === "repaired" && repair.repairedAnswer ? repair.repairedAnswer : rawAnswer;
-    // Only multiple-choice questions with a matching answer can be
-    // auto-graded — anything else is skipped, never guessed at.
-    if (options.length < 2 || !options.includes(answer)) return;
+    // Open-ended rubric grading: any question with a model answer
+    // is gradeable. Legacy MC stems are converted — options are
+    // stripped and never shown; the key becomes the model answer.
     seen.add(text.toLowerCase());
     pool.push({
       question: text,
-      options,
+      options: [],
+      format: "open-ended",
+      scenario: isScenarioQuestion(text),
       correctAnswer: answer,
+      rubric: q.explanation?.trim() || undefined,
       explanation: q.explanation?.trim() || undefined,
       source,
       keyNote:
@@ -376,7 +381,7 @@ export function pickFinalTestQuestionsWeighted(
   // module) and countGuideQuestions has always counted them, but
   // this sampler read only the legacy `quiz` field, so a guide
   // could hold 20+ counted questions yet offer the final test
-  // only 11-19 auto-gradeable ones (Dec 10-11 re-test: three
+  // only 11-19 rubric-gradeable ones (Dec 10-11 re-test: three
   // guides refused). Interleave one checkpoint/legacy-quiz
   // question per module per round, like practice, so coverage
   // stays spread across modules instead of front-loading module 1.
@@ -422,7 +427,25 @@ export function pickFinalTestQuestionsWeighted(
   // toughest matching questions may sit past the plain slice).
   // selectWeightedQuestions returns pool.slice(0, wanted) untouched
   // when there are no blind spots or none match.
-  return selectWeightedQuestions(pool, wanted, blindSpots ?? []);
+  // >=70% scenario: stable scenario-first partition maximises the
+  // scenario share of any slice (all scenario questions first, in
+  // module-spread order), then blind-spot weighting picks within.
+  const ordered = [...pool.filter((q) => q.scenario), ...pool.filter((q) => !q.scenario)];
+  const picked = selectWeightedQuestions(ordered, wanted, blindSpots ?? []);
+  // Weighting may displace scenario questions; swap non-scenario
+  // tail back out until 70% (or scenario pool exhausted).
+  const need = Math.min(Math.ceil(wanted * 0.7), ordered.filter((q) => q.scenario).length, picked.questions.length);
+  let have = picked.questions.filter((q) => q.scenario).length;
+  if (have < need) {
+    const chosen = new Set(picked.questions.map((q) => q.question.toLowerCase()));
+    const spare = ordered.filter((q) => q.scenario && !chosen.has(q.question.toLowerCase()));
+    const qs = [...picked.questions];
+    for (let i = qs.length - 1; i >= 0 && have < need && spare.length; i--) {
+      if (!qs[i].scenario) { qs[i] = spare.shift()!; have++; }
+    }
+    return { questions: qs, allocation: picked.allocation };
+  }
+  return picked;
 }
 
 
@@ -433,20 +456,20 @@ export function pickFinalTestQuestionsWeighted(
 // top-up path measured the guide's TOTAL question count
 // (countGuideQuestions — short-answer practice, curveballs and
 // final-review all count) and stopped at 20 total, while the final
-// test can only use auto-gradeable MCQs (options + matching key).
+// test can only use rubric-gradeable MCQs (options + matching key).
 // A 22-question guide with 11 MCQs therefore "met the floor", the
 // final-test top-up route returned it unchanged with
 // reachedTarget: true, and the "Try generating more questions"
 // button looked like a no-op. The helpers below measure the pool
 // the test actually draws from, so generation, the client top-up,
 // /api/more-practice and /api/final-test-topup all enforce the
-// SAME floor: at least 20 auto-gradeable questions (and at least
+// SAME floor: at least 20 rubric-gradeable questions (and at least
 // 20 total), topping up with fresh MCQs until both hold.
 // ---------------------------------------------------------------------------
 
 export type GuideForFinalTest = Parameters<typeof pickFinalTestQuestions>[0];
 
-/** Every auto-gradeable question the guide can supply (uncapped). */
+/** Every rubric-gradeable question the guide can supply (uncapped). */
 export function countAutoGradeableQuestions(
   guide: GuideForFinalTest | null | undefined
 ): number {
@@ -455,7 +478,7 @@ export function countAutoGradeableQuestions(
 }
 
 /** How many fresh MCQs the guide needs to reach `target`
- *  auto-gradeable questions (default: the 20-question test floor). */
+ *  rubric-gradeable questions (default: the 20-question test floor). */
 export function missingAutoGradeableQuestions(
   guide: GuideForFinalTest | null | undefined,
   target: number = MIN_FINAL_TEST_QUESTIONS
@@ -466,7 +489,7 @@ export function missingAutoGradeableQuestions(
 /**
  * How many fresh MCQ top-up questions a guide needs before it is
  * complete: enough to reach BOTH the 20-question guide floor
- * (total) and the 20 auto-gradeable questions a single-topic
+ * (total) and the 20 rubric-gradeable questions a single-topic
  * final test needs. Top-up questions are always MCQs, so each one
  * raises both counts — the shortfall is the larger of the two
  * gaps, never their sum. 0 means the guide can already produce a
@@ -488,7 +511,7 @@ export function missingGuideQuestionsForTest(
 // stopped at 50, so a 7-guide merge served Q1-18 from guide 1,
 // Q19-36 from guide 2, Q37-50 from guide 3 and nothing from the
 // other four — as an unanswerable inline list. A cumulative test
-// now draws auto-gradeable questions ROUND-ROBIN across every
+// now draws rubric-gradeable questions ROUND-ROBIN across every
 // selected guide (one per guide per round, de-duplicated, so
 // counts per guide differ by at most one while pools last:
 // 15 across 2 guides is 8 + 7, 25 across 3 is 9 + 8 + 8), sized
@@ -586,7 +609,7 @@ export function cumulativeInputFromSavedGuide(row: {
  * before any guide contributes twice (guides with thin pools drop
  * out of later rounds; the others keep filling). Each question's
  * source is its guide's title. Returns fewer than the target only
- * when the guides genuinely hold fewer auto-gradeable questions —
+ * when the guides genuinely hold fewer rubric-gradeable questions —
  * never invents one.
  */
 export function pickCumulativeFinalTestQuestions(
@@ -613,7 +636,8 @@ export function pickCumulativeFinalTestQuestions(
       ...weighted,
       ...full.filter((q) => !head.has(q.question.trim().toLowerCase())),
     ];
-    return ordered.map((q) => ({ ...q, source: g.title }));
+    const scenFirst = [...ordered.filter((q) => q.scenario), ...ordered.filter((q) => !q.scenario)];
+    return scenFirst.map((q) => ({ ...q, source: g.title }));
   });
   const out: FinalTestQuestion[] = [];
   const seen = new Set<string>();
@@ -754,7 +778,7 @@ export function assessCumulativeReadiness(
  * rework after the re-test still refused shortfalls of 34, 21
  * and even 5, and left zero-question topics unrepresented).
  *
- * `poolCounts[i]` is guide i's auto-gradeable pool,
+ * `poolCounts[i]` is guide i's rubric-gradeable pool,
  * `uniqueAvailable` is how many UNIQUE questions the merged
  * draw can actually supply right now, `target` is the formula
  * count, and `contributions[i]` (when given) is how many
@@ -1024,7 +1048,7 @@ export function saveCumulativeTestForFinalTest(
 }
 
 /** Read back a stashed cumulative test, validating every question
- *  is still auto-gradeable (options + key among them). Null when
+ *  is still rubric-gradeable (options + key among them). Null when
  *  there is none (new tab, cleared storage, bad id). */
 export function readCumulativeTestForFinalTest(
   id: string
@@ -1036,16 +1060,17 @@ export function readCumulativeTestForFinalTest(
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.questions)) {
       return null;
     }
-    const questions = parsed.questions.filter(
-      (q): q is FinalTestQuestion =>
-        !!q &&
-        typeof q.question === "string" &&
-        q.question.trim().length > 0 &&
-        Array.isArray(q.options) &&
-        q.options.length >= 2 &&
-        typeof q.correctAnswer === "string" &&
-        q.options.includes(q.correctAnswer)
-    );
+    const questions = parsed.questions
+      .filter(
+        (q): q is FinalTestQuestion =>
+          !!q &&
+          typeof q.question === "string" &&
+          q.question.trim().length > 0 &&
+          typeof q.correctAnswer === "string" &&
+          q.correctAnswer.trim().length > 0 &&
+          !isTrueFalseQuestion(q.question, q.options, q.correctAnswer)
+      )
+      .map((q) => ({ ...q, options: [], format: "open-ended" as const, scenario: q.scenario ?? isScenarioQuestion(q.question) }));
     const topics = (
       Array.isArray(parsed.topics)
         ? parsed.topics.filter((t): t is string => typeof t === "string" && t.trim().length > 0)

@@ -200,7 +200,7 @@ const score = gradeFinalTest({ mcqTotal: 10, mcqCorrect: 8, showWorkTotal: 2, sh
 assert.strictEqual(score.scorePct, 80);
 assert.strictEqual(score.letter, "B");
 assert.strictEqual(score.passed, true);
-assert.ok(score.summary.includes("aren't auto-graded"));
+assert.ok(score.summary.includes("rubric-graded"));
 const fail = gradeFinalTest({ mcqTotal: 10, mcqCorrect: 6, showWorkTotal: 0, showWorkSubmitted: 0 });
 assert.strictEqual(fail.passed, false);
 assert.strictEqual(fail.letter, "D");
@@ -222,11 +222,10 @@ const picked = pickFinalTestQuestions(
 );
 assert.strictEqual(picked.length, 3);
 assert.strictEqual(picked[0].source, "Module: A");
-// Short-answer problems (no options) are never guessed into the test.
-assert.strictEqual(
-  pickFinalTestQuestions({ modules: [{ practice: [{ problems: [{ question: "SA", answer: "word" }] }] }] }).length,
-  0
-);
+// Short-answer problems ARE the test now: open-ended, options stripped.
+const saPicked = pickFinalTestQuestions({ modules: [{ practice: [{ problems: [{ question: "SA", answer: "word" }] }] }] });
+assert.strictEqual(saPicked.length, 1);
+assert.deepStrictEqual(saPicked[0].options, []);
 
 // --- curveball -----------------------------------------------------------
 assert.strictEqual(CURVEBALL_COUNT, 2);

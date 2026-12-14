@@ -289,7 +289,7 @@ check("top-up route honours explicit targets to the 95 cap; card promises 20", (
   assert.ok(topUpRoute.includes("Math.min(MAX_FINAL_TEST_QUESTIONS"));
   assert.ok(topUpRoute.includes("clamped to 1–95"));
   assert.ok(finalTestCard.includes("finalTestTargetCount(result)"));
-  assert.ok(finalTestCard.includes("{questionCount}-question final test"));
+  assert.ok(finalTestCard.includes("{questionCount}-question open-ended final test"));
 });
 
 console.log(`\nw36-job-a: ${checks} checks passed`);

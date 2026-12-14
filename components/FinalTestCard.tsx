@@ -44,7 +44,7 @@ export default function FinalTestCard({
     <div className="card p-5 sm:p-6">
       <h2 className="text-base font-bold tracking-tight text-ink-900">Graded Final Test</h2>
       <p className="mt-1 text-sm leading-relaxed text-ink-600">
-        A timed, auto-graded {questionCount}-question final test drawn from this guide — letter grade,
+        A timed {questionCount}-question open-ended final test at 1.2× above-test intensity — rubric-graded step by step, letter grade,
         breakdown, and every question explained afterwards.
       </p>
       {guideId ? (

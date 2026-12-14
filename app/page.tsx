@@ -478,7 +478,7 @@ const SHORTCUTS: Array<{ keys: string; description: string }> = [
   { keys: "1–4", description: "Answer a Review question (in the Review queue)" },
   { keys: "Enter", description: "Continue to the next Review question" },
   { keys: "Space", description: "Flip flashcard" },
-  { keys: "1–4", description: "Grade flashcard Again/Hard/Good/Easy" },
+  { keys: "1–4", description: "Grade flashcard Again/Hard/Good/Instant" },
   { keys: "C", description: "Toggle calculator" },
 ];
 

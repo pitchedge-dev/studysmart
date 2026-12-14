@@ -1,4 +1,5 @@
-import { INTENSITY_PROMPT, INTENSITY_MC_EXCEPTION } from "./intensity";
+import { INTENSITY_PROMPT, INTENSITY_FINAL_TEST } from "./intensity";
+import { isTrueFalseQuestion } from "./finalTest";
 import type { LanguageModel } from "ai";
 import { z } from "zod";
 import { normalizeAnswer } from "./arenaQuestions";
@@ -57,27 +58,11 @@ export const TOP_UP_CHECKPOINT_SIZE = 5;
  *  in a checkpoint, AND in the Graded Final Test sampler (which
  *  only takes multiple-choice questions with a matching answer). */
 export const TopUpQuestionSchema = z.object({
-  question: z.string().describe("The new practice question — it must test something different from every existing question listed in the prompt."),
-  options: z
-    .array(z.string())
-    .min(3)
-    .max(4)
-    .describe("Three or four answer options, one of them the correct answer."),
-  correctAnswer: z
-    .string()
-    .describe("The exact text of the correct option, matching one of the options."),
-  explanation: z
-    .string()
-    .describe("One or two sentences saying why the correct answer is right."),
-  whyWrong: z
-    .array(
-      z.object({
-        option: z.string().describe("The exact text of one WRONG option."),
-        reason: z.string().describe("One sentence saying why that option is wrong."),
-      })
-    )
-    .optional()
-    .describe("One entry per wrong option, when the model supplies them."),
+  question: z.string().describe("Open-ended multi-step free-response scenario/data question (at least 70% of the batch), never True/False, no options."),
+  correctAnswer: z.string().describe("Model answer the rubric grader marks against."),
+  explanation: z.string().describe("Full step-by-step rubric: every required step, units/sig-figs, common mistake per step, partial-credit points."),
+  options: z.array(z.string()).optional().describe("Legacy only — omit. Options are stripped if supplied."),
+  whyWrong: z.array(z.object({ option: z.string(), reason: z.string() })).optional(),
 });
 
 export const TopUpQuestionsSchema = z.object({
@@ -429,9 +414,9 @@ export function collectExistingQuestionTexts(
 type PlaceableQuestion = {
   question: string;
   options: string[];
+  type: "short-answer";
   correctAnswer: string;
   explanation: string;
-  whyWrong?: Array<{ option: string; reason: string }>;
 };
 
 /** Keep only real, usable top-up questions: non-empty text, 3–4
@@ -468,54 +453,18 @@ export function filterTopUpQuestions(
     if (!q || typeof q.question !== "string" || !q.question.trim()) continue;
     const norm = normalizeQuestionText(q.question);
     if (!norm || seen.has(norm)) continue;
-    if (!Array.isArray(q.options) || q.options.length < 3 || q.options.length > 4) continue;
-    // De-duplicate options (normalised): two identical options
-    // make the question ungradeable however good the stem is.
-    const optionSeen = new Set<string>();
-    const options = q.options.filter((o): o is string => {
-      if (typeof o !== "string" || !o.trim()) return false;
-      const key = normalizeAnswer(o);
-      if (!key || optionSeen.has(key)) return false;
-      optionSeen.add(key);
-      return true;
-    });
-    if (options.length < 3) continue;
     if (typeof q.correctAnswer !== "string" || !q.correctAnswer.trim()) continue;
-    // Wave 38 Job A — repair a near-miss key instead of
-    // dropping the whole question: free providers regularly
-    // return the right answer with different case/punctuation
-    // or a letter prefix ("B) Mars", "mars.") while the option
-    // reads "Mars". Exact-match filtering silently discarded
-    // those, so a batch the model answered well placed nothing.
-    // The key is only ever mapped to an option it normalised-
-    // equals (letter prefix stripped) — never guessed.
-    const stripLetter = (v: string) => v.replace(/^[a-d]\s*[).:\-]\s*/i, "");
-    const answerKey = normalizeAnswer(stripLetter(q.correctAnswer.trim()));
-    const matchedOption = options.find(
-      (o) => normalizeAnswer(stripLetter(o.trim())) === answerKey
-    );
-    if (!matchedOption) continue;
+    if (isTrueFalseQuestion(q.question, q.options, q.correctAnswer)) continue;
+    const matchedOption = q.correctAnswer.trim().replace(/^[a-d]\s*[).:\-]\s*/i, "").replace(/\.$/, "");
     if (typeof q.explanation !== "string" || !q.explanation.trim()) continue;
     if (isTautologicalQuestion(q.question, matchedOption, topic)) continue;
     seen.add(norm);
     out.push({
       question: q.question.trim(),
-      options,
+      options: [],
+      type: "short-answer",
       correctAnswer: matchedOption,
       explanation: q.explanation.trim(),
-      ...(Array.isArray(q.whyWrong)
-        ? {
-            whyWrong: q.whyWrong.filter(
-              (w): w is { option: string; reason: string } =>
-                !!w &&
-                typeof w.option === "string" &&
-                w.option.trim().length > 0 &&
-                typeof w.reason === "string" &&
-                w.reason.trim().length > 0 &&
-                w.option !== matchedOption
-            ),
-          }
-        : {}),
     });
   }
   return out;
@@ -578,7 +527,7 @@ export function appendTopUpQuestions<T extends CountableGuide>(
     while (quiz.length < TOP_UP_QUIZ_MAX) {
       const q = take();
       if (!q) break;
-      quiz.push({ ...q, type: "multiple-choice" });
+      quiz.push({ ...q, type: "short-answer" });
       placed.quiz += 1;
     }
   }
@@ -600,7 +549,7 @@ export function appendTopUpQuestions<T extends CountableGuide>(
       if (problems.length >= TOP_UP_PRACTICE_MAX) continue;
       const q = take();
       if (!q) break;
-      problems.push({ ...q, type: "multiple-choice" });
+      problems.push({ ...q, type: "short-answer" });
       placed.practice += 1;
       progressed = true;
     }
@@ -704,7 +653,7 @@ export function appendTopUpQuestions<T extends CountableGuide>(
       for (let n = 0; n < TOP_UP_PRACTICE_MAX && i < fresh.length; n++) {
         const q = take();
         if (!q) break;
-        problems.push({ ...q, type: "multiple-choice" });
+        problems.push({ ...q, type: "short-answer" });
       }
       if (problems.length === 0) break;
       practice.push({ conceptTitle: title, problems });
@@ -725,7 +674,7 @@ export function appendTopUpQuestions<T extends CountableGuide>(
     while (i < fresh.length) {
       const q = take();
       if (!q) break;
-      quiz.push({ ...q, type: "multiple-choice" });
+      quiz.push({ ...q, type: "short-answer" });
       placed.quiz += 1;
     }
   }
@@ -836,7 +785,7 @@ export function topUpPrompt(
   const hasSource =
     conceptLines.length > 0 || summary.length > 0 || studyGuideExcerpt.length > 0;
   const system =
-    `You are StudySMART, an expert study assistant. Write exactly ${count} NEW multiple-choice practice question${count === 1 ? "" : "s"} ` +
+    `You are StudySMART, an expert study assistant. Write exactly ${count} NEW open-ended multi-step free-response practice question${count === 1 ? "" : "s"} ` +
     (topic ? `about ${topic} ` : "") +
     (hasSource
       ? `on the material below — each one must test something different from every existing question listed, and different from each other. ` +
@@ -844,7 +793,7 @@ export function topUpPrompt(
       : `— each one must test a different real fact or idea about the topic, different from every existing question listed and different from each other. ` +
         `Never repeat or rephrase a listed question. Use accurate, school-level facts about the topic. `) +
     `Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic (for example "What topic does the supplied material name?"). ` +
-    `${INTENSITY_PROMPT} ${INTENSITY_MC_EXCEPTION} Each question has exactly 4 short options, a correctAnswer matching one of them exactly, and a full step-by-step explanation from first principles.` +
+    `${INTENSITY_PROMPT} ${INTENSITY_FINAL_TEST} Each question: NO options, correctAnswer is the model answer, explanation is the full step rubric from first principles. At least 70% scenario/data.` +
     // Wave 43 Job E — the student's yellow Brain Dump blind spots:
     // the toughest fresh questions aim at those exact gaps, the
     // rest still cover the guide. Only real graded misses are
@@ -863,7 +812,7 @@ export function topUpPrompt(
     // merge) never told the model about the rest and it
     // repeated them; filtering then placed nothing.
     `Existing questions — do NOT repeat or rephrase any of these:\n${existingReadable.slice(0, 90).map((q, i) => `${i + 1}. ${q}`).join("\n") || "(none)"}\n\n` +
-    `Write exactly ${count} new multiple-choice questions${topic ? ` about ${topic}` : ""}.`;
+    `Write exactly ${count} new open-ended free-response questions (no options, never True/False, at least 70% scenario/data)${topic ? ` about ${topic}` : ""}.`;
   return { system, user };
 }
 

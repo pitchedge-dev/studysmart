@@ -375,7 +375,7 @@ export default async function SchoolsPartnerPage() {
           </li>
           <li>
             <strong>1-click 3-Level Class Splitter</strong> — paste a study
-            kit once and get three reading levels: Foundational, Grade-Level,
+            kit once and get three above-test depths: 1.2× Above-Test, Honors/AP,
             and Honors.
           </li>
           <li>

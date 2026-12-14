@@ -195,8 +195,8 @@ export function questionFloorNote(
     // MCQs is still incomplete: its final test cannot start.
     if (typeof autoGradeable === "number" && autoGradeable < MIN_GUIDE_QUESTIONS) {
       return (
-        `This guide has ${total} questions but only ${autoGradeable} auto-gradeable ` +
-        `multiple-choice questions — a full final test needs ${MIN_GUIDE_QUESTIONS}. ` +
+        `This guide has ${total} questions but only ${autoGradeable} rubric-gradeable open-ended ` +
+        `free-response questions — a full final test needs ${MIN_GUIDE_QUESTIONS}. ` +
         `Use "Generate more questions" to add more.`
       );
     }
@@ -217,8 +217,8 @@ export function questionFloorPrompt(): string {
   return (
     `QUESTION FLOOR — this guide must contain at least ${MIN_GUIDE_QUESTIONS} questions in total, ` +
     `counting every practice problem in the modules, every quiz question, and the 2 curveball ` +
-    `application questions — and at least ${MIN_GUIDE_QUESTIONS} of them must be auto-gradeable ` +
-    `multiple-choice questions (3-4 options with correctAnswer matching one option exactly), ` +
+    `application questions — and at least ${MIN_GUIDE_QUESTIONS} of them must be rubric-gradeable ` +
+    `open-ended multi-step free-response questions (model answer + step rubric, NO options, never True/False, at least 70% scenario/data), ` +
     `because the Graded Final Test is built from those. ` +
     `A guide with fewer than ${MIN_GUIDE_QUESTIONS} questions is incomplete: ` +
     `if the material is thin, add more practice problems per concept (two per concept is the ` +

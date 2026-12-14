@@ -333,8 +333,8 @@ async function main() {
       ],
       { avoidTexts: ["Already in another topic?"] }
     );
-    assert.strictEqual(placed.length, 1);
-    assert.strictEqual(placed[0].correctAnswer, "Mars", "key mapped to the exact option");
+    assert.strictEqual(placed.length, 2); // dup-option stem converts to open-ended; avoid stem dropped
+    assert.strictEqual(placed[0].correctAnswer, "mars", "letter prefix stripped from model answer");
   });
 
   check("append places questions for a module-less game guide", () => {

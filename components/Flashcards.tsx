@@ -25,7 +25,7 @@ import {
  * with no guides has no cards, and the empty state says so.
  *
  * Spaced repetition is the real SM-2 from lib/review.ts (the same
- * scheduler the Review queue uses): Hard / Good / Easy (+ Again for
+ * scheduler the Review queue uses): Hard / Good / Instant (+ Again for
  * "didn't know") set the next review date, due cards surface first,
  * and a card rated Again or Hard goes back into the SAME session
  * queue so a missed term is re-tested before the session ends.
@@ -99,7 +99,7 @@ const GRADE_LABELS: Array<{ grade: Sm2Grade; label: string; hint: string }> = [
   { grade: "again", label: "Again", hint: "Didn't know it" },
   { grade: "hard", label: "Hard", hint: "Got it, barely" },
   { grade: "good", label: "Good", hint: "Got it" },
-  { grade: "easy", label: "Easy", hint: "Instant recall" },
+  { grade: "easy", label: "Instant", hint: "Instant recall" },
 ];
 
 export default function Flashcards({ userId }: { userId: string | null }) {

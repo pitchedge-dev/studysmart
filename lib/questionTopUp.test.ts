@@ -112,7 +112,7 @@ const mixedBatch = [
   { question: "Short answer only", correctAnswer: "x", explanation: "No options." },
   { question: "Which organelle runs photosynthesis?", options: ["Chloroplast", "Nucleus", "Ribosome", "Vacuole"], correctAnswer: "Chloroplast", explanation: "Same question twice in one batch." },
 ];
-assert.strictEqual(filterTopUpQuestions(liveCompactGuide, mixedBatch).length, 1);
+assert.strictEqual(filterTopUpQuestions(liveCompactGuide, mixedBatch).length, 3); // legacy MC + broken-option + short-answer all convert to open-ended; dupes dropped
 assert.strictEqual(filterTopUpQuestions(liveCompactGuide, "not an array").length, 0);
 
 // --- appendTopUpQuestions: the live shape reaches 20 ----------------------
@@ -282,7 +282,7 @@ const prompt = topUpPrompt(
   15
 );
 assert.ok(prompt.system.includes("exactly 15 NEW"));
-assert.ok(prompt.system.includes("4 short options"));
+assert.ok(prompt.system.includes("NO options"));
 assert.ok(prompt.user.includes("Chlorophyll"));
 assert.ok(prompt.user.includes("What pigment captures light in a leaf?"));
 assert.ok(!prompt.user.includes("invent") || prompt.user.includes("Never repeat"));

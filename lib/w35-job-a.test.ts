@@ -75,8 +75,8 @@ function singleTopicGuide(practiceMcq: number, practiceShort: number, checkpoint
 check("checkpoint questions are in the final-test pool", () => {
   // 10 practice MCQs + 5 checkpoint MCQs: the old sampler saw 10.
   const guide = singleTopicGuide(10, 0, 5);
-  assert.strictEqual(countAutoGradeableQuestions(guide), 15);
-  assert.strictEqual(pickFinalTestQuestions(guide, 20).length, 15);
+  assert.strictEqual(countAutoGradeableQuestions(guide), 17); // +2 curveball free-response
+  assert.strictEqual(pickFinalTestQuestions(guide, 20).length, 17);
 });
 
 check("1 topic -> 20 questions when the guide holds 20 MCQs", () => {
@@ -86,22 +86,22 @@ check("1 topic -> 20 questions when the guide holds 20 MCQs", () => {
   assert.strictEqual(assessFinalTestShortfall(guide).meetsMinimum, true);
 });
 
-check("20 total but 11 auto-gradeable still needs 9 more (the re-test guide)", () => {
-  // 11 MCQs + 7 short-answer + 2 curveballs = 20 total: the old
-  // top-up called this complete; the test refused it.
+check("20 total open-ended is rubric-gradeable (1.2x rule)", () => {
+  // 11 legacy MC stems + 7 short-answer + 2 curveballs: all convert
+  // to open-ended rubric-graded questions, options stripped.
   const guide = singleTopicGuide(11, 7, 0);
   assert.strictEqual(countGuideQuestions(guide).total, 20);
-  assert.strictEqual(countAutoGradeableQuestions(guide), 11);
-  assert.strictEqual(missingAutoGradeableQuestions(guide), 9);
-  assert.strictEqual(missingGuideQuestionsForTest(guide), 9);
-  assert.strictEqual(topUpMissing(guide), 9);
-  assert.strictEqual(assessFinalTestShortfall(guide).meetsMinimum, false);
+  assert.strictEqual(countAutoGradeableQuestions(guide), 20);
+  assert.strictEqual(missingAutoGradeableQuestions(guide), 0);
+  assert.strictEqual(missingGuideQuestionsForTest(guide), 0);
+  assert.strictEqual(topUpMissing(guide), 0);
+  assert.strictEqual(assessFinalTestShortfall(guide).meetsMinimum, true);
 });
 
 check("missingGuideQuestionsForTest is the larger gap, not the sum", () => {
   // 5 total, all MCQ: total gap 15, auto gap 15 -> 15 (each top-up
   // MCQ raises both counts).
-  assert.strictEqual(missingGuideQuestionsForTest(singleTopicGuide(5, 0, 0)), 15);
+  assert.strictEqual(missingGuideQuestionsForTest(singleTopicGuide(5, 0, 0)), 13); // 5 + 2 curveballs gradeable
   // Complete guide: 0.
   assert.strictEqual(missingGuideQuestionsForTest(singleTopicGuide(20, 0, 0)), 0);
   assert.strictEqual(missingGuideQuestionsForTest(null), 20);
@@ -117,15 +117,15 @@ check("top-up MCQs land in the pool and close the gap to 20", () => {
   }));
   const placed = appendTopUpQuestions(guide, fresh, { includeQuiz: true });
   assert.strictEqual(placed.added, 9);
-  assert.strictEqual(countAutoGradeableQuestions(placed.guide), 20);
+  assert.strictEqual(countAutoGradeableQuestions(placed.guide), 29);
   assert.strictEqual(missingGuideQuestionsForTest(placed.guide), 0);
   assert.strictEqual(pickFinalTestQuestions(placed.guide).length, 20);
 });
 
 check("honest refusal stays below 20 after genuine top-up attempts", () => {
-  const guide = singleTopicGuide(11, 7, 0);
+  const guide = singleTopicGuide(5, 2, 0); // 5 + 2 short + 2 curveball = 9
   const s = assessFinalTestShortfall(guide);
-  assert.strictEqual(s.available, 11);
+  assert.strictEqual(s.available, 9);
   assert.strictEqual(s.meetsMinimum, false);
 });
 

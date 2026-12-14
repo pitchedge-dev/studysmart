@@ -117,6 +117,9 @@ export default function FinalTestPage() {
   const [work, setWork] = useState<Record<number, string>>({});
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [submitted, setSubmitted] = useState(false);
+  const [grading, setGrading] = useState(false);
+  const [gradeError, setGradeError] = useState<string | null>(null);
+  const [grades, setGrades] = useState<Record<number, { points: number; feedback: string }>>({});
   const submittedRef = useRef(false);
   // Wave 48 keystroke autosave: answers + work saved locally on
   // every change (400ms debounce, inside the 1s watchdog target),
@@ -348,7 +351,7 @@ export default function FinalTestPage() {
       setTopUpState("done");
       setTopUpMessage(
         typeof data.added === "number" && data.added > 0
-          ? `Added ${data.added} new question${data.added === 1 ? "" : "s"} — this guide now has ${data.autoGradeable ?? "?"} auto-gradeable questions.`
+          ? `Added ${data.added} new question${data.added === 1 ? "" : "s"} — this guide now has ${data.autoGradeable ?? "?"} rubric-gradeable open-ended questions.`
           : "The generator couldn't add any new questions this time."
       );
     } catch {
@@ -385,7 +388,7 @@ export default function FinalTestPage() {
   const meetsMinimum = questions.length >= minimum;
   const meetsTarget = questions.length >= target;
   const answeredCount = useMemo(
-    () => questions.filter((_, i) => answers[i] !== undefined).length,
+    () => questions.filter((_, i) => (answers[i] ?? "").trim().length > 0).length,
     [questions, answers]
   );
 
@@ -414,27 +417,48 @@ export default function FinalTestPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started, submitted, timeLimitSeconds]);
 
+  async function gradeAnswers(onlyPending = false) {
+    const pendingIdx = questions.map((_, i) => i).filter((i) =>
+      (answers[i] ?? "").trim().length > 0 && (!onlyPending || grades[i] === undefined));
+    const next: Record<number, { points: number; feedback: string }> = { ...grades };
+    questions.forEach((_, i) => {
+      if (!(answers[i] ?? "").trim()) next[i] = { points: 0, feedback: "No answer written — 0 points. Work the model solution below step by step, then retake." };
+    });
+    if (!pendingIdx.length) { setGrades(next); setGradeError(null); return; }
+    setGrading(true); setGradeError(null);
+    try {
+      const res = await fetch("/api/final-test-grade", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: pendingIdx.map((i) => ({
+          index: i, question: questions[i].question, modelAnswer: questions[i].correctAnswer,
+          rubric: questions[i].rubric ?? questions[i].explanation, studentAnswer: answers[i],
+        })) }),
+      });
+      const data = (await res.json()) as { grades?: Array<{ index: number; points: number; feedback: string }>; error?: string };
+      for (const g of data.grades ?? []) next[g.index] = { points: g.points, feedback: g.feedback };
+      setGrades(next);
+      if (!res.ok) setGradeError(data.error ?? "Rubric grading is busy — answers saved, no score invented. Retry grading.");
+    } catch {
+      setGrades(next);
+      setGradeError("Couldn't reach the rubric grader — answers saved, no score invented. Retry grading.");
+    } finally { setGrading(false); }
+  }
+
   function submit() {
     if (submittedRef.current) return;
     submittedRef.current = true;
     if (id) autosaveRef.current?.clearOnSubmit(`final-test:${id}`, "this-device");
     setSubmitted(true);
+    void gradeAnswers();
   }
 
+  const pendingCount = questions.filter((_, i) => grades[i] === undefined).length;
   const score = useMemo(() => {
     if (!submitted) return null;
-    let correct = 0;
-    questions.forEach((q, i) => {
-      if (answers[i] === q.correctAnswer) correct++;
-    });
-    const showWorkSubmitted = questions.filter((_, i) => (work[i] ?? "").trim().length > 0).length;
-    return gradeFinalTest({
-      mcqTotal: questions.length,
-      mcqCorrect: correct,
-      showWorkTotal: questions.length,
-      showWorkSubmitted,
-    });
-  }, [submitted, questions, answers, work]);
+    const points = questions.reduce((sum, _, i) => sum + (grades[i]?.points ?? 0), 0);
+    return gradeFinalTest({ total: questions.length, pointsEarned: points,
+      graded: questions.length - pendingCount, pending: pendingCount });
+  }, [submitted, questions, grades, pendingCount]);
 
   /** Wave 31 Job C — record the submitted score into the guide's
    *  progress snapshot, so the readiness meter's "Section
@@ -452,8 +476,8 @@ export default function FinalTestPage() {
    *  breaks the results screen. */
   const recordedResultRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!submitted || !score || !row || !id || cumulative) return;
-    const signature = `${row.id}:${score.mcqCorrect}/${score.mcqTotal}`;
+    if (!submitted || !score || score.pending > 0 || !row || !id || cumulative) return;
+    const signature = `${row.id}:${score.pointsEarned}/${score.total}`;
     if (recordedResultRef.current === signature) return;
     recordedResultRef.current = signature;
     void (async () => {
@@ -469,8 +493,8 @@ export default function FinalTestPage() {
             )
           : `guide:${id}`;
         recordFinalTestResult(userId, guideKey, {
-          correct: score.mcqCorrect,
-          total: score.mcqTotal,
+          correct: Math.round(score.pointsEarned),
+          total: score.total,
           passed: score.passed,
         });
       } catch {
@@ -487,7 +511,7 @@ export default function FinalTestPage() {
   // keeps a re-render / retake in this mount from re-announcing.
   const reviewMilestoneRef = useRef(false);
   useEffect(() => {
-    if (!submitted || !score || reviewMilestoneRef.current) return;
+    if (!submitted || !score || score.pending > 0 || reviewMilestoneRef.current) return;
     reviewMilestoneRef.current = true;
     announceReviewMilestone("final-test");
   }, [submitted, score]);
@@ -568,14 +592,14 @@ export default function FinalTestPage() {
             <p className="mt-1 text-sm leading-relaxed text-rose-700">
               {cumulative ? (
                 <>
-                  These {topicCount} guides only supplied {questions.length} auto-gradeable question
+                  These {topicCount} guides only supplied {questions.length} rubric-gradeable open-ended question
                   {questions.length === 1 ? "" : "s"} — a {topicCount}-topic cumulative test needs{" "}
                   {target} questions, so it&apos;s {target - questions.length} short. Generate more
                   practice in those guides first, then merge them again.
                 </>
               ) : (
                 <>
-                  This guide has only {questions.length} auto-gradeable question{questions.length === 1 ? "" : "s"} — a
+                  This guide has only {questions.length} rubric-gradeable open-ended question{questions.length === 1 ? "" : "s"} — a
                   single-topic test is exactly {target} questions. The question generator
                   {topUpState === "failed" ? " didn't answer when we tried to add more" : " couldn't add enough"}.
                   Generate more practice in the guide first, then come back for the test.
@@ -610,10 +634,9 @@ export default function FinalTestPage() {
           <GraduationCap className="h-6 w-6 text-brand-600" /> Graded Final Test
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-ink-600">
-          {questions.length} questions drawn from <strong>{guideTitle}</strong> — every question comes from the guide
-          itself, nothing invented. Timed: {Math.round(timeLimitSeconds / 60)} minutes. Each question has an optional
-          &ldquo;show your work&rdquo; box; that work is shown in your results but not auto-graded — only the
-          multiple-choice answers are scored.
+          {questions.length} open-ended multi-step questions drawn from <strong>{guideTitle}</strong> at 1.2× above-test
+          intensity (at least 70% scenario/data, no multiple choice, no True/False). Timed: {Math.round(timeLimitSeconds / 60)} minutes.
+          Write your full working — Equivalent-Answer/Rubric AI grades every step with partial credit.
         </p>
         {!cumulative && picked.allocation.reservedSlots > 0 && (
           <p className="mt-3 rounded-xl bg-yellow-50 px-3 py-2 text-sm font-medium text-yellow-900">
@@ -628,7 +651,7 @@ export default function FinalTestPage() {
         {!meetsTarget && (
           <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
             This test is short of its {target}-question target — the guide only had{" "}
-            {questions.length} auto-gradeable questions{topUpState === "failed" ? ", and the question generator didn't answer when we tried to add more" : ""}. You can
+            {questions.length} rubric-gradeable open-ended questions{topUpState === "failed" ? ", and the question generator didn't answer when we tried to add more" : ""}. You can
             start with {questions.length} questions, or go back to the guide and generate more practice first.
           </p>
         )}
@@ -660,12 +683,19 @@ export default function FinalTestPage() {
         <div className="card mt-4 p-6 text-center">
           <p className="text-6xl font-bold tracking-tight">{score.letter}</p>
           <p className="mt-2 text-lg font-semibold">
-            {score.mcqCorrect} / {score.mcqTotal} correct ({score.scorePct}%)
+            {grading || score.pending > 0 ? "Grading…" : `${score.pointsEarned.toFixed(score.pointsEarned % 1 ? 1 : 0)} / ${score.total} points (${score.scorePct}%)`}
           </p>
           <p className="mt-2 text-sm leading-relaxed text-ink-600">{score.summary}</p>
-          <p className="mt-1 text-sm font-semibold text-ink-700">
-            {score.passed ? "Passed — nice work." : "Below the 70% pass mark — review the questions below, then retake it."}
-          </p>
+          {score.pending > 0 ? (
+            <div className="mt-2">
+              <p className="text-sm font-semibold text-amber-800">{grading ? "Rubric grader is marking your steps…" : gradeError ?? "Some answers are still queued for grading — no final score yet."}</p>
+              {!grading && <button type="button" className="btn-primary mt-2" onClick={() => void gradeAnswers(true)}><RefreshCw className="h-4 w-4" /> Retry grading</button>}
+            </div>
+          ) : (
+            <p className="mt-1 text-sm font-semibold text-ink-700">
+              {score.passed ? "Passed — nice work." : "Below the 70% pass mark — review the step feedback below, then retake it."}
+            </p>
+          )}
           {!meetsTarget && (
             <p className="mt-1 text-sm text-ink-600">
               This test had {questions.length} questions, short of the {target}-question target — generate more
@@ -689,54 +719,36 @@ export default function FinalTestPage() {
                 setSubmitted(false);
                 setAnswers({});
                 setWork({});
+                setGrades({}); setGradeError(null);
                 setCurrent(0);
                 setStarted(true);
               }}
             >
               Retake the test
             </button>
-            {score.scorePct>=85&&<TrophyCard title="Final Test Achievement" score={`${score.scorePct}%`} detail={`${score.mcqCorrect}/${score.mcqTotal} correct`} />}
+            {score.pending===0&&score.scorePct>=85&&<TrophyCard title="Final Test Achievement" score={`${score.scorePct}%`} detail={`${score.pointsEarned}/${score.total} points`} />}
           </div>
         </div>
         <div className="mt-6 space-y-4">
           {questions.map((q, i) => {
-            const picked = answers[i];
-            const correct = picked === q.correctAnswer;
+            const g = grades[i];
+            const full = g !== undefined && g.points >= 0.999;
             return (
               <div key={i} className="card p-4">
-                <p className="text-sm font-semibold leading-relaxed">
-                  {i + 1}. {q.question}
+                <p className="text-sm font-semibold leading-relaxed">{i + 1}. {q.question}</p>
+                <p className={`mt-2 flex items-start gap-2 text-sm ${full ? "text-emerald-700" : "text-rose-700"}`}>
+                  {full ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+                  <span>{g ? `${g.points.toFixed(g.points % 1 ? 2 : 0)} / 1 point${g.points === 1 ? "" : "s"}` : "Queued for rubric grading — no score yet"}</span>
                 </p>
-                <p className={`mt-2 flex items-start gap-2 text-sm ${correct ? "text-emerald-700" : "text-rose-700"}`}>
-                  {correct ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0" />}
-                  <span>
-                    Your answer: {picked ?? "— no answer —"}
-                    {/* Wave 33 Job F — the corrected-value note, next
-                        to the corrected value wherever it is shown:
-                        after "Your answer" when the student got the
-                        repaired key right, after "Correct:" when they
-                        did not. The note never appears during the
-                        test itself (it would leak the answer). */}
-                    {correct && q.keyNote === "repaired" && (
-                      <span className="italic"> (corrected to match the working)</span>
-                    )}
-                    {!correct && (
-                      <>
-                        {" "}
-                        · Correct: <strong>{q.correctAnswer}</strong>
-                        {q.keyNote === "repaired" && (
-                          <span className="italic"> (corrected to match the working)</span>
-                        )}
-                      </>
-                    )}
-                  </span>
+                <p className="mt-2 rounded-lg bg-ink-50 px-3 py-2 text-sm text-ink-700">
+                  <span className="font-semibold">Your answer:</span> {(answers[i] ?? "").trim() || "— no answer —"}
                 </p>
-                {q.explanation && <p className="mt-1 text-sm leading-relaxed text-ink-600">{q.explanation}</p>}
-                {(work[i] ?? "").trim() && (
-                  <p className="mt-2 rounded-lg bg-ink-50 px-3 py-2 text-sm text-ink-700">
-                    <span className="font-semibold">Your working (not auto-graded):</span> {work[i]}
-                  </p>
-                )}
+                {g && <p className="mt-2 text-sm leading-relaxed text-ink-700"><span className="font-semibold">Step feedback:</span> {g.feedback}</p>}
+                <p className="mt-2 text-sm leading-relaxed text-ink-600">
+                  <span className="font-semibold">Model answer:</span> {q.correctAnswer}
+                  {q.keyNote === "repaired" && <span className="italic"> (corrected to match the working)</span>}
+                </p>
+                {q.explanation && <p className="mt-1 text-sm leading-relaxed text-ink-600"><span className="font-semibold">Full step solution:</span> {q.explanation}</p>}
               </div>
             );
           })}
@@ -806,12 +818,12 @@ export default function FinalTestPage() {
               key={i}
               type="button"
               onClick={() => setCurrent(i)}
-              aria-label={`Question ${i + 1}${answers[i] !== undefined ? " (answered)" : ""}`}
+              aria-label={`Question ${i + 1}${(answers[i] ?? "").trim() ? " (answered)" : ""}`}
               aria-current={i === current ? "true" : undefined}
               className={`flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold ${
                 i === current
                   ? "bg-brand-600 text-white ring-2 ring-brand-600 ring-offset-2"
-                  : answers[i] !== undefined
+                  : (answers[i] ?? "").trim()
                     ? "bg-brand-100 text-brand-800"
                     : "bg-ink-100 text-ink-700 hover:bg-ink-200"
               }`}
@@ -827,33 +839,14 @@ export default function FinalTestPage() {
           <p className="mt-1 text-sm font-semibold leading-relaxed">
             {current + 1}. {currentQuestion.question}
           </p>
-          <div className="mt-3 grid gap-2">
-            {currentQuestion.options.map((opt) => (
-              <label
-                key={opt}
-                className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium ${
-                  answers[current] === opt ? "border-brand-500 bg-brand-50/50" : "border-ink-200 bg-white"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name={`final-q-${current}`}
-                  checked={answers[current] === opt}
-                  onChange={() => setAnswers((prev) => ({ ...prev, [current]: opt }))}
-                  className="h-4 w-4 accent-indigo-600"
-                />
-                {opt}
-              </label>
-            ))}
-          </div>
           <label className="mt-3 block text-xs font-semibold text-ink-500">
-            Show your work (optional — shown in your results, not auto-graded)
+            Your answer — show every step (rubric-graded, partial credit per step)
             <textarea
-              value={work[current] ?? ""}
-              onChange={(e) => setWork((prev) => ({ ...prev, [current]: e.target.value }))}
-              rows={2}
+              value={answers[current] ?? ""}
+              onChange={(e) => setAnswers((prev) => ({ ...prev, [current]: e.target.value }))}
+              rows={6}
               className="input mt-1 w-full"
-              placeholder="Write out your working here…"
+              placeholder="Compute / derive / explain the causal chain in your own words…"
             />
           </label>
         </div>
