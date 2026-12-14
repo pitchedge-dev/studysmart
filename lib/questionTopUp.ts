@@ -1,3 +1,4 @@
+import { INTENSITY_PROMPT, INTENSITY_MC_EXCEPTION } from "./intensity";
 import type { LanguageModel } from "ai";
 import { z } from "zod";
 import { normalizeAnswer } from "./arenaQuestions";
@@ -843,7 +844,7 @@ export function topUpPrompt(
       : `— each one must test a different real fact or idea about the topic, different from every existing question listed and different from each other. ` +
         `Never repeat or rephrase a listed question. Use accurate, school-level facts about the topic. `) +
     `Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic (for example "What topic does the supplied material name?"). ` +
-    `Each question has exactly 4 short options, a correctAnswer matching one of them exactly, and a one- or two-sentence explanation of why the correct answer is right.` +
+    `${INTENSITY_PROMPT} ${INTENSITY_MC_EXCEPTION} Each question has exactly 4 short options, a correctAnswer matching one of them exactly, and a full step-by-step explanation from first principles.` +
     // Wave 43 Job E — the student's yellow Brain Dump blind spots:
     // the toughest fresh questions aim at those exact gaps, the
     // rest still cover the guide. Only real graded misses are

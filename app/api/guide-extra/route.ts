@@ -1,3 +1,4 @@
+import { INTENSITY_PROMPT } from "@/lib/intensity";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -89,7 +90,7 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
   const base = `${tierNote}\n\nYou help a student learn. Never invent facts beyond the supplied material. `;
   switch (kind) {
     case "relevel": {
-      const level = body.level === "eli5" ? "ELI5 (explain like I'm 5: very simple words, everyday examples)" : body.level === "honors" ? "Honors/AP level (precise academic language, deeper detail)" : "standard school level";
+      const level = "1.2x above-test Honors/AP depth (precise academic language, edge cases, causal mechanisms) — never simplified or watered down";
       // BUG FIX (Batch 4, chunk 8): the source text never reached the
       // model — GuideExtras sends it as `text`, but this case read
       // only `guideText` (empty for relevel calls), so the model was
@@ -108,7 +109,7 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
     case "prerequisite":
       return base + guideBlock + `The student is struggling with "${String(body.concept ?? "")}" and is missing a foundational skill. Write a 2-minute refresher card: a short plain explanation of the missing foundation (no more than 150 words), then 2–4 quick self-check questions the student can answer to confirm they have it. Return { "refresher", "checks": [] }.`;
     case "hints":
-      return base + `The practice question: "${String(body.question ?? "")}". The correct answer is "${String(body.correctAnswer ?? "")}" — NEVER state it in any hint. Write a 3-level hint ladder: Hint 1 is a nudge (what to look at first, no formula); Hint 2 names the formula or rule to use (not the numbers plugged in); Hint 3 shows the first step only (the setup, not the result). Return { "hint1", "hint2", "hint3" }.`;
+      return base + `The practice question: "${String(body.question ?? "")}". The correct answer is "${String(body.correctAnswer ?? "")}" — NEVER state it in any hint. Write a 3-level Socratic hint ladder with rigorous multi-step reasoning from first principles (never one-word hints): Hint 1 is a nudge (what to look at first, no formula); Hint 2 names the formula or rule to use (not the numbers plugged in); Hint 3 shows the first step only (the setup, not the result). Return { "hint1", "hint2", "hint3" }.`;
     case "mnemonic":
       return base + guideBlock + `For the topic "${String(body.topic ?? "")}", invent 1–5 memory tricks / mnemonics that actually encode the facts (acronyms, rhymes, vivid images). Each trick must be tied to a real fact from the guide — never a trick for something the guide does not teach. Return { "mnemonics": [{ "for", "trick" }] }.`;
     case "thesis":
@@ -138,7 +139,7 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
     }
     case "worksheet": {
       const count = [10,15,20,25,30].includes(Number(body.count)) ? Number(body.count) : 15;
-      return base + `Create a practice worksheet from this material/topic: ${String(body.text ?? body.topic ?? "").slice(0,8000)}. Exactly ${count} questions plus exactly 2 application questions (${count+2} total, last 2 type=application). Format: ${String(body.format ?? "mixed")} (mc/short/fill/mixed). Difficulty: ${String(body.difficulty ?? "grade-level")}. MC questions need 4 options. Every question needs answer + step-by-step steps. Generated on demand from supplied material only. Return {title, questions:[{type,question,options?,answer,steps[]}]}.`;
+      return base + INTENSITY_PROMPT + ` Create a practice worksheet from this material/topic: ${String(body.text ?? body.topic ?? "").slice(0,8000)}. Exactly ${count} questions plus exactly 2 application questions (${count+2} total, last 2 type=application). Ignore any requested format/difficulty — permanent 1.2x above-test open-ended multi-step free-response only, no True/False, no multiple-choice options. At least 70% scenario/data problems. Every question needs answer + full step-by-step reasoning steps. Generated on demand from supplied material only. Return {title, questions:[{type,question,answer,steps[]}]}.`;
     }
     default:
       return base;

@@ -6,14 +6,14 @@ import { recordBinderItem } from "@/lib/binderItems";
 import { prettyLabel } from "@/lib/prettyLabel";
 type Q={type:string;question:string;options?:string[];answer:string;steps:string[]};
 export default function PracticeWorksheet({ageTier,onUseGuideAllowance}:{ageTier?:string;onUseGuideAllowance?:()=>boolean}){
- const [topic,setTopic]=useState("");const [count,setCount]=useState(15);const [format,setFormat]=useState("mixed");const [difficulty,setDifficulty]=useState("grade-level");
+ const [topic,setTopic]=useState("");const [count,setCount]=useState(15);
  const [qs,setQs]=useState<Q[]>([]);const [title,setTitle]=useState("");const [tab,setTab]=useState<"student"|"key">("student");const [reveal,setReveal]=useState(false);const [busy,setBusy]=useState(false);const [err,setErr]=useState("");
  async function gen(){
    if(!topic.trim())return;
    if(onUseGuideAllowance && !onUseGuideAllowance()){setErr("You've used this week's free guide allowance — upgrade for unlimited worksheets.");return;}
    setBusy(true);setErr("");
    try{
-     const r=await fetch("/api/guide-extra",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:"worksheet",text:topic,count,format,difficulty,ageTier})});
+     const r=await fetch("/api/guide-extra",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({kind:"worksheet",text:topic,count,ageTier})});
      const d=await r.json(); if(!r.ok) throw new Error(d.error||"busy");
      recordBinderItem("worksheet", d.title||topic, topic); setQs(d.questions||[]);setTitle(d.title||"Practice Worksheet");setTab("student");celebrate("worksheet");
    }catch(e){setErr(friendlyError(e));}finally{setBusy(false);}
@@ -24,9 +24,7 @@ export default function PracticeWorksheet({ageTier,onUseGuideAllowance}:{ageTier
   <p className="mt-1 text-sm text-ink-500">Generated on demand from your notes or topic — counts toward the free weekly guide allowance, unlimited on paid plans.</p>
   <textarea value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Paste notes or type a topic (photos: paste the text from your photos, or generate a guide from photos first)" className="input mt-3 min-h-24"/>
   <div className="mt-3 flex flex-wrap gap-2">
-   {[10,15,20,25,30].map(n=><button key={n} onClick={()=>setCount(n)} className={`filter-chip rounded-full px-3 py-1.5 text-sm font-bold ${count===n?"bg-brand-600 text-white":"bg-ink-100"}`}>{n} Qs</button>)}
-   <select aria-label="Format" value={format} onChange={e=>setFormat(e.target.value)} className="input w-auto"><option value="mixed">Mixed</option><option value="mc">Multiple choice</option><option value="short">Short answer</option><option value="fill">Fill in blank</option></select>
-   <select aria-label="Difficulty" value={difficulty} onChange={e=>setDifficulty(e.target.value)} className="input w-auto"><option value="foundational">Foundational</option><option value="grade-level">Grade Level</option><option value="honors">Honors</option></select>
+   {[10,15,20,25,30].map(n=><button key={n} onClick={()=>setCount(n)} className={`filter-chip rounded-full px-3 py-1.5 text-sm font-bold ${count===n?"bg-brand-600 text-white":"bg-ink-100"}`}>{n} Qs</button>)} <span className="chip">1.2× Above-Test · Open-Ended</span>
    <button onClick={gen} disabled={busy||!topic.trim()} className="btn-primary">{busy?"Generating…":"Generate worksheet + 2 application"}</button>
   </div>
   {err&&<div className="feedback-neutral mt-3" role="alert">{err} <button className="font-bold underline" onClick={gen}>Retry</button></div>}

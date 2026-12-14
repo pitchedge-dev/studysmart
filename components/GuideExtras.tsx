@@ -316,7 +316,7 @@ export default function GuideExtras({
   }, [storagePrefix]);
 
   /* --- ELI5 ↔ Honors/AP slider --- */
-  const [level, setLevel] = useState<"eli5" | "standard" | "honors">("standard");
+  const level = "honors" as const;
   const [leveledText, setLeveledText] = useState<string | null>(null);
   const relevel = useExtra();
 
@@ -490,38 +490,18 @@ export default function GuideExtras({
         </p>
       ) : (
       <Section title={labels.readingLevel} icon={<Sparkles className="h-4 w-4" />} defaultOpen={false}>
-        <p className="text-ink-600">
-          Re-level the guide&apos;s wording without changing the facts. ELI5 uses very simple words; Honors/AP uses precise academic language.
-        </p>
-        <div className="mt-3 flex items-center gap-3">
-          <span className="text-xs font-bold">ELI5</span>
-          <input
-            type="range" min={0} max={2} step={1} value={level === "eli5" ? 0 : level === "standard" ? 1 : 2}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setLevel(v === 0 ? "eli5" : v === 2 ? "honors" : "standard");
-              setLeveledText(null);
-            }}
-            aria-label="Reading level"
-            className="flex-1"
-          />
-          <span className="text-xs font-bold">Honors/AP</span>
-          <span className="w-20 rounded-full bg-brand-50 px-2 py-1 text-center text-xs font-bold text-brand-700">
-            {level === "eli5" ? "ELI5" : level === "honors" ? "Honors/AP" : "Standard"}
-          </span>
-        </div>
+        <p className="text-ink-600">Permanent 1.2× above-test depth — no simplified or watered-down version.</p>
         <button
           type="button"
           className="btn-primary btn-sm mt-3"
-          disabled={relevel.loading || level === "standard"}
+          disabled={relevel.loading}
           onClick={async () => {
             const data = await relevel.run<{ text: string }>("relevel", { text: result.studyGuide, level, ageTier: tier });
             if (data) setLeveledText(data.text);
           }}
         >
-          {relevel.loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Re-levelling…</> : "Re-level this guide"}
+          {relevel.loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Re-levelling…</> : "Deepen to 1.2× above-test"}
         </button>
-        {level === "standard" && <p className="mt-2 text-xs text-ink-500">Move the slider off Standard, then re-level.</p>}
         {relevel.error && <p className="mt-2 font-medium text-red-600">{relevel.error}</p>}
         {leveledText && (
           <div className="mt-3 max-h-96 overflow-y-auto whitespace-pre-wrap rounded-xl bg-ink-50 p-3 text-sm leading-relaxed dark:bg-ink-800">

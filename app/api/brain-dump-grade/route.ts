@@ -1,3 +1,4 @@
+import { INTENSITY_PROMPT } from "@/lib/intensity";
 import { NextRequest, NextResponse } from "next/server";
 import {
   isOverloadedError,
@@ -187,7 +188,7 @@ export async function POST(req: NextRequest) {
               // salvages a truncated response instead of failing the attempt
               // (see lib/safeGenerate.ts).
               zodSchema: BrainDumpGradeSchema,
-              system: `You are StudySMART's brain-dump grader. A student just did a 60-second brain dump: they wrote down everything they remember about a topic from memory, without looking at their study guide. Grade ONLY against the key concepts from their own study guide below — never invent facts, and never mark the student down for missing something that is not in the concepts. Score generously but honestly: 90-100 means nearly every key concept covered in plain words with nothing wrong; 70-89 means the core ideas are right with a small gap; 40-69 means partly right with real gaps; 0-39 means the dump is mostly wrong or empty. Name misconceptions plainly when the student wrote something incorrect. Keep every list short and every sentence plain. ${tierNote}`,
+              system: `${INTENSITY_PROMPT} You are StudySMART's brain-dump grader. A student just did a 60-second brain dump: they wrote down everything they remember about a topic from memory, without looking at their study guide. Grade ONLY against the key concepts from their own study guide below — never invent facts, and never mark the student down for missing something that is not in the concepts. Grade at 1.2x above-test depth: full credit requires edge cases, causal mechanisms and multi-step reasoning, not surface definitions. Score honestly: 90-100 means nearly every key concept covered in plain words with nothing wrong; 70-89 means the core ideas are right with a small gap; 40-69 means partly right with real gaps; 0-39 means the dump is mostly wrong or empty. Name misconceptions plainly when the student wrote something incorrect. Feedback must name missing edge cases/causal steps and give step-by-step correction reasoning, never one-word answers. Keep lists short. ${tierNote}`,
               prompt: `Guide: "${typeof guideTitle === "string" && guideTitle.trim() ? guideTitle.trim() : "Untitled guide"}"\n\nKey concepts from the student's own study guide:\n${conceptsText}\n\nThe student's brain dump (written from memory in 60 seconds):\n"${dumpText.trim()}"`,
               maxTokens: 2048,
               maxRetries: 2,
