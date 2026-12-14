@@ -210,6 +210,7 @@ import EmptyState, { QuickStart } from "@/components/EmptyState";
 import Pronunciation from "@/components/Pronunciation";
 import ShowYourReasoning from "@/components/ShowYourReasoning";
 import SectionCheckpoint from "@/components/SectionCheckpoint";
+import OpenEndedAnswer from "@/components/OpenEndedAnswer";
 import CurveballSection from "@/components/CurveballSection";
 import GuideVideos from "@/components/GuideVideos";
 import GivenResources from "@/components/GivenResources";
@@ -412,14 +413,7 @@ const Sketchpad = dynamic(() => import("@/components/Sketchpad"), {
   ),
 });
 
-type QuizQuestion = {
-  question: string;
-  options: string[];
-  correctAnswer: string;
-  explanation: string;
-  /** One entry per wrong option, saying why it is wrong. */
-  whyWrong?: WhyWrongEntryLike[];
-};
+type QuizQuestion = { question: string; correctAnswer: string; explanation: string };
 
 export type GenerateResult = {
   topicType?: string;
@@ -2359,6 +2353,7 @@ export default function Home() {
 
   // Quiz state
   const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [quizCorrect, setQuizCorrect] = useState<Record<number, boolean>>({});
   /** Seconds from when the Practice Quiz view opened until each answer
    *  was picked — the Wrong Answer Autopsy's rushing check reads this.
    *  It is a per-question proxy (all questions show at once), not a
@@ -4939,7 +4934,7 @@ export default function Home() {
 
   function openWrongAnswerTutor(q: QuizQuestion, picked: string) {
     setTutorContext(
-      `The quiz question was: "${q.question}". The options were: ${q.options.join("; ")}. The correct answer is "${q.correctAnswer}" but the student chose "${picked}". Explain why the chosen answer is wrong and why the correct answer is right.`
+      `The quiz question was: "${q.question}". The model answer is "${q.correctAnswer}" but the student wrote "${picked}". Explain why the chosen answer is wrong and why the correct answer is right.`
     );
     setTutorTitle("Why was this answer wrong?");
     setTutorOpen(true);
@@ -4948,10 +4943,10 @@ export default function Home() {
   /** Answering a quiz question records it in this user's error tracking
    *  for this guide copy — wrong answers become weak spots, correct ones
    *  count toward mastering a weak concept. */
-  function pickQuizAnswer(qi: number, opt: string) {
+  function pickQuizAnswer(qi: number, opt: string, wasCorrect?: boolean) {
     const q = quiz[qi];
     if (!q || answers[qi]) return;
-    setAnswers((prev) => ({ ...prev, [qi]: opt }));
+    setAnswers((prev) => ({ ...prev, [qi]: opt })); setQuizCorrect((prev) => ({ ...prev, [qi]: wasCorrect ?? opt === q.correctAnswer }));
     if (quizShownAtRef.current !== null) {
       const secs = Math.round((Date.now() - quizShownAtRef.current) / 1000);
       setQuizSeconds((prev) => ({ ...prev, [qi]: secs }));
@@ -4964,7 +4959,7 @@ export default function Home() {
       picked: opt,
       correctAnswer: q.correctAnswer,
       explanation: q.explanation,
-      correct: opt === q.correctAnswer,
+      correct: wasCorrect ?? opt === q.correctAnswer,
     });
   }
 
@@ -5238,9 +5233,7 @@ export default function Home() {
 
   const quiz = result?.quiz ?? [];
   const answeredCount = Object.keys(answers).length;
-  const correctCount = quiz.filter(
-    (q, i) => answers[i] === q.correctAnswer
-  ).length;
+  const correctCount = quiz.filter((q, i) => quizCorrect[i] ?? answers[i] === q.correctAnswer).length;
 
   // Wave 20 Job B — the ONE "Your progress" totals for the inline
   // guide (GuideView has the same shape): "answered" reads the
@@ -7873,55 +7866,11 @@ export default function Home() {
                       </span>
                       {q.question}
                     </p>
-                    <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
-                      {q.options.map((opt) => {
-                        const isCorrect = opt === q.correctAnswer;
-                        const isPicked = opt === picked;
-                        let cls = "";
-                        if (picked) {
-                          if (isCorrect) cls = "option-correct";
-                          else if (isPicked) cls = "option-wrong";
-                          else cls = "option-dimmed";
-                        }
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => pickQuizAnswer(qi, opt)}
-                            disabled={!!picked}
-                            className={`option-btn ${cls}`}
-                          >
-                            <span>{opt}</span>
-                            {picked && isCorrect && (
-                              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-                            )}
-                            {picked && isPicked && !isCorrect && (
-                              <XCircle className="h-5 w-5 shrink-0 text-rose-500" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {picked && (
-                      <div className="feedback-neutral mt-4">
-                        <p>
-                          <strong>Explanation:</strong> {q.explanation}
-                        </p>
-                        <WhyWrongList
-                          whyWrong={q.whyWrong}
-                          correctAnswer={q.correctAnswer}
-                        />
-                        {picked !== q.correctAnswer && (
-                          <button
-                            type="button"
-                            onClick={() => openWrongAnswerTutor(q, picked)}
-                            className="btn-secondary mt-3 px-3 py-1.5"
-                          >
-                            <Sparkles className="h-4 w-4 text-brand-600" />
-                            Ask AI Tutor
-                          </button>
-                        )}
-                      </div>
+                    <OpenEndedAnswer question={q.question} correctAnswer={q.correctAnswer} explanation={q.explanation} initialText={picked} initialCorrect={quizCorrect[qi]} onGraded={(text, correct) => pickQuizAnswer(qi, text, correct)} />
+                    {picked && quizCorrect[qi] === false && (
+                      <button type="button" onClick={() => openWrongAnswerTutor(q, picked)} className="btn-secondary mt-3 px-3 py-1.5">
+                        <Sparkles className="h-4 w-4 text-brand-600" /> Ask AI Tutor
+                      </button>
                     )}
                   </div>
                 );

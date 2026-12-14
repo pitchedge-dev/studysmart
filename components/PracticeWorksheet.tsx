@@ -4,7 +4,7 @@ import { FileText, Printer, Eye, EyeOff } from "lucide-react";
 import { friendlyError, celebrate } from "@/lib/ux51";
 import { recordBinderItem } from "@/lib/binderItems";
 import { prettyLabel } from "@/lib/prettyLabel";
-type Q={type:string;question:string;options?:string[];answer:string;steps:string[]};
+type Q={type:string;question:string;answer:string;steps:string[]};
 export default function PracticeWorksheet({ageTier,onUseGuideAllowance}:{ageTier?:string;onUseGuideAllowance?:()=>boolean}){
  const [topic,setTopic]=useState("");const [count,setCount]=useState(15);
  const [qs,setQs]=useState<Q[]>([]);const [title,setTitle]=useState("");const [tab,setTab]=useState<"student"|"key">("student");const [reveal,setReveal]=useState(false);const [busy,setBusy]=useState(false);const [err,setErr]=useState("");
@@ -41,7 +41,6 @@ export default function PracticeWorksheet({ageTier,onUseGuideAllowance}:{ageTier
     <h4 className="text-xl font-extrabold">{title} {tab==="key"?"— Answer Key":""}</h4>
     <ol className="mt-3 space-y-4">{qs.map((q,i)=><li key={i} className="rounded-2xl border border-ink-100 p-4">
       <p className="font-semibold"><span className="tabular-nums">{i+1}.</span> {q.question} <span className="chip ml-1">{prettyLabel(q.type)}</span></p>
-      {q.options&&<ul className="mt-2 space-y-1">{q.options.map((o,j)=><li key={j}>{"ABCD"[j]}. {o}</li>)}</ul>}
       {tab==="student"?<div className="mt-3 min-h-20 rounded-xl border border-dashed border-ink-200 p-3 text-sm text-ink-400">Show your work…</div>
       :reveal&&<div className="mt-2 text-sm"><p className="font-bold text-emerald-700">Answer: {q.answer}</p><ol className="list-decimal pl-5">{q.steps.map((s,j)=><li key={j}>{s}</li>)}</ol></div>}
     </li>)}</ol>

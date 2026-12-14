@@ -148,7 +148,7 @@ export async function POST(req: NextRequest) {
               // salvages a truncated response instead of failing the attempt
               // (see lib/safeGenerate.ts).
               zodSchema: PersonalizedPracticeSchema,
-              system: `You are StudySMART's personalized practice tutor. ${titleHint}${levelHint}${tierNote} The student got these concepts wrong on their own copy of this study guide — build fresh practice that targets exactly those weak spots. Write NEW questions (never reuse the question they already missed), two per weak concept, up to six total. Make the questions directly test the misunderstanding shown by their wrong answer, and explain in each answer why the right answer is right and why their previous wrong answer was wrong. For EVERY question, add one whyWrong entry for EACH wrong option, saying why that option is wrong — never explain only the correct answer. Match each question's difficulty to the mastery note on its concept (Recall / Apply / Analyse) and tag it with that difficulty. Keep every question and explanation short and at the right level. Do not invent topics beyond these concepts.`,
+              system: `You are StudySMART's personalized practice tutor. ${titleHint}${levelHint}${tierNote} The student got these concepts wrong on their own copy of this study guide — build fresh practice that targets exactly those weak spots. Write NEW questions (never reuse the question they already missed), two per weak concept, up to six total. Make the questions directly test the misunderstanding shown by their wrong answer, and explain in each answer why the right answer is right and why their previous wrong answer was wrong. Every question is open-ended multi-step scenario/data free-response (70%+ scenario), NO options, never True/False, with model answer + full step rubric. Match each question's difficulty to the mastery note on its concept (Recall / Apply / Analyse) and tag it with that difficulty. Keep every question and explanation short and at the right level. Do not invent topics beyond these concepts.`,
               prompt: `The student's weak concepts:\n\n${weakText}`,
               maxTokens: 4096,
               maxRetries: 2,
@@ -157,43 +157,8 @@ export async function POST(req: NextRequest) {
           { isRetryable: isRetryableProviderError }
         );
 
-        // Normalize: the correct answer MUST match one of the options,
-        // or the frontend cannot score the question. Fix up near-misses
-        // (extra spaces / case) and drop questions that still do not
-        // match — a dropped question is better than an unscorable one.
-        // whyWrong entries are kept only when they name a real wrong
-        // option with a real reason.
-        const questions = object.questions
-          .map((qq) => {
-            const options = (qq.options ?? []).map((o) => String(o));
-            const correct = String(qq.correctAnswer ?? "");
-            const exact = options.find((o) => o === correct);
-            if (exact) {
-              const whyWrong = (qq.whyWrong ?? [])
-                .filter(
-                  (w) =>
-                    typeof w?.option === "string" &&
-                    options.includes(w.option) &&
-                    w.option !== exact &&
-                    typeof w?.reason === "string" &&
-                    w.reason.trim().length > 0
-                )
-                .map((w) => ({ option: w.option, reason: w.reason.trim() }));
-              return { ...qq, options, correctAnswer: exact, whyWrong };
-            }
-            const loose = options.find(
-              (o) => o.trim().toLowerCase() === correct.trim().toLowerCase()
-            );
-            if (loose) return { ...qq, options, correctAnswer: loose };
-            return null;
-          })
-          .filter((qq): qq is NonNullable<typeof qq> => qq !== null);
-        if (questions.length === 0) {
-          // Nothing usable — try the next model in the chain.
-          throw new Error(
-            "Model returned practice questions whose answers did not match their options."
-          );
-        }
+        const questions = object.questions.filter((qq) => qq.question?.trim() && qq.correctAnswer?.trim() && !/^true or false/i.test(qq.question.trim()));
+        if (questions.length === 0) throw new Error("Model returned no usable open-ended practice questions.");
         // Moderation gate (same pattern as /api/generate): a flagged
         // practice set is refused honestly, never shown.
         const check = moderateText(JSON.stringify(questions), tier.id);

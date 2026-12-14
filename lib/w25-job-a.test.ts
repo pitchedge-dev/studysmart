@@ -420,13 +420,13 @@ const cachedClean = {
   ],
 };
 
-check("clean cached guide is served unchanged (no unnecessary rebuild)", () => {
+check("cached MC guide is served with options stripped (open-ended conversion)", () => {
   assert.strictEqual(countGuideQuestions(cachedClean).total, 21);
   const decision = decideCachedGuide(cachedClean);
   assert.strictEqual(decision.action, "serve");
   assert.strictEqual(decision.tautologiesRemoved, 0);
-  assert.strictEqual(decision.changed, false);
-  assert.deepStrictEqual(decision.guide, cachedClean);
+  assert.strictEqual(decision.changed, true);
+  assert.ok(!JSON.stringify(decision.guide).includes('"options"'));
 });
 
 console.log(`\n${checks} checks passed`);

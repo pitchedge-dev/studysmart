@@ -55,7 +55,6 @@ const MorePracticeSchema = z.object({
       z.object({
         question: z.string(),
         correctAnswer: z.string(),
-        options: z.array(z.string()).min(3).max(4).optional(),
         explanation: z.string(),
       })
     )
@@ -287,7 +286,7 @@ export async function POST(req: NextRequest) {
       (typeof originalAnswer === "string" && originalAnswer.trim()
         ? `The original answer is "${originalAnswer.trim()}" — your answer must be in the same format. `
         : "") +
-      `Return exactly 1 problem: question, correctAnswer, explanation (one or two sentences saying how to solve it, showing the working with = steps when it is a calculation), and options (3–4) when it suits multiple choice. Never invent facts beyond the topic.`;
+      `Return exactly 1 open-ended multi-step scenario/data free-response problem: question, model correctAnswer, full step-by-step rubric explanation. No options, never True/False. Never invent facts beyond the topic.`;
     // Wave 43 Job E — validate every variant before it reaches the
     // student (exact difficulty/format, no repeats, no impossible
     // values, answer recomputed where feasible). A rejected variant

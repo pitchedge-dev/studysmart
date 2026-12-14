@@ -61,7 +61,6 @@ export const TopUpQuestionSchema = z.object({
   question: z.string().describe("Open-ended multi-step free-response scenario/data question (at least 70% of the batch), never True/False, no options."),
   correctAnswer: z.string().describe("Model answer the rubric grader marks against."),
   explanation: z.string().describe("Full step-by-step rubric: every required step, units/sig-figs, common mistake per step, partial-credit points."),
-  options: z.array(z.string()).optional().describe("Legacy only — omit. Options are stripped if supplied."),
   whyWrong: z.array(z.object({ option: z.string(), reason: z.string() })).optional(),
 });
 
@@ -413,7 +412,6 @@ export function collectExistingQuestionTexts(
 
 type PlaceableQuestion = {
   question: string;
-  options: string[];
   type: "short-answer";
   correctAnswer: string;
   explanation: string;
@@ -449,7 +447,7 @@ export function filterTopUpQuestions(
   const out: PlaceableQuestion[] = [];
   if (!Array.isArray(questions)) return out;
   for (const raw of questions) {
-    const q = raw as Partial<PlaceableQuestion> | null;
+    const q = raw as (Partial<PlaceableQuestion> & { options?: string[] }) | null;
     if (!q || typeof q.question !== "string" || !q.question.trim()) continue;
     const norm = normalizeQuestionText(q.question);
     if (!norm || seen.has(norm)) continue;
@@ -461,7 +459,6 @@ export function filterTopUpQuestions(
     seen.add(norm);
     out.push({
       question: q.question.trim(),
-      options: [],
       type: "short-answer",
       correctAnswer: matchedOption,
       explanation: q.explanation.trim(),

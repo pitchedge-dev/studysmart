@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import OpenEndedAnswer from "./OpenEndedAnswer";
 import { Captions, Check, Pause, Play, SkipForward, Volume2, VolumeX, X } from "lucide-react";
 import {
   equalizerBarHeights,
@@ -120,6 +121,7 @@ export default function ExplainerPlayer({
   const [progress, setProgress] = useState(0);
   /** Practice state for the current practice scene. */
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
+  const [practiceCorrect, setPracticeCorrect] = useState(false);
   const [answered, setAnswered] = useState(false);
   const [revealed, setRevealed] = useState(false);
   /** Music bed + SFX on/off (Wave 41). On by default — the style
@@ -325,7 +327,7 @@ export default function ExplainerPlayer({
   const sceneElapsed = isPractice ? 0 : Math.max(0, progress - currentCaption.start);
   const revealedSteps = revealedStepsForProgress(sceneElapsed, sceneDur, steps.length);
   const conceptTitle = isPractice ? conceptBefore(sceneIndex)?.title : null;
-  const correct = selectedOption !== null && selectedOption === scene.correctAnswer;
+  const correct = practiceCorrect;
   /** The Wave 41 styled frame for this instant: dressed set,
    *  expression, gag, punch-in zoom, crossfade alpha, and the
    *  burned-in caption sentence synced to the narration. */
@@ -461,71 +463,10 @@ export default function ExplainerPlayer({
             <p className="animate-pop max-w-md rounded-full bg-amber-400 px-4 py-1.5 text-sm font-extrabold text-amber-950 shadow">
               {frame.gag.label}
             </p>
-            {scene.options && scene.options.length > 0 ? (
-              <div className="flex w-full max-w-md flex-col gap-2">
-                {scene.options.map((option) => {
-                  const isCorrect = option === scene.correctAnswer;
-                  const isPicked = option === selectedOption;
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      disabled={answered}
-                      onClick={() => {
-                        setSelectedOption(option);
-                        setAnswered(true);
-                        const right = option === scene.correctAnswer;
-                        audio().playSfx(right ? "ding" : "boing");
-                        speakText(
-                          right
-                            ? `Correct! ${scene.explanation ?? ""}`
-                            : `Not quite — the answer is ${scene.correctAnswer ?? ""}. ${scene.explanation ?? ""}`,
-                          speed
-                        );
-                      }}
-                      className={`flex items-center gap-2 rounded-xl px-4 py-3 text-left text-base font-bold transition-all duration-300 ${
-                        answered
-                          ? isCorrect
-                            ? "bg-emerald-400 text-emerald-950"
-                            : isPicked
-                              ? "bg-red-400 text-red-950"
-                              : "bg-white/15 text-white/70"
-                          : "bg-white/15 text-white hover:bg-white/25"
-                      }`}
-                    >
-                      {answered && isCorrect && <Check className="h-5 w-5 shrink-0" />}
-                      {answered && isPicked && !isCorrect && <X className="h-5 w-5 shrink-0" />}
-                      {option}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="flex w-full max-w-md flex-col items-center gap-3">
-                <p className="text-base font-semibold text-white/85">
-                  Try to answer in your head first — then check yourself.
-                </p>
-                {!revealed ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRevealed(true);
-                      speakText(
-                        `The key idea is: ${scene.correctAnswer ?? ""}. ${scene.explanation ?? ""}`,
-                        speed
-                      );
-                    }}
-                    className="rounded-full bg-white px-5 py-2.5 text-sm font-bold text-ink-900"
-                  >
-                    Show the answer
-                  </button>
-                ) : (
-                  <p className="animate-pop rounded-xl bg-emerald-400 px-4 py-3 text-base font-bold text-emerald-950">
-                    {scene.correctAnswer}
-                  </p>
-                )}
-              </div>
-            )}
+            <div className="w-full max-w-md rounded-2xl bg-white/95 p-3 text-left text-ink-900">
+              <OpenEndedAnswer key={sceneIndex} question={scene.question ?? scene.onScreenText} correctAnswer={scene.correctAnswer ?? ""} explanation={scene.explanation} hideFeedback
+                onGraded={(text, right) => { setSelectedOption(text); setPracticeCorrect(right); setAnswered(true); audio().playSfx(right ? "ding" : "boing"); speakText(right ? `Correct! ${scene.explanation ?? ""}` : `Not quite — the answer is ${scene.correctAnswer ?? ""}. ${scene.explanation ?? ""}`, speed); }} />
+            </div>
             {answered && (
               <p className={`animate-pop max-w-md rounded-xl px-4 py-3 text-base font-bold ${correct ? "bg-emerald-400 text-emerald-950" : "bg-amber-300 text-amber-950"}`}>
                 {correct ? "Correct — nice work!" : `Not quite — the answer is ${scene.correctAnswer}.`}

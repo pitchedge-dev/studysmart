@@ -154,30 +154,11 @@ export const TemplatesSchema = z.object({
 // ---------------------------------------------------------------------------
 
 export const PersonalizedQuestionSchema = z.object({
-  conceptTitle: z
-    .string()
-    .describe("The weak concept this question practices — must match one of the supplied weak concepts."),
-  question: z.string().describe("A fresh practice question on the weak concept. Do not reuse the question the student already missed."),
-  options: z
-    .array(z.string())
-    .min(3)
-    .max(4)
-    .describe("Three or four answer options (four preferred)."),
-  correctAnswer: z
-    .string()
-    .describe("The exact text of the correct option, matching one of the options."),
-  explanation: z
-    .string()
-    .describe("A short explanation of why the correct answer is right — and, where the student picked a wrong answer before, why that wrong answer is wrong."),
-  whyWrong: z
-    .array(WhyWrongSchema)
-    .optional()
-    .describe(
-      "One entry for EACH wrong option, saying why that option is wrong — drawn from the common mistakes on this concept. Never explain only the correct answer."
-    ),
-  difficulty: z
-    .enum(["Recall", "Apply", "Analyse"])
-    .describe("Bloom's level this question targets: Recall (remember/understand the idea), Apply (use it in a new situation), or Analyse (compare, explain why, break it apart). Match it to the concept's mastery — Recall for Attempted/Familiar, Apply for Proficient, Analyse for Mastered."),
+  conceptTitle: z.string().describe("The weak concept this question practices — must match one of the supplied weak concepts."),
+  question: z.string().describe("Open-ended multi-step scenario/data free-response question, no options/True-False. Do not reuse the missed question."),
+  correctAnswer: z.string().describe("Model answer for rubric grading."),
+  explanation: z.string().describe("Full step-by-step rubric, including why the previous wrong answer was wrong."),
+  difficulty: z.enum(["Recall", "Apply", "Analyse"]).describe("Bloom's level matched to mastery."),
 });
 
 export const PersonalizedPracticeSchema = z.object({

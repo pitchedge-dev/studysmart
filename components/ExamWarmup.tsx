@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Loader2, Timer, XCircle } from "lucide-react";
+import { Loader2, Timer } from "lucide-react";
+import OpenEndedAnswer from "./OpenEndedAnswer";
 import type { GenerateResult } from "@/app/page";
 import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
@@ -15,7 +16,6 @@ import type { AgeTierId } from "@/lib/ageTier";
 
 type WarmupQuestion = {
   question: string;
-  options: string[];
   correctAnswer: string;
   explanation: string;
 };
@@ -34,6 +34,7 @@ export default function ExamWarmup({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Record<number, string>>({});
+  const [correctMap, setCorrectMap] = useState<Record<number, boolean>>({});
 
   async function build() {
     setLoading(true);
@@ -55,7 +56,7 @@ export default function ExamWarmup({
       const data = (await res.json()) as { questions?: WarmupQuestion[]; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Couldn't build the warmup.");
       setQuestions(data.questions ?? []);
-      setPicked({});
+      setPicked({}); setCorrectMap({});
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't build the warmup.");
     } finally {
@@ -64,7 +65,7 @@ export default function ExamWarmup({
   }
 
   const answered = Object.keys(picked).length;
-  const correct = questions?.filter((q, i) => picked[i] === q.correctAnswer).length ?? 0;
+  const correct = questions?.filter((q, i) => correctMap[i]).length ?? 0;
 
   return (
     <section className="card p-4 sm:p-5" aria-label="Exam-day 5-minute warmup">
@@ -95,37 +96,7 @@ export default function ExamWarmup({
                 <p className="text-sm font-semibold leading-relaxed text-ink-900">
                   {i + 1}. {q.question}
                 </p>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                  {q.options.map((opt) => {
-                    const isCorrect = opt === q.correctAnswer;
-                    const isPicked = opt === choice;
-                    let cls = "border-ink-200 bg-white";
-                    if (choice) {
-                      if (isCorrect) cls = "border-emerald-500 bg-emerald-50";
-                      else if (isPicked) cls = "border-rose-500 bg-rose-50";
-                      else cls = "border-ink-100 bg-white opacity-60";
-                    }
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        disabled={!!choice}
-                        onClick={() => setPicked((prev) => ({ ...prev, [i]: opt }))}
-                        className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-sm font-medium ${cls}`}
-                      >
-                        {choice && isCorrect && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />}
-                        {choice && isPicked && !isCorrect && <XCircle className="h-4 w-4 shrink-0 text-rose-500" />}
-                        {opt}
-                      </button>
-                    );
-                  })}
-                </div>
-                {choice && (
-                  <p className="mt-2 text-sm leading-relaxed text-ink-600">
-                    {choice === q.correctAnswer ? "Correct. " : `Not quite — the answer is ${q.correctAnswer}. `}
-                    {q.explanation}
-                  </p>
-                )}
+                <OpenEndedAnswer question={q.question} correctAnswer={q.correctAnswer} explanation={q.explanation} initialText={choice} initialCorrect={correctMap[i]} onGraded={(text, ok) => { setPicked((prev) => ({ ...prev, [i]: text })); setCorrectMap((prev) => ({ ...prev, [i]: ok })); }} />
               </div>
             );
           })}

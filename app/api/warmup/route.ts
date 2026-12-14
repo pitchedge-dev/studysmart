@@ -34,7 +34,6 @@ const WarmupSchema = z.object({
     .array(
       z.object({
         question: z.string(),
-        options: z.array(z.string()).min(3).max(4),
         correctAnswer: z.string(),
         explanation: z.string(),
       })

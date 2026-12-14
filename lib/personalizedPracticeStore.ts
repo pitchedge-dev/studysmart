@@ -36,8 +36,6 @@ function isValidQuestion(q: unknown): q is PersonalizedQuestion {
   return (
     typeof r.conceptTitle === "string" &&
     typeof r.question === "string" &&
-    Array.isArray(r.options) &&
-    r.options.length >= 3 &&
     typeof r.correctAnswer === "string" &&
     typeof r.explanation === "string"
   );

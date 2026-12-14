@@ -395,77 +395,66 @@ export function arithmeticClaimsHold(text: string): boolean {
  *  with at least one step exists, and every explicit arithmetic
  *  claim in question+explanation recomputes correctly. */
 export function questionKeyVerifies(q: McqLike): boolean {
-  if (!Array.isArray(q.options) || typeof q.correctAnswer !== "string") return false;
-  const normed = (q.options as unknown[]).map((o) =>
-    typeof o === "string" ? norm(o) : "",
-  );
-  if (new Set(normed).size !== normed.length) return false;
-  if (normed.filter((o) => o === norm(q.correctAnswer as string)).length !== 1)
-    return false;
+  if (typeof q.correctAnswer !== "string" || !q.correctAnswer.trim()) return false;
+  if (Array.isArray(q.options) && q.options.length > 0) {
+    const normed = (q.options as unknown[]).map((o) => typeof o === "string" ? norm(o) : "");
+    if (new Set(normed).size !== normed.length) return false;
+    if (normed.filter((o) => o === norm(q.correctAnswer as string)).length !== 1) return false;
+  }
   if (typeof q.explanation !== "string" || !q.explanation.trim()) return false;
   const text = `${typeof q.question === "string" ? q.question : ""} ${q.explanation}`;
   return arithmeticClaimsHold(text);
 }
 
-/** A question is usable only if it has a real question, 3–4 options,
- *  and a correct answer that matches one of them. Anything else is
- *  dropped — an unscorable question is worse than no question.
- *  Wave 23 Job B: a tautological question (its answer is just the
- *  guide's topic, or it can only be answered by naming the topic)
- *  is padding, not practice — dropped here too, so the core pass
- *  can never ship one and the top-up pass refills the slot. */
-function isUsableMcq(q: McqLike, topic?: string): boolean {
-  if (typeof q.question !== "string" || !q.question.trim()) return false;
-  if (!Array.isArray(q.options) || q.options.length < 3) return false;
-  if (q.options.some((o) => typeof o !== "string" || !o.trim())) return false;
-  if (typeof q.correctAnswer !== "string" || !q.correctAnswer.trim())
-    return false;
-  if (!q.options.some((o) => o === q.correctAnswer)) return false;
-  // Wave 43 Job R: wrong/ambiguous keys and wrong step arithmetic
-  // are dropped here; top-up replaces the slot with a fresh question.
-  if (typeof q.explanation === "string" && q.explanation.trim() && !questionKeyVerifies(q))
-    return false;
-  if (
-    typeof topic === "string" &&
-    isTautologicalQuestion(q.question, q.correctAnswer, topic)
-  ) {
-    return false;
+/** True/False banned (1.2x directive): by type, stem, or True/False options. */
+export function isTrueFalseQuestion(q: McqLike & { type?: unknown }): boolean {
+  const type = typeof q.type === "string" ? q.type.toLowerCase() : "";
+  if (/true.?false|t\/f/.test(type)) return true;
+  const stem = typeof q.question === "string" ? q.question.trim().toLowerCase() : "";
+  if (/^(true or false|true\/false|is it true that)\b/.test(stem)) return true;
+  if (Array.isArray(q.options)) {
+    const opts = q.options.map((o) => String(o).trim().toLowerCase()).sort();
+    if (opts.length === 2 && opts[0] === "false" && opts[1] === "true") return true;
   }
+  return false;
+}
+const SCENARIO_RE = /\b(scenario|experiment|lab|laboratory|data|table|graph|chart|trial|sample|measured|measurement|observed|observation|system|device|machine|patient|student|scientist|engineer|farmer|tank|circuit|solution|mixture|population|ecosystem|market|company|city|river|plant|animal|cell|reaction|variable|fails?|failure|changes?|increases?|decreases?|doubles?|halves?|what happens|predict|design|investigat\w*|conflicting|unfamiliar|real-world|application)\b/i;
+/** Scenario/data heuristic for the >=70% rule (prompt is primary). */
+export function isScenarioQuestion(question: unknown): boolean {
+  return typeof question === "string" && SCENARIO_RE.test(question);
+}
+export function scenarioShare(questions: Array<{ question?: unknown }>): number {
+  if (!questions.length) return 1;
+  return questions.filter((q) => isScenarioQuestion(q.question)).length / questions.length;
+}
+/** Open-ended usable: real stem + model answer, no TF, arithmetic holds. Options stripped, never required. */
+function isUsableOpenEnded(q: McqLike & { type?: unknown }, topic?: string): boolean {
+  if (typeof q.question !== "string" || !q.question.trim()) return false;
+  if (typeof q.correctAnswer !== "string" || !q.correctAnswer.trim()) return false;
+  if (isTrueFalseQuestion(q)) return false;
+  if (!arithmeticClaimsHold(`${q.question} ${typeof q.explanation === "string" ? q.explanation : ""}`)) return false;
+  if (typeof topic === "string" && isTautologicalQuestion(q.question, q.correctAnswer, topic)) return false;
   return true;
 }
-
-function cleanMcq<T extends McqLike>(q: T, topic?: string): T | null {
-  if (!isUsableMcq(q, topic)) return null;
+function cleanOpenEnded<T extends McqLike>(q: T, topic?: string): T | null {
+  if (!isUsableOpenEnded(q as never, topic)) return null;
   const out: Record<string, unknown> = { ...q };
+  delete out.options; delete out.whyWrong;
+  if (typeof out.type === "string" && /multiple|true/i.test(out.type)) out.type = "open-ended";
   if (typeof q.explanation === "string") {
     const cleaned = stripRefusalSentences(q.explanation);
     if (!cleaned) return null;
     out.explanation = cleaned;
   }
-  if (Array.isArray(q.whyWrong)) {
-    const kept = (q.whyWrong as WhyWrongLike[]).filter(
-      (w): w is { option: string; reason: string } =>
-        typeof w?.option === "string" &&
-        w.option.trim().length > 0 &&
-        typeof w?.reason === "string" &&
-        w.reason.trim().length > 0 &&
-        !containsRefusal(w.reason) &&
-        w.option !== q.correctAnswer
-    );
-    out.whyWrong = kept;
-  }
   return out as T;
 }
-
 function cleanMcqList(list: unknown, topic?: string): McqLike[] {
   if (!Array.isArray(list)) return [];
   const out: McqLike[] = [];
-  for (const q of list as McqLike[]) {
-    const cleaned = cleanMcq(q, topic);
-    if (cleaned) out.push(cleaned);
-  }
+  for (const q of list as McqLike[]) { const c = cleanOpenEnded(q, topic); if (c) out.push(c); }
   return out;
 }
+export { cleanOpenEnded };
 
 /** Remove exact-duplicate sentences from the study-guide Markdown:
  *  sentences already said in the summary are dropped from the guide,
@@ -746,34 +735,8 @@ export function sanitizeGuide<T extends GuideJson>(guide: T): T {
               ) {
                 continue;
               }
-              const hasOptions =
-                Array.isArray(p.options) && p.options.length >= 3;
-              if (hasOptions) {
-                const c = cleanMcq(p, topic);
-                if (c) cleaned.push(c as Record<string, unknown>);
-              } else if (Array.isArray(p.options) && p.options.length > 0) {
-                // Options present but too few (or a correct answer
-                // that is not among them): a broken multiple-choice
-                // question, not a short-answer one — drop it.
-                continue;
-              } else {
-                // Short-answer / reasoning problem: keep it when it has
-                // a real question and answer, with refusal text stripped.
-                if (
-                  typeof p.question === "string" &&
-                  p.question.trim() &&
-                  typeof p.correctAnswer === "string" &&
-                  p.correctAnswer.trim()
-                ) {
-                  const copy = { ...p } as Record<string, unknown>;
-                  if (typeof copy.explanation === "string") {
-                    copy.explanation = stripRefusalSentences(
-                      copy.explanation as string
-                    );
-                  }
-                  cleaned.push(copy);
-                }
-              }
+              const c = cleanOpenEnded(p, topic);
+              if (c) cleaned.push(c as Record<string, unknown>);
             }
             grp.problems = cleaned;
           }
@@ -1191,51 +1154,16 @@ function hasWorkedExample(guide: GuideJson): boolean {
   return false;
 }
 
-/** Count multiple-choice questions whose explanations do not cover
- *  every wrong option (missing whyWrong entries, or entries that do
- *  not name each non-correct option). */
-function countMcqWithoutDistractorReasons(
-  guide: GuideJson,
-  opts: { includeQuiz: boolean }
-): number {
-  const mcqs: McqLike[] = [];
+/** All guide questions (practice+checkpoint+quiz+final). */
+export function allGuideQuestions(guide: GuideJson, opts: { includeQuiz: boolean }): McqLike[] {
+  const qs: McqLike[] = [];
   for (const m of guide.modules ?? []) {
-    for (const grp of m.practice ?? []) {
-      for (const p of grp.problems ?? []) {
-        if (Array.isArray(p.options) && p.options.length >= 3) mcqs.push(p);
-      }
-    }
-    if (m.checkpoint) {
-      for (const q of m.checkpoint.questions ?? []) mcqs.push(q);
-    }
+    for (const grp of m.practice ?? []) qs.push(...(grp.problems ?? []));
+    if (m.checkpoint) qs.push(...(m.checkpoint.questions ?? []));
   }
-  if (opts.includeQuiz) {
-    for (const q of guide.quiz ?? []) mcqs.push(q);
-  }
-  if (guide.finalReview) {
-    for (const q of guide.finalReview.questions ?? []) mcqs.push(q);
-  }
-
-  let bad = 0;
-  for (const q of mcqs) {
-    const options = (q.options ?? []) as string[];
-    const wrong = options.filter((o) => o !== q.correctAnswer);
-    const entries = Array.isArray(q.whyWrong)
-      ? (q.whyWrong as WhyWrongLike[])
-      : [];
-    const missing = wrong.filter(
-      (o) =>
-        !entries.some(
-          (w) =>
-            typeof w?.option === "string" &&
-            norm(w.option) === norm(o) &&
-            typeof w?.reason === "string" &&
-            w.reason.trim().length > 0
-        )
-    );
-    if (missing.length > 0) bad += 1;
-  }
-  return bad;
+  if (opts.includeQuiz) qs.push(...(guide.quiz ?? []));
+  if (guide.finalReview) qs.push(...(guide.finalReview.questions ?? []));
+  return qs;
 }
 
 /**
@@ -1313,11 +1241,10 @@ export function qualityIssues(
       "the guide contains meta copy about its input (for example 'the supplied material gives the topic name only' or 'required input') instead of teaching the topic — rewrite every such part as real teaching content about the topic itself; never mention supplied material, missing notes, or required input"
     );
   }
-  const badMcq = countMcqWithoutDistractorReasons(guide, opts);
-  if (badMcq > 0) {
-    issues.push(
-      `${badMcq} multiple-choice question${badMcq === 1 ? "" : "s"} explain only the correct answer — every wrong option needs a whyWrong entry saying why it is wrong`
-    );
+  const allQs = allGuideQuestions(guide, opts);
+  if (allQs.length >= 5 && scenarioShare(allQs) < 0.7) {
+    issues.push(`only ${Math.round(scenarioShare(allQs) * 100)}% of guide questions are scenario/data problems — at least 70% must be rich scenario, experimental-data, conflicting-table, or what-happens-if-variable-X-fails problems; all open-ended free-response, no options, no True/False`);
   }
+  if (allQs.some((q) => isTrueFalseQuestion(q as never))) issues.push("True/False questions are banned — rewrite as open-ended multi-step free-response");
   return issues;
 }

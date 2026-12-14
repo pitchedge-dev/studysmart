@@ -33,7 +33,7 @@ import {
 } from "@/lib/review";
 import EmptyState from "./EmptyState";
 import type { PersonalizedQuestion } from "./PersonalizedPractice";
-import WhyWrongList from "./WhyWrongList";
+import OpenEndedAnswer from "./OpenEndedAnswer";
 
 /**
  * Interleave questions across concepts (Rohrer et al.): arrange them so
@@ -108,6 +108,7 @@ export default function ReviewQueue({
   const [questions, setQuestions] = useState<PersonalizedQuestion[] | null>(null);
   const [current, setCurrent] = useState(0);
   const [picked, setPicked] = useState<string | null>(null);
+  const [pickedCorrect, setPickedCorrect] = useState(false);
   const [sessionDone, setSessionDone] = useState(false);
   const [sessionCorrect, setSessionCorrect] = useState(0);
   const [generating, setGenerating] = useState(false);
@@ -266,12 +267,12 @@ export default function ReviewQueue({
     return () => window.clearInterval(id);
   }, [express, questions, sessionDone]);
 
-  function answerCurrent(opt: string) {
+  function answerCurrent(opt: string, wasCorrect?: boolean) {
     if (!questions || picked) return;
     const q = questions[current];
     setPicked(opt);
     setNextIntervalDays(null);
-    const correct = opt === q.correctAnswer;
+    const correct = wasCorrect ?? opt === q.correctAnswer; setPickedCorrect(correct);
     if (correct) setSessionCorrect((c) => c + 1);
     // Recording waits for the grade: a correct answer is graded Hard /
     // Good / Easy below (SM-2), a wrong answer is a lapse. The record
@@ -286,7 +287,7 @@ export default function ReviewQueue({
     if (!questions || !picked || recordedRef.current) return;
     recordedRef.current = true;
     const q = questions[current];
-    const correct = picked === q.correctAnswer;
+    const correct = pickedCorrect;
     const dueEntry = due.find(
       (d) => d.record.conceptTitle === q.conceptTitle
     );
@@ -303,7 +304,7 @@ export default function ReviewQueue({
     if (!questions) return;
     if (picked && !recordedRef.current) {
       const q = questions[current];
-      const correct = picked === q.correctAnswer;
+      const correct = pickedCorrect;
       await recordOnce(correct ? (grade ?? "good") : "again");
     }
     nextQuestion();
@@ -321,11 +322,7 @@ export default function ReviewQueue({
           target.tagName === "SELECT")
       )
         return;
-      if (!picked && ["1", "2", "3", "4"].includes(e.key)) {
-        const q = questions[current];
-        const opt = q?.options[Number(e.key) - 1];
-        if (opt) answerCurrent(opt);
-      } else if (picked && e.key === "Enter") {
+      if (picked && e.key === "Enter") {
         void advanceFromReview();
       }
     };
@@ -460,7 +457,7 @@ export default function ReviewQueue({
           <p className="text-xs font-medium text-ink-400">
             Mixed review: questions shuffle across concepts, so you have to
             pick the right idea from each question — not from the one before
-            it. Tip: press 1–4 to answer, Enter to continue.
+            it. Type your answer; Enter continues after feedback.
           </p>
         </div>
       )}
@@ -494,50 +491,13 @@ export default function ReviewQueue({
           <p className="mt-4 text-base font-bold leading-relaxed text-ink-900">
             {q.question}
           </p>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-            {q.options.map((opt, i) => {
-              const isCorrect = opt === q.correctAnswer;
-              const isPicked = opt === picked;
-              let cls = "";
-              if (picked) {
-                if (isCorrect) cls = "option-correct";
-                else if (isPicked) cls = "option-wrong";
-                else cls = "option-dimmed";
-              }
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => answerCurrent(opt)}
-                  disabled={!!picked}
-                  className={`option-btn ${cls}`}
-                >
-                  <span>
-                    <kbd className="mr-2 rounded bg-ink-100 px-1.5 py-0.5 text-xs font-bold text-ink-500">
-                      {i + 1}
-                    </kbd>
-                    {opt}
-                  </span>
-                  {picked && isCorrect && (
-                    <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-                  )}
-                  {picked && isPicked && !isCorrect && (
-                    <XCircle className="h-5 w-5 shrink-0 text-rose-500" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <OpenEndedAnswer key={current} question={q.question} correctAnswer={q.correctAnswer} explanation={q.explanation} hideFeedback onGraded={(text, correct) => answerCurrent(text, correct)} />
           {picked && (
             <div className="feedback-neutral mt-4">
               <p>
                 <strong>Explanation:</strong> {q.explanation}
               </p>
-              <WhyWrongList
-                whyWrong={q.whyWrong}
-                correctAnswer={q.correctAnswer}
-              />
-              {picked === q.correctAnswer && (
+              {pickedCorrect && (
                 <div className="mt-3">
                   <p className="text-sm font-bold text-ink-900">
                     How hard was that?
@@ -575,7 +535,7 @@ export default function ReviewQueue({
                   </div>
                 </div>
               )}
-              {picked !== q.correctAnswer && (
+              {!pickedCorrect && (
                 <p className="mt-3 text-sm leading-relaxed text-ink-600">
                   Missed it — this concept is due again tomorrow, and its
                   review ladder restarts.

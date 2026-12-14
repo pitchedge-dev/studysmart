@@ -582,12 +582,12 @@ export async function POST(req: NextRequest) {
 - Exactly 2 modules with exactly 2 concepts each (4 concepts total).
 - Every module MUST include a format field: one of "rules", "vocabulary", "core-ideas", or "mixed" — pick the one that fits the module's material. Never leave format out.
 - Do NOT include a checkpoint, coreIdeas, or a reasoningExample in this attempt: a checkpoint requires at least 5 questions, which does not fit the token budget — omit it entirely. Concepts + practice carry the module.
-- One practice problem per concept, and make it SHORT-ANSWER (no options, no whyWrong): a question, a correct answer, and a one-sentence explanation. Never put an options array on a practice problem in this attempt — if a problem genuinely needs options, it must have exactly 3 or 4, never 1 or 2.
-- At most 1 quiz question, with exactly 4 short options, a correctAnswer matching one of them, a one-sentence explanation, and one whyWrong entry for EACH wrong option (3 entries, each one short sentence under 15 words saying why that option is wrong). The quiz question is the ONE place this attempt keeps whyWrong — a student who picks a wrong option needs to see why it fails.
+- One practice problem per concept, OPEN-ENDED scenario/data free-response (no options, never True/False): question, model answer, one-sentence rubric explanation.
+- At most 1 quiz question, open-ended scenario free-response: question, model answer, one-sentence rubric. No options anywhere.
 - Every worked example calculates with a real quantity FROM the topic, with its unit (km, °C, m/s, %, VEI, years) — never bare small-number arithmetic like 3+5=8.
 - Every explanation is exactly ONE short sentence (under 25 words). Every worked example has exactly 2 SHORT steps (each under 10 words) and a short answer. Every definition, common mistake, and memory tip is one short sentence (under 20 words).
 - studyGuide Markdown under 200 characters. At most 6 key terms, each with a one-line definition. At most 6 key concepts.
-- Emit every REQUIRED field the schema asks for, with short values — never omit a required field. The only fields you may omit in this attempt are the checkpoint, coreIdeas, and reasoningExample (all optional). Practice problems stay short-answer with no whyWrong; the quiz question keeps its whyWrong.`;
+- Emit every REQUIRED field the schema asks for, with short values — never omit a required field. The only fields you may omit in this attempt are the checkpoint, coreIdeas, and reasoningExample (all optional). All questions open-ended, no options.`;
     const compactSystemPrompt = `${systemPrompt}\n\n${COMPACT_POLLINATIONS_INSTRUCTION}`;
     /** The system prompt for one model: compact for Pollinations
      *  (see above), full for every other provider. */

@@ -67,7 +67,6 @@ const SceneSchema = z.object({
   /** Practice scenes only: the question, about the concept just
    *  learned — never about a different concept. */
   question: z.string().optional(),
-  options: z.array(z.string()).optional(),
   correctAnswer: z.string().optional(),
   explanation: z.string().optional(),
   pauseSeconds: z.number().optional(),

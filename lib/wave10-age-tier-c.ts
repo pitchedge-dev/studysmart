@@ -98,7 +98,7 @@ export function buildWarmupSystemPrompt(input: {
 }): string {
   return (
     `You write a 5-minute exam-day warmup for the guide "${input.guideTitle}". ` +
-    `Write 5 quick multiple-choice questions (3–4 options each, one correct answer, one-sentence explanation) covering the HIGHEST-YIELD concepts below — the ones most likely to be on the test. ` +
+    `Write 5 open-ended multi-step scenario free-response questions (no options, never True/False, model answer + step rubric) covering the HIGHEST-YIELD concepts below — the ones most likely to be on the test. ` +
     `Every question must come from these concepts only; never invent a fact beyond them. Keep each question short — this is a 5-minute warmup, not a full test. ` +
     `${tierGuidance(input.tierId)} ` +
     `Concepts:\n${input.conceptText}`
@@ -115,7 +115,7 @@ export function buildBellRingerSystemPrompt(input: {
 }): string {
   return (
     `You write a bell-ringer for ${input.className}: 3 quick warmup questions from YESTERDAY'S lesson below. ` +
-    `Each question is multiple-choice (3–4 options, one correct answer) plus one sentence on why it matters. ` +
+    `Each question is open-ended scenario free-response with model answer + step rubric. ` +
     `Every question must come from the lesson summary only — never invent a fact beyond it. If the summary only supports fewer than 3 questions, write fewer and say so in whyItMatters. ` +
     `${tierGuidance(input.tierId)} ` +
     `Yesterday's lesson:\n${input.summary.slice(0, 4000)}`
@@ -228,7 +228,7 @@ export function buildVideoExplainerSystemPrompt(input: {
     `(2) The teach scenes (kind "concept", role "teach", conceptId "concept-1", "concept-2", … in order): each has a short title, narration (spoken aloud, in the vocabulary for this student's age tier, within the style length budget above), on-screen text (at most 8 words — the key phrase only), a visual direction (a dressed set — classroom, garden, lab, space, library or stage, with props — where a big expressive character acts the idea out step by step), and a gag: ONE visual-gag moment tied to this exact idea that would get a laugh while it teaches (the character's face, a prop doing something silly — the gag must illustrate the concept, never mock the student). ` +
     `(3) ONE recap scene (kind "concept", role "recap"): 15–30 words restating ONLY the key phrases already taught, as a visual-gag recap (confetti, the character celebrating on a stage set). ` +
     `(4) ONE closing scene last (kind "concept", role "closing"): 10–20 words asking the student a question in the style of "Which one surprised you most?" — age-appropriate, inviting them to say it out loud or tell a friend. ` +
-    `After EACH teach scene (never after the hook, recap or closing), add one practice scene (kind "practice", the SAME conceptId as the teach scene right before it): a small question about that same concept only — never about a different concept — with question, exactly 3 options, correctAnswer (one of the options), and a one-sentence explanation of why it is right, all in the vocabulary for this student's age tier. The practice scene's narration reads the question aloud (15 words or fewer). ` +
+    `After EACH teach scene (never after the hook, recap or closing), add one practice scene (kind "practice", the SAME conceptId as the teach scene right before it): a small question about that same concept only — never about a different concept — with open-ended scenario question, model correctAnswer, and step-rubric explanation (no options, never True/False), all in the vocabulary for this student's age tier. The practice scene's narration reads the question aloud (15 words or fewer). ` +
     `Teach ONLY what is in the topic and notes below — never invent a fact, study, number or example beyond them. If the notes are thin, keep the video short and say so in the hook scene's narration. ` +
     `Topic: ${input.topic || "(none — use the notes)"}\nNotes:\n${input.notes || "(no notes supplied — explain the topic at a general level and keep it short)"}`
   );

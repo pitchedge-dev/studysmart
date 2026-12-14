@@ -36,7 +36,7 @@ const fresh = filterTopUpQuestions({ modules: [] } as never, [
   { question: "A scientist measures 4 samples of 25 mL. Calculate total volume and explain the unit conversion.", correctAnswer: "100 mL", explanation: "Step 1: 4x25=100 mL." },
   { question: "True or false: ice melts.", correctAnswer: "True", explanation: "x" },
 ]);
-assert.strictEqual(fresh.length, 1); assert.deepStrictEqual(fresh[0].options, []);
+assert.strictEqual(fresh.length, 1); assert.ok(!("options" in fresh[0]));
 const prompt = topUpPrompt({ guideTitle: "Cells Study Guide", modules: [] } as never, 5);
 assert.ok(prompt.system.includes("NO options") && !/exactly 4 short options/.test(prompt.system));
 console.log("intensity ok");

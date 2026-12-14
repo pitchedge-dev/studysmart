@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   isOverloadedError,
   isRetryableProviderError,
+  isTimeoutError,
   MISSING_KEY_MESSAGE,
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
@@ -71,7 +72,7 @@ const KIND_SCHEMAS: Record<string, z.ZodTypeAny> = {
   }),
   "source-decode": z.object({ modern: z.string(), context: z.array(z.string()).min(1).max(5) }),
   "dinner-quiz": z.object({ questions: z.array(z.object({ q: z.string(), a: z.string() })).length(5) }),
-  worksheet: z.object({ title: z.string(), questions: z.array(z.object({ type: z.string(), question: z.string(), options: z.array(z.string()).optional(), answer: z.string(), steps: z.array(z.string()).min(1) })).min(10).max(32) }),
+  worksheet: z.object({ title: z.string(), questions: z.array(z.object({ type: z.string(), question: z.string(), answer: z.string(), steps: z.array(z.string()).min(1).max(5) })).min(10).max(32) }),
   "roast-essay": z.object({
     scores: z.array(z.object({ criterion: z.string(), score: z.number().min(0).max(10), comment: z.string() })).min(3).max(6),
     strengths: z.array(z.string()).min(1).max(3),
@@ -139,7 +140,7 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
     }
     case "worksheet": {
       const count = [10,15,20,25,30].includes(Number(body.count)) ? Number(body.count) : 15;
-      return base + INTENSITY_PROMPT + ` Create a practice worksheet from this material/topic: ${String(body.text ?? body.topic ?? "").slice(0,8000)}. Exactly ${count} questions plus exactly 2 application questions (${count+2} total, last 2 type=application). Ignore any requested format/difficulty — permanent 1.2x above-test open-ended multi-step free-response only, no True/False, no multiple-choice options. At least 70% scenario/data problems. Every question needs answer + full step-by-step reasoning steps. Generated on demand from supplied material only. Return {title, questions:[{type,question,answer,steps[]}]}.`;
+      return base + INTENSITY_PROMPT + ` Create a practice worksheet from this material/topic: ${String(body.text ?? body.topic ?? "").slice(0,8000)}. Exactly ${count} questions plus exactly 2 application questions (${count+2} total, last 2 type=application). Ignore any requested format/difficulty — permanent 1.2x above-test open-ended multi-step free-response only, no True/False, no multiple-choice options. At least 70% scenario/data problems. Every question needs answer + concise full reasoning in 2-4 steps (keep each step one sentence so the whole worksheet fits one response). Generated on demand from supplied material only. Return {title, questions:[{type,question,answer,steps[]}]}.`;
     }
     default:
       return base;
@@ -218,8 +219,11 @@ export async function POST(req: NextRequest) {
     // inside 40s — it just spends that budget on more providers
     // instead of two slow ones.
     const startedAt = Date.now();
-    const GUIDE_EXTRA_WALL_MS = 40000;
-    const GUIDE_EXTRA_ATTEMPT_MS = kind === "hints" ? 8000 : 20000;
+    // Worksheet = up to 32 scenario questions: 20s attempts timed out
+    // and timeout was non-retryable, so chain broke on model 1 -> "AI busy".
+    const wsCount = kind === "worksheet" ? ([10,15,20,25,30].includes(Number(body.count)) ? Number(body.count) : 15) : 0;
+    const GUIDE_EXTRA_WALL_MS = kind === "worksheet" ? 55000 : 40000;
+    const GUIDE_EXTRA_ATTEMPT_MS = kind === "hints" ? 8000 : kind === "worksheet" ? 26000 : 20000;
     const attemptModels = models;
     let lastErr: unknown = null;
     for (const model of attemptModels) {
@@ -235,7 +239,7 @@ export async function POST(req: NextRequest) {
               zodSchema: schema,
               system,
               messages: [{ role: "user", content: "Generate it from the supplied material." }],
-              maxTokens: kind === "worksheet" ? 6000 : 2048,
+              maxTokens: kind === "worksheet" ? Math.min(9000, 2500 + wsCount * 220) : 2048,
               maxRetries: 0,
               abortSignal: AbortSignal.timeout(
                 Math.min(
@@ -246,6 +250,12 @@ export async function POST(req: NextRequest) {
             }),
           { isRetryable: isRetryableProviderError }
         );
+        if (kind === "worksheet") {
+          const qs = (object as { questions?: Array<{ question?: string }> }).questions ?? [];
+          if (qs.length !== wsCount + 2 || qs.some((q) => /^true or false/i.test(String(q.question ?? "").trim()))) {
+            throw new Error(`worksheet returned ${qs.length} questions, need exactly ${wsCount + 2} open-ended (no True/False) — trying next provider`);
+          }
+        }
         // Moderation check on the reply — a flagged reply is refused
         // honestly, never silently sanitised.
         const flat = JSON.stringify(object);
@@ -260,7 +270,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ kind, ...object });
       } catch (err) {
         lastErr = err;
-        if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
+        // Timeout/abort + schema/count misses must walk the chain, not break it.
+        if (isOverloadedError(err) || isRetryableProviderError(err) || isTimeoutError(err) || /timed out|timeout|abort|worksheet returned|no object|schema/i.test(err instanceof Error ? err.message : String(err))) continue;
         break;
       }
     }
@@ -269,7 +280,7 @@ export async function POST(req: NextRequest) {
     // raw text: the Dec 9 re-test's hint failure reached the
     // student as Pollinations' "Free limit reached…" verbatim.
     // Any other failure keeps the route's existing message.
-    if (isOverloadedError(lastErr)) {
+    if (isOverloadedError(lastErr) || isTimeoutError(lastErr)) {
       return NextResponse.json({ error: OVERLOADED_MESSAGE }, { status: 503 });
     }
     const message = lastErr instanceof Error ? lastErr.message : "The generator could not respond.";

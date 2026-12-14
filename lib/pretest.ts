@@ -28,13 +28,7 @@ import type {
 } from "@/components/TargetedPractice";
 
 export type DiagnosticQuestion = {
-  question: string;
-  options: string[];
-  correctAnswer: string;
-  explanation: string;
-  conceptTitle: string;
-  /** One entry per wrong option, saying why it is wrong. */
-  whyWrong?: { option: string; reason: string }[];
+  question: string; correctAnswer: string; explanation: string; conceptTitle: string;
 };
 
 export type PreTestResult = {
@@ -103,38 +97,12 @@ export function substantiveExplanation(
 }
 
 function usable(
-  q: {
-    question: string;
-    options?: string[];
-    correctAnswer: string;
-    explanation: string;
-    whyWrong?: { option: string; reason: string }[];
-  },
+  q: { question: string; correctAnswer: string; explanation: string },
   conceptTitle: string
 ): DiagnosticQuestion | null {
-  const options = (q.options ?? []).map((o) => String(o).trim()).filter(Boolean);
-  if (!q.question?.trim() || options.length < 2) return null;
-  if (!options.some((o) => o === q.correctAnswer.trim())) return null;
-  return {
-    question: q.question.trim(),
-    options,
-    correctAnswer: q.correctAnswer.trim(),
-    // A generic non-explanation ("The material does not cover
-    // this.") is dropped to "" — the pretest view shows the correct
-    // answer on its own rather than a fake explanation. Never
-    // invented, never replaced.
-    explanation: substantiveExplanation(q.explanation),
-    conceptTitle,
-    whyWrong: (q.whyWrong ?? []).filter(
-      (w) =>
-        typeof w?.option === "string" &&
-        options.includes(w.option) &&
-        w.option !== q.correctAnswer.trim() &&
-        typeof w?.reason === "string" &&
-        w.reason.trim().length > 0 &&
-        !isGenericExplanation(w.reason)
-    ),
-  };
+  if (!q.question?.trim() || !q.correctAnswer?.trim()) return null;
+  if (/^true or false/i.test(q.question.trim())) return null;
+  return { question: q.question.trim(), correctAnswer: q.correctAnswer.trim(), explanation: substantiveExplanation(q.explanation), conceptTitle };
 }
 
 /**
@@ -175,9 +143,7 @@ export function extractDiagnosticQuestions(
       existing.list[existing.index] = d;
     } else if (
       !kept.explanation &&
-      !d.explanation &&
-      (kept.whyWrong?.length ?? 0) === 0 &&
-      (d.whyWrong?.length ?? 0) > 0
+      !d.explanation
     ) {
       existing.list[existing.index] = d;
     }

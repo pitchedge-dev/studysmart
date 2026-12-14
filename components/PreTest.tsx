@@ -19,7 +19,7 @@ import {
   type DiagnosticQuestion,
   type PreTestState,
 } from "@/lib/pretest";
-import WhyWrongList from "./WhyWrongList";
+import OpenEndedAnswer from "./OpenEndedAnswer";
 
 /**
  * "Test yourself first" — a short diagnostic before studying.
@@ -54,6 +54,7 @@ export default function PreTest({
   const [round, setRound] = useState<"pre" | "post">("pre");
   const [current, setCurrent] = useState(0);
   const [picked, setPicked] = useState<string | null>(null);
+  const [pickedCorrect, setPickedCorrect] = useState(false);
   const [correctCount, setCorrectCount] = useState(0);
 
   if (questions.length === 0) return null;
@@ -68,10 +69,10 @@ export default function PreTest({
     setPhase("asking");
   }
 
-  function pick(opt: string) {
+  function pick(opt: string, correct: boolean) {
     if (!q || picked) return;
-    setPicked(opt);
-    if (opt === q.correctAnswer) setCorrectCount((c) => c + 1);
+    setPicked(opt); setPickedCorrect(correct);
+    if (correct) setCorrectCount((c) => c + 1);
   }
 
   function next() {
@@ -148,50 +149,13 @@ export default function PreTest({
           <p className="mt-3 text-base font-bold leading-relaxed text-ink-900">
             {q.question}
           </p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            {q.options.map((opt, i) => {
-              const isCorrect = opt === q.correctAnswer;
-              const isPicked = opt === picked;
-              let cls = "";
-              if (picked) {
-                if (isCorrect) cls = "option-correct";
-                else if (isPicked) cls = "option-wrong";
-                else cls = "option-dimmed";
-              }
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => pick(opt)}
-                  disabled={!!picked}
-                  className={`option-btn ${cls}`}
-                >
-                  <span>
-                    <kbd className="mr-2 rounded bg-ink-100 px-1.5 py-0.5 text-xs font-bold text-ink-500">
-                      {i + 1}
-                    </kbd>
-                    {opt}
-                  </span>
-                  {picked && isCorrect && (
-                    <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-                  )}
-                  {picked && isPicked && !isCorrect && (
-                    <XCircle className="h-5 w-5 shrink-0 text-rose-500" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <OpenEndedAnswer key={`${round}-${current}`} question={q.question} correctAnswer={q.correctAnswer} explanation={q.explanation} hideFeedback onGraded={pick} />
           {picked && (
             <div className="feedback-neutral mt-4">
               <p>
                 <strong>Answer:</strong> {q.correctAnswer}
                 {q.explanation ? ` — ${q.explanation}` : ""}
               </p>
-              <WhyWrongList
-                whyWrong={q.whyWrong}
-                correctAnswer={q.correctAnswer}
-              />
               <button
                 type="button"
                 onClick={next}

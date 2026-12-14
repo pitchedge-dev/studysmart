@@ -23,19 +23,10 @@ import {
   loadPractice,
   savePractice,
 } from "@/lib/personalizedPracticeStore";
-import WhyWrongList, { type WhyWrongEntryLike } from "./WhyWrongList";
+import OpenEndedAnswer from "./OpenEndedAnswer";
 
 export type PersonalizedQuestion = {
-  conceptTitle: string;
-  question: string;
-  options: string[];
-  correctAnswer: string;
-  explanation: string;
-  /** One entry per wrong option, saying why it is wrong. */
-  whyWrong?: WhyWrongEntryLike[];
-  /** Bloom's level this question targets — matched to the concept's
-   *  mastery (Recall for new/weak concepts, Apply/Analyse as it is
-   *  mastered). Set by the generator; older responses omit it. */
+  conceptTitle: string; question: string; correctAnswer: string; explanation: string;
   difficulty?: "Recall" | "Apply" | "Analyse";
 };
 
@@ -83,6 +74,7 @@ export default function PersonalizedPractice({
 }) {
   const [questions, setQuestions] = useState<PersonalizedQuestion[] | null>(null);
   const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [correctMap, setCorrectMap] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -115,7 +107,7 @@ export default function PersonalizedPractice({
     (q, i) => weakTitles.has(q.conceptTitle) && answers[i] !== undefined
   ).length;
   const correctCount = (questions ?? []).filter(
-    (q, i) => weakTitles.has(q.conceptTitle) && answers[i] === q.correctAnswer
+    (q, i) => weakTitles.has(q.conceptTitle) && (correctMap[i] ?? answers[i] === q.correctAnswer)
   ).length;
 
   async function generatePractice() {
@@ -167,11 +159,11 @@ export default function PersonalizedPractice({
     }
   }
 
-  function pick(i: number, opt: string) {
+  function pick(i: number, opt: string, wasCorrect?: boolean) {
     const q = questions?.[i];
     if (!q || answers[i]) return;
     const next = { ...answers, [i]: opt };
-    setAnswers(next);
+    setAnswers(next); setCorrectMap((prev) => ({ ...prev, [i]: wasCorrect ?? opt === q.correctAnswer }));
     // Persisted with the questions, so the other view shows this
     // question as answered — answering it twice must not count twice.
     savePractice(guideKey, questions ?? [], next);
@@ -185,7 +177,7 @@ export default function PersonalizedPractice({
       picked: opt,
       correctAnswer: q.correctAnswer,
       explanation: q.explanation,
-      correct: opt === q.correctAnswer,
+      correct: wasCorrect ?? opt === q.correctAnswer,
     });
   }
 
@@ -329,52 +321,20 @@ export default function PersonalizedPractice({
                 <p className="mt-1.5 text-base font-bold leading-relaxed text-ink-900">
                   {q.question}
                 </p>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {q.options.map((opt) => {
-                    const isCorrect = opt === q.correctAnswer;
-                    const isPicked = opt === picked;
-                    let cls = "";
-                    if (picked) {
-                      if (isCorrect) cls = "option-correct";
-                      else if (isPicked) cls = "option-wrong";
-                      else cls = "option-dimmed";
-                    }
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => pick(i, opt)}
-                        disabled={!!picked}
-                        className={`option-btn ${cls}`}
-                      >
-                        <span>{opt}</span>
-                        {picked && isCorrect && (
-                          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-                        )}
-                        {picked && isPicked && !isCorrect && (
-                          <XCircle className="h-5 w-5 shrink-0 text-rose-500" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                <OpenEndedAnswer question={q.question} correctAnswer={q.correctAnswer} explanation={q.explanation} initialText={picked} initialCorrect={correctMap[i]} hideFeedback onGraded={(text, correct) => pick(i, text, correct)} />
                 {picked && (
                   <div className="feedback-neutral mt-4">
                     <p>
                       <strong>Explanation:</strong> {q.explanation}
                     </p>
-                    <WhyWrongList
-                      whyWrong={q.whyWrong}
-                      correctAnswer={q.correctAnswer}
-                    />
-                    {picked !== q.correctAnswer && (
+                    {correctMap[i] === false && (
                       <p className="mt-1 text-sm font-semibold text-ink-600">
                         <Crosshair className="mr-1 inline h-4 w-4" />
                         This concept stays on your weak list — try another
                         set once you have reviewed it.
                       </p>
                     )}
-                    {picked === q.correctAnswer && (
+                    {correctMap[i] && (
                       <p className="mt-1 text-sm font-semibold text-emerald-700">
                         <Sparkles className="mr-1 inline h-4 w-4" />
                         Correct! Answer this concept correctly once more in a

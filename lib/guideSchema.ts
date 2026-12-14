@@ -36,24 +36,9 @@ export const WhyWrongSchema = z.object({
 export type WhyWrongEntry = z.infer<typeof WhyWrongSchema>;
 
 export const QuizQuestionSchema = z.object({
-  question: z.string().describe("The quiz question text."),
-  options: z
-    .array(z.string())
-    .min(3)
-    .max(4)
-    .describe("Three or four answer options."),
-  correctAnswer: z
-    .string()
-    .describe("The exact text of the correct option, matching one of the options."),
-  explanation: z
-    .string()
-    .describe("A detailed explanation of why the correct answer is right."),
-  whyWrong: z
-    .array(WhyWrongSchema)
-    .optional()
-    .describe(
-      "REQUIRED for every multiple-choice question: one entry for EACH wrong option, saying why that option is wrong. Never explain only the correct answer — a student who picked a distractor needs to see why their pick fails."
-    ),
+  question: z.string().describe("Open-ended multi-step free-response scenario/data question (at least 70% of guide questions are scenario/data). Never multiple-choice, never True/False, no options."),
+  correctAnswer: z.string().describe("Model answer the rubric grader checks the student's free response against."),
+  explanation: z.string().describe("Full step-by-step rubric: every required step, common mistake, partial credit. Never one-word."),
 });
 
 /** A step-by-step worked example that is SOLVED WITH A REAL NUMERIC
@@ -158,30 +143,16 @@ export const PracticeProblemSchema = z.object({
     .string()
     .optional()
     .describe(
-      "The problem type, derived from the supplied material: for example multiple-choice, short-answer, simplify, or reasoning."
+      "Open-ended type only: short-answer, simplify, reasoning, or application. Never multiple-choice or True/False."
     ),
-  question: z.string().describe("The practice problem, taken from the supplied material."),
+  question: z.string().describe("Open-ended multi-step scenario/data practice problem (70%+ scenario/data across guide), no options."),
   correctAnswer: z
     .string()
-    .describe("The correct answer to the practice problem."),
-  options: z
-    .array(z.string())
-    .min(3)
-    .max(4)
-    .optional()
-    .describe(
-      "Three or four multiple-choice options when the problem suits multiple choice, with the correct answer matching one of them. Omit for short-answer problems."
-    ),
+    .describe("Model answer for rubric grading."),
   explanation: z
     .string()
     .describe(
-      "A step-by-step explanation of how to reach the correct answer."
-    ),
-  whyWrong: z
-    .array(WhyWrongSchema)
-    .optional()
-    .describe(
-      "For multiple-choice problems: one entry for EACH wrong option, saying why that option is wrong. Omit for short-answer problems (no options). Never explain only the correct answer."
+      "Full step-by-step rubric explanation from first principles."
     ),
 });
 
@@ -214,7 +185,7 @@ export const CheckpointSchema = z.object({
     .min(5)
     .max(10)
     .describe(
-      "A mastery quiz for this module — aim for 10 questions. Each question has answer options, the correct answer, an explanation of why the correct answer works, and one whyWrong entry for EACH wrong option."
+      "Open-ended mastery check — aim for 10 scenario/data free-response questions, model answer + step rubric each. No options/True-False."
     ),
 });
 
@@ -380,7 +351,7 @@ export const GenerateResultSchema = z.object({
     .array(QuizQuestionSchema)
     .max(6)
     .optional()
-    .describe("Multiple-choice practice questions, only when a quiz was requested. At most 6."),
+    .describe("Open-ended free-response practice questions, only when requested. At most 6."),
   objectives: z
     .array(z.string())
     .max(6)
@@ -451,7 +422,7 @@ export const EnrichmentSchema = z.object({
     .max(6)
     .describe("Frequently asked questions a student would actually ask about this topic, with clear answers — 4 to 6."),
   finalReview: CheckpointSchema.describe(
-    "A final review quiz covering the whole guide — aim for 10 questions, each with options, the correct answer, and an explanation."
+    "Final review: aim for 10 open-ended scenario/data free-response questions, model answer + step rubric. No options."
   ),
 });
 
@@ -479,7 +450,7 @@ export const BuilderBotCheckpointSchema = CheckpointSchema.extend({
     .array(QuizQuestionSchema)
     .min(1)
     .max(10)
-    .describe("A mastery quiz for this module — each question has options, the correct answer, and an explanation."),
+    .describe("Open-ended mastery check, model answer + step rubric."),
 });
 
 export const BuilderBotModuleSchema = ModuleSchema.extend({
@@ -504,7 +475,7 @@ export const BuilderBotGuideSchema = GenerateResultSchema.extend({
     .array(QuizQuestionSchema)
     .max(8)
     .optional()
-    .describe("Multiple-choice practice questions. At most 8."),
+    .describe("Open-ended practice questions. At most 8."),
   keyTerms: z
     .array(
       z.object({

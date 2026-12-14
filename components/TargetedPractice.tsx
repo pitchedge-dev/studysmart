@@ -1,12 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Loader2, Plus, Sparkles, XCircle } from "lucide-react";
+import { Loader2, Plus, Sparkles } from "lucide-react";
 import type { ErrorAnswerInput } from "@/lib/errorTracking";
 import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import { resolveClientAgeTier } from "@/lib/clientAgeTier";
-import { gradeShortAnswer } from "@/lib/gradeAnswerClient";
 import {
   practiceGroupsForDisplay,
   type PracticeGroupDisplay,
@@ -14,16 +13,13 @@ import {
 import {
   updateGuideProgress,
 } from "@/lib/guideProgress";
-import WhyWrongList, { type WhyWrongEntryLike } from "./WhyWrongList";
+import OpenEndedAnswer from "./OpenEndedAnswer";
 
 export type PracticeProblem = {
   type?: string;
   question: string;
   correctAnswer: string;
-  options?: string[];
   explanation: string;
-  /** One entry per wrong option, saying why it is wrong. */
-  whyWrong?: WhyWrongEntryLike[];
 };
 
 export type PracticeGroup = {
@@ -39,11 +35,8 @@ export type ReasoningExample = {
 
 export type CheckpointQuestion = {
   question: string;
-  options: string[];
   correctAnswer: string;
   explanation: string;
-  /** One entry per wrong option, saying why it is wrong. */
-  whyWrong?: WhyWrongEntryLike[];
 };
 
 export type StudyModule = {
@@ -161,7 +154,6 @@ export default function TargetedPractice({
     // under the new guide's same-index problems, and the old
     // extras rendered under the new guide's groups. A fresh copy
     // starts with empty drafts and no extras.
-    setDrafts({});
     setExtraProblems({});
     syncedProgressKeyRef.current = progressRestoredKey;
     syncedAnswersRef.current = restored;
@@ -173,13 +165,6 @@ export default function TargetedPractice({
     if (!answersDirtyRef.current && answers !== syncedAnswersRef.current) return;
     updateGuideProgress(userId ?? null, guideKey, { practiceAnswers: answers });
   }, [answers, progressRestoredKey, guideKey, userId]);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  // Wave 23 Job B — one short-answer grade in flight per problem
-  // key. The state drives the "Checking…" button label; the ref
-  // is the double-submit guard (a second Enter in the same tick
-  // reads state that has not applied yet, the ref has).
-  const [grading, setGrading] = useState<Record<string, boolean>>({});
-  const gradingRef = useRef<Set<string>>(new Set());
   // Infinite practice (Dec 1–3 mega-spec, item 6): extra problems
   // generated on demand per concept, keyed by group. They render
   // with the same UI as the guide's own problems and count in the
@@ -213,18 +198,17 @@ export default function TargetedPractice({
           // Wave 43 Job E: the seed's answer/options/working, so the
           // route can validate exact difficulty + symbol formatting.
           originalAnswer: seed.correctAnswer,
-          originalOptions: seed.options,
           originalExplanation: seed.explanation,
         }),
       });
       const data = (await res.json()) as {
-        problems?: Array<{ question: string; correctAnswer: string; options?: string[]; explanation: string }>;
+        problems?: Array<{ question: string; correctAnswer: string; explanation: string }>;
         error?: string;
       };
       if (!res.ok) throw new Error(data.error ?? "Couldn't generate a new problem.");
       const fresh: PracticeProblem[] = (data.problems ?? [])
         .filter((p) => p.question && p.correctAnswer && !allQuestions.includes(p.question))
-        .map((p) => ({ type: "practice", question: p.question, correctAnswer: p.correctAnswer, options: p.options, explanation: p.explanation }));
+        .map((p) => ({ type: "open-ended", question: p.question, correctAnswer: p.correctAnswer, explanation: p.explanation }));
       if (fresh.length === 0) {
         setMoreError((prev) => ({ ...prev, [groupKey]: "The generator returned a repeat — try again." }));
         return;
@@ -302,55 +286,6 @@ export default function TargetedPractice({
 
   if (groups.length === 0) return null;
 
-  async function submitShortAnswer(
-    key: string,
-    problem: PracticeProblem,
-    group?: PracticeGroup,
-    moduleTitle?: string
-  ) {
-    const typed = drafts[key] ?? "";
-    if (!typed.trim()) return;
-    // Double-submit guard: Enter + a fast second tap must not
-    // grade (and record) the same answer twice.
-    if (gradingRef.current.has(key)) return;
-    gradingRef.current.add(key);
-    setGrading((prev) => ({ ...prev, [key]: true }));
-    try {
-      // Wave 23 Job B — the ONLY short-answer grading path, and
-      // the reason this component is shared: the dedicated
-      // /guide/[id] page (GuideView) and the home inline view
-      // (app/page.tsx) both render TargetedPractice, so both grade
-      // through here. Fast local verdict first (exact, coverage,
-      // subset of a verbose key, bare matching number; wrong
-      // numbers and flipped negations fail at once and never reach
-      // the AI); a paraphrase the local check cannot decide gets
-      // one semantic AI grade (12s cap, unreachable AI counts as
-      // incorrect — never a faked pass). See
-      // lib/gradeAnswerClient.ts.
-      const result = await gradeShortAnswer(
-        typed,
-        problem.correctAnswer,
-        problem.question
-      );
-      recordAnswer(
-        key,
-        typed.trim(),
-        result.correct,
-        problem,
-        group,
-        moduleTitle
-      );
-    } finally {
-      gradingRef.current.delete(key);
-      setGrading((prev) => {
-        if (!prev[key]) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-    }
-  }
-
   return (
     <div className="space-y-6">
       <div>
@@ -407,111 +342,17 @@ export default function TargetedPractice({
               {allProblems.map((problem, pi) => {
                 const key = `${moduleIdx}-${groupIdx}-${pi}`;
                 const answer = answers[key];
-                // Multiple-choice problems show their options as
-                // clickable choices. The schema allows three OR four
-                // options — the old check demanded exactly four, so a
-                // 3-option question fell through to the free-text box
-                // despite its MULTIPLE-CHOICE label (live re-test
-                // 2026-11-26). Any problem with two or more options
-                // gets the choices; anything else keeps the text box.
-                const options = problem.options ?? [];
                 return (
                   <div key={pi} className="border-t border-ink-100 pt-5 first:border-t-0 first:pt-0">
-                    <p className="eyebrow">
-                      Problem {pi + 1}
-                      {problem.type ? ` · ${problem.type}` : ""}
-                    </p>
-                    <p className="mt-1.5 text-base font-bold leading-relaxed text-ink-900">
-                      {problem.question}
-                    </p>
-
-                    {options.length >= 2 ? (
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                        {options.map((opt) => {
-                          const isCorrect = opt === problem.correctAnswer;
-                          const isPicked = answer?.picked === opt;
-                          let cls =
-                            "";
-                          if (answer) {
-                            if (isCorrect)
-                              cls = "option-correct";
-                            else if (isPicked)
-                              cls = "option-wrong";
-                            else
-                              cls = "option-dimmed";
-                          }
-                          return (
-                            <button
-                              key={opt}
-                              type="button"
-                              onClick={() =>
-                                recordAnswer(
-                                  key,
-                                  opt,
-                                  opt === problem.correctAnswer,
-                                  problem,
-                                  group,
-                                  modules[moduleIdx]?.title
-                                )
-                              }
-                              disabled={!!answer}
-                              className={`option-btn ${cls}`}
-                            >
-                              <span>{opt}</span>
-                              {answer && isCorrect && (
-                                <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" />
-                              )}
-                              {answer && isPicked && !isCorrect && (
-                                <XCircle className="h-5 w-5 shrink-0 text-red-600" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                        <input
-                          value={drafts[key] ?? ""}
-                          onChange={(e) =>
-                            setDrafts((prev) => ({ ...prev, [key]: e.target.value }))
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter")
-                              submitShortAnswer(key, problem, group, modules[moduleIdx]?.title);
-                          }}
-                          disabled={!!answer || !!grading[key]}
-                          placeholder="Type your answer…"
-                          className="input min-w-0 flex-1 disabled:bg-ink-50"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            submitShortAnswer(key, problem, group, modules[moduleIdx]?.title)
-                          }
-                          disabled={!!answer || !!grading[key] || !(drafts[key] ?? "").trim()}
-                          className="btn-primary"
-                        >
-                          {grading[key] ? "Checking…" : "Check"}
-                        </button>
-                      </div>
-                    )}
-
+                    <p className="eyebrow">Problem {pi + 1} · Open-ended</p>
+                    <p className="mt-1.5 text-base font-bold leading-relaxed text-ink-900">{problem.question}</p>
+                    <OpenEndedAnswer question={problem.question} correctAnswer={problem.correctAnswer} explanation={problem.explanation}
+                      initialText={answer?.picked} initialCorrect={answer?.correct}
+                      onGraded={(text, correct) => recordAnswer(key, text, correct, problem, group, modules[moduleIdx]?.title)} />
                     {answer && (
                       <div
                         className={`mt-3 ${answer.correct ? "feedback-correct" : "feedback-wrong"}`}
                       >
-                        <p className="font-semibold">
-                          {answer.correct
-                            ? "Correct!"
-                            : `Not quite — the correct answer is: ${problem.correctAnswer}`}
-                        </p>
-                        <p className="mt-1">
-                          <strong>Explanation:</strong> {problem.explanation}
-                        </p>
-                        <WhyWrongList
-                          whyWrong={problem.whyWrong}
-                          correctAnswer={problem.correctAnswer}
-                        />
                         {!answer.correct && (
                           <button
                             type="button"

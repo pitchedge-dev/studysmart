@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Trophy, XCircle } from "lucide-react";
+import { Trophy } from "lucide-react";
+import OpenEndedAnswer from "./OpenEndedAnswer";
 import type { CheckpointQuestion } from "./TargetedPractice";
 import type { ErrorAnswerInput } from "@/lib/errorTracking";
 import { updateGuideProgress } from "@/lib/guideProgress";
-import WhyWrongList from "./WhyWrongList";
 
 export default function SectionCheckpoint({
   moduleTitle,
@@ -45,6 +45,7 @@ export default function SectionCheckpoint({
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>(() => initialAnswers ?? {});
   const [finished, setFinished] = useState(false);
+  const [correctMap, setCorrectMap] = useState<Record<number, boolean>>({});
   const finishedReported = useRef(false);
 
   // Wave 22 Job B — restore + persist this checkpoint's answers
@@ -85,32 +86,18 @@ export default function SectionCheckpoint({
 
   const total = questions.length;
   const answeredCount = Object.keys(answers).length;
-  const correctCount = questions.filter(
-    (q, i) => answers[i] === q.correctAnswer
-  ).length;
+  const correctCount = questions.filter((q, i) => correctMap[i] ?? answers[i] === q.correctAnswer).length;
   const question = questions[current];
   const picked = answers[current];
 
-  function pick(option: string) {
+  function graded(text: string, correct: boolean) {
     if (picked) return;
-    // Wave 22 Job B — a student edit since the last sync (see the
-    // dirty gate on the save effect below).
     answersDirtyRef.current = true;
-    const next = { ...answers, [current]: option };
-    setAnswers(next);
-    const answered = Object.keys(next).length;
-    const correct = questions.filter((q, i) => next[i] === q.correctAnswer).length;
-    onProgress?.(answered, correct);
-    onAnswer?.({
-      source: "checkpoint",
-      moduleTitle,
-      conceptTitle: moduleTitle,
-      question: question.question,
-      picked: option,
-      correctAnswer: question.correctAnswer,
-      explanation: question.explanation,
-      correct: option === question.correctAnswer,
-    });
+    const nextAnswers = { ...answers, [current]: text };
+    const nextCorrect = { ...correctMap, [current]: correct };
+    setAnswers(nextAnswers); setCorrectMap(nextCorrect);
+    onProgress?.(Object.keys(nextAnswers).length, questions.filter((q, i) => nextCorrect[i] ?? nextAnswers[i] === q.correctAnswer).length);
+    onAnswer?.({ source: "checkpoint", moduleTitle, conceptTitle: moduleTitle, question: question.question, picked: text, correctAnswer: question.correctAnswer, explanation: question.explanation, correct });
   }
 
   function next() {
@@ -140,7 +127,7 @@ export default function SectionCheckpoint({
             // Wave 22 Job B — a student edit since the last sync
             // (see the dirty gate on the save effect below).
             answersDirtyRef.current = true;
-            setAnswers({});
+            setAnswers({}); setCorrectMap({});
             setCurrent(0);
             setFinished(false);
             finishedReported.current = false;
@@ -167,8 +154,7 @@ export default function SectionCheckpoint({
         </span>
       </div>
       <p className="mt-1 text-sm leading-relaxed text-ink-400">
-        {total}-question mastery quiz — finish this quiz to check whether the
-        topic is sticking.
+        {total} open-ended scenario questions — show your work, graded against the step rubric.
       </p>
       <div className="progress-track mt-3">
         <div
@@ -177,52 +163,12 @@ export default function SectionCheckpoint({
         />
       </div>
       <p className="mt-4 text-base font-bold leading-relaxed text-ink-900">{question.question}</p>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {question.options.map((opt) => {
-          const isCorrect = opt === question.correctAnswer;
-          const isPicked = opt === picked;
-          let cls = "";
-          if (picked) {
-            if (isCorrect) cls = "option-correct";
-            else if (isPicked) cls = "option-wrong";
-            else cls = "option-dimmed";
-          }
-          return (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => pick(opt)}
-              disabled={!!picked}
-              className={`option-btn ${cls}`}
-            >
-              <span>{opt}</span>
-              {picked && isCorrect && (
-                <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" />
-              )}
-              {picked && isPicked && !isCorrect && (
-                <XCircle className="h-5 w-5 shrink-0 text-red-600" />
-              )}
-            </button>
-          );
-        })}
-      </div>
+      <OpenEndedAnswer key={current} question={question.question} correctAnswer={question.correctAnswer} explanation={question.explanation}
+        initialText={picked} initialCorrect={correctMap[current]} onGraded={graded} />
       {picked && (
-        <div className="feedback-neutral mt-4">
-          <p>
-            <strong>Why this answer works:</strong> {question.explanation}
-          </p>
-          <WhyWrongList
-            whyWrong={question.whyWrong}
-            correctAnswer={question.correctAnswer}
-          />
-          <button
-            type="button"
-            onClick={next}
-            className="btn-primary mt-4"
-          >
-            {current + 1 >= total ? "See Results" : "Next Question"}
-          </button>
-        </div>
+        <button type="button" onClick={next} className="btn-primary mt-4">
+          {current + 1 >= total ? "See Results" : "Next Question"}
+        </button>
       )}
       <p className="mt-3 text-xs font-medium text-ink-400">
         {answeredCount} answered · {correctCount} correct so far
