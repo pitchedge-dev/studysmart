@@ -364,6 +364,8 @@ import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
 import HomeworkHelp from "@/components/HomeworkHelp";
+import LiveTutor from "@/components/LiveTutor";
+import MemorizeTool, { MemorizeDuel } from "@/components/MemorizeTool";
 import MusicStudio from "@/components/MusicStudio";
 import VirtualEnsemble from "@/components/VirtualEnsemble";
 import SectionErrorBoundary from "@/components/SectionErrorBoundary";
@@ -6007,6 +6009,9 @@ export default function Home() {
           </div>
         )}
 
+      {section === "generate" && !result && !loading && (
+        <div className="mt-6"><MemorizeTool onSendToArena={() => goToSection("arena")} /></div>
+      )}
       {/* Hero */}
       {section === "generate" && !result && !loading && (
         <div className="hero-glow animate-fade-up -mx-4 px-4 pb-2 pt-10 text-center sm:-mx-6 sm:px-6 sm:pt-14">
@@ -7956,6 +7961,7 @@ export default function Home() {
       {/* Battle Arena — standalone, no guide needed */}
       {section === "arena" && (
         <section className="mt-8 animate-fade-up">
+          <div className="mb-6"><MemorizeDuel /></div>
           <SectionErrorBoundary section="Battle Arena">
           <BattleArena
             guideTopic={result?.guideTitle}
@@ -7990,6 +7996,7 @@ export default function Home() {
           {/* Wave 16 Job D(c): remounted per account, so the chat
               and sketchpad re-read fresh (cleared) state instead of
               showing the previous account's answered problems. */}
+          <div className="space-y-6 mb-6"><LiveTutor /><MemorizeTool onSendToArena={() => goToSection("arena")} /></div>
           <HomeworkHelp
             key={user?.id ?? "signed-out"}
             studyGuide={
