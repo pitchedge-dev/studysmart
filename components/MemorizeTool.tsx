@@ -1,0 +1,85 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { duelDamage, type MemorizeDeck } from "@/lib/memorize";
+const DECK_KEY = "studysmart-memorize-deck";
+export default function MemorizeTool({ onSendToArena }: { onSendToArena?: () => void }) {
+  const [title, setTitle] = useState(""); const [source, setSource] = useState("");
+  const [deck, setDeck] = useState<MemorizeDeck | null>(null); const [err, setErr] = useState("");
+  const [stage, setStage] = useState(1); const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [trapPick, setTrapPick] = useState<Record<number, boolean>>({}); const [blank, setBlank] = useState("");
+  const [grade, setGrade] = useState<{ recalled: string[]; gaps: string[]; score: number } | null>(null);
+  async function build() {
+    setErr("");
+    const r = await fetch("/api/memorize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, source }) });
+    const j = await r.json(); if (!r.ok) { setErr(j.error); return; }
+    setDeck(j); setStage(1); localStorage.setItem(DECK_KEY, JSON.stringify(j));
+  }
+  async function gradeBlank() {
+    const r = await fetch("/api/memorize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "grade", deck, submission: blank }) });
+    setGrade(await r.json());
+  }
+  return (
+    <section className="rounded-3xl border p-4 sm:p-6 space-y-4 bg-white/60 dark:bg-slate-900/60">
+      <h2 className="text-2xl font-extrabold">🧠 Memorize — Hardcore Recall</h2>
+      <p className="text-sm opacity-80">Not passive flashcards. Heavy cloze (60–80% stripped, no word bank), mutation traps, then cold blank-page reconstruction. Built only from your notes.</p>
+      <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Title (e.g. Photosynthesis final)" className="w-full border rounded-xl px-3 py-2" />
+      <textarea value={source} onChange={e => setSource(e.target.value)} rows={6} placeholder="Paste your notes, terms, formulas…" className="w-full border rounded-xl px-3 py-2" />
+      {err && <p className="text-red-600 text-sm">{err}</p>}
+      <button onClick={build} className="bg-indigo-600 text-white font-bold px-5 py-2.5 rounded-full">Build my Memorize guide</button>
+      {deck && <>
+        <div className="flex flex-wrap gap-2">{[1, 2, 3].map(s => <button key={s} onClick={() => setStage(s)} className={`px-4 py-2 rounded-full text-sm font-bold ${stage === s ? "bg-indigo-600 text-white" : "bg-slate-200"}`}>Stage {s}{s === 1 ? " · Heavy Cloze" : s === 2 ? " · Mutation Traps" : " · Blank Page"}</button>)}
+          <button onClick={() => { localStorage.setItem(DECK_KEY, JSON.stringify(deck)); onSendToArena?.(); }} className="px-4 py-2 rounded-full text-sm font-bold bg-rose-600 text-white">⚔️ Send to Battle Arena</button></div>
+        {stage === 1 && <div className="space-y-3">{deck.cloze.map((c, i) => (
+          <div key={i} className="border rounded-2xl p-3"><p>{c.prompt}</p>
+            <input className="mt-2 w-full border rounded-lg px-3 py-2" placeholder="Type the missing terms from memory (comma separated)"
+              value={answers[i] ?? ""} onChange={e => setAnswers({ ...answers, [i]: e.target.value })} />
+            {answers[i] && <p className="text-sm mt-1">{c.answers.filter(a => answers[i].toLowerCase().includes(a.toLowerCase())).length}/{c.answers.length} recalled{c.answers.every(a => answers[i].toLowerCase().includes(a.toLowerCase())) ? " ✓" : ` — still missing: ${c.answers.filter(a => !answers[i].toLowerCase().includes(a.toLowerCase())).join(", ")}`}</p>}
+          </div>))}</div>}
+        {stage === 2 && <div className="space-y-3">{deck.traps.map((t, i) => (
+          <div key={i} className="border rounded-2xl p-3"><p>{t.statement}</p>
+            <div className="flex gap-2 mt-2">{[true, false].map(v => <button key={String(v)} onClick={() => setTrapPick({ ...trapPick, [i]: v })} className="px-3 py-1.5 rounded-full bg-slate-200 text-sm font-bold">{v ? "True" : "Trap / Lie"}</button>)}</div>
+            {trapPick[i] !== undefined && <p className="text-sm mt-1">{trapPick[i] === t.isTrue ? "✓ Caught it. " : "✗ It got you. "}{t.correction}</p>}
+          </div>))}</div>}
+        {stage === 3 && <div className="space-y-3"><p className="font-bold">Notes hidden. Write the entire concept from memory — everything you can recall.</p>
+          <textarea value={blank} onChange={e => setBlank(e.target.value)} rows={8} className="w-full border rounded-xl px-3 py-2" placeholder="Cold blank page…" />
+          <button onClick={gradeBlank} className="bg-emerald-600 text-white font-bold px-5 py-2.5 rounded-full">Grade my reconstruction</button>
+          {grade && <div className="text-sm space-y-1"><p className="font-extrabold text-lg">{grade.score}% recalled</p>
+            <p>✅ Recalled: {grade.recalled.join(", ") || "none yet"}</p><p>🕳️ Forgotten gaps: {grade.gaps.join(", ") || "none — total recall!"}</p></div>}
+        </div>}
+      </>}
+    </section>
+  );
+}
+export function MemorizeDuel() {
+  const [deck, setDeck] = useState<MemorizeDeck | null>(null); const [idx, setIdx] = useState(0);
+  const [boss, setBoss] = useState(100); const [hp, setHp] = useState(100); const [streak, setStreak] = useState(0);
+  const [typed, setTyped] = useState(""); const [log, setLog] = useState(""); const [left, setLeft] = useState(12);
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  useEffect(() => { try { setDeck(JSON.parse(localStorage.getItem(DECK_KEY) ?? "null")); } catch {} }, []);
+  const item = deck?.cloze[idx % Math.max(deck.cloze.length, 1)];
+  function startTimer() { setLeft(12); if (timer.current) clearInterval(timer.current);
+    timer.current = setInterval(() => setLeft(l => { if (l <= 1) { clearInterval(timer.current!); hit(false, 0); return 0; } return l - 1; }), 1000); }
+  function hit(correct: boolean, msLeft: number) {
+    const d = duelDamage(correct, msLeft, streak);
+    if (correct) { setBoss(b => Math.max(0, b - d.damage)); setStreak(s => s + 1); setLog(`💥 ${d.crit ? "CRITICAL " : ""}${d.damage} damage! Streak x${streak + 1}`); }
+    else { setHp(h => Math.max(0, h - d.counter)); setStreak(0); setLog(`🐲 Boss counterattacks for ${d.counter}!`); }
+    setTyped(""); setIdx(i => i + 1); startTimer();
+  }
+  if (!deck) return <section className="rounded-3xl border p-6"><h2 className="text-2xl font-extrabold">⚔️ Memorize Recall Duel</h2><p className="text-sm mt-2">Build a Memorize guide in Study Hub or Homework Help, hit “Send to Battle Arena”, then come back to duel the Boss with it.</p></section>;
+  return (
+    <section className="rounded-3xl border p-4 sm:p-6 space-y-4 bg-slate-950 text-white">
+      <h2 className="text-2xl font-extrabold">⚔️ Memorize Recall Duel — {deck.title}</h2>
+      <div className="grid grid-cols-2 gap-3 text-sm"><div>🐲 Boss HP<div className="h-3 bg-white/10 rounded"><div className="h-3 bg-rose-500 rounded" style={{ width: `${boss}%` }} /></div>{boss}/100</div>
+      <div>❤️ Your HP<div className="h-3 bg-white/10 rounded"><div className="h-3 bg-emerald-500 rounded" style={{ width: `${hp}%` }} /></div>{hp}/100 · streak x{streak}</div></div>
+      {boss <= 0 ? <p className="text-xl font-extrabold">🏆 Boss defeated by pure recall!</p> : hp <= 0 ? <p className="text-xl font-extrabold">💀 The Boss wins this time — run Stage 1 again and rematch.</p> : <>
+        <p className="text-lg">{item?.prompt}</p><p className="text-amber-300 font-bold">⏱ {left}s</p>
+        <div className="flex gap-2"><input value={typed} onChange={e => setTyped(e.target.value)} onFocus={() => !timer.current && startTimer()}
+          onKeyDown={e => e.key === "Enter" && item && hit(item.answers.some(a => typed.toLowerCase().includes(a.toLowerCase())), left * 1000)}
+          placeholder="Type the exact recalled term, Enter to strike" className="flex-1 bg-white/10 rounded-full px-4 py-3 outline-none" />
+        <button className="bg-rose-600 px-5 rounded-full font-bold" onClick={() => item && hit(item.answers.some(a => typed.toLowerCase().includes(a.toLowerCase())), left * 1000)}>Strike</button></div>
+        {!timer.current && <button onClick={startTimer} className="bg-indigo-600 px-4 py-2 rounded-full font-bold text-sm">Start duel timer</button>}
+      </>}
+      {log && <p>{log}</p>}
+    </section>
+  );
+}
