@@ -3,7 +3,7 @@ export type NewsCategory="SCIENCE"|"SPACE"|"TECH"|"HISTORY"|"ENVIRONMENT"|"MUSIC
 export interface NewsStory{slug:string;title:string;category:NewsCategory;source:string;sourceUrl:string;publishedAt:string;summary:string;imageUrl?:string;imageCaption?:string;images?:{url:string;caption:string}[]}
 export interface Vocab{term:string;definition:string;pronunciation:string}
 export interface QuizQ{question:string;options:string[];answer:number;hints:string[];explain:string}
-const BLOCK=[/\b(kill|killed|murder|shooting|shot dead|gunman|terror|bomb|war crime|massacre|rape|sexual|porn|adult|suicide|overdose|drug dealer|robbery|stabbed|hostage|election attack|partisan|democrat|republican|trump|biden)\b/i];
+const BLOCK=[/\b(kill|killed|murder|shooting|shot dead|gunman|terror|bomb|war crime|massacre|rape|sexual|porn|adult|suicide|overdose|drug dealer|robbery|stabbed|hostage|election attack|partisan|democrat|republican|trump|biden|semen|sperm|ejaculat\w*|genital\w*|penis|vagina|erotic|nude|naked)\b/i];
 export function isK12Safe(s:{title:string;summary:string}){return !BLOCK.some(r=>r.test(s.title+" "+s.summary)) && s.title.length>15 && s.summary.length>40}
 export function slugify(t:string){return t.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,80)}
 const decode=(s:string)=>s.replace(/<!\[CDATA\[|\]\]>/g,"").replace(/<[^>]+>/g," ").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/\s+/g," ").trim();

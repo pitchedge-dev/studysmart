@@ -1,4 +1,4 @@
-import { NEWS_FEEDS, SEED_STORIES, parseRss, type NewsStory, articleFor, quizFor, vocabFor } from "./news";
+import { NEWS_FEEDS, SEED_STORIES, parseRss, isK12Safe, type NewsStory, articleFor, quizFor, vocabFor } from "./news";
 import { getSupabaseServiceRole, getSupabase } from "./supabase";
 export async function fetchLiveStories():Promise<NewsStory[]>{
  const all:NewsStory[]=[];
@@ -12,8 +12,11 @@ export async function fetchLiveStories():Promise<NewsStory[]>{
 }
 export async function getStories():Promise<NewsStory[]>{
  const db=getSupabaseServiceRole()||getSupabase();
- if(db){try{const {data}=await db.from("daily_news_stories").select("*").order("published_at",{ascending:false}).limit(8);
-  if(data?.length)return data.map((r:any)=>({slug:r.slug,title:r.title,category:r.category,source:r.source,sourceUrl:r.source_url,publishedAt:r.published_at,summary:r.summary,imageUrl:r.image_url||undefined,images:r.images||undefined}));}catch{}}
+ if(db){try{const {data}=await db.from("daily_news_stories").select("*").order("published_at",{ascending:false}).limit(30);
+  // Re-apply the safety filter on read so a story stored before a blocklist
+  // update can never reach the ticker.
+  const safe=(data||[]).filter((r:any)=>isK12Safe({title:r.title,summary:r.summary})).slice(0,8);
+  if(safe.length>=6)return safe.map((r:any)=>({slug:r.slug,title:r.title,category:r.category,source:r.source,sourceUrl:r.source_url,publishedAt:r.published_at,summary:r.summary,imageUrl:r.image_url||undefined,images:r.images||undefined}));}catch{}}
  const live=await fetchLiveStories();
  return live.length>=6?live:SEED_STORIES;
 }
