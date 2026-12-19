@@ -8,20 +8,22 @@ export default function LiveTutor() {
   const [input, setInput] = useState(""); const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false); const [camOn, setCamOn] = useState(false);
   const [snapshot, setSnapshot] = useState<string | null>(null); const [sample, setSample] = useState(false);
-  const [badge, setBadge] = useState("StudySMART AI · ready"); const [keysOpen, setKeysOpen] = useState(false);
+  const [camMsg, setCamMsg] = useState(""); const [attachKind, setAttachKind] = useState<"camera" | "sample" | "upload" | null>(null);
+  const [badge, setBadge] = useState("StudySMART AI · not checked yet"); const [keysOpen, setKeysOpen] = useState(false);
   const [keys, setKeys] = useState<Record<string, { provider: string; key: string }>>({});
   const videoRef = useRef<HTMLVideoElement>(null); const streamRef = useRef<MediaStream | null>(null);
   const msgsRef = useRef<Msg[]>([]); msgsRef.current = msgs;
   const recogRef = useRef<{ stop: () => void } | null>(null);
   useEffect(() => { try { setKeys(JSON.parse(sessionStorage.getItem(KEY_STORE) ?? "{}")); } catch {} return () => { streamRef.current?.getTracks().forEach(t => t.stop()); stopNaturalVoice(); }; }, []);
   async function startCam() {
-    try { const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); streamRef.current = s; if (videoRef.current) videoRef.current.srcObject = s; setCamOn(true); setSample(false); }
-    catch { useSample(); }
+    try { const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); streamRef.current = s; if (videoRef.current) videoRef.current.srcObject = s; setCamOn(true); setSample(false); setCamMsg(""); }
+    catch { setCamOn(false); setCamMsg("Camera unavailable or permission denied — no page was attached. You can upload a snapshot of your homework, or use the labelled sample sheet to try it out."); }
   }
   function snap() {
-    const v = videoRef.current; if (!v || !camOn) { useSample(); return; }
+    const v = videoRef.current;
+    if (!v || !camOn) { setCamMsg("Camera isn't on, so there's no page to show yet. Turn the camera on, upload a snapshot, or use the labelled sample sheet."); return; }
     const c = document.createElement("canvas"); c.width = 640; c.height = 480; c.getContext("2d")?.drawImage(v, 0, 0, 640, 480);
-    setSnapshot(c.toDataURL("image/jpeg", 0.7));
+    setSnapshot(c.toDataURL("image/jpeg", 0.7)); setAttachKind("camera"); setSample(false); setCamMsg("");
   }
   async function speak(text: string) {
     // Natural neural voice (Gemini TTS via /api/tts) — never robotic speechSynthesis.
@@ -38,12 +40,12 @@ export default function LiveTutor() {
     x.fillText("SAMPLE homework sheet", 40, 70); x.font = "26px sans-serif";
     x.fillText("Solve for x:  3x + 5 = 20", 40, 150);
     x.fillText("My work: 3x = 15", 40, 220); x.fillText("x = ?", 40, 290);
-    setSnapshot(c.toDataURL("image/jpeg", 0.8));
+    setSnapshot(c.toDataURL("image/jpeg", 0.8)); setAttachKind("sample"); setCamMsg("");
   }
   async function send(text: string) {
     if (!text.trim()) return;
     stopNaturalVoice(); setSpeaking(false); // barge-in
-    const next = [...msgsRef.current, { role: "user" as const, content: text }]; setMsgs(next); setInput("");
+    const next = [...msgsRef.current, { role: "user" as const, content: text }]; setMsgs(next); setInput(""); setBadge("Connecting…");
     try {
       const r = await fetch("/api/live-tutor", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: next, image: snapshot ?? undefined, keys }) });
       const j = await r.json();
@@ -78,7 +80,7 @@ export default function LiveTutor() {
             <input type="password" placeholder="API key (session only, never stored on server)" className="flex-1 min-w-52 bg-slate-800 rounded-lg px-3 py-2 text-sm"
               value={keys[id]?.key ?? ""} onChange={e => setKeys({ ...keys, [id]: { provider: keys[id]?.provider ?? "gemini", key: e.target.value } })} />
           </div>))}
-        <button className="bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-full text-sm" onClick={() => { sessionStorage.setItem(KEY_STORE, JSON.stringify(keys)); setKeysOpen(false); setBadge("Failover armed · Primary → Backup #1 → Backup #2"); }}>Save keys for this session</button>
+        <button className="bg-emerald-500 text-slate-950 font-bold px-4 py-2 rounded-full text-sm" onClick={() => { sessionStorage.setItem(KEY_STORE, JSON.stringify(keys)); setKeysOpen(false); setBadge("Keys saved · not checked yet"); }}>Save keys for this session</button>
         <p className="text-xs text-slate-400">If Primary fails, rate-limits (429) or times out, the call switches to Backup #1, then #2, mid-conversation.</p>
       </div>}
       <div className="relative rounded-3xl overflow-hidden bg-gradient-to-b from-indigo-900 to-slate-900 min-h-[340px] flex items-center justify-center">
@@ -102,9 +104,11 @@ export default function LiveTutor() {
         <button onClick={startCam} className="bg-white/10 px-4 py-2 rounded-full text-sm">📷 Turn on homework camera</button>
         <button onClick={snap} className="bg-white/10 px-4 py-2 rounded-full text-sm">📸 Show this page to tutor</button>
         <button onClick={useSample} className="bg-white/10 px-4 py-2 rounded-full text-sm">Sample Homework Sheet</button>
-        <label className="bg-white/10 px-4 py-2 rounded-full text-sm cursor-pointer">Upload Snapshot<input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) { const r = new FileReader(); r.onload = () => setSnapshot(String(r.result)); r.readAsDataURL(f); } }} /></label>
-        {snapshot && <span className="text-emerald-300 text-sm self-center">✓ Page attached — tutor can see it</span>}
+        <label className="bg-white/10 px-4 py-2 rounded-full text-sm cursor-pointer">Upload Snapshot<input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) { const r = new FileReader(); r.onload = () => { setSnapshot(String(r.result)); setAttachKind("upload"); setSample(false); setCamMsg(""); }; r.readAsDataURL(f); } }} /></label>
+        {snapshot && attachKind === "sample" && <span className="text-amber-300 text-sm self-center">✓ SAMPLE sheet attached — tutor sees the sample, not your page</span>}
+        {snapshot && attachKind !== "sample" && <span className="text-emerald-300 text-sm self-center">✓ Your page attached — tutor can see it</span>}
       </div>
+      {camMsg && <p className="text-sm text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-2xl px-3 py-2">{camMsg}</p>}
       <div className="max-h-44 overflow-y-auto space-y-2 text-sm">{msgs.map((m, i) => <p key={i} className={m.role === "user" ? "text-right" : ""}><span className={`inline-block px-3 py-2 rounded-2xl ${m.role === "user" ? "bg-indigo-600" : "bg-white/10"}`}>{m.content}</span></p>)}</div>
       <div className="flex gap-2">
         <button onClick={listen} className={`px-4 py-3 rounded-full font-bold ${listening ? "bg-red-500" : "bg-emerald-500 text-slate-950"}`}>{listening ? "● Listening…" : "🎤 Talk"}</button>

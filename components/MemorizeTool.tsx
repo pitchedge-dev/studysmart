@@ -23,10 +23,15 @@ export default function MemorizeTool({ onSendToArena }: { onSendToArena?: () => 
     <section className="rounded-3xl border p-4 sm:p-6 space-y-4 bg-white/60 dark:bg-slate-900/60">
       <h2 className="text-2xl font-extrabold">🧠 Memorize — Hardcore Recall</h2>
       <p className="text-sm opacity-80">Not passive flashcards. Heavy cloze (60–80% stripped, no word bank), mutation traps, then cold blank-page reconstruction. Built only from your notes.</p>
+      {!deck && <>
       <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Title (e.g. Photosynthesis final)" className="w-full border rounded-xl px-3 py-2" />
       <textarea value={source} onChange={e => setSource(e.target.value)} rows={6} placeholder="Paste your notes, terms, formulas…" className="w-full border rounded-xl px-3 py-2" />
       {err && <p className="text-red-600 text-sm">{err}</p>}
       <button onClick={build} className="bg-indigo-600 text-white font-bold px-5 py-2.5 rounded-full">Build my Memorize guide</button>
+      </>}
+      {deck && <div className="flex flex-wrap items-center gap-3 text-sm"><span className="font-bold">{deck.title}</span>
+        <span className="opacity-70">🔒 Your notes are hidden while you recall.</span>
+        <button onClick={() => { setDeck(null); setGrade(null); setAnswers({}); setChecked({}); setTrapPick({}); setBlank(""); setStage(1); }} className="px-3 py-1.5 rounded-full bg-slate-200 font-bold">Edit notes (exits stages)</button></div>}
       {deck && <>
         <div className="flex flex-wrap gap-2">{[1, 2, 3].map(s => <button key={s} onClick={() => setStage(s)} className={`px-4 py-2 rounded-full text-sm font-bold ${stage === s ? "bg-indigo-600 text-white" : "bg-slate-200"}`}>Stage {s}{s === 1 ? " · Heavy Cloze" : s === 2 ? " · Mutation Traps" : " · Blank Page"}</button>)}
           <button onClick={() => { localStorage.setItem(DECK_KEY, JSON.stringify(deck)); onSendToArena?.(); }} className="px-4 py-2 rounded-full text-sm font-bold bg-rose-600 text-white">⚔️ Send to Battle Arena</button></div>
@@ -70,6 +75,20 @@ export function MemorizeDuel() {
     setBoss(st.boss); setHp(st.hp); setStreak(st.streak); setIdx(st.idx); setLeft(12); setTyped("");
     if (st.boss <= 0 || st.hp <= 0) setRunning(false);
   }
+  const rootRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // Pause the duel whenever the student navigates away: tab hidden,
+    // window blurred, or the duel scrolled/navigated off-screen. The
+    // interval cleanup below also stops it on unmount (section switch).
+    const pause = () => setRunning(false);
+    const onVis = () => { if (document.hidden) pause(); };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("blur", pause);
+    const io = rootRef.current && typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver(es => { if (!es[0]?.isIntersecting) pause(); }, { threshold: 0.05 }) : null;
+    if (io && rootRef.current) io.observe(rootRef.current);
+    return () => { document.removeEventListener("visibilitychange", onVis); window.removeEventListener("blur", pause); io?.disconnect(); };
+  }, [deck]);
   useEffect(() => {
     if (!running) return;
     const t = setInterval(() => {
@@ -82,7 +101,7 @@ export function MemorizeDuel() {
   function strike() { if (item) hit(item.answers.some(a => typed.toLowerCase().includes(a.toLowerCase()))); }
   if (!deck) return <section className="rounded-3xl border p-6"><h2 className="text-2xl font-extrabold">⚔️ Memorize Recall Duel</h2><p className="text-sm mt-2">Build a Memorize guide in Study Hub or Homework Help, hit “Send to Battle Arena”, then come back to duel the Boss with it.</p></section>;
   return (
-    <section className="rounded-3xl border p-4 sm:p-6 space-y-4 bg-slate-950 text-white">
+    <section ref={rootRef} className="rounded-3xl border p-4 sm:p-6 space-y-4 bg-slate-950 text-white">
       <h2 className="text-2xl font-extrabold">⚔️ Memorize Recall Duel — {deck.title}</h2>
       <div className="grid grid-cols-2 gap-3 text-sm"><div>🐲 Boss HP<div className="h-3 bg-white/10 rounded"><div className="h-3 bg-rose-500 rounded" style={{ width: `${boss}%` }} /></div>{boss}/100</div>
       <div>❤️ Your HP<div className="h-3 bg-white/10 rounded"><div className="h-3 bg-emerald-500 rounded" style={{ width: `${hp}%` }} /></div>{hp}/100 · streak x{streak}</div></div>
@@ -92,7 +111,9 @@ export function MemorizeDuel() {
           onKeyDown={e => e.key === "Enter" && strike()}
           placeholder="Type the exact recalled term, Enter to strike" className="flex-1 bg-white/10 rounded-full px-4 py-3 outline-none" />
         <button className="bg-rose-600 px-5 rounded-full font-bold" onClick={strike}>Strike</button></div>
-        {!running && <button onClick={() => setRunning(true)} className="bg-indigo-600 px-4 py-2 rounded-full font-bold text-sm">Start duel timer</button>}
+        {!running
+          ? <button onClick={() => setRunning(true)} className="bg-indigo-600 px-4 py-2 rounded-full font-bold text-sm">▶ Start / resume duel timer</button>
+          : <button onClick={() => setRunning(false)} className="bg-slate-700 px-4 py-2 rounded-full font-bold text-sm">⏸ Pause duel</button>}
       </>}
       {log && <p>{log}</p>}
     </section>

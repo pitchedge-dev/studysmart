@@ -17,7 +17,12 @@ export function safetyFilter(reply: string): string {
   // Strip any direct-answer giveaway phrasing.
   r = r.replace(/\b(the (final )?answer is|so x\s*=|therefore the answer)[^.!?]*[.!?]/gi, "What do you get when you try that step?");
   const sentences = r.split(/(?<=[.!?])\s+/).filter(Boolean);
-  return sentences.slice(0, 4).join(" ").slice(0, 600) || "Show me what you've tried so far — what's your first step?";
+  let out = sentences.slice(0, 4).join(" ").slice(0, 600);
+  if (!out) return "Show me what you've tried so far — what's your first step?";
+  // Socratic contract: every reply ends by handing the work back with
+  // exactly one guiding question, even if the model forgot to ask.
+  if (!out.includes("?")) out += " What do you think the first step is?";
+  return out;
 }
 export type TutorTier = { id: "primary" | "backup1" | "backup2" | "studysmart"; label: string; provider?: string; key?: string };
 export type AttemptResult = { text: string; tier: string; latencyMs: number };
