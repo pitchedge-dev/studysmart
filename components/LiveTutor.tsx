@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { playNaturalVoice, stopNaturalVoice } from "@/lib/naturalVoice";
 type Msg = { role: "user" | "assistant"; content: string };
 const KEY_STORE = "studysmart-tutor-keys"; // sessionStorage only, never sent anywhere except our tutor route per-call
 export default function LiveTutor() {
@@ -10,24 +11,39 @@ export default function LiveTutor() {
   const [badge, setBadge] = useState("StudySMART AI · ready"); const [keysOpen, setKeysOpen] = useState(false);
   const [keys, setKeys] = useState<Record<string, { provider: string; key: string }>>({});
   const videoRef = useRef<HTMLVideoElement>(null); const streamRef = useRef<MediaStream | null>(null);
+  const msgsRef = useRef<Msg[]>([]); msgsRef.current = msgs;
   const recogRef = useRef<{ stop: () => void } | null>(null);
-  useEffect(() => { try { setKeys(JSON.parse(sessionStorage.getItem(KEY_STORE) ?? "{}")); } catch {} return () => { streamRef.current?.getTracks().forEach(t => t.stop()); window.speechSynthesis?.cancel(); }; }, []);
+  useEffect(() => { try { setKeys(JSON.parse(sessionStorage.getItem(KEY_STORE) ?? "{}")); } catch {} return () => { streamRef.current?.getTracks().forEach(t => t.stop()); stopNaturalVoice(); }; }, []);
   async function startCam() {
     try { const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); streamRef.current = s; if (videoRef.current) videoRef.current.srcObject = s; setCamOn(true); setSample(false); }
-    catch { setSample(true); }
+    catch { useSample(); }
   }
   function snap() {
-    const v = videoRef.current; if (!v || !camOn) { setSample(true); return; }
+    const v = videoRef.current; if (!v || !camOn) { useSample(); return; }
     const c = document.createElement("canvas"); c.width = 640; c.height = 480; c.getContext("2d")?.drawImage(v, 0, 0, 640, 480);
     setSnapshot(c.toDataURL("image/jpeg", 0.7));
   }
-  function speak(text: string) {
-    try { const u = new SpeechSynthesisUtterance(text); u.rate = 1.02; u.onstart = () => setSpeaking(true); u.onend = () => setSpeaking(false); window.speechSynthesis.speak(u); } catch {}
+  async function speak(text: string) {
+    // Natural neural voice (Gemini TTS via /api/tts) — never robotic speechSynthesis.
+    setSpeaking(true);
+    const r = await playNaturalVoice(text);
+    if (r.audio) r.audio.onended = () => setSpeaking(false); else setSpeaking(false);
+    if (!r.ok && r.error) setBadge(r.error);
+  }
+  function useSample() {
+    setSample(true);
+    const c = document.createElement("canvas"); c.width = 640; c.height = 480;
+    const x = c.getContext("2d"); if (!x) return;
+    x.fillStyle = "#fff"; x.fillRect(0,0,640,480); x.fillStyle = "#111"; x.font = "bold 28px sans-serif";
+    x.fillText("SAMPLE homework sheet", 40, 70); x.font = "26px sans-serif";
+    x.fillText("Solve for x:  3x + 5 = 20", 40, 150);
+    x.fillText("My work: 3x = 15", 40, 220); x.fillText("x = ?", 40, 290);
+    setSnapshot(c.toDataURL("image/jpeg", 0.8));
   }
   async function send(text: string) {
     if (!text.trim()) return;
-    window.speechSynthesis?.cancel(); setSpeaking(false); // barge-in
-    const next = [...msgs, { role: "user" as const, content: text }]; setMsgs(next); setInput("");
+    stopNaturalVoice(); setSpeaking(false); // barge-in
+    const next = [...msgsRef.current, { role: "user" as const, content: text }]; setMsgs(next); setInput("");
     try {
       const r = await fetch("/api/live-tutor", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: next, image: snapshot ?? undefined, keys }) });
       const j = await r.json();
@@ -38,7 +54,7 @@ export default function LiveTutor() {
   function listen() {
     const SR = (window as unknown as { webkitSpeechRecognition?: new () => { onresult: (e: { results: { [i: number]: { [j: number]: { transcript: string } } } }) => void; onend: () => void; start: () => void; stop: () => void } }).webkitSpeechRecognition;
     if (!SR) { setInput(""); alert("Voice input isn't supported in this browser — type instead, I'll still talk back."); return; }
-    window.speechSynthesis?.cancel(); setSpeaking(false); // barge-in
+    stopNaturalVoice(); setSpeaking(false); // barge-in
     const rec = new SR(); recogRef.current = rec; setListening(true);
     rec.onresult = e => { const t = e.results[0][0].transcript; setListening(false); send(t); };
     rec.onend = () => setListening(false); rec.start();
@@ -85,7 +101,7 @@ export default function LiveTutor() {
       <div className="flex flex-wrap gap-2">
         <button onClick={startCam} className="bg-white/10 px-4 py-2 rounded-full text-sm">📷 Turn on homework camera</button>
         <button onClick={snap} className="bg-white/10 px-4 py-2 rounded-full text-sm">📸 Show this page to tutor</button>
-        <button onClick={() => setSample(true)} className="bg-white/10 px-4 py-2 rounded-full text-sm">Sample Homework Sheet</button>
+        <button onClick={useSample} className="bg-white/10 px-4 py-2 rounded-full text-sm">Sample Homework Sheet</button>
         <label className="bg-white/10 px-4 py-2 rounded-full text-sm cursor-pointer">Upload Snapshot<input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) { const r = new FileReader(); r.onload = () => setSnapshot(String(r.result)); r.readAsDataURL(f); } }} /></label>
         {snapshot && <span className="text-emerald-300 text-sm self-center">✓ Page attached — tutor can see it</span>}
       </div>

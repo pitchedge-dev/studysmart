@@ -9,7 +9,11 @@ async function callProvider(tier: TutorTier, messages: { role: string; content: 
   if ((tier.provider || "gemini") === "openai") {
     const r = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: "gpt-4o-mini", max_tokens: 220, messages: [{ role: "system", content: SOCRATIC_SYSTEM }, ...messages] }),
+      body: JSON.stringify({ model: "gpt-4o-mini", max_tokens: 220, messages: [{ role: "system", content: SOCRATIC_SYSTEM },
+        ...messages.slice(0, -1),
+        { role: "user", content: image?.startsWith("data:image")
+          ? [{ type: "text", text: messages[messages.length - 1]?.content ?? "" }, { type: "image_url", image_url: { url: image } }]
+          : messages[messages.length - 1]?.content ?? "" }] }),
     });
     if (!r.ok) throw new Error(`provider ${r.status}`);
     const j = await r.json(); return j.choices?.[0]?.message?.content ?? "";

@@ -4,7 +4,7 @@
 export type ClozeItem = { prompt: string; answers: string[] };
 export type TrapItem = { statement: string; isTrue: boolean; correction: string };
 export type MemorizeDeck = { title: string; cloze: ClozeItem[]; traps: TrapItem[]; concepts: string[]; source: string };
-const STOP = new Set("the a an and or of to in is are was were be been it its this that with for on as by at from into than then so such can will would has have had not but".split(" "));
+const STOP = new Set("the a an and or of to in is are was were be been it its this that with for on as by at from into than then so such can will would has have had not but through used uses using within without between during before after about above below under over again further once here there when where which while each other some such only own same too very just also more most much many".split(" "));
 export function keyTerms(text: string, max = 40): string[] {
   const freq = new Map<string, number>();
   for (const w of text.toLowerCase().match(/[a-z][a-z-]{3,}/g) ?? []) if (!STOP.has(w)) freq.set(w, (freq.get(w) ?? 0) + 1);
