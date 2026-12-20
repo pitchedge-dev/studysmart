@@ -162,7 +162,7 @@ export default function UpgradeScholarClient({ checkoutConfigured = false }: { c
   );
 
   return (
-    <main className="min-h-screen bg-[#070b24] font-sans text-white" style={{ fontFamily: "'Plus Jakarta Sans', Inter, system-ui, sans-serif" }}>
+    <main className="min-h-screen bg-[#070b24] font-sans text-white" style={{ fontFamily: "Inter, system-ui, sans-serif" }}>
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(60rem_40rem_at_20%_-10%,rgba(59,130,246,.45),transparent),radial-gradient(50rem_36rem_at_90%_10%,rgba(99,102,241,.5),transparent),radial-gradient(40rem_30rem_at_50%_110%,rgba(245,197,66,.18),transparent)]" />
       <div className="relative mx-auto max-w-6xl px-5 py-10">
         {parentName && (

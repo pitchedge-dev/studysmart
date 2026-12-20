@@ -55,7 +55,7 @@ export default function UpgradeFamilyClient({
   }
 
   return (
-    <main className="min-h-screen bg-[#fffaf0] font-sans text-[#0b1f3a]" style={{ fontFamily: "'Plus Jakarta Sans', Inter, system-ui, sans-serif" }}>
+    <main className="min-h-screen bg-[#fffaf0] font-sans text-[#0b1f3a]" style={{ fontFamily: "Inter, system-ui, sans-serif" }}>
       <div className="mx-auto max-w-6xl px-5 py-10">
         <header className="grid items-center gap-10 lg:grid-cols-2">
           <div>

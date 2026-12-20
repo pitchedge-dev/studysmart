@@ -125,7 +125,7 @@ export default function UpgradeFamilySuccessClient() {
   );
 
   return (
-    <main className="min-h-screen bg-[#fffaf0] font-sans text-[#0b1f3a]" style={{ fontFamily: "'Plus Jakarta Sans', Inter, system-ui, sans-serif" }}>
+    <main className="min-h-screen bg-[#fffaf0] font-sans text-[#0b1f3a]" style={{ fontFamily: "Inter, system-ui, sans-serif" }}>
       <div className="mx-auto max-w-3xl px-5 py-12">
         <section className="rounded-3xl border border-emerald-200 bg-white p-8 text-center shadow-[0_20px_60px_rgba(13,148,136,.18)]">
           <Trophy className="mx-auto h-12 w-12 text-emerald-500" />
