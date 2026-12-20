@@ -506,6 +506,12 @@ export default function SchoolAdminPage() {
       <main className="mx-auto max-w-5xl p-4">
         <h1 className="text-2xl font-bold text-ink-900 dark:text-white">School Admin</h1>
         <p className="mt-2 text-ink-600 dark:text-ink-300">{error ?? "Sign in to continue."}</p>
+        <a
+          href="/"
+          className="mt-4 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+        >
+          Go to the Study Hub to sign in
+        </a>
       </main>
     );
   }

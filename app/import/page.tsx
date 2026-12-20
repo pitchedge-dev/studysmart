@@ -39,6 +39,7 @@ import {
   type BatchProgress,
 } from "@/lib/imageUploadBatch";
 import UploadProgressBar from "@/components/UploadProgressBar";
+import BookmarkletPanel from "@/components/BookmarkletPanel";
 import { ExtractionProgressBar } from "@/components/ImageBatchStatus";
 import {
   extractImagesInChunks,
@@ -379,6 +380,12 @@ function ImportReceiver() {
           <p className="text-sm font-medium text-ink-600">
             Waiting for the page you bookmarked — this takes a second.
           </p>
+        </div>
+      )}
+
+      {status === "timed-out" && !payload && (
+        <div className="card mt-6 p-5">
+          <BookmarkletPanel />
         </div>
       )}
 

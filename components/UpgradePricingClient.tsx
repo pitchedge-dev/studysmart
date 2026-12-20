@@ -46,7 +46,9 @@ export default function UpgradePricingClient() {
   }, []);
 
   const cell = (v: number | null | undefined, unit: string) =>
-    v === null || v === undefined ? "Unlimited" : `${v} ${unit} left`;
+    v === null || v === undefined
+      ? "Unlimited"
+      : `${v} ${v === 1 ? unit.replace(/s$/, "") : unit} left`;
 
   return (
     <main className="mx-auto w-full max-w-5xl px-4 py-10">

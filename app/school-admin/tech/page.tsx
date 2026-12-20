@@ -231,12 +231,20 @@ export default function TechPortalPage() {
               ? "No school is registered for your email yet — register it in the Teacher Portal first."
               : "You don't have a membership at this school yet.")}
         </p>
-        <a
-          href="/school-admin"
-          className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
-        >
-          ← Back to Teacher Portal
-        </a>
+        <div className="flex flex-wrap gap-3">
+          <a
+            href="/"
+            className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+          >
+            Go to the Study Hub to sign in
+          </a>
+          <a
+            href="/school-admin"
+            className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white"
+          >
+            ← Back to Teacher Portal
+          </a>
+        </div>
       </main>
     );
   }
