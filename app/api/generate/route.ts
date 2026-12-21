@@ -1162,7 +1162,16 @@ export async function POST(req: NextRequest) {
       // identically, and the client-side top-up after generation
       // fills whatever the wall clock did not allow here.
       const maxTopUpRounds =
-        topUpBatchSizes(missingGuideQuestionsForTest(topUpGuide)).length + 2;
+        topUpBatchSizes(missingGuideQuestionsForTest(topUpGuide)).length + 10;
+      // Dec 20 fix: same defect as /api/more-practice — only the
+      // first two candidates were tried and the first zero batch
+      // ended the pass, so a quota-bound primary + unusable second
+      // candidate shipped a thin guide while later backups sat
+      // untried. Try every candidate (rotated), over-ask by 2,
+      // name rejected stems, tolerate 2 zero batches — the wall
+      // clock checks below still bound the whole pass.
+      const rejectedStems: string[] = [];
+      let zeroBatchStreak = 0;
       for (let round = 0; round < maxTopUpRounds; round++) {
         const stillMissing = missingGuideQuestionsForTest(topUpGuide);
         if (stillMissing === 0) break;
@@ -1170,9 +1179,16 @@ export async function POST(req: NextRequest) {
           remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
         )
           break;
-        const needed = Math.min(6, stillMissing);
+        const needed = Math.min(6, stillMissing + 2);
         let placedInBatch = 0;
-        for (const topUpModel of topUpCandidates.slice(0, 2)) {
+        const rotatedCandidates =
+          topUpCandidates.length > 1
+            ? [
+                ...topUpCandidates.slice(round % topUpCandidates.length),
+                ...topUpCandidates.slice(0, round % topUpCandidates.length),
+              ]
+            : topUpCandidates;
+        for (const topUpModel of rotatedCandidates) {
           if (
             remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
           )
@@ -1183,7 +1199,9 @@ export async function POST(req: NextRequest) {
               model: modelLabel(topUpModel),
               questionsSoFar: countGuideQuestions(topUpGuide).total,
             });
-            const { system, user } = topUpPrompt(topUpGuide, needed);
+            const { system, user } = topUpPrompt(topUpGuide, needed, {
+              avoidQuestions: rejectedStems,
+            });
             // Wave 10: the top-up questions are generated after the core
             // guide, so they need the same tier wording — otherwise a
             // K–2 guide gains high-school-worded questions at the end.
@@ -1223,10 +1241,12 @@ export async function POST(req: NextRequest) {
               });
               break;
             }
-            // The model answered but nothing was placeable (all
-            // duplicates or tautological): try the next model once
-            // for this batch, then stop — retrying the identical
-            // batch is what stalled.
+            // Nothing placeable: remember the stems so the next
+            // attempt is told not to repeat them, then fall
+            // through to the next candidate.
+            for (const q of object.questions ?? []) {
+              if (q?.question) rejectedStems.push(q.question);
+            }
           } catch (topUpErr) {
             logError(
               `[/api/generate] question top-up failed (${modelLabel(topUpModel)}), keeping short guide:`,
@@ -1239,7 +1259,12 @@ export async function POST(req: NextRequest) {
           added: placedInBatch,
           questionsSoFar: countGuideQuestions(topUpGuide).total,
         });
-        if (placedInBatch === 0) break;
+        if (placedInBatch === 0) {
+          zeroBatchStreak += 1;
+          if (zeroBatchStreak >= 2) break;
+        } else {
+          zeroBatchStreak = 0;
+        }
       }
       core = topUpGuide;
     }
