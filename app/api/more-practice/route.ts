@@ -188,25 +188,51 @@ export async function POST(req: NextRequest) {
       // inside a 40s deadline so an in-flight 15s attempt can never
       // push the route past its 60s maxDuration.
       const topUpStartedAt = Date.now();
-      const TOP_UP_DEADLINE_MS = 40000;
+      // Dec 20 fix (mirrors the Wave 37/38 final-test-topup pattern
+      // that this route never got): the old loop tried only the
+      // first TWO candidates per batch and stopped on the first
+      // zero batch. The chain after selectTopUpModels is typically
+      // [Gemini, GitHub, Groq] — when Gemini was quota/timeout-bound
+      // and GitHub unusable, Groq (and every later backup) was never
+      // tried, all 3 client attempts returned 502, and the guide
+      // stalled below the floor (reproduced Dec 20: 14-question
+      // water-cycle guide, 3/3 top-up calls 502). Now every
+      // candidate is tried (rotating the start each round), any
+      // model error falls through to the next, rejected stems are
+      // named so a retry is never the identical call, batches
+      // over-ask by 2 to absorb filter drops, and up to 2
+      // consecutive zero batches are tolerated — all inside a 50s
+      // deadline that bounds each attempt so partial progress is
+      // always returned before the 60s maxDuration.
+      const TOP_UP_DEADLINE_MS = 50000;
       let toppedGuide = guide;
       let addedTotal = 0;
       let lastErr: unknown = null;
-      const maxRounds = topUpBatchSizes(missing).length + 2;
+      const rejectedStems: string[] = [];
+      const maxRounds = topUpBatchSizes(missing).length + 10;
+      let zeroBatchStreak = 0;
       for (let round = 0; round < maxRounds; round++) {
         const stillMissing = missingGuideQuestionsForTest(
           toppedGuide as Parameters<typeof missingGuideQuestionsForTest>[0]
         );
         if (stillMissing === 0) break;
-        if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS) break;
-        const needed = Math.min(6, stillMissing);
+        if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS - 4000) break;
+        const needed = Math.min(6, stillMissing + 2);
         let placedInBatch = 0;
-        for (const model of candidates.slice(0, 2)) {
+        const rotated =
+          candidates.length > 1
+            ? [
+                ...candidates.slice(round % candidates.length),
+                ...candidates.slice(0, round % candidates.length),
+              ]
+            : candidates;
+        for (const model of rotated) {
+          const remainingMs = TOP_UP_DEADLINE_MS - (Date.now() - topUpStartedAt);
+          if (remainingMs < 4000) break;
           try {
-            const { system, user } = topUpPrompt(toppedGuide, needed);
-            // Wave 10: the top-up questions are generated after the core
-            // guide, so they need the same tier wording — otherwise a
-            // K–2 guide gains high-school-worded questions at the end.
+            const { system, user } = topUpPrompt(toppedGuide, needed, {
+              avoidQuestions: rejectedStems,
+            });
             const tieredSystem = `${system} ${tierNote}`;
             const { object } = await attemptWithService(
               "personalized-practice",
@@ -220,7 +246,9 @@ export async function POST(req: NextRequest) {
                   messages: [{ role: "user", content: user }],
                   maxTokens: 3072,
                   maxRetries: 0,
-                  abortSignal: AbortSignal.timeout(15000),
+                  abortSignal: AbortSignal.timeout(
+                    Math.min(20000, remainingMs - 2000)
+                  ),
                 }),
               { isRetryable: isRetryableProviderError }
             );
@@ -233,17 +261,20 @@ export async function POST(req: NextRequest) {
               placedInBatch = placed.added;
               break;
             }
-            // The model answered but nothing was placeable (all
-            // duplicates or tautological): try the next model once
-            // for this batch, then stop — retrying the identical
-            // batch is what stalled.
+            for (const q of object.questions ?? []) {
+              if (q?.question) rejectedStems.push(q.question);
+            }
           } catch (err) {
             lastErr = err;
-            if (isOverloadedError(err) || isRetryableProviderError(err)) continue;
-            break;
+            continue;
           }
         }
-        if (placedInBatch === 0) break;
+        if (placedInBatch === 0) {
+          zeroBatchStreak += 1;
+          if (zeroBatchStreak >= 2) break;
+        } else {
+          zeroBatchStreak = 0;
+        }
       }
       const total = countGuideQuestions(toppedGuide).total;
       const autoGradeable = countAutoGradeableQuestions(
