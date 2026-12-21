@@ -29,6 +29,7 @@ import {
   isTautologicalQuestion,
   normalizeQuestionText,
   questionAsksForTopicItself,
+  rotateTopUpCandidates,
   selectTopUpModels,
   topUpBatchSizes,
   topUpPrompt,
@@ -296,16 +297,34 @@ const gemini = fake("google/gemini-3.8-flash");
 const pollinations = fake("pollinations/openai");
 const cohere = fake("cohere/command-a-03-2025");
 const sarvam = fake("sarvam/sarvam-105b");
+// Dec 20 round 2: Pollinations/Cohere are last resort, not
+// excluded — production showed the ~3 eligible candidates flaking
+// together, cooling in the breaker, and the next call 502ing
+// instantly with Pollinations untried.
 assert.deepStrictEqual(
   selectTopUpModels([gemini, pollinations, cohere, sarvam], pollinations),
-  [gemini, sarvam]
+  [gemini, sarvam, pollinations, cohere]
 );
 assert.deepStrictEqual(
   selectTopUpModels([gemini, pollinations, sarvam], gemini),
-  [gemini, sarvam]
+  [gemini, sarvam, pollinations]
 );
-assert.deepStrictEqual(selectTopUpModels([pollinations, cohere], pollinations), []);
+assert.deepStrictEqual(selectTopUpModels([pollinations, cohere], pollinations), [
+  pollinations,
+  cohere,
+]);
 assert.deepStrictEqual(selectTopUpModels([gemini, sarvam], null), [gemini, sarvam]);
+assert.deepStrictEqual(selectTopUpModels([], null), []);
+// Rotation moves the eligible head, never the last-resort tail.
+assert.deepStrictEqual(
+  rotateTopUpCandidates([gemini, sarvam, pollinations, cohere], 1),
+  [sarvam, gemini, pollinations, cohere]
+);
+assert.deepStrictEqual(
+  rotateTopUpCandidates([gemini, sarvam, pollinations], 2),
+  [gemini, sarvam, pollinations]
+);
+assert.deepStrictEqual(rotateTopUpCandidates([pollinations], 3), [pollinations]);
 
 // --- resolveBlitzPlayMode --------------------------------------------------
 assert.strictEqual(resolveBlitzPlayMode(true, 10), "blitz");

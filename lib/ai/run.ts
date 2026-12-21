@@ -142,7 +142,7 @@ export type ResolvedModels = {
  */
 export function resolveServiceModels(
   serviceId: string,
-  opts?: { tier?: ServiceTier; needsVision?: boolean }
+  opts?: { tier?: ServiceTier; needsVision?: boolean; depth?: number }
 ): ResolvedModels {
   const tier = opts?.tier ?? "complex";
   const service = getService(serviceId);
@@ -180,7 +180,13 @@ export function resolveServiceModels(
       retryAfterMs,
     };
   }
-  const chain = selectFallbackChain(available);
+  // Dec 20 round 2: top-up routes ask for a deeper chain. The
+  // default 5-deep chain, after selectTopUpModels moves
+  // Pollinations/Cohere to last resort, left only ~3 real
+  // candidates (Gemini/GitHub/Groq) and every deeper backup
+  // (OpenRouter/NVIDIA/Zhipu/...) was unreachable — when those
+  // three flaked together the guide stalled below the floor.
+  const chain = selectFallbackChain(available, opts?.depth);
   // Degradation handling (Daily AI Health Check, Wave 15 Job 3):
   // a service that failed a health-check gate is deprioritized —
   // its PRIMARY model is skipped so the fallback chain carries the
@@ -204,7 +210,7 @@ export function resolveServiceModels(
 /** Shorthand: just the usable models for a service tier (empty when none are usable). */
 export function serviceModels(
   serviceId: string,
-  opts?: { tier?: ServiceTier; needsVision?: boolean }
+  opts?: { tier?: ServiceTier; needsVision?: boolean; depth?: number }
 ): LanguageModel[] {
   return resolveServiceModels(serviceId, opts).models;
 }

@@ -13,6 +13,7 @@ import {
 import {
   appendTopUpQuestions,
   countGuideQuestions,
+  rotateTopUpCandidates,
   selectTopUpModels,
   topUpBatchSizes,
   topUpPrompt,
@@ -157,7 +158,10 @@ export async function POST(req: NextRequest) {
       inputLength: JSON.stringify(body).length,
       needsMultiStep: true,
     }).tier;
-    const models = serviceModels("personalized-practice", { tier: serviceTier });
+    const models = serviceModels("personalized-practice", {
+      tier: serviceTier,
+      depth: 10,
+    });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -217,15 +221,9 @@ export async function POST(req: NextRequest) {
       // duplicates/unusable questions, so asking exactly the
       // shortfall lands short and burns another round. Pool
       // overshoot is harmless — tests pick their exact count.
-      const needed = Math.min(6, stillMissing + 2);
+      const needed = Math.min(4, stillMissing + 2);
       let placedInBatch = 0;
-      const rotated =
-        candidates.length > 1
-          ? [
-              ...candidates.slice(round % candidates.length),
-              ...candidates.slice(0, round % candidates.length),
-            ]
-          : candidates;
+      const rotated = rotateTopUpCandidates(candidates, round);
       for (const model of rotated) {
         const remainingMs = TOP_UP_DEADLINE_MS - (Date.now() - topUpStartedAt);
         if (remainingMs < 4000) break;
@@ -257,9 +255,9 @@ export async function POST(req: NextRequest) {
                 zodSchema: TopUpQuestionsSchema,
                 system: tieredSystem,
                 messages: [{ role: "user", content: user }],
-                maxTokens: 3072,
+                maxTokens: 2048,
                 maxRetries: 0,
-                abortSignal: AbortSignal.timeout(Math.min(12000, remainingMs - 2000)),
+                abortSignal: AbortSignal.timeout(Math.min(15000, remainingMs - 2000)),
               }),
             { isRetryable: isRetryableProviderError }
           );

@@ -53,6 +53,19 @@ for (const [name, src] of [
   );
 }
 
+// Round 2 pins: deeper chain, batch cap 4, last-resort tail.
+assert.ok(
+  morePractice.includes("depth: 10") &&
+    morePractice.includes("Math.min(4, stillMissing + 2)") &&
+    morePractice.includes("rotateTopUpCandidates(candidates, round)"),
+  "more-practice: 10-deep chain, batch cap 4, rotation keeps last resort last"
+);
+assert.ok(
+  generate.includes("Math.min(4, stillMissing + 2)") &&
+    generate.includes("rotateTopUpCandidates(topUpCandidates, round)"),
+  "generate: batch cap 4, rotation keeps last resort last"
+);
+
 assert.ok(
   morePractice.includes("TOP_UP_DEADLINE_MS = 50000") &&
     morePractice.includes("remainingMs - 2000"),

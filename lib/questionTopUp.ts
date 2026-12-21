@@ -686,12 +686,19 @@ export function appendTopUpQuestions<T extends CountableGuide>(
 /**
  * Which models may run the top-up pass, in try order: the serving
  * model first when it is eligible (it just answered, so it is
- * alive), then the rest of the chain in order. Pollinations is
- * excluded — its free tier allows 1 reply per 45s per IP, so a
- * second call seconds after the core pass almost always fails —
- * and Cohere is excluded — it has never completed a full-shape
- * guide in the live logs (see lib/repairModel.ts). An empty list
- * means the pass is skipped honestly and the questionNote stands.
+ * alive), then the rest of the eligible chain in order, then
+ * Pollinations and Cohere as LAST RESORT. They used to be excluded
+ * outright (Pollinations: 1 reply per 45s per IP; Cohere: never
+ * completed a full-shape guide) — but Dec 20 production proof
+ * showed the cost: the 5-deep practice chain minus those two left
+ * only ~3 candidates, all three flaked together (~50% of top-up
+ * calls 502), the breaker then cooled all three, and the next call
+ * returned an instant "no model available" 502 while Pollinations
+ * sat untried in the chain. A 4-question batch is far smaller than
+ * the full guide Cohere failed at, and by the time the eligible
+ * candidates have failed, Pollinations' 45s window has usually
+ * passed — so they run last, never first, and the candidate list
+ * is empty only when the chain itself is.
  */
 export function selectTopUpModels(
   models: readonly LanguageModel[],
@@ -700,10 +707,41 @@ export function selectTopUpModels(
   const eligible = models.filter(
     (m) => !isPollinationsModel(m) && !isCohereModel(m)
   );
-  if (modelUsed && eligible.includes(modelUsed)) {
-    return [modelUsed, ...eligible.filter((m) => m !== modelUsed)];
-  }
-  return eligible;
+  const lastResort = models.filter(
+    (m) => isPollinationsModel(m) || isCohereModel(m)
+  );
+  const ordered =
+    modelUsed && eligible.includes(modelUsed)
+      ? [modelUsed, ...eligible.filter((m) => m !== modelUsed)]
+      : eligible;
+  return [...ordered, ...lastResort];
+}
+
+/**
+ * Rotate the eligible candidates so a retry round does not lead
+ * with the model that just failed — but keep the Pollinations/
+ * Cohere last-resort tail at the end. Rotating the whole list
+ * (the Dec 20 round-1 pattern) would eventually LEAD a round
+ * with Pollinations, burning its 45s window first instead of
+ * last.
+ */
+export function rotateTopUpCandidates(
+  candidates: readonly LanguageModel[],
+  round: number
+): LanguageModel[] {
+  const eligible = candidates.filter(
+    (m) => !isPollinationsModel(m) && !isCohereModel(m)
+  );
+  const lastResort = candidates.filter(
+    (m) => isPollinationsModel(m) || isCohereModel(m)
+  );
+  if (eligible.length <= 1) return [...eligible, ...lastResort];
+  const start = round % eligible.length;
+  return [
+    ...eligible.slice(start),
+    ...eligible.slice(0, start),
+    ...lastResort,
+  ];
 }
 
 /** Prompt for the top-up call: the guide's real concepts plus the

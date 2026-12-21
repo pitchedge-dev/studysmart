@@ -18,6 +18,7 @@ import {
   appendTopUpQuestions,
   countGuideQuestions,
   missingQuestionCount,
+  rotateTopUpCandidates,
   selectTopUpModels,
   topUpBatchSizes,
   topUpPrompt,
@@ -127,7 +128,14 @@ export async function POST(req: NextRequest) {
       inputLength: JSON.stringify(body).length,
       needsMultiStep: body.topUp === true,
     }).tier;
-    const models = serviceModels("personalized-practice", { tier: serviceTier });
+    // Dec 20 round 2: top-up resolves a 10-deep chain — the default
+    // 5-deep chain left only ~3 eligible candidates after
+    // Pollinations/Cohere moved to last resort, and they flaked
+    // together in production (~50% of top-up calls 502).
+    const models = serviceModels("personalized-practice", {
+      tier: serviceTier,
+      ...(body.topUp === true ? { depth: 10 } : {}),
+    });
     if (models.length === 0) {
       return NextResponse.json({ error: MISSING_KEY_MESSAGE }, { status: 500 });
     }
@@ -217,15 +225,13 @@ export async function POST(req: NextRequest) {
         );
         if (stillMissing === 0) break;
         if (Date.now() - topUpStartedAt > TOP_UP_DEADLINE_MS - 4000) break;
-        const needed = Math.min(6, stillMissing + 2);
+        // Batch cap 4 (was 6): 6 full-rubric 1.2x questions is a
+        // heavy structured output that timed out / truncated
+        // against the 20s attempt cap in production; 4 lands
+        // faster and the loop simply runs another batch.
+        const needed = Math.min(4, stillMissing + 2);
         let placedInBatch = 0;
-        const rotated =
-          candidates.length > 1
-            ? [
-                ...candidates.slice(round % candidates.length),
-                ...candidates.slice(0, round % candidates.length),
-              ]
-            : candidates;
+        const rotated = rotateTopUpCandidates(candidates, round);
         for (const model of rotated) {
           const remainingMs = TOP_UP_DEADLINE_MS - (Date.now() - topUpStartedAt);
           if (remainingMs < 4000) break;
@@ -244,7 +250,7 @@ export async function POST(req: NextRequest) {
                   zodSchema: TopUpQuestionsSchema,
                   system: tieredSystem,
                   messages: [{ role: "user", content: user }],
-                  maxTokens: 3072,
+                  maxTokens: 2048,
                   maxRetries: 0,
                   abortSignal: AbortSignal.timeout(
                     Math.min(20000, remainingMs - 2000)

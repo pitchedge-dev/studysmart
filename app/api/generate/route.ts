@@ -72,6 +72,7 @@ import { countTautologicalItems, decideCachedGuide, isTopicOnlyInput, moduleOneP
 // model for exactly the missing questions and appends them.
 import {
   appendTopUpQuestions,
+  rotateTopUpCandidates,
   selectTopUpModels,
   topUpBatchSizes,
   topUpPrompt,
@@ -1179,15 +1180,9 @@ export async function POST(req: NextRequest) {
           remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
         )
           break;
-        const needed = Math.min(6, stillMissing + 2);
+        const needed = Math.min(4, stillMissing + 2);
         let placedInBatch = 0;
-        const rotatedCandidates =
-          topUpCandidates.length > 1
-            ? [
-                ...topUpCandidates.slice(round % topUpCandidates.length),
-                ...topUpCandidates.slice(0, round % topUpCandidates.length),
-              ]
-            : topUpCandidates;
+        const rotatedCandidates = rotateTopUpCandidates(topUpCandidates, round);
         for (const topUpModel of rotatedCandidates) {
           if (
             remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
@@ -1216,7 +1211,7 @@ export async function POST(req: NextRequest) {
                   zodSchema: TopUpQuestionsSchema,
                   system: tieredSystem,
                   messages: [{ role: "user", content: user }],
-                  maxTokens: 3072,
+                  maxTokens: 2048,
                   maxRetries: 0,
                   abortSignal: AbortSignal.timeout(
                     attemptTimeoutMs(
