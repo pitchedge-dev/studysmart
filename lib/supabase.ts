@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { autoClassifySubject } from "./subjectClassifier";
-import { generateItemCover } from "./itemCover";
+import { autoImageUrl, isUserCover, needsAutoImage } from "./autoImage";
 
 /**
  * Supabase client for StudySMART accounts, saved guides, Browse, favorites,
@@ -777,9 +777,12 @@ export async function saveGuideToAccount(args: {
   // Auto-subject + cover (migration 0081): classify on save, cache cover.
   // Also mirrored into guide JSON so cards work before migration applies.
   const _cls = autoClassifySubject({ title: args.topic, text: JSON.stringify(args.guide).slice(0,3000), kind: args.kind === "game" ? "arena" : "guide" });
-  const _cover = generateItemCover({ title: args.topic, subject: _cls.subject_tag, subtopic: _cls.subtopic, kind: args.kind === "game" ? "arena" : "guide" });
+  // Auto AI topic image (Dec 23): subtle, relevant, deterministic per
+  // topic. Stored as cover_image_url + mirrored into guide JSON.
+  // A user-chosen cover in the guide JSON always wins at display time.
+  const _cover = autoImageUrl({ title: args.topic, subject: _cls.subject_tag, kind: args.kind === "game" ? "arena" : "guide" });
   insertRow.subject_tag = _cls.subject_tag; insertRow.subtopic = _cls.subtopic; insertRow.cover_image_url = _cover;
-  if (args.guide && typeof args.guide === "object") { (args.guide as Record<string,unknown>).subject_tag = _cls.subject_tag; (args.guide as Record<string,unknown>).subtopic = _cls.subtopic; if(!(args.guide as Record<string,unknown>).coverImage) (args.guide as Record<string,unknown>).coverImage = _cover; }
+  if (args.guide && typeof args.guide === "object") { const g = args.guide as Record<string,unknown>; g.subject_tag = _cls.subject_tag; g.subtopic = _cls.subtopic; g.autoImageUrl = _cover; if (!isUserCover(g.coverImage as string)) delete g.coverImage; }
   const insertOnce = () =>
     sb.from("study_guides").insert(insertRow).select().single();
   let { data, error } = await insertOnce();
@@ -1224,17 +1227,62 @@ function isMissingCourseColumn(error: { code?: string; message?: string }): bool
   );
 }
 
-/** 1-click subject override; regenerates cover. Falls back to guide JSON pre-migration. */
+/** 1-click subject override; regenerates the auto AI image. Falls back to guide JSON pre-migration. */
 export async function setGuideSubject(row: StudyGuideRow, subject: string): Promise<boolean> {
   const sb = getSupabase(); if (!sb) return false;
-  const cover = generateItemCover({ title: row.topic, subject: subject as never, subtopic: subject, kind: row.kind === "game" ? "arena" : "guide" });
-  const guide = { ...(row.guide||{}), subject_tag: subject, coverImage: cover };
+  const cover = autoImageUrl({ title: row.topic, subject, kind: row.kind === "game" ? "arena" : "guide" });
+  const guide: Record<string, unknown> = { ...(row.guide||{}), subject_tag: subject, autoImageUrl: cover };
+  if (!isUserCover(guide.coverImage as string)) delete guide.coverImage;
   let { error } = await sb.from("study_guides").update({ subject_tag: subject, cover_image_url: cover, guide }).eq("id", row.id);
   if (error && /subject_tag|cover_image_url/i.test(error.message)) {
     ({ error } = await sb.from("study_guides").update({ guide }).eq("id", row.id));
   }
   return !error;
 }
+/**
+ * Backfill auto AI images onto already-created guides/games owned by
+ * the signed-in user (Dec 23: "edit everything in everybody's
+ * account"). Rows whose cover is missing or only the old SVG get the
+ * deterministic AI image URL written to cover_image_url + guide JSON.
+ * User-chosen covers are never overwritten. Fire-and-forget safe:
+ * returns how many rows were updated; failures are counted, not thrown.
+ * (Migration 0082 does the same for every account server-side; this
+ * lazy path covers each account on load until/unless it is applied.)
+ */
+export async function backfillGuideAutoImages(
+  rows: StudyGuideRow[]
+): Promise<{ updated: number; failed: number }> {
+  const sb = getSupabase();
+  if (!sb) return { updated: 0, failed: 0 };
+  let updated = 0;
+  let failed = 0;
+  for (const row of rows) {
+    const g = (row.guide ?? {}) as Record<string, unknown>;
+    if (!needsAutoImage(row.cover_image_url) && !needsAutoImage(g.autoImageUrl as string)) continue;
+    const url = autoImageUrl({
+      title: row.topic,
+      subject: row.subject_tag ?? undefined,
+      kind: row.kind === "game" ? "arena" : "guide",
+    });
+    const guide: Record<string, unknown> = { ...g, autoImageUrl: url };
+    if (!isUserCover(guide.coverImage as string)) delete guide.coverImage;
+    let { error } = await sb
+      .from("study_guides")
+      .update({ cover_image_url: url, guide })
+      .eq("id", row.id);
+    if (error && /cover_image_url/i.test(error.message)) {
+      ({ error } = await sb.from("study_guides").update({ guide }).eq("id", row.id));
+    }
+    if (error) failed++;
+    else {
+      updated++;
+      row.cover_image_url = url;
+      row.guide = guide;
+    }
+  }
+  return { updated, failed };
+}
+
 /** Move one guide into a course (null = Uncategorized). */
 export async function setGuideCourse(
   id: string,

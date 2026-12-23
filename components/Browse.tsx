@@ -34,6 +34,8 @@ import {
 import { recordOpenedAuthor, sendFriendRequestChecked } from "@/lib/friends";
 import { coverImageOf } from "@/lib/coverImage";
 import { generateItemCover } from "@/lib/itemCover";
+import { resolveItemImage } from "@/lib/autoImage";
+import AutoCover from "@/components/AutoCover";
 import { autoClassifySubject, SUBJECT_TAGS, type SubjectTag } from "@/lib/subjectClassifier";
 import {
   applyBrowseCriteria,
@@ -715,29 +717,33 @@ export default function Browse({
         {visible.map(({ row, meta }) => (
           <article
             key={row.id}
-            className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm"
+            className="overflow-hidden rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
           >
-            {/* Generated cover fallback: every Browse card (guide or
-                game) shows a cover — stored cover, guide cover, or a
-                deterministic generated SVG by subject. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={
-                row.cover_image_url ||
-                coverImageOf(row.guide) ||
-                generateItemCover({
-                  title: meta.title,
-                  subject: (SUBJECT_TAGS as readonly string[]).includes(row.subject_tag ?? "")
-                    ? (row.subject_tag as SubjectTag)
-                    : autoClassifySubject({ title: meta.title, kind: row.kind === "game" ? "arena" : "guide" }).subject_tag,
-                  subtopic: row.subtopic ?? undefined,
-                  kind: row.kind === "game" ? "arena" : "guide",
-                })
-              }
+            <div className="flex items-start gap-3">
+            {/* Auto AI topic thumbnail (96x64, left of text); old rows
+                lazily derive it, SVG cover shows until it loads. */}
+            <AutoCover
+              src={resolveItemImage({
+                title: meta.title,
+                subject: (SUBJECT_TAGS as readonly string[]).includes(row.subject_tag ?? "")
+                  ? (row.subject_tag as SubjectTag)
+                  : autoClassifySubject({ title: meta.title, kind: row.kind === "game" ? "arena" : "guide" }).subject_tag,
+                kind: row.kind === "game" ? "arena" : "guide",
+                storedCover: row.cover_image_url,
+                guideCover: coverImageOf(row.guide),
+                guideAutoImage: (row.guide as Record<string, unknown> | null)?.autoImageUrl as string | undefined,
+              })}
+              fallbackSrc={generateItemCover({
+                title: meta.title,
+                subject: (SUBJECT_TAGS as readonly string[]).includes(row.subject_tag ?? "")
+                  ? (row.subject_tag as SubjectTag)
+                  : autoClassifySubject({ title: meta.title, kind: row.kind === "game" ? "arena" : "guide" }).subject_tag,
+                subtopic: row.subtopic ?? undefined,
+                kind: row.kind === "game" ? "arena" : "guide",
+              })}
               alt={`Cover for ${meta.title}`}
-              className="aspect-video h-40 w-full object-cover"
             />
-            <div className="p-4">
+            <div className="min-w-0 flex-1">
               <p className="flex items-center gap-2 font-bold text-ink-900">
                 {row.kind === "game" ? (
                   <Swords className="h-4 w-4 shrink-0 text-brand-600" />
@@ -793,6 +799,8 @@ export default function Browse({
                 {row.course ? ` · ${row.course}` : ""}
                 {row.published_at ? ` · ${formatDate(row.published_at)}` : ""}
               </p>
+            </div>
+            </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -876,7 +884,6 @@ export default function Browse({
               {/* Wave 46: every public Browse card (shared guide /
                   flashcards / Arena game) carries the watermark. */}
               <ShareWatermark variant="badge" />
-            </div>
           </article>
         ))}
       </div>

@@ -76,7 +76,9 @@ import EmptyState, { QuickStart } from "./EmptyState";
 import { autoClassifySubject, binderTabFor, BINDER_TABS, SUBJECT_TAGS, type SubjectTag } from "@/lib/subjectClassifier";
 import { generateItemCover } from "@/lib/itemCover";
 import { listBinderItems, overrideBinderItem, type BinderItem } from "@/lib/binderItems";
-import { setGuideSubject } from "@/lib/supabase";
+import { setGuideSubject, backfillGuideAutoImages } from "@/lib/supabase";
+import { autoImageUrl, resolveItemImage } from "@/lib/autoImage";
+import AutoCover from "@/components/AutoCover";
 
 type Friend = FriendEntry;
 
@@ -100,12 +102,14 @@ function titleOf(row: StudyGuideRow): string {
   return title || row.topic || (row.kind === "game" ? "Battle Arena game" : "Study guide");
 }
 
-export function subjectOf(row: StudyGuideRow): {tag:SubjectTag;sub:string;cover:string} {
+export function subjectOf(row: StudyGuideRow): {tag:SubjectTag;sub:string;cover:string;fallback:string} {
   const g=row.guide as Record<string,unknown>|null;
   const stored=(row.subject_tag||g?.subject_tag) as SubjectTag|undefined;
   const cls=stored?{subject_tag:stored,subtopic:String(row.subtopic||g?.subtopic||stored)}:autoClassifySubject({title:row.topic,kind:row.kind==="game"?"arena":"guide"});
-  const cover=row.cover_image_url||coverImageOf(row.guide)||generateItemCover({title:titleOf(row),subject:cls.subject_tag,subtopic:cls.subtopic,kind:row.kind==="game"?"arena":"guide"});
-  return {tag:cls.subject_tag,sub:cls.subtopic,cover};
+  const kind=row.kind==="game"?"arena":"guide";
+  const cover=resolveItemImage({title:titleOf(row),subject:cls.subject_tag,kind,storedCover:row.cover_image_url,guideCover:coverImageOf(row.guide),guideAutoImage:(g?.autoImageUrl as string|undefined)});
+  const fallback=generateItemCover({title:titleOf(row),subject:cls.subject_tag,subtopic:cls.subtopic,kind});
+  return {tag:cls.subject_tag,sub:cls.subtopic,cover,fallback};
 }
 /** "Built for a 2-hour session" — read from the saved guide JSON, where
  *  /api/generate stores the study time the guide was built for. */
@@ -415,6 +419,8 @@ export default function YourGuides({
       listSentByMe(user.id),
     ]);
     setGuides(mine);
+    // Backfill auto AI images onto already-created guides/games.
+    void backfillGuideAutoImages(mine).then(({updated})=>{ if(updated>0) setGuides([...mine]); });
     setFavorites(favs);
     setShared(withMe);
     setSent(byMe);
@@ -682,10 +688,9 @@ export default function YourGuides({
         {binderItems.filter(i=>binderTab==="All"||binderTabFor(i.subject_tag)===binderTab).length>0 && (
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {binderItems.filter(i=>binderTab==="All"||binderTabFor(i.subject_tag)===binderTab).map(i=>(
-              <article key={i.id} className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={i.cover_image_url} alt="" className="aspect-video w-full object-cover" />
-                <div className="p-3"><p className="truncate font-bold">{i.title}</p>
+              <article key={i.id} className="flex items-start gap-3 overflow-hidden rounded-2xl border border-ink-100 bg-white p-3 shadow-sm">
+                <AutoCover src={i.cover_image_url} fallbackSrc={generateItemCover({title:i.title,subject:i.subject_tag,subtopic:i.subtopic,kind:i.kind})} />
+                <div className="min-w-0 flex-1"><p className="truncate font-bold">{i.title}</p>
                 <p className="text-xs text-ink-400">{i.kind} · {i.subject_tag} • {i.subtopic}</p>
                 <select aria-label="Change subject" className="input mt-2 w-auto py-1 text-xs" value={i.subject_tag} onChange={e=>{overrideBinderItem(i.id,e.target.value as SubjectTag);setBinderItems(listBinderItems());}}>
                   {SUBJECT_TAGS.map(t=><option key={t} value={t}>{t}</option>)}
@@ -928,11 +933,12 @@ export default function YourGuides({
               key={row.id}
               className="rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={subjectOf(row).cover} alt="" className="mb-3 aspect-video w-full rounded-xl object-cover" />
+              <div className="flex items-start gap-3">
+              <AutoCover src={subjectOf(row).cover} fallbackSrc={subjectOf(row).fallback} />
+              <div className="min-w-0 flex-1">
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">{subjectOf(row).tag} • {subjectOf(row).sub}</span>
-                <select aria-label="Change subject" className="input w-auto py-1 text-xs" value={subjectOf(row).tag} onChange={async e=>{const v=e.target.value as SubjectTag; await setGuideSubject(row,v); setGuides(gs=>gs.map(g=>g.id===row.id?{...g,subject_tag:v,cover_image_url:generateItemCover({title:titleOf(g),subject:v,kind:g.kind==="game"?"arena":"guide"})}:g));}}>
+                <select aria-label="Change subject" className="input w-auto py-1 text-xs" value={subjectOf(row).tag} onChange={async e=>{const v=e.target.value as SubjectTag; await setGuideSubject(row,v); setGuides(gs=>gs.map(g=>g.id===row.id?{...g,subject_tag:v,cover_image_url:autoImageUrl({title:titleOf(g),subject:v,kind:g.kind==="game"?"arena":"guide"})}:g));}}>
                   {SUBJECT_TAGS.map(t=><option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
@@ -960,6 +966,8 @@ export default function YourGuides({
                     <CourseChip course={courseOf(row)} />
                   </p>
                 </div>
+              </div>
+              </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
