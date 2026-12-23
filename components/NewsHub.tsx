@@ -6,6 +6,7 @@ import { articleFor,quizFor,spotLieFor,vocabFor,type NewsStory } from "@/lib/new
 import { AGE_TIERS,type AgeTierId } from "@/lib/ageTier";
 import { authedFetch } from "@/lib/authedFetch";
 import MotionPlayer from "@/components/MotionPlayer";
+import {humanizeNarration} from "@/lib/videoExplainer";
 import {playNaturalVoice} from "@/lib/naturalVoice";
 const TABS=[["read","Read",BookOpen],["watch","Watch",Video],["images","Images",Images],["play","Play",Gamepad2],["quiz","Quiz +50 XP",HelpCircle]] as const;
 export default function NewsHub({story,others}:{story:NewsStory;others:NewsStory[]}){
@@ -46,7 +47,7 @@ function ReadTab({article,vocab,tier,setTier,speak}:any){
  <div className="prose mt-4 max-w-none whitespace-pre-wrap leading-8 text-ink-800">{parts}</div>
  <h3 className="mt-6 font-extrabold">Key Vocabulary</h3><div className="mt-2 grid gap-2 sm:grid-cols-2">{vocab.map((v:any)=><button key={v.term} onClick={()=>setOpen(v.term)} className="rounded-2xl border border-ink-100 p-3 text-left"><strong>{v.term}</strong> <span className="text-ink-400">({v.pronunciation})</span><span className="block text-sm text-ink-500">{v.definition}</span></button>)}</div></div>;
 }
-function WatchTab({story}:any){const scenes=[story.title,story.summary,"Why it matters: evidence, checking, and better questions.","What next? Follow-up work confirms, refines, or challenges the first report."];return <MotionPlayer title={story.category} scenes={scenes}/>}
+function WatchTab({story}:any){const scenes=[`Here's what's happening. ${story.title}`,humanizeNarration(story.summary),"So why does it matter? Because good evidence helps us ask better questions.","And what happens next? More work will confirm, refine, or challenge this first report."];return <MotionPlayer title={story.category} scenes={scenes}/>}
 function ImagesTab({story}:any){
  const imgs=story.images?.length?story.images:(story.imageUrl?[{url:story.imageUrl,caption:story.title}]:[]);
  if(!imgs.length)return <div><p className="font-bold">Source image</p><p className="mt-2 text-ink-500">This source feed did not provide a reusable image. View the original article for its verified photos and diagrams — we do not substitute stock or AI images.</p><a className="btn-primary mt-4 inline-flex" href={story.sourceUrl} target="_blank" rel="noreferrer">View images at {story.source} ↗</a>

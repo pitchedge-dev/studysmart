@@ -8,5 +8,6 @@ assert.ok(readFileSync("components/MotionPlayer.tsx","utf8").includes("eq-bars")
 for(const r of ["app/study-hub/page.tsx","app/parent-portal/page.tsx","app/teacher/page.tsx","app/school-admin/page.tsx","app/tech-portal/page.tsx"])readFileSync(r,"utf8");
 assert.ok(readFileSync("components/FounderPreviewContext.tsx","utf8").includes("sessionStorage"));
 assert.ok(!readFileSync("components/ExplainerPlayer.tsx","utf8").includes("describeVoiceChoice"),"no dead browser-voice label");
-assert.ok(!readFileSync("components/ExplainerPlayer.tsx","utf8").includes("splitNarrationForSpeech"),"whole-scene TTS, no sentence fragments");
+assert.ok(readFileSync("lib/naturalVoice.ts","utf8").includes("splitSpeechChunks"),"sentence-level human delivery");
+assert.ok(readFileSync("app/api/tts/route.ts","utf8").includes("Sulafat"),"warm human voice");
 assert.ok(readFileSync("app/api/og/route.tsx","utf8").includes('display:"flex"'),"og satori flex");
