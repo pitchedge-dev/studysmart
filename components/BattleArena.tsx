@@ -214,6 +214,9 @@ import {
   withLoadTimeout,
 } from "@/lib/arenaSavedGames";
 import Avatar from "./Avatar";
+import AutoCover from "@/components/AutoCover";
+import { resolveItemImage } from "@/lib/autoImage";
+import { generateItemCover } from "@/lib/itemCover";
 import { dispatchUpgradeModal } from "@/lib/scholarUpgrade";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
@@ -3691,7 +3694,12 @@ export default function BattleArena({
                         key={row.id}
                         className="flex items-center justify-between gap-2 rounded-xl border border-ink-100 bg-white px-3 py-2"
                       >
-                        <span className="min-w-0">
+                        <AutoCover
+                          src={resolveItemImage({ title: row.topic, subject: row.subject_tag ?? undefined, kind: "arena", storedCover: row.cover_image_url })}
+                          fallbackSrc={generateItemCover({ title: row.topic, subject: (row.subject_tag as never) ?? "Science", kind: "arena" })}
+                          className="!h-10 !w-16 shrink-0 rounded-lg"
+                        />
+                        <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-bold text-ink-900">
                             {gameTitle}
                           </span>

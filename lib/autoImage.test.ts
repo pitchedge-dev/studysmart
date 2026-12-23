@@ -1,0 +1,46 @@
+import assert from "node:assert";
+import {
+  autoImageUrl,
+  autoImagePrompt,
+  cleanTopicForImage,
+  isAutoImageUrl,
+  isUserCover,
+  needsAutoImage,
+  resolveItemImage,
+} from "./autoImage";
+
+// Deterministic + dedupe by topic
+const a = autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "guide" });
+const b = autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "guide" });
+assert.equal(a, b, "same topic dedupes to same image");
+assert.ok(isAutoImageUrl(a));
+assert.ok(a.includes("width=640&height=400"), "small subtle size");
+const arena = autoImageUrl({ title: "The Water Cycle", kind: "arena" });
+assert.notEqual(a, arena, "arena variant differs");
+
+// Prompt: relevant, subtle, no text
+const p = autoImagePrompt({ title: "Photosynthesis", subject: "Science" });
+assert.ok(p.includes("Photosynthesis") && p.includes("subtle") && p.includes("no text"));
+
+// Cleaning strips quotes/URLs and caps length
+assert.equal(cleanTopicForImage('a "quoted" https://x.com/y topic'), "a quoted topic");
+assert.ok(cleanTopicForImage("x".repeat(200)).length <= 80);
+
+// needsAutoImage: missing/SVG yes, AI no
+assert.equal(needsAutoImage(null), true);
+assert.equal(needsAutoImage("data:image/svg+xml;utf8,%3Csvg"), true);
+assert.equal(needsAutoImage(a), false);
+
+// User cover wins; stored AI next; lazy derivation for old rows
+assert.equal(isUserCover("data:image/jpeg;base64,abc"), true);
+assert.equal(isUserCover("data:image/svg+xml;utf8,x"), false);
+assert.equal(
+  resolveItemImage({ title: "Cells", guideCover: "data:image/jpeg;base64,abc", storedCover: a }),
+  "data:image/jpeg;base64,abc",
+  "user-chosen cover wins"
+);
+assert.equal(resolveItemImage({ title: "Cells", storedCover: a }), a);
+const lazy = resolveItemImage({ title: "Cells", subject: "Science", storedCover: "data:image/svg+xml;utf8,x" });
+assert.ok(isAutoImageUrl(lazy), "old SVG row lazily gets AI image");
+
+console.log("autoImage.test.ts PASS");

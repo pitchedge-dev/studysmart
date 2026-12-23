@@ -34,6 +34,8 @@ import {
 import { recordOpenedAuthor, sendFriendRequestChecked } from "@/lib/friends";
 import { coverImageOf } from "@/lib/coverImage";
 import { generateItemCover } from "@/lib/itemCover";
+import { resolveItemImage } from "@/lib/autoImage";
+import AutoCover from "@/components/AutoCover";
 import { autoClassifySubject, SUBJECT_TAGS, type SubjectTag } from "@/lib/subjectClassifier";
 import {
   applyBrowseCriteria,
@@ -717,25 +719,28 @@ export default function Browse({
             key={row.id}
             className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm"
           >
-            {/* Generated cover fallback: every Browse card (guide or
-                game) shows a cover — stored cover, guide cover, or a
-                deterministic generated SVG by subject. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={
-                row.cover_image_url ||
-                coverImageOf(row.guide) ||
-                generateItemCover({
-                  title: meta.title,
-                  subject: (SUBJECT_TAGS as readonly string[]).includes(row.subject_tag ?? "")
-                    ? (row.subject_tag as SubjectTag)
-                    : autoClassifySubject({ title: meta.title, kind: row.kind === "game" ? "arena" : "guide" }).subject_tag,
-                  subtopic: row.subtopic ?? undefined,
-                  kind: row.kind === "game" ? "arena" : "guide",
-                })
-              }
+            {/* Auto AI topic image (subtle h-24); old rows lazily
+                derive it, SVG cover is the on-error fallback. */}
+            <AutoCover
+              src={resolveItemImage({
+                title: meta.title,
+                subject: (SUBJECT_TAGS as readonly string[]).includes(row.subject_tag ?? "")
+                  ? (row.subject_tag as SubjectTag)
+                  : autoClassifySubject({ title: meta.title, kind: row.kind === "game" ? "arena" : "guide" }).subject_tag,
+                kind: row.kind === "game" ? "arena" : "guide",
+                storedCover: row.cover_image_url,
+                guideCover: coverImageOf(row.guide),
+                guideAutoImage: (row.guide as Record<string, unknown> | null)?.autoImageUrl as string | undefined,
+              })}
+              fallbackSrc={generateItemCover({
+                title: meta.title,
+                subject: (SUBJECT_TAGS as readonly string[]).includes(row.subject_tag ?? "")
+                  ? (row.subject_tag as SubjectTag)
+                  : autoClassifySubject({ title: meta.title, kind: row.kind === "game" ? "arena" : "guide" }).subject_tag,
+                subtopic: row.subtopic ?? undefined,
+                kind: row.kind === "game" ? "arena" : "guide",
+              })}
               alt={`Cover for ${meta.title}`}
-              className="aspect-video h-40 w-full object-cover"
             />
             <div className="p-4">
               <p className="flex items-center gap-2 font-bold text-ink-900">
