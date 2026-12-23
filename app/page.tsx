@@ -339,6 +339,7 @@ import {
 import JoinClassButton from "@/components/JoinClassButton";
 import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
+import StudyHubDirectory from "@/components/StudyHubDirectory";
 import {
   STUDY_HOURS_OPTIONS,
   studyHoursLabel,
@@ -6077,10 +6078,14 @@ export default function Home() {
         </div>
       )}
 
+      {section === "generate" && !result && !loading && (
+        <StudyHubDirectory onSection={goToSection} onAnchor={goToAnchor} />
+      )}
+
       {/* Meet your bots — the three AI helpers, introduced up front on
           the Generate landing page, not buried in menus. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-6 space-y-6">
+        <div className="mt-16 space-y-10">
           <MeetYourBots />
           <div id="brain-dump" /><PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
         </div>
@@ -6090,7 +6095,7 @@ export default function Home() {
           activity only. The checklist hides itself once all three steps
           are genuinely done. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-6 space-y-4">
+        <div className="mt-16 space-y-8">
           {activity.state.lastGuide?.guideId && (
             <div className="card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
               <div className="min-w-0">
