@@ -22,6 +22,10 @@ export const PUBLIC_PATHS = [
   "/features/battle-arena",
   "/features/music-studio",
   "/features/graphing-calculator",
+  "/features/live-tutor",
+  "/features/memorize",
+  "/features/homework-help",
+  "/schools",
   "/upgrade-pricing",
 ];
 export const PRIVATE_PATHS = [
