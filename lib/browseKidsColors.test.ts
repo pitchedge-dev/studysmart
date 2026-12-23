@@ -7,4 +7,9 @@ const sorted = applyBrowseCriteria(items, { ...DEFAULT_BROWSE_CRITERIA, sort: "t
 assert.equal(sorted[0].meta.title, "Algebra basics");
 assert.ok(isStyleId("kids"));
 assert.ok(STYLES.some((s) => s.id === "kids" && /Kids/.test(s.name)));
+// subject_tag (0081) drives subject chips even when course/topicType absent
+const tagged = browseMetaOf({ ...row("3", "Cells"), guide: {}, subject_tag: "Science" } as any);
+assert.equal(tagged.subject, "science");
+const taggedMath = browseMetaOf({ ...row("4", "Graphs"), guide: {}, subject_tag: "Math" } as any);
+assert.equal(taggedMath.subject, "math");
 console.log("browseKidsColors PASS");

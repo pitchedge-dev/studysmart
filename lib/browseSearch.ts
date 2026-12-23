@@ -60,6 +60,7 @@ export type BrowseRowLike = {
   published_at?: string | null;
   author_name: string;
   created_at: string;
+  subject_tag?: string | null;
 };
 
 export type BrowseSubjectId =
@@ -322,10 +323,9 @@ function containsPhrase(haystack: string, phrase: string): boolean {
 }
 
 export function browseSubjectOf(
-  course: string | null | undefined,
-  topicType: string | null | undefined
+  ...sources: Array<string | null | undefined>
 ): BrowseSubjectId | null {
-  for (const source of [course, topicType]) {
+  for (const source of sources) {
     const text = (source ?? "").toLowerCase().trim();
     if (!text) continue;
     for (const [subject, keywords] of SUBJECT_KEYWORDS) {
@@ -559,6 +559,7 @@ export function browseMetaOf(
   const guide = asRecord(row.guide);
   const title = browseTitleOf(row);
   const subject = browseSubjectOf(
+    row.subject_tag,
     row.course,
     asString(guide?.topicType) || null
   );

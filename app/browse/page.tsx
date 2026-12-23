@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, getSupabaseServiceRole } from "@/lib/supabase";
 import { browseSlug } from "@/lib/seo";
 import {
   applyBrowseCriteria,
@@ -16,20 +16,28 @@ export const metadata: Metadata = {
   description: "Public study guides created on StudySMART — active-recall guides with practice questions across every subject.",
   alternates: { canonical: "/browse" },
 };
-export const revalidate = 3600;
+export const revalidate = 60;
 
 type Params = { q?: string; subject?: string; level?: string; type?: string; sort?: string };
 
 export default async function BrowsePage({ searchParams }: { searchParams: Params }) {
   let rows: any[] = [];
-  try {
-    const sb = getSupabase();
-    if (sb) {
-      rows = (await sb.from("study_guides").select("*")
-        .eq("is_public", true)
-        .order("published_at", { ascending: false, nullsFirst: false }).limit(200)).data ?? [];
-    }
-  } catch { rows = []; }
+  // Anon read first (RLS: is_public only). Known live defect: the
+  // School Vault policy on study_guides (migration 0072) references
+  // school_vault_items, which anon cannot select, so the whole anon
+  // query fails 42501 and Browse showed 0. Migration 0083 fixes the
+  // policy/grant; until it is applied, fall back to the server-only
+  // service-role client with the same explicit is_public filter and
+  // only the columns this page renders.
+  const cols = "id,user_id,topic,education_level,course,guide,quiz,kind,game,published_at,author_name,created_at,subject_tag";
+  for (const sb of [getSupabase(), getSupabaseServiceRole()]) {
+    if (!sb) continue;
+    const { data, error } = await sb.from("study_guides").select(cols)
+      .eq("is_public", true)
+      .order("published_at", { ascending: false, nullsFirst: false }).limit(200);
+    if (!error) { rows = data ?? []; break; }
+    console.error("[browse] public query failed:", error.code, error.message);
+  }
   const criteria: BrowseCriteria = {
     ...DEFAULT_BROWSE_CRITERIA,
     query: searchParams.q ?? "",
