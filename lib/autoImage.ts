@@ -50,7 +50,7 @@ export function autoImageUrl(opts: { title: string; subject?: string; kind?: Aut
   const seed = hash(`${opts.kind ?? "guide"}:${cleanTopicForImage(opts.title).toLowerCase()}`) % 100000;
   return (
     `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-    `?width=640&height=400&seed=${seed}&nologo=true&model=flux`
+    `?width=640&height=400&seed=${seed}&nologo=true`
   );
 }
 

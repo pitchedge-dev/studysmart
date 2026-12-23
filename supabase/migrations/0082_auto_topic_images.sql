@@ -21,6 +21,6 @@ set cover_image_url =
   ) ||
   '?width=640&height=400&seed=' ||
   (abs(hashtext(kind || ':' || lower(topic))) % 100000)::text ||
-  '&nologo=true&model=flux'
+  '&nologo=true'
 where cover_image_url is null
    or cover_image_url like 'data:image/svg%';

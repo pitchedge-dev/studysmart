@@ -27,7 +27,7 @@ export default function AutoCover({
       alt={alt}
       loading="lazy"
       onError={() => setFailed(true)}
-      className={`h-24 w-full object-cover opacity-90 ${className}`}
+      className={`h-24 w-full origin-top scale-[1.12] object-cover opacity-90 ${className}`}
     />
   );
 }
