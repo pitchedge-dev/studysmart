@@ -10,6 +10,13 @@ for(const s of SEED_STORIES){const w=articleFor(s,"middle").split(/\s+/).length;
 // HTML entities must never be visible (preview bug: NASA&#8217;s)
 assert.equal(decodeHtmlEntities("NASA&#8217;s Artemis &#x201C;crew&#x201D; &amp; more&hellip;"),"NASA’s Artemis “crew” & more…");
 assert.equal(cleanNewsText("  NASA&amp;#8217;s   mission &nbsp;update "),"NASA’s mission update");
+// Bracketed excerpt markers must vanish entirely (retest: [&#8230;] remained)
+assert.equal(cleanNewsText("one more [&#8230;]"),"one more");
+assert.equal(cleanNewsText("one more […]"),"one more");
+assert.equal(cleanNewsText("one more [...]"),"one more");
+assert.equal(cleanNewsText("one more [&hellip;]"),"one more");
+assert.ok(!cleanNewsText("summary text [&#8230;]").includes("8230"));
+assert.ok(splitCaptionScenes("A long summary sentence for captions [&#8230;]").every(s=>!s.includes("8230")&&!s.includes("[")));
 const rssEnt=parseRss(`<rss><channel><item><title>NASA&#8217;s telescope finds a brand new exoplanet world</title><description>${"A detailed summary of a discovery. ".repeat(4)}</description><link>https://example.com/b</link><pubDate>Sun, 13 Dec 2026 12:00:00 GMT</pubDate></item></channel></rss>`,"NASA","SPACE");
 assert.equal(rssEnt[0].title,"NASA’s telescope finds a brand new exoplanet world");
 assert.ok(!rssEnt[0].slug.includes("8217"));

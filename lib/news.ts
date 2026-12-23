@@ -20,7 +20,13 @@ export function decodeHtmlEntities(s:string):string{
  }
  return out;
 }
-export function cleanNewsText(s:string){return decodeHtmlEntities(s||"").replace(/\s+/g," ").trim()}
+export function cleanNewsText(s:string){
+ // WordPress-style excerpt markers (`[&#8230;]`, `[…]`, `[...]`) are
+ // feed plumbing, not content — strip them before/after decoding so
+ // neither the entity nor bare brackets reach the page or captions.
+ const noMarker=(s||"").replace(/\[\s*(?:&#0*8230;|&#x2026;|&hellip;|…|\.{3})\s*\]/gi,"");
+ return decodeHtmlEntities(noMarker).replace(/\[\s*(?:…|\.{3})\s*\]/g,"").replace(/\s+/g," ").trim();
+}
 export function slugify(t:string){
  const base=cleanNewsText(t).toLowerCase().replace(/['’]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
  if(base.length<=80)return base;
