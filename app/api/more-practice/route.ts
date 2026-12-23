@@ -226,10 +226,18 @@ export async function POST(req: NextRequest) {
                 ...candidates.slice(0, round % candidates.length),
               ]
             : candidates;
-        for (const model of rotated) {
+        // Dec 23 speed-3: HEDGED pairs — two candidates run
+        // concurrently per batch, first to place questions wins and
+        // aborts the loser (loser abort never trips the breaker).
+        // Sequential candidates meant one hanging provider burned
+        // 20s before the backup started; that is how a 10-question
+        // guide stayed thin through the old client attempts.
+        for (let pair = 0; pair < rotated.length && placedInBatch === 0; pair += 2) {
           const remainingMs = TOP_UP_DEADLINE_MS - (Date.now() - topUpStartedAt);
           if (remainingMs < 4000) break;
-          try {
+          const pairModels = rotated.slice(pair, pair + 2);
+          const controllers = pairModels.map(() => new AbortController());
+          const tryModel = async (model: (typeof pairModels)[number], idx: number) => {
             const { system, user } = topUpPrompt(toppedGuide, needed, {
               avoidQuestions: rejectedStems,
             });
@@ -246,28 +254,50 @@ export async function POST(req: NextRequest) {
                   messages: [{ role: "user", content: user }],
                   maxTokens: 3072,
                   maxRetries: 0,
-                  abortSignal: AbortSignal.timeout(
-                    Math.min(20000, remainingMs - 2000)
-                  ),
+                  abortSignal: AbortSignal.any([
+                    AbortSignal.timeout(Math.min(20000, remainingMs - 2000)),
+                    controllers[idx].signal,
+                  ]),
                 }),
-              { isRetryable: isRetryableProviderError }
+              {
+                isRetryable: (err) =>
+                  !controllers[idx].signal.aborted &&
+                  isRetryableProviderError(err),
+              }
             );
-            const placed = appendTopUpQuestions(toppedGuide, object.questions ?? [], {
-              includeQuiz: true,
-            });
-            if (placed.added > 0) {
-              toppedGuide = placed.guide;
-              addedTotal += placed.added;
-              placedInBatch = placed.added;
-              break;
+            return object.questions ?? [];
+          };
+          const pending = new Map(
+            pairModels.map((m, i) => [
+              i,
+              tryModel(m, i).then(
+                (questions) => ({ i, questions, err: null as unknown }),
+                (err) => ({ i, questions: null, err })
+              ),
+            ])
+          );
+          while (pending.size > 0 && placedInBatch === 0) {
+            const outcome = await Promise.race(pending.values());
+            pending.delete(outcome.i);
+            if (outcome.questions) {
+              const placed = appendTopUpQuestions(toppedGuide, outcome.questions, {
+                includeQuiz: true,
+              });
+              if (placed.added > 0) {
+                toppedGuide = placed.guide;
+                addedTotal += placed.added;
+                placedInBatch = placed.added;
+                for (const c of controllers) c.abort();
+                break;
+              }
+              for (const q of outcome.questions) {
+                if (q?.question) rejectedStems.push(q.question);
+              }
+            } else if (!controllers[outcome.i].signal.aborted) {
+              lastErr = outcome.err;
             }
-            for (const q of object.questions ?? []) {
-              if (q?.question) rejectedStems.push(q.question);
-            }
-          } catch (err) {
-            lastErr = err;
-            continue;
           }
+          for (const c of controllers) c.abort();
         }
         if (placedInBatch === 0) {
           zeroBatchStreak += 1;

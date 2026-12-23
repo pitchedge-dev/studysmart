@@ -599,7 +599,7 @@ export async function POST(req: NextRequest) {
     // questions before any quiz/top-up. Terse fields keep the
     // whole guide ~2,500 tokens, which a healthy provider lands
     // in ~8-15s. Enrichment sections still arrive via /api/enrich.
-    const FAST_SHAPE_INSTRUCTION = `IMPORTANT — BOUNDED SHAPE (speed + completeness): the rules below OVERRIDE any larger size above. Exactly 3 modules with exactly 3 concepts each (9 concepts). Exactly 2 practice problems per concept (18 total), open-ended scenario/data free-response, no options, never True/False. Exactly 2 curveball questions. ${includeQuiz ? "Exactly 4 quiz questions, open-ended." : "No quiz questions."} No checkpoint, coreIdeas, or reasoningExample. Each concept explanation: 2 short sentences. Worked example: exactly 3 short steps with real topic numbers + unit. Common mistake and memory tip: one short sentence each. Practice/quiz/curveball rubric explanation: 2 short sentences. studyGuide Markdown under 1,200 characters. Summary 2 sentences. At most 12 key terms, at most 9 key concepts. Emit every REQUIRED schema field, including format on every module. Tight writing, no repetition — completeness comes from covering the topic, not from length.`;
+    const FAST_SHAPE_INSTRUCTION = `IMPORTANT — BOUNDED SHAPE (speed + completeness): the rules below OVERRIDE any larger size above. Exactly 3 modules with exactly 3 concepts each (9 concepts). Exactly 2 practice problems per concept (18 total), open-ended scenario/data free-response, no options, never True/False. Exactly 2 curveball questions. ${includeQuiz ? "Exactly 4 quiz questions, open-ended." : "No quiz questions."} No checkpoint, coreIdeas, or reasoningExample. Each concept explanation: 1-2 short sentences. Worked example: exactly 2 short steps with real topic numbers + unit. Common mistake and memory tip: one short sentence each. Practice/quiz/curveball rubric explanation: 1-2 short sentences. studyGuide Markdown under 700 characters. Summary 2 sentences. At most 8 key terms, at most 9 key concepts. Emit every REQUIRED schema field, including format on every module. Tight writing, no repetition — completeness comes from covering the topic, not from length.`;
     const fastSystemPrompt = `${systemPrompt}\n\n${FAST_SHAPE_INSTRUCTION}`;
     /** The system prompt for one model: compact for Pollinations
      *  (see above), bounded fast shape for every other provider. */
@@ -900,7 +900,7 @@ export async function POST(req: NextRequest) {
       // wins, aborting the loser. Remaining models run
       // sequentially as before. Worst case is bounded by the same
       // wall clock; typical case is the faster of two providers.
-      const HEDGE_MS = 7000;
+      const HEDGE_MS = 4000;
       type AttemptOutcome = {
         core: z.infer<typeof GenerateResultSchema> | null;
         model: LanguageModel;
@@ -1083,10 +1083,20 @@ export async function POST(req: NextRequest) {
     // announced as "Module 1 is ready"; the repair pass below
     // (qualityIssues now flags meta copy) fixes it and the final
     // guide replaces the honest generating state.
-    if (
+    // Dec 23 speed-3: a usable core is the finish line for this
+    // request. Repair (full-guide regeneration) and the in-route
+    // top-up used to run AFTER this point and block the `done`
+    // event for tens of seconds (preview totals 49/134/96s with
+    // Module 1 ready at 17-35s). Now: usable core -> partial +
+    // immediate done below; question top-up (retrying client loop
+    // -> /api/more-practice) and finishing sections (/api/enrich)
+    // run in the background on the client and merge in. Repair /
+    // in-route top-up only run when the core is NOT usable
+    // (meta copy / moderation), where shipping it would be wrong.
+    const usableCore =
       moduleOnePreviewReady(core) &&
-      moderateText(JSON.stringify(core), tier).ok
-    ) {
+      moderateText(JSON.stringify(core), tier).ok;
+    if (usableCore) {
       progress.emit({
         type: "partial-guide",
         guide: core,
@@ -1140,6 +1150,7 @@ export async function POST(req: NextRequest) {
         /question|curveball|application questions/.test(m)
       );
     if (
+      !usableCore &&
       problemCount > 0 &&
       !countOnlyProblems &&
       repairModel &&
@@ -1226,6 +1237,7 @@ export async function POST(req: NextRequest) {
     // When the pass cannot add enough, the guide still ships with
     // its honest questionNote below — never a fake count.
     if (
+      !usableCore &&
       missingGuideQuestionsForTest(core) > 0 &&
       remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) >= TOP_UP_MIN_REMAINING_MS
     ) {
