@@ -138,4 +138,8 @@ assert.equal(
 );
 assert.equal(chainDecision(ourBug), "break");
 
+// Dec 23: Pollinations 402 FREE_LIMIT, useful text only in statusCode/responseBody
+const pollinations402 = Object.assign(new Error(""), { statusCode: 402, responseBody: '{"error":{"code":"FREE_LIMIT","message":"Free limit reached: 100 replies a day per network"}}' });
+assert.equal(isOverloadedError(pollinations402), true, "402 quota must classify overloaded");
+assert.equal(isRetryableProviderError(pollinations402), true, "402 quota must rotate chain, no simplified retry");
 console.log("providersRateLimit.test: OK");

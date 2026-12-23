@@ -54,9 +54,13 @@
 /** /api/generate (core guide only) must answer inside this. */
 export const GENERATE_WALL_CLOCK_MS = 50000;
 /** The first model in the chain gets this long for one full-shape
- *  attempt — it is the proven model, and a healthy full guide needs
- *  up to ~25s (see the header comment). */
-export const GENERATE_FIRST_ATTEMPT_MS = 25000;
+ *  attempt. Dec 23: cut 25s -> 17s. Gemini timed out at the full
+ *  25s cap, Pollinations 402'd, Sarvam then served at ~44s total
+ *  with no wall left for the 20-question top-up (18q shipped).
+ *  A healthy first model lands a guide in ~14s; one still running
+ *  at 17s is hanging/overloaded, and failover to Sarvam (~15s)
+ *  leaves top-up room inside the 50s wall. */
+export const GENERATE_FIRST_ATTEMPT_MS = 17000;
 /** One full-shape core attempt on any LATER model may take at most
  *  this long — 20s, because a healthy provider needs ~15–25s to
  *  finish a full-shape guide (see the header comment). The previous
@@ -87,7 +91,7 @@ export const MIN_REMAINING_MS = 2000;
  *  is small (a handful of multiple-choice questions), so 12s is
  *  enough for a healthy provider to answer, and starting later
  *  would risk the 60s Vercel kill. */
-export const TOP_UP_MIN_REMAINING_MS = 12000;
+export const TOP_UP_MIN_REMAINING_MS = 8000;
 /** One top-up attempt may take at most this long — the output is
  *  small by design (see lib/questionTopUp.ts), so 10s is
  *  proportionate. The wall clock still bounds it. */

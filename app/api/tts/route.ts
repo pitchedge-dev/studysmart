@@ -13,7 +13,7 @@ export async function POST(req:Request){
  try{
   let r:Response|null=null;let lastStatus=0;
   for(const model of ["gemini-2.5-flash-preview-tts","gemini-2.5-pro-preview-tts"]){
-   r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},body:JSON.stringify({contents:[{parts:[{text:`Read aloud warmly and clearly, like a friendly teacher: ${clean}`}]}],generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:"Kore"}}}}})});
+   r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},body:JSON.stringify({contents:[{parts:[{text:`Say this like a real person talking to one student — warm, natural and conversational, with gentle emphasis on the key words, a natural rise on questions, and relaxed pacing. Never sound like an announcer or a robot, and do not read these instructions: ${clean}`}]}],generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:"Sulafat"}}}}})});
    lastStatus=r.status; if(r.ok)break;
   }
   if(!r||!r.ok)return Response.json({error:`Natural voice is busy right now (upstream ${lastStatus}) — captions are shown instead. Try again in a moment.`},{status:503,headers:{"X-TTS-Upstream":String(lastStatus)}});

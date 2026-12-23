@@ -170,6 +170,31 @@ export const PersonalizedPracticeSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
+// app/api/review-path — Duolingo-style review lesson: hard question +
+// teach card + retry variant for every item, so a miss teaches the
+// concept and immediately re-tests it a different way.
+// ---------------------------------------------------------------------------
+
+export const ReviewPathQuestionSchema = z.object({
+  conceptTitle: z.string().describe("The concept this question tests."),
+  question: z.string().describe("Hard open-ended multi-step scenario/data free-response question at 1.2x test intensity, no options/True-False."),
+  correctAnswer: z.string().describe("Model answer for rubric grading."),
+  explanation: z.string().describe("Full step-by-step rubric explaining why the answer is right."),
+  teach: z.string().describe("Mini-lesson shown when the student gets it wrong: teach the underlying concept from scratch in 3-5 short sentences with one concrete example, ending with the rule to remember."),
+  retryQuestion: z.string().describe("A DIFFERENT variant question on the same concept (new scenario/numbers) asked right after the teach card. Open-ended, no options."),
+  retryAnswer: z.string().describe("Model answer for the retry variant."),
+  difficulty: z.enum(["Apply", "Analyse"]).describe("Bloom's level — review path is hard, never plain Recall."),
+});
+
+export const ReviewPathLessonSchema = z.object({
+  questions: z
+    .array(ReviewPathQuestionSchema)
+    .min(3)
+    .max(6)
+    .describe("One review-path lesson: 3-6 hard questions, each with teach card and retry variant."),
+});
+
+// ---------------------------------------------------------------------------
 // app/api/videos — YouTube candidate suggestions (verified with oEmbed
 // before anything is shown, so a hallucinated ID just costs one
 // retry, never a fake video).

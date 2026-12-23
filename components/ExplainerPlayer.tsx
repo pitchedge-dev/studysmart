@@ -185,14 +185,13 @@ export default function ExplainerPlayer({
 
   function speakText(text: string, rate: number, onDone?: () => void) {
     stopSpeech();const session=speechSessionRef.current+1;speechSessionRef.current=session;
-    // One natural-voice request for the WHOLE scene (like News
-    // MotionPlayer) — sentence-by-sentence requests fragmented
-    // the audio and the scene timer truncated it mid-word.
+    // Sentence-by-sentence with prefetched chunks + real breaths
+    // between ideas (lib/naturalVoice) — sounds human, and the
+    // scene ends when narration actually ends.
     void (async()=>{const r=await playNaturalVoice(text,rate);if(speechSessionRef.current!==session)return;
       if(!r.ok){setVoiceNote(r.error||"Natural voice unavailable — captions shown, no robotic voice.");speechGapRef.current=window.setTimeout(()=>{if(speechSessionRef.current===session)onDone?.()},Math.max(4000,text.length*70));return;}
       setVoiceNote(null);
-      if(r.audio)r.audio.onended=()=>{if(speechSessionRef.current===session)onDone?.()};
-      else onDone?.();})();
+      void r.done.then(()=>{if(speechSessionRef.current===session)onDone?.()});})();
   }
 
   function speakScene(index: number, rate: number, onDone?: () => void) {

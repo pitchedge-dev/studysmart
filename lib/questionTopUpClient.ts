@@ -33,11 +33,20 @@ import { resolveClientAgeTier } from "./clientAgeTier";
  * questions… 13/20") instead of a silent spinner.
  */
 
-/** One top-up attempt is capped at 3 loop iterations: each server
- *  call asks for exactly the missing number, so one success normally
- *  reaches the floor; the loop only exists for partial placements
- *  (duplicates dropped) and transient failures. */
-export const TOP_UP_CLIENT_MAX_ATTEMPTS = 3;
+/** Dec 23 speed-3: the top-up runs in the BACKGROUND (guide already
+ *  usable on screen), so it can afford to actually guarantee the
+ *  floor: up to 10 server calls with backoff between no-progress
+ *  attempts. The old 3-attempt cap shipped a 10-question guide when
+ *  providers were briefly quota/timeout-bound. Each server call
+ *  itself tries every candidate (hedged), so 10 calls is a long,
+ *  honest retry window; after it the thin note stays, never faked. */
+export const TOP_UP_CLIENT_MAX_ATTEMPTS = 10;
+
+/** Backoff before retry `attempt` (0-based) after a no-progress
+ *  attempt: 1s, 2s, 4s … capped at 15s. Pure for tests. */
+export function topUpRetryDelayMs(attempt: number): number {
+  return Math.min(15000, 1000 * 2 ** attempt);
+}
 
 export type TopUpClientResult<T> = {
   /** The guide after the loop (the input object when nothing landed). */
@@ -65,6 +74,8 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
    *  tier (same source as the app's effective tier) once, before
    *  the loop. */
   ageTier?: AgeTierId;
+  /** Test seam: override the backoff sleep (ms for attempt index). */
+  retryDelayMs?: (attempt: number) => number;
 }): Promise<TopUpClientResult<T>> {
   let guide = args.guide;
   let added = 0;
@@ -75,6 +86,9 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
   const tier = await resolveClientAgeTier(args.ageTier);
   for (let attempt = 0; attempt < TOP_UP_CLIENT_MAX_ATTEMPTS; attempt++) {
     if (args.isStale?.()) break;
+    const totalBeforeAttempt = countGuideQuestions(
+      guide as unknown as Parameters<typeof countGuideQuestions>[0]
+    ).total;
     const total = countGuideQuestions(
       guide as unknown as Parameters<typeof countGuideQuestions>[0]
     ).total;
@@ -101,8 +115,7 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
       };
       if (!res.ok || !data.guide) {
         console.warn("[top-up] attempt failed:", data.error ?? res.status);
-        continue;
-      }
+      } else {
       guide = data.guide;
       added += typeof data.added === "number" ? data.added : 0;
       const newTotal = countGuideQuestions(
@@ -115,9 +128,22 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
         ) === 0
       )
         break;
+      }
     } catch (err) {
       console.warn("[top-up] attempt failed:", err);
-      continue;
+    }
+    // No progress this attempt (502 / zero placed): back off before
+    // retrying so a quota window can clear. Progress = retry at once.
+    const totalAfterAttempt = countGuideQuestions(
+      guide as unknown as Parameters<typeof countGuideQuestions>[0]
+    ).total;
+    if (
+      totalAfterAttempt <= totalBeforeAttempt &&
+      attempt < TOP_UP_CLIENT_MAX_ATTEMPTS - 1 &&
+      !args.isStale?.()
+    ) {
+      const delay = (args.retryDelayMs ?? topUpRetryDelayMs)(attempt);
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
     }
   }
   const total = countGuideQuestions(

@@ -409,7 +409,7 @@ function RoleplayTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [heard, setHeard] = useState<string | null>(null);
   const call = useExtraCall(ageTier);
 
-  async function speak(text: string, _lang: string) { setSpeaking(text); const r=await playNaturalVoice(text); if(!r.ok){setHeard(r.error||"Natural voice unavailable.");setSpeaking(null);} else if(r.audio) r.audio.onended=()=>setSpeaking(null); }
+  async function speak(text: string, _lang: string) { setSpeaking(text); const r=await playNaturalVoice(text); if(!r.ok){setHeard(r.error||"Natural voice unavailable.");setSpeaking(null);} else void r.done.then(()=>setSpeaking(null)); }
 
   function listen(expected: string, lang: string) {
     const SR = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition

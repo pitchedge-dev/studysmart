@@ -59,4 +59,30 @@ assert.ok(
   "more-practice: attempts are deadline-bounded so partial progress returns"
 );
 
+// Dec 23 speed-3 pins: usable core must not block on repair/top-up,
+// top-up candidates are hedged, client retries guarantee the floor.
+assert.ok(
+  generate.includes("const usableCore") &&
+    generate.includes("!usableCore &&"),
+  "generate: repair/in-route top-up only when core not usable"
+);
+assert.ok(
+  morePractice.includes("HEDGED pairs"),
+  "more-practice: top-up candidates hedged in parallel pairs"
+);
+const topUpClient = readFileSync(
+  join(root, "lib/questionTopUpClient.ts"),
+  "utf8"
+);
+assert.ok(
+  topUpClient.includes("TOP_UP_CLIENT_MAX_ATTEMPTS = 10") &&
+    topUpClient.includes("topUpRetryDelayMs"),
+  "client top-up: 10 attempts with backoff"
+);
+const page = readFileSync(join(root, "app/page.tsx"), "utf8");
+assert.ok(
+  !page.includes("heldTopUpProgressState(prev"),
+  "page: no held top-up blocking first render"
+);
+
 console.log("guideQuestionFloor.test.ts: all assertions passed");

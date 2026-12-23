@@ -267,7 +267,6 @@ import GeneratingPopup, {
 // and lib/generationStream.ts).
 import {
   applyProgressEvent,
-  heldTopUpProgressState,
   initialProgressState,
   type GenerationProgressState,
 } from "@/lib/generationProgress";
@@ -344,6 +343,7 @@ import {
 import JoinClassButton from "@/components/JoinClassButton";
 import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
+import StudyHubDirectory from "@/components/StudyHubDirectory";
 import {
   STUDY_HOURS_OPTIONS,
   studyHoursLabel,
@@ -2072,6 +2072,11 @@ export default function Home() {
   // background /api/enrich result can tell whether the student has
   // already generated a newer guide (and drop its own result then).
   const enrichmentTokenRef = useRef(0);
+  // Dec 23 speed-3: `loading` now clears when the usable core guide
+  // lands (pill/popup done, finishing in background), so concurrency
+  // is guarded by this ref, not by `loading`.
+  const generatingRef = useRef(false);
+  const topUpRunningRef = useRef(false);
   // Wave 13 Fix 4 — sign-out counter: clearSignedInClientState
   // bumps this, so a generate() that was already awaiting its
   // stream when the user signed out can tell the session ended
@@ -4238,6 +4243,24 @@ export default function Home() {
     onPopupTotal?: (total: number) => void;
     announceGrowth?: boolean;
   }): Promise<GenerateResult | null> {
+    // One top-up at a time: the parallel run and the after-enrich
+    // second chance used to race and discard each other.
+    if (topUpRunningRef.current) return null;
+    topUpRunningRef.current = true;
+    try {
+      return await topUpGuideAfterGenerateInner(args);
+    } finally {
+      topUpRunningRef.current = false;
+    }
+  }
+
+  async function topUpGuideAfterGenerateInner(args: {
+    base: GenerateResult;
+    savedId: string | null;
+    generation: number;
+    onPopupTotal?: (total: number) => void;
+    announceGrowth?: boolean;
+  }): Promise<GenerateResult | null> {
     if (enrichmentTokenRef.current !== args.generation) return null;
     // Wave 35 Job A: 20 total with <20 auto-gradeable MCQs still
     // needs topping up, or the final test cannot reach 20.
@@ -4495,7 +4518,8 @@ export default function Home() {
     opts?: { dedupeTopicWindowMs?: number }
   ): Promise<string | null> {
     const baseNotes = notesOverride ?? combinedNotes;
-    if ((!baseNotes && images.length === 0) || loading) return null;
+    if ((!baseNotes && images.length === 0) || generatingRef.current) return null;
+    generatingRef.current = true;
     let notes = baseNotes;
     let effectiveImages = images;
     let includedNote: string | null = null;
@@ -4578,6 +4602,7 @@ export default function Home() {
       // see, where before it could only guess from the response
       // arriving. Errors throw with the same messages as the old
       // fetch, so the catch below — and the error UI — are unchanged.
+      let partialShown = false;
       const rawGenerated = (await streamGenerate({
         body: {
           text: notes,
@@ -4609,10 +4634,18 @@ export default function Home() {
           }
         },
         onPartial: (guide) => {
-          setPartialGuide(guide as GenerateResult);
-          // Module 1 is readable now — drop the modal so the
-          // student can start reading; the pill keeps progress.
+          // Dec 23 speed-3: the core guide is USABLE now — show it
+          // as the guide (not a preview card), clear the popup/pill,
+          // and let top-up + finishing sections merge in behind it.
+          const usable = guide as GenerateResult;
+          partialShown = true;
+          setPartialGuide(usable);
+          resultRef.current = usable;
+          setResult(usable);
+          setSection("generate");
+          setResultView("guide");
           setGeneratingPopupHidden(true);
+          setLoading(false);
         },
       })) as GenerateResult;
       setPartialGuide(null);
@@ -4693,70 +4726,29 @@ export default function Home() {
           guideKey
         );
       }
-      // First-render floor (Wave 18 Job C): a fresh guide must not
-      // first-render under 20 questions. When the core guide is
-      // thin, the top-up runs HERE, awaited, behind the "Generating"
-      // popup — the guide appears only once the floor is met (or
-      // the top-up's attempts are genuinely exhausted, in which
-      // case the honest thin-guide note is the fallback, as before).
-      // Enrichment starts only after the guide is shown, so the
-      // held top-up never races the enrichment merge's second
-      // top-up run (see the .then below — still the second chance
-      // on the enriched guide when the held run could not finish).
+      // Dec 23 speed-3: NO held top-up. The Wave 18 held run made
+      // a thin guide wait behind the popup for the whole top-up
+      // (preview total 134s for a 10-question guide). The guide is
+      // usable at core-landing; the retrying top-up and the
+      // finishing sections run in parallel in the background and
+      // merge in with honest progress ("Adding more questions…
+      // 10/20"). The thin note stays until the floor is reached.
       const generation = ++enrichmentTokenRef.current;
-      // Point the ref at the guide now on screen before the
-      // top-up's staleness checks run: the effect that syncs the
-      // ref only fires after a render, which may not have happened
-      // yet for a signed-out guide.
       resultRef.current = generated;
-      const initialTotal = countGuideQuestions(generated).total;
-      const isThin = initialTotal < MIN_GUIDE_QUESTIONS;
       let guideToShow: GenerateResult = generated;
-      if (isThin) {
-        setGeneratingProgress((prev) =>
-          heldTopUpProgressState(prev, initialTotal, MIN_GUIDE_QUESTIONS)
-        );
-        const topped = await topUpGuideAfterGenerate({
-          base: generated,
-          savedId,
-          generation,
-          onPopupTotal: (total) =>
-            setGeneratingProgress((prev) =>
-              heldTopUpProgressState(prev, total, MIN_GUIDE_QUESTIONS)
-            ),
-        });
-        // Wave 13 Fix 4, same guard as the stream above: the
-        // session ended while the held top-up was in flight — drop
-        // the result instead of showing the previous user's guide.
-        if (signOutCountRef.current !== signOutCountAtStart) return null;
-        if (topped) {
-          guideToShow = topped;
-          const toppedTotal = countGuideQuestions(topped).total;
-          setGeneratingProgress((prev) =>
-            applyProgressEvent(prev, {
-              type: "topup-done",
-              added: Math.max(0, toppedTotal - initialTotal),
-            })
-          );
-          // The floor was reached BEFORE the first render, so the
-          // first render is clean: no "Added questions" banner,
-          // no growth note — the guide simply appears complete.
-          if (toppedTotal >= MIN_GUIDE_QUESTIONS) setTopUpStatus(null);
-        }
-      }
-      // The guide appears now — at the floor whenever the top-up
-      // could deliver, thin with its honest note only when the
-      // providers genuinely could not add more.
       guideToShow = sanitizeGuide(guideToShow as never) as typeof guideToShow;
+      resultRef.current = guideToShow;
       setResult(guideToShow);
-      setAnswers({});
-      setPracticeProgress({ answered: 0, correct: 0 });
-      setCheckpointByModule({});
-      setFinalReviewProgress({ answered: 0, correct: 0 });
-      setCurveballAttempted({});
-      setBestScores({});
-      setCollapsedModules({});
-      setActiveInlineSection("overview");
+      if (!partialShown) {
+        setAnswers({});
+        setPracticeProgress({ answered: 0, correct: 0 });
+        setCheckpointByModule({});
+        setFinalReviewProgress({ answered: 0, correct: 0 });
+        setCurveballAttempted({});
+        setBestScores({});
+        setCollapsedModules({});
+        setActiveInlineSection("overview");
+      }
       setSection("generate");
       setResultView("guide");
       setWorkspaceOpen(false);
@@ -4784,14 +4776,12 @@ export default function Home() {
         generation,
         ageTier: effectiveAgeTier,
       });
-      if (!isThin) {
-        void topUpGuideAfterGenerate({
-          base: guideToShow,
-          savedId,
-          generation,
-          announceGrowth: true,
-        });
-      }
+      void topUpGuideAfterGenerate({
+        base: guideToShow,
+        savedId,
+        generation,
+        announceGrowth: true,
+      });
       void enrichPromise.then((enriched) => {
         if (enrichmentTokenRef.current !== generation) return;
         const base = enriched ?? guideToShow;
@@ -4830,6 +4820,7 @@ export default function Home() {
       if (isLimitError(e)) dispatchUpgradeModal("guide-limit");
       return null;
     } finally {
+      generatingRef.current = false;
       setLoading(false);
     }
   }
@@ -6121,10 +6112,14 @@ export default function Home() {
         </div>
       )}
 
+      {section === "generate" && !result && !loading && (
+        <StudyHubDirectory onSection={goToSection} onAnchor={goToAnchor} />
+      )}
+
       {/* Meet your bots — the three AI helpers, introduced up front on
           the Generate landing page, not buried in menus. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-6 space-y-6">
+        <div className="mt-16 space-y-10">
           <MeetYourBots />
           <div id="brain-dump" /><PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
         </div>
@@ -6134,7 +6129,7 @@ export default function Home() {
           activity only. The checklist hides itself once all three steps
           are genuinely done. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-6 space-y-4">
+        <div className="mt-16 space-y-8">
           {activity.state.lastGuide?.guideId && (
             <div className="card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
               <div className="min-w-0">
@@ -6567,7 +6562,7 @@ export default function Home() {
           {/* Wave 43.1 — "Module 1 is ready" only with real readable
               content; a meta-copy partial shows nothing here and
               the generating popup/status stays the honest state. */}
-          {partialGuide && moduleOnePreviewReady(partialGuide) && partialGuide.modules?.[0] && (
+          {partialGuide && !result && moduleOnePreviewReady(partialGuide) && partialGuide.modules?.[0] && (
             <div className="mt-4 rounded-xl border border-brand-100 bg-white p-4" role="status">
               <p className="text-xs font-bold uppercase tracking-wide text-brand-600">
                 {loading
@@ -8357,6 +8352,10 @@ export default function Home() {
           <a href="/features/battle-arena">3D Battle Arena</a>
           <a href="/features/music-studio">Music Studio</a>
           <a href="/features/graphing-calculator">Graphing Calculator</a>
+          <a href="/features/live-tutor">Live AI Tutor</a>
+          <a href="/features/memorize">Memorize</a>
+          <a href="/features/homework-help">Homework Help</a>
+          <a href="/schools">For Schools</a>
           <a href="/browse">Browse Guides</a>
           <a href="/about">Our Story</a>
           <a href="/founder">Founder&apos;s Story</a>

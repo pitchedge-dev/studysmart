@@ -137,12 +137,15 @@ async function runAll() {
   {
     const calls: unknown[] = [];
     globalThis.fetch = stubFetch([], calls) as never;
-    const result = await topUpGuideToFloor({ guide: guideWithTotal(13) });
-    assert.strictEqual(calls.length, 3);
+    const result = await topUpGuideToFloor({
+      guide: guideWithTotal(13),
+      retryDelayMs: () => 0,
+    });
+    assert.strictEqual(calls.length, 10);
     assert.strictEqual(result.added, 0);
     assert.strictEqual(result.total, 13);
     assert.strictEqual(result.reachedFloor, false);
-    assert.strictEqual(result.attempts, 3);
+    assert.strictEqual(result.attempts, 10);
     assert.strictEqual(countGuideQuestions(result.guide).total, 13);
   }
 
@@ -151,9 +154,47 @@ async function runAll() {
     globalThis.fetch = (async () => {
       throw new Error("network down");
     }) as never;
-    const result = await topUpGuideToFloor({ guide: guideWithTotal(13) });
+    const result = await topUpGuideToFloor({
+      guide: guideWithTotal(13),
+      retryDelayMs: () => 0,
+    });
     assert.strictEqual(result.added, 0);
     assert.strictEqual(result.reachedFloor, false);
+  }
+
+  // Dec 23 speed-3: transient 502s then success — retries reach
+  // the floor instead of shipping thin after 3 attempts.
+  {
+    const calls: unknown[] = [];
+    let n = 0;
+    globalThis.fetch = (async (input: unknown, init?: unknown) => {
+      calls.push({ input, init });
+      n += 1;
+      if (n <= 4) {
+        return {
+          ok: false,
+          status: 502,
+          json: async () => ({ error: "providers busy" }),
+        } as never;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          guide: guideWithTotal(20),
+          added: 7,
+          total: 20,
+          reachedFloor: true,
+        }),
+      } as never;
+    }) as never;
+    const result = await topUpGuideToFloor({
+      guide: guideWithTotal(13),
+      retryDelayMs: () => 0,
+    });
+    assert.strictEqual(calls.length, 5);
+    assert.strictEqual(result.total, 20);
+    assert.strictEqual(result.reachedFloor, true);
   }
 
   // Stale mid-loop: a newer guide was generated after the first

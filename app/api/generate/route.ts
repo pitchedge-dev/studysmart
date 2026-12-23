@@ -589,10 +589,22 @@ export async function POST(req: NextRequest) {
 - studyGuide Markdown under 200 characters. At most 6 key terms, each with a one-line definition. At most 6 key concepts.
 - Emit every REQUIRED field the schema asks for, with short values — never omit a required field. The only fields you may omit in this attempt are the checkpoint, coreIdeas, and reasoningExample (all optional). All questions open-ended, no options.`;
     const compactSystemPrompt = `${systemPrompt}\n\n${COMPACT_POLLINATIONS_INSTRUCTION}`;
+    // Dec 23 deep speed fix: the full shape (up to 6 modules x 6
+    // concepts x 2 practice = 36 concepts / 72 problems, maxTokens
+    // 8192) is why healthy providers need 25-40s and Sarvam times
+    // out at 20s — output size, not provider choice, is the
+    // bottleneck. Every provider now gets a bounded shape that
+    // still meets every floor: 3 modules x 3 concepts (depth floor
+    // 3/6), 2 practice per concept (18) + 2 curveball = 20
+    // questions before any quiz/top-up. Terse fields keep the
+    // whole guide ~2,500 tokens, which a healthy provider lands
+    // in ~8-15s. Enrichment sections still arrive via /api/enrich.
+    const FAST_SHAPE_INSTRUCTION = `IMPORTANT — BOUNDED SHAPE (speed + completeness): the rules below OVERRIDE any larger size above. Exactly 3 modules with exactly 3 concepts each (9 concepts). Exactly 2 practice problems per concept (18 total), open-ended scenario/data free-response, no options, never True/False. Exactly 2 curveball questions. ${includeQuiz ? "Exactly 4 quiz questions, open-ended." : "No quiz questions."} No checkpoint, coreIdeas, or reasoningExample. Each concept explanation: 1-2 short sentences. Worked example: exactly 2 short steps with real topic numbers + unit. Common mistake and memory tip: one short sentence each. Practice/quiz/curveball rubric explanation: 1-2 short sentences. studyGuide Markdown under 700 characters. Summary 2 sentences. At most 8 key terms, at most 9 key concepts. Emit every REQUIRED schema field, including format on every module. Tight writing, no repetition — completeness comes from covering the topic, not from length.`;
+    const fastSystemPrompt = `${systemPrompt}\n\n${FAST_SHAPE_INSTRUCTION}`;
     /** The system prompt for one model: compact for Pollinations
-     *  (see above), full for every other provider. */
+     *  (see above), bounded fast shape for every other provider. */
     const systemPromptFor = (model: LanguageModel): string =>
-      isPollinationsModel(model) ? compactSystemPrompt : systemPrompt;
+      isPollinationsModel(model) ? compactSystemPrompt : fastSystemPrompt;
 
     const content: Array<
       | { type: "text"; text: string }
@@ -880,24 +892,37 @@ export async function POST(req: NextRequest) {
         }
       };
 
-      for (let i = 0; i < models.length; i++) {
+      // Dec 23 deep speed fix — HEDGED first attempts: the chain
+      // used to pay a hanging primary's full cap (Gemini 17-25s)
+      // before the backup even started. Now attempt 1 starts
+      // immediately; if it has not landed in HEDGE_MS, attempt 2
+      // (next provider) starts CONCURRENTLY and the first success
+      // wins, aborting the loser. Remaining models run
+      // sequentially as before. Worst case is bounded by the same
+      // wall clock; typical case is the faster of two providers.
+      const HEDGE_MS = 4000;
+      type AttemptOutcome = {
+        core: z.infer<typeof GenerateResultSchema> | null;
+        model: LanguageModel;
+        index: number;
+        err: unknown;
+        aborted: boolean;
+      };
+      const attemptFull = async (
+        i: number,
+        external: AbortSignal
+      ): Promise<AttemptOutcome> => {
         const model = models[i];
-        if (remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < MIN_REMAINING_MS)
-          break;
         const fullCapMs =
           i === 0 ? GENERATE_FIRST_ATTEMPT_MS : GENERATE_FULL_ATTEMPT_MS;
+        progress.emit({
+          type: "attempt-start",
+          attempt: i + 1,
+          totalAttempts: models.length,
+          model: modelLabel(model),
+          shape: "full",
+        });
         try {
-          // Pollinations gets the compact prompt (see above): a full
-          // prompt asks for more tokens than it will ever emit. The
-          // wrapper salvages a truncated response instead of failing
-          // the attempt (see lib/safeGenerate.ts).
-          progress.emit({
-            type: "attempt-start",
-            attempt: i + 1,
-            totalAttempts: models.length,
-            model: modelLabel(model),
-            shape: "full",
-          });
           const { object, salvaged } = await attemptWithService(
             "guide-generation",
             serviceTier,
@@ -908,17 +933,22 @@ export async function POST(req: NextRequest) {
                 zodSchema: GenerateResultSchema,
                 system: systemPromptFor(model),
                 messages: [{ role: "user", content }],
-                maxTokens: 8192,
+                maxTokens: 5120,
                 maxRetries: 0,
-                abortSignal: AbortSignal.timeout(
-                  attemptTimeoutMs(
-                    startedAt,
-                    GENERATE_WALL_CLOCK_MS,
-                    fullCapMs
-                  )
-                ),
+                abortSignal: AbortSignal.any([
+                  AbortSignal.timeout(
+                    attemptTimeoutMs(
+                      startedAt,
+                      GENERATE_WALL_CLOCK_MS,
+                      fullCapMs
+                    )
+                  ),
+                  external,
+                ]),
               }),
-            { isRetryable: isRetryableProviderError }
+            // Hedge loser aborted by us is not a provider failure:
+            // never feed it to the breaker/health record.
+            { isRetryable: (err) => !external.aborted && isRetryableProviderError(err) }
           );
           progress.emit({
             type: "attempt-succeeded",
@@ -927,35 +957,78 @@ export async function POST(req: NextRequest) {
             model: modelLabel(model),
             salvaged: salvaged ?? false,
           });
-          return { core: object, modelUsed: model, lastErr };
+          return { core: object, model, index: i, err: null, aborted: false };
         } catch (fullErr) {
-          lastErr = fullErr;
-          logError(
-            `[/api/generate] full-shape attempt failed (${modelLabel(model)}):`,
-            fullErr
-          );
-          progress.emit({
-            type: "attempt-failed",
-            attempt: i + 1,
-            totalAttempts: models.length,
-            model: modelLabel(model),
-            reason: isTimeoutError(fullErr)
-              ? "timeout"
-              : isOverloadedError(fullErr)
-                ? "overloaded"
-                : "error",
-          });
-          if (isTimeoutError(fullErr)) {
-            // Hanging, not just slow: a simplified retry on this
-            // model burned ~15s and timed out again in the 16:52
-            // outage, so move straight to the next provider.
-            continue;
+          const aborted = external.aborted;
+          if (!aborted) {
+            lastErr = fullErr;
+            logError(
+              `[/api/generate] full-shape attempt failed (${modelLabel(model)}):`,
+              fullErr
+            );
+            progress.emit({
+              type: "attempt-failed",
+              attempt: i + 1,
+              totalAttempts: models.length,
+              model: modelLabel(model),
+              reason: isTimeoutError(fullErr)
+                ? "timeout"
+                : isOverloadedError(fullErr)
+                  ? "overloaded"
+                  : "error",
+            });
           }
-          if (isRetryableProviderError(fullErr)) continue;
-          const simple = await trySimplified(model, i + 1);
-          if (simple.core)
-            return { core: simple.core, modelUsed: model, lastErr };
+          return { core: null, model, index: i, err: fullErr, aborted };
         }
+      };
+
+      let nextIndex = 0;
+      if (models.length > 0) {
+        const controllers = models.map(() => new AbortController());
+        const pending = new Map<number, Promise<AttemptOutcome>>();
+        const startAttempt = (i: number) => {
+          pending.set(i, attemptFull(i, controllers[i].signal));
+          nextIndex = Math.max(nextIndex, i + 1);
+        };
+        startAttempt(0);
+        let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+        if (models.length > 1) {
+          hedgeTimer = setTimeout(() => {
+            if (pending.size > 0) startAttempt(1);
+          }, HEDGE_MS);
+        }
+        while (pending.size > 0) {
+          const outcome = await Promise.race(pending.values());
+          pending.delete(outcome.index);
+          if (outcome.core) {
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            for (const c of controllers) c.abort();
+            return { core: outcome.core, modelUsed: outcome.model, lastErr };
+          }
+          if (
+            !outcome.aborted &&
+            !isTimeoutError(outcome.err) &&
+            !isRetryableProviderError(outcome.err)
+          ) {
+            const simple = await trySimplified(outcome.model, outcome.index + 1);
+            if (simple.core) {
+              if (hedgeTimer) clearTimeout(hedgeTimer);
+              for (const c of controllers) c.abort();
+              return { core: simple.core, modelUsed: outcome.model, lastErr };
+            }
+          }
+          // A failure frees a slot: start the next untried model
+          // immediately (still at most 2 concurrent).
+          if (
+            nextIndex < models.length &&
+            remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) >= MIN_REMAINING_MS
+          ) {
+            startAttempt(nextIndex);
+          } else if (hedgeTimer && pending.size === 0) {
+            clearTimeout(hedgeTimer);
+          }
+        }
+        if (hedgeTimer) clearTimeout(hedgeTimer);
       }
       return { core: null, modelUsed: null, lastErr };
     })();
@@ -1010,10 +1083,20 @@ export async function POST(req: NextRequest) {
     // announced as "Module 1 is ready"; the repair pass below
     // (qualityIssues now flags meta copy) fixes it and the final
     // guide replaces the honest generating state.
-    if (
+    // Dec 23 speed-3: a usable core is the finish line for this
+    // request. Repair (full-guide regeneration) and the in-route
+    // top-up used to run AFTER this point and block the `done`
+    // event for tens of seconds (preview totals 49/134/96s with
+    // Module 1 ready at 17-35s). Now: usable core -> partial +
+    // immediate done below; question top-up (retrying client loop
+    // -> /api/more-practice) and finishing sections (/api/enrich)
+    // run in the background on the client and merge in. Repair /
+    // in-route top-up only run when the core is NOT usable
+    // (meta copy / moderation), where shipping it would be wrong.
+    const usableCore =
       moduleOnePreviewReady(core) &&
-      moderateText(JSON.stringify(core), tier).ok
-    ) {
+      moderateText(JSON.stringify(core), tier).ok;
+    if (usableCore) {
       progress.emit({
         type: "partial-guide",
         guide: core,
@@ -1057,8 +1140,19 @@ export async function POST(req: NextRequest) {
     // repair there burns ~15s and never lands — see
     // lib/repairModel.ts, 2026-11-28 SPEED RULE).
     const repairModel = selectRepairModel(models, modelUsed);
+    // Dec 23 speed: a full-guide repair (15-20s) is the wrong tool
+    // when the ONLY problems are question counts — the top-up pass
+    // below fixes those in one small call. Repair only structural
+    // or quality problems.
+    const countOnlyProblems =
+      quality.length === 0 &&
+      missing.every((m) =>
+        /question|curveball|application questions/.test(m)
+      );
     if (
+      !usableCore &&
       problemCount > 0 &&
+      !countOnlyProblems &&
       repairModel &&
       Date.now() - startedAt < GENERATE_REPAIR_AFTER_MS
     ) {
@@ -1143,6 +1237,7 @@ export async function POST(req: NextRequest) {
     // When the pass cannot add enough, the guide still ships with
     // its honest questionNote below — never a fake count.
     if (
+      !usableCore &&
       missingGuideQuestionsForTest(core) > 0 &&
       remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) >= TOP_UP_MIN_REMAINING_MS
     ) {
@@ -1179,7 +1274,7 @@ export async function POST(req: NextRequest) {
           remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) < TOP_UP_MIN_REMAINING_MS
         )
           break;
-        const needed = Math.min(6, stillMissing + 2);
+        const needed = Math.min(8, stillMissing + 2);
         let placedInBatch = 0;
         const rotatedCandidates =
           topUpCandidates.length > 1

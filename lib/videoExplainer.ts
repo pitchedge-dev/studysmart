@@ -450,6 +450,21 @@ export function humanizeNarration(narration: string): string {
     [/utilize/gi, "use"],
     [/demonstrates/gi, "shows"],
     [/demonstrate/gi, "show"],
+    [/however,?/gi, "but"],
+    [/additionally,?/gi, "also"],
+    [/subsequently,?/gi, "then"],
+    [/approximately/gi, "about"],
+    [/numerous/gi, "many"],
+    [/assist/gi, "help"],
+    [/purchase/gi, "buy"],
+    [/require/gi, "need"],
+    [/obtain/gi, "get"],
+    [/observe/gi, "see"],
+    [/contains/gi, "has"],
+    [/it should be noted that/gi, ""],
+    [/due to the fact that/gi, "because"],
+    [/in the event that/gi, "if"],
+    [/a large number of/gi, "lots of"],
   ];
   for (const [pattern, replacement] of stiff) {
     out = replacePhrase(out, pattern, replacement);

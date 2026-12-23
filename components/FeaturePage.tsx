@@ -22,6 +22,10 @@ export default function FeaturePage({ h1, intro, bullets }: {
         <Link href="/features/battle-arena">Battle Arena</Link>
         <Link href="/features/music-studio">Music Studio</Link>
         <Link href="/features/graphing-calculator">Graphing Calculator</Link>
+        <Link href="/features/live-tutor">Live Tutor</Link>
+        <Link href="/features/memorize">Memorize</Link>
+        <Link href="/features/homework-help">Homework Help</Link>
+        <Link href="/schools">For Schools</Link>
         <Link href="/browse">Browse Guides</Link>
         <Link href="/about">Our Story</Link>
       </nav>

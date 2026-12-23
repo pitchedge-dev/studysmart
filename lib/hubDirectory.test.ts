@@ -1,0 +1,10 @@
+import assert from "node:assert";
+import {HUB_GROUPS,filterHub} from "./hubDirectory";
+const labels=HUB_GROUPS.flatMap(g=>g.items.map(i=>i.label));
+assert.strictEqual(new Set(labels).size,labels.length,"unique labels");
+assert.ok(labels.length>=20);
+for(const g of HUB_GROUPS)assert.ok(g.items.length<=6,g.id+" not claustrophobic");
+assert.ok(filterHub("flashcards")[0].items.some(i=>i.label==="Flashcards"));
+assert.ok(filterHub("timer").flatMap(g=>g.items).some(i=>i.label==="Focus Timer"));
+assert.strictEqual(filterHub("zzzz").length,0);
+console.log("hubDirectory PASS",labels.length);
