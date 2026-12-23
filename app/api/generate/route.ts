@@ -852,7 +852,9 @@ export async function POST(req: NextRequest) {
                   )
                 ),
               }),
-            { isRetryable: isRetryableProviderError }
+            // Hedge loser aborted by us is not a provider failure:
+            // never feed it to the breaker/health record.
+            { isRetryable: (err) => !external.aborted && isRetryableProviderError(err) }
           );
           progress.emit({
             type: "attempt-succeeded",
@@ -946,7 +948,9 @@ export async function POST(req: NextRequest) {
                   external,
                 ]),
               }),
-            { isRetryable: isRetryableProviderError }
+            // Hedge loser aborted by us is not a provider failure:
+            // never feed it to the breaker/health record.
+            { isRetryable: (err) => !external.aborted && isRetryableProviderError(err) }
           );
           progress.emit({
             type: "attempt-succeeded",
