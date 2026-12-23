@@ -498,6 +498,10 @@ export default function MascotWidget({
           canAdopt={isPetMaxed(shownStreak, egg.habitatTier)}
           collection={egg.adoptedSpeciesIds}
           onAdopt={onChoosePet}
+          onJumpToStudy={() => {
+            setHabitatOpen(false);
+            window.dispatchEvent(new Event("pet-jump-study"));
+          }}
           onClose={() => setHabitatOpen(false)}
         />
       )}

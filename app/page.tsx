@@ -1855,6 +1855,19 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Pet guide bubble: tap jumps from the habitat to studying.
+  useEffect(() => {
+    const jump = () => {
+      goToSection("generate");
+      window.setTimeout(() => {
+        document.getElementById("study-input")?.focus({ preventScroll: false });
+      }, 120);
+    };
+    window.addEventListener("pet-jump-study", jump);
+    return () => window.removeEventListener("pet-jump-study", jump);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Wave 25 Job C — dedupe window for IMPORT saves (the /import →
   // /?imported=guide|flashcards handoff below): when set, a guide
   // on this topic the user already saved inside the window is

@@ -13,6 +13,7 @@ import {
   type PetMood,
 } from "@/lib/petHabitat";
 import { petSpeciesById } from "@/lib/petSpecies";
+import { petGuideNextStep } from "@/lib/petGuide";
 
 const PetHabitat3D = dynamic(() => import("./PetHabitat3D"), {
   ssr: false,
@@ -44,6 +45,7 @@ export default function PetHabitat({
   canAdopt = false,
   collection = [],
   onAdopt,
+  onJumpToStudy,
   onClose,
 }: {
   speciesId: string;
@@ -62,6 +64,8 @@ export default function PetHabitat({
   canAdopt?: boolean;
   collection?: string[];
   onAdopt?: () => void;
+  /** Tap-the-bubble jump: close habitat, land on the study generator. */
+  onJumpToStudy?: () => void;
   onClose: () => void;
 }) {
   const species = petSpeciesById(speciesId);
@@ -70,6 +74,13 @@ export default function PetHabitat({
   const home = habitatTierInfo(habitatTier);
   const upgrade = nextHabitatUpgrade(habitatTier);
   const canAfford = upgrade ? xpBalance >= upgrade.costXp : false;
+  const guide = petGuideNextStep({ petName, speciesId, streak, mood, habitatTier, xpBalance, canAdopt });
+  const onGuideTap = () => {
+    if (guide.action === "adopt") onAdopt?.();
+    else if (guide.action === "upgrade") onUpgrade();
+    else if (onJumpToStudy) onJumpToStudy();
+    else onClose();
+  };
 
   return (
     <div
@@ -116,6 +127,23 @@ export default function PetHabitat({
           habitatTier={habitatTier}
           accessoryIds={accessoryIds}
         />
+        {/* Pet guide speech bubble: next step, tap jumps there. */}
+        <button
+          type="button"
+          onClick={onGuideTap}
+          aria-label={`${petName} says: ${guide.message} ${guide.cta}`}
+          className="group absolute left-3 top-3 max-w-[290px] animate-bounce text-left [animation-duration:2.6s] sm:left-6 sm:top-5"
+        >
+          <span className="relative block rounded-3xl bg-white px-4 py-3 shadow-lift ring-2 ring-brand-200 transition group-hover:scale-[1.03] dark:bg-ink-800">
+            <span className="block text-sm font-extrabold leading-snug text-ink-900 dark:text-white">
+              {species?.emoji} {guide.message}
+            </span>
+            <span className="mt-1 block text-xs font-extrabold text-brand-600 dark:text-brand-300">
+              {guide.cta}
+            </span>
+            <span className="absolute -bottom-2 left-10 h-4 w-4 rotate-45 bg-white ring-2 ring-brand-200 [clip-path:polygon(100%_0,100%_100%,0_100%)] dark:bg-ink-800" />
+          </span>
+        </button>
         <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink-900/55 px-3 py-1 text-[11px] font-bold text-white">
           Drag to look around · tap {petName} to say hi
         </p>
