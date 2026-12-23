@@ -65,7 +65,7 @@ export default function ThemePicker({
   if (variant === "panel") {
     return (
       <div className="space-y-2">
-        <p className="text-sm font-bold">Style</p>
+        <p className="text-sm font-bold">Customize colors</p>
         <p className="text-xs leading-relaxed text-ink-400">
           Pick a look for the whole site — it saves on this device
           {userId ? " and to your account" : ""}.
@@ -92,12 +92,13 @@ export default function ThemePicker({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label={`Site style: ${current.name}. Change style`}
-        title={`Style: ${current.name}`}
+        aria-label={`Customize colors: ${current.name}. Change colors`}
+        title={`Customize colors: ${current.name}`}
         aria-expanded={open}
-        className="inline-flex items-center justify-center gap-1.5 rounded-full border border-ink-200 bg-white p-2 text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
+        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border-2 border-brand-300 bg-brand-50 px-3 py-2 text-sm font-extrabold text-brand-700 shadow-sm transition hover:border-brand-500 hover:bg-brand-100"
       >
         <Palette className="h-4 w-4" />
+        <span>Colors</span>
         <span
           className="flex -space-x-1"
           aria-hidden
@@ -115,7 +116,7 @@ export default function ThemePicker({
       {open && (
         <div className="card animate-pop absolute right-0 z-50 mt-2 w-72 p-3 shadow-lift">
           <p className="px-1 pb-1 text-xs font-bold uppercase tracking-[0.14em] text-ink-400">
-            Site style
+            Customize colors
           </p>
           <div className="space-y-1.5">
             {STYLES.map((s) => (

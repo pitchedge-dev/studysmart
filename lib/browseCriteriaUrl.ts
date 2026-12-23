@@ -31,7 +31,7 @@ export const BROWSE_URL_SCHEMA: BrowseSchema = {
   duration: { type: "enum", values: ["quick", "medium", "deep"] },
   minQuestions: { type: "number", min: 0, max: 30, integer: true },
   verifiedOnly: { type: "boolean" },
-  sort: { type: "enum", values: ["popular", "recent", "questions"] },
+  sort: { type: "enum", values: ["popular", "recent", "questions", "title"] },
   vault: { type: "enum", values: ["public", "school"] },
 };
 

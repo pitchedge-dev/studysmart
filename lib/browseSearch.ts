@@ -60,6 +60,7 @@ export type BrowseRowLike = {
   published_at?: string | null;
   author_name: string;
   created_at: string;
+  subject_tag?: string | null;
 };
 
 export type BrowseSubjectId =
@@ -100,7 +101,7 @@ export type BrowseContentType = "guide" | "game";
 
 export type BrowseDurationId = "quick" | "medium" | "deep";
 
-export type BrowseSortId = "popular" | "recent" | "questions";
+export type BrowseSortId = "popular" | "recent" | "questions" | "title";
 
 export type BrowseCriteria = {
   query: string;
@@ -322,10 +323,9 @@ function containsPhrase(haystack: string, phrase: string): boolean {
 }
 
 export function browseSubjectOf(
-  course: string | null | undefined,
-  topicType: string | null | undefined
+  ...sources: Array<string | null | undefined>
 ): BrowseSubjectId | null {
-  for (const source of [course, topicType]) {
+  for (const source of sources) {
     const text = (source ?? "").toLowerCase().trim();
     if (!text) continue;
     for (const [subject, keywords] of SUBJECT_KEYWORDS) {
@@ -559,6 +559,7 @@ export function browseMetaOf(
   const guide = asRecord(row.guide);
   const title = browseTitleOf(row);
   const subject = browseSubjectOf(
+    row.subject_tag,
     row.course,
     asString(guide?.topicType) || null
   );
@@ -641,6 +642,9 @@ export function applyBrowseCriteria<T extends { meta: BrowseItemMeta }>(
       filtered.sort(
         (a, b) => b.meta.questionCount - a.meta.questionCount || byRecent(a, b)
       );
+      break;
+    case "title":
+      filtered.sort((a, b) => a.meta.title.localeCompare(b.meta.title) || byRecent(a, b));
       break;
     case "popular":
       filtered.sort(

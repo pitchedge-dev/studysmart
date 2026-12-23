@@ -1759,8 +1759,18 @@ export default function Home() {
   // in, the profile's saved style wins so the look follows the user.
   const [style, setStyle] = useState<StyleId>("indigo");
   useEffect(() => {
-    setStyle(getStyle());
-  }, []);
+    // Kids colors (Dec 23): elementary learners who never picked a
+    // style start in Kids Rainbow; an explicit choice always wins.
+    let saved: string | null = null;
+    try { saved = window.localStorage.getItem("studysmart-style"); } catch {}
+    if (!saved && (effectiveAgeTier === "early-elementary" || effectiveAgeTier === "upper-elementary")) {
+      applyStyle("kids", user?.id ?? null);
+      setStyle("kids");
+    } else {
+      setStyle(getStyle());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveAgeTier]);
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
@@ -5506,7 +5516,7 @@ export default function Home() {
                 userId={user?.id ?? null}
               />
             </span>
-            <div className="hidden shrink-0 xl:block">
+            <div className="shrink-0">
               <ThemePicker
                 style={style}
                 onStyleChange={setStyle}

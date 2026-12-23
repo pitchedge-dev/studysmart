@@ -113,6 +113,7 @@ export default function Browse({
     DEFAULT_BROWSE_CRITERIA
   );
   const [showFilters, setShowFilters] = useState(false);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   // School Vault tab (Wave 43 Job Q) + URL state (Job T): criteria
   // and the tab live in the URL so Back / a copied link restores
   // the exact view. Initialised from location.search on mount
@@ -264,14 +265,20 @@ export default function Browse({
       })),
     [items, creators, favoriteCounts, metaState]
   );
-  const visible = useMemo(
-    () => applyBrowseCriteria(withMeta, criteria),
-    [withMeta, criteria]
-  );
-  const criteriaActive = browseCriteriaActive(criteria) || queryInput !== "";
+  const visible = useMemo(() => {
+    const base = applyBrowseCriteria(withMeta, criteria);
+    return favoritesOnly ? base.filter((i) => favorites.has(i.row.id)) : base;
+  }, [withMeta, criteria, favoritesOnly, favorites]);
+  const subjectCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const i of withMeta) if (i.meta.subject) counts[i.meta.subject] = (counts[i.meta.subject] ?? 0) + 1;
+    return counts;
+  }, [withMeta]);
+  const criteriaActive = browseCriteriaActive(criteria) || queryInput !== "" || favoritesOnly;
 
   function clearAll() {
     setQueryInput("");
+    setFavoritesOnly(false);
     setCriteria(DEFAULT_BROWSE_CRITERIA);
   }
 
@@ -481,6 +488,42 @@ export default function Browse({
         )}
       </div>
 
+
+      {/* Quick subject chips with real counts (Kahoot/TPT pattern). */}
+      <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Quick subject filters">
+        <button type="button" onClick={() => updateCriteria({ subject: "all" })}
+          className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ring-inset transition ${criteria.subject === "all" ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300"}`}>
+          All ({items.length})
+        </button>
+        {BROWSE_SUBJECTS.filter((sub) => (subjectCounts[sub.id] ?? 0) > 0).map((sub) => (
+          <button key={sub.id} type="button" onClick={() => updateCriteria({ subject: criteria.subject === sub.id ? "all" : sub.id })}
+            aria-pressed={criteria.subject === sub.id}
+            className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ring-inset transition ${criteria.subject === sub.id ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300"}`}>
+            {sub.label} ({subjectCounts[sub.id]})
+          </button>
+        ))}
+        {user && (
+          <button type="button" onClick={() => setFavoritesOnly((v) => !v)} aria-pressed={favoritesOnly}
+            className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ring-inset transition ${favoritesOnly ? "bg-rose-500 text-white ring-rose-500" : "bg-white text-ink-700 ring-ink-200 hover:ring-rose-300"}`}>
+            ♥ My favorites ({favorites.size})
+          </button>
+        )}
+      </div>
+      {/* Active filter chips: remove one at a time. */}
+      {criteriaActive && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Active filters">
+          <span className="text-xs font-bold text-ink-400">Active:</span>
+          {criteria.subject !== "all" && <ActiveChip label={BROWSE_SUBJECTS.find((x) => x.id === criteria.subject)?.label ?? criteria.subject} onClear={() => updateCriteria({ subject: "all" })} />}
+          {criteria.level !== "all" && <ActiveChip label={BROWSE_LEVELS.find((x) => x.id === criteria.level)?.label ?? criteria.level} onClear={() => updateCriteria({ level: "all" })} />}
+          {criteria.contentType !== "all" && <ActiveChip label={criteria.contentType === "game" ? "Battle Arena games" : "Study guides"} onClear={() => updateCriteria({ contentType: "all" })} />}
+          {criteria.duration !== "all" && <ActiveChip label={criteria.duration} onClear={() => updateCriteria({ duration: "all" })} />}
+          {criteria.minQuestions > 0 && <ActiveChip label={`${criteria.minQuestions}+ questions`} onClear={() => updateCriteria({ minQuestions: 0 })} />}
+          {criteria.verifiedOnly && <ActiveChip label="Verified only" onClear={() => updateCriteria({ verifiedOnly: false })} />}
+          {favoritesOnly && <ActiveChip label="My favorites" onClear={() => setFavoritesOnly(false)} />}
+          {queryInput.trim() && <ActiveChip label={`“${queryInput.trim()}”`} onClear={() => setQueryInput("")} />}
+        </div>
+      )}
+
       {/* Filters: collapsed behind a toggle on phones, always shown
           from sm up (Chromebook included). */}
       <button
@@ -610,6 +653,7 @@ export default function Browse({
             </option>
             <option value="recent">Most Recent</option>
             <option value="questions">Most Questions</option>
+            <option value="title">Title A–Z</option>
           </select>
         </div>
       </div>
@@ -890,5 +934,16 @@ export default function Browse({
         </>
       )}
     </div>
+  );
+}
+
+function ActiveChip({ label, onClear }: { label: string; onClear: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-200">
+      {label}
+      <button type="button" onClick={onClear} aria-label={`Remove filter ${label}`} className="rounded-full p-0.5 hover:bg-brand-100">
+        <X className="h-3 w-3" />
+      </button>
+    </span>
   );
 }
