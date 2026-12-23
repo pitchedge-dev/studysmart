@@ -852,9 +852,7 @@ export async function POST(req: NextRequest) {
                   )
                 ),
               }),
-            // Hedge loser aborted by us is not a provider failure:
-            // never feed it to the breaker/health record.
-            { isRetryable: (err) => !external.aborted && isRetryableProviderError(err) }
+            { isRetryable: isRetryableProviderError }
           );
           progress.emit({
             type: "attempt-succeeded",
