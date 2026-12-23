@@ -37,9 +37,21 @@ assert.ok(cleanTopicForImage("x".repeat(200)).length <= 80);
 assert.equal(needsAutoImage(null), true);
 assert.equal(needsAutoImage("data:image/svg+xml;utf8,%3Csvg"), true);
 assert.equal(needsAutoImage(a), false);
-assert.ok(a.includes("&v=3"), "v3 marker");
+assert.ok(a.includes("&v=4"), "v4 marker");
 assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true"), true, "stale v1 re-derives");
 assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true&v=2"), true, "stale v2 (no subject scene) re-derives");
+assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true&v=3"), true, "stale v3 (seed collision) re-derives");
+
+// Regression (Dec 23 preview): math card showed photosynthesis bee.
+// Distinct topics must get distinct prompt AND distinct seed.
+const mathUrl = autoImageUrl({ title: "Linear and Exponential Functions", subject: "Math", kind: "guide" });
+const photoUrl = autoImageUrl({ title: "Photosynthesis", subject: "Science", kind: "guide" });
+assert.notEqual(mathUrl, photoUrl, "math vs photosynthesis URLs differ");
+const seedOf = (u: string) => new URL(u).searchParams.get("seed");
+assert.notEqual(seedOf(mathUrl), seedOf(photoUrl), "math vs photosynthesis seeds differ");
+assert.ok(decodeURIComponent(mathUrl).includes("exponential curve"), "math prompt has graph scene");
+assert.ok(decodeURIComponent(photoUrl).includes("green leaves"), "photosynthesis prompt has leaf scene");
+assert.ok(!decodeURIComponent(mathUrl).includes("leaves"), "math prompt has no photosynthesis scene");
 
 // User cover wins; stored AI next; lazy derivation for old rows
 assert.equal(isUserCover("data:image/jpeg;base64,abc"), true);
@@ -49,7 +61,8 @@ assert.equal(
   "data:image/jpeg;base64,abc",
   "user-chosen cover wins"
 );
-assert.equal(resolveItemImage({ title: "Cells", storedCover: a }), a);
+assert.equal(resolveItemImage({ title: "The Water Cycle", subject: "Science", kind: "guide", storedCover: a }), a, "matching stored cover trusted");
+assert.notEqual(resolveItemImage({ title: "Linear and Exponential Functions", subject: "Math", storedCover: photoUrl }), photoUrl, "wrong-topic stored cover ignored");
 assert.notEqual(
   resolveItemImage({ title: "Cells", subject: "Science", storedCover: "https://image.pollinations.ai/prompt/old?seed=1" }),
   "https://image.pollinations.ai/prompt/old?seed=1",

@@ -57,11 +57,17 @@ export default function AutoCover({
   className?: string;
 }) {
   const isAi = src.startsWith("https://image.pollinations.ai/");
-  const [ready, setReady] = useState(!isAi || loaded.has(src));
+  // Track WHICH src finished loading, never a bare boolean: if the
+  // src prop changes (list reuse/filtering), the previous item's
+  // image must not stay swapped in on the new item's card.
+  const [readySrc, setReadySrc] = useState<string | null>(
+    !isAi || loaded.has(src) ? src : null
+  );
+  const ready = readySrc === src;
 
   useEffect(() => {
     if (!isAi || loaded.has(src)) {
-      setReady(true);
+      setReadySrc(src);
       return;
     }
     let cancelled = false;
@@ -69,7 +75,7 @@ export default function AutoCover({
     const tryLoad = (attemptNo: number) => {
       void enqueueLoad(src).then((ok) => {
         if (cancelled) return;
-        if (ok) setReady(true);
+        if (ok) setReadySrc(src);
         else if (attemptNo < 5) {
           // 402: free tier is 1 generation / 45s per network. Back
           // off past that window and rejoin the back of the queue;
@@ -94,7 +100,7 @@ export default function AutoCover({
         src={ready ? src : fallbackSrc}
         alt={alt}
         loading="lazy"
-        onError={() => setReady(false)}
+        onError={() => setReadySrc(null)}
         className="absolute inset-0 h-full w-full origin-top scale-[1.12] object-cover opacity-90"
       />
     </div>

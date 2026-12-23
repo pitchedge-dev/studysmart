@@ -32,9 +32,9 @@ set cover_image_url =
     ' ', '%20'
   ) ||
   '?width=384&height=256&seed=' ||
-  (abs(hashtext(kind || ':' || lower(topic))) % 100000)::text ||
-  '&nologo=true&v=3'
+  (abs(hashtext(kind || ':' || lower(topic))) % 1000000)::text ||
+  '&nologo=true&v=4'
 where cover_image_url is null
    or cover_image_url like 'data:image/svg%'
    or (cover_image_url like 'https://image.pollinations.ai/%'
-       and cover_image_url not like '%&v=3%');
+       and cover_image_url not like '%&v=4%');
