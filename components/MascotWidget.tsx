@@ -8,12 +8,18 @@ import {
   MASCOT_ACCESSORIES,
   STREAK_SHIELD_COST_XP,
 } from "@/lib/mascot";
+import Avatar from "@/components/Avatar";
+import PetHabitat from "@/components/PetHabitat";
+import { isPetMaxed, nextHabitatUpgrade, petMoodFor, PET_MOOD_LABEL } from "@/lib/petHabitat";
+import { petSpeciesById } from "@/lib/petSpecies";
 import {
   addShieldToEgg,
   attachAccessory,
   isPetEggDead,
   mascotDisplayName,
   nameEgg,
+  needsPetChoice,
+  upgradeHabitat,
   namePet,
   type PetEggState,
 } from "@/lib/petEgg";
@@ -60,6 +66,8 @@ export default function MascotWidget({
   todayKey,
   egg,
   onEggChange,
+  onChoosePet,
+  accuracyPct,
   displayStreak,
   userId,
 }: {
@@ -73,6 +81,10 @@ export default function MascotWidget({
   /** The account's one egg (Wave 34). Omit for the legacy shop path. */
   egg?: PetEggState | null;
   onEggChange?: (next: PetEggState) => void;
+  /** Reopen the hatch pet chooser (Dec 23). */
+  onChoosePet?: () => void;
+  /** Overall question % across everything; drives pet mood. */
+  accuracyPct?: number | null;
   /** Shield-aware streak (computeProtectedStreak). Falls back to `streak`. */
   displayStreak?: number;
 }) {
@@ -84,6 +96,12 @@ export default function MascotWidget({
     setNote(null);
   }, [userId]);
   const [celebrating, setCelebrating] = useState(false);
+  const [habitatOpen, setHabitatOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setHabitatOpen(true);
+    window.addEventListener("pet-habitat-open", open);
+    return () => window.removeEventListener("pet-habitat-open", open);
+  }, []);
   const [note, setNote] = useState<string | null>(null);
   const [eggNameInput, setEggNameInput] = useState(egg?.eggName ?? "");
   const [petNameInput, setPetNameInput] = useState(egg?.petName ?? "");
@@ -202,6 +220,32 @@ export default function MascotWidget({
     setNote("Mascot woken up! Your streak is protected for today — study today to keep it going.");
   }
 
+  function onUpgradeHabitat() {
+    if (!egg || !onEggChange || !userId) return;
+    const upgrade = nextHabitatUpgrade(egg.habitatTier);
+    if (!upgrade) return;
+    const nextShop = spendXp(shop, upgrade.costXp, xp, userId);
+    if (!nextShop) {
+      setNote(`Upgrading to ${upgrade.next.label} costs ${upgrade.costXp} XP — keep studying to earn it.`);
+      return;
+    }
+    const nextEgg = upgradeHabitat(egg);
+    if (!nextEgg) return;
+    setShop(nextShop);
+    onEggChange(nextEgg);
+    setNote(`Habitat upgraded to ${upgrade.next.label}!`);
+  }
+
+  function onBuyPetAccessory(id: string, cost: number) {
+    if (!egg || !onEggChange || !userId) return;
+    if (egg.accessoryIds.includes(id)) return;
+    const nextShop = spendXp(shop, cost, xp, userId);
+    if (!nextShop) { setNote(`That accessory costs ${cost} XP — keep studying!`); return; }
+    setShop(nextShop);
+    onEggChange({ ...egg, accessoryIds: [...egg.accessoryIds, id] });
+    setNote("Accessory unlocked and equipped!");
+  }
+
   function onSaveEggName() {
     if (!egg || !onEggChange) return;
     const nextEgg = nameEgg(egg, eggNameInput);
@@ -229,8 +273,12 @@ export default function MascotWidget({
   return (
     <div className="card p-4 sm:p-5">
       <div className="flex items-start gap-4">
-        <div
-          className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-brand-50 text-5xl ring-2 ring-brand-100 transition-transform ${
+        <button
+          type="button"
+          disabled={!egg?.petSpeciesId || dead}
+          onClick={() => setHabitatOpen(true)}
+          title={egg?.petSpeciesId ? `Visit ${displayName}'s habitat` : undefined}
+          className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-brand-50 text-5xl ring-2 ring-brand-100 transition-transform ${egg?.petSpeciesId && !dead ? "cursor-pointer hover:scale-105" : "cursor-default"} ${
             celebrating ? "animate-bounce" : ""
           } ${sleepy && !dead ? "opacity-60 grayscale" : ""} ${dead ? "opacity-60 grayscale" : ""}`}
           role="img"
@@ -240,8 +288,14 @@ export default function MascotWidget({
               : `Your mascot, ${displayName}, a ${tier.tier}`
           }
         >
-          {dead ? "💀" : tier.emoji}
-        </div>
+          {dead ? (
+            "💀"
+          ) : egg?.petSpeciesId ? (
+            <Avatar displayName={displayName} avatarChoice={egg.petSpeciesId} size={72} />
+          ) : (
+            tier.emoji
+          )}
+        </button>
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2 text-base font-extrabold tracking-tight text-ink-900">
             {equipped ? `${equipped.emoji} ` : ""}
@@ -283,6 +337,22 @@ export default function MascotWidget({
             <p className="mt-1 text-xs font-semibold text-ink-400">
               Hatched {egg.hatchedAt} after a 1-day streak — same egg since {egg.createdAt}.
             </p>
+          )}
+          {eggActive && egg && egg.petSpeciesId && !dead && (
+            <p className="mt-1 text-xs font-semibold text-ink-400">
+              {petSpeciesById(egg.petSpeciesId)?.emoji}{" "}
+              {petSpeciesById(egg.petSpeciesId)?.label} — your logo everywhere.
+            </p>
+          )}
+          {eggActive && egg && egg.petSpeciesId && !dead && (
+            <button type="button" onClick={() => setHabitatOpen(true)} className="btn-primary mt-2 text-xs">
+              🏡 Visit {displayName}&rsquo;s habitat
+            </button>
+          )}
+          {eggActive && egg && needsPetChoice(egg) && onChoosePet && (
+            <button type="button" onClick={onChoosePet} className="btn-primary mt-2 text-xs">
+              <Sparkles className="h-4 w-4" /> Choose your pet — it becomes your logo
+            </button>
           )}
           {eggActive && egg && !egg.hatched && !dead && (
             <p className="mt-1 text-xs font-semibold text-ink-400">
@@ -411,6 +481,26 @@ export default function MascotWidget({
           })}
         </div>
       </details>
+      {habitatOpen && egg?.petSpeciesId && !dead && (
+        <PetHabitat
+          speciesId={egg.petSpeciesId}
+          petName={displayName}
+          streak={shownStreak}
+          totalXp={xp}
+          mood={petMoodFor(accuracyPct ?? null, sleepy)}
+          accuracyPct={accuracyPct ?? null}
+          habitatTier={egg.habitatTier}
+          accessoryIds={egg.accessoryIds}
+          xpBalance={balance}
+          onUpgrade={onUpgradeHabitat}
+          ownedAccessoryIds={egg.accessoryIds}
+          onBuyAccessory={onBuyPetAccessory}
+          canAdopt={isPetMaxed(shownStreak, egg.habitatTier)}
+          collection={egg.adoptedSpeciesIds}
+          onAdopt={onChoosePet}
+          onClose={() => setHabitatOpen(false)}
+        />
+      )}
     </div>
   );
 }

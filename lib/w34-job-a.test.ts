@@ -226,44 +226,13 @@ async function main(): Promise<void> {
     assert.equal(isPetEggDead(checked), false);
   }
 
-  // --- 7. Three days of inactivity kills egg AND pet ---------------------
-  const stalePet: PetEggState = {
-    ...hatched,
-    lastActiveDate: day(3),
-  };
-  const deadPet = applyPetEggDailyCheck(stalePet, { streak: 0, today: TODAY });
-  assert.equal(isPetEggDead(deadPet), true);
-  assert.equal(deadPet.diedAt, TODAY);
-  assert.equal(deadPet.petDiedAt, TODAY, "the pet dies with the egg");
-  assert.equal(
-    deadPet.deathEmailStatus,
-    "pending",
-    "a pet death queues the email as pending"
-  );
-  assert.equal(deadPet.hatched, true, "it stays hatched — it died as a pet");
-
-  // An unhatched egg dies too, but there is no pet, so no pet email.
-  const staleEgg: PetEggState = { ...egg, lastActiveDate: day(3) };
-  const deadEgg = applyPetEggDailyCheck(staleEgg, { streak: 0, today: TODAY });
-  assert.equal(isPetEggDead(deadEgg), true);
-  assert.equal(deadEgg.diedAt, TODAY);
-  assert.equal(deadEgg.petDiedAt, null, "never hatched — no pet died");
-  assert.equal(deadEgg.deathEmailStatus, "none");
-
-  // Death is terminal: no revival, no replacement egg.
-  assert.equal(recordEggActivity(deadPet, TODAY), null);
-  assert.strictEqual(
-    applyPetEggDailyCheck(deadPet, { streak: 5, today: TODAY }),
-    deadPet
-  );
-  assert.strictEqual(
-    ensurePetEgg(deadPet, "egg-new", TODAY),
-    deadPet,
-    "a dead egg is never replaced"
-  );
-  assert.equal(attachAccessory(deadPet, "cap"), null);
-  assert.equal(addShieldToEgg(deadPet), null);
-  assert.equal(nameEgg(deadPet, "New"), null);
+  // --- 7. Lives forever (Dec 23 spec): inactivity never kills -------
+  const stalePet: PetEggState = { ...hatched, lastActiveDate: day(30) };
+  const stillAlive = applyPetEggDailyCheck(stalePet, { streak: 0, today: TODAY });
+  assert.equal(isPetEggDead(stillAlive), false, "pet lives forever, only ages");
+  assert.equal(stillAlive.diedAt, null);
+  const staleEgg: PetEggState = { ...egg, lastActiveDate: day(30) };
+  assert.equal(isPetEggDead(applyPetEggDailyCheck(staleEgg, { streak: 0, today: TODAY })), false);
 
   // --- 8. Naming persists and is shown -----------------------------------
   assert.equal(eggDisplayName(egg), "Your egg");

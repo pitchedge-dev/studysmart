@@ -1,7 +1,7 @@
 /**
  * Custom avatars — built-in choices only, no photo upload.
  *
- * Fourteen stylised faces, each a stable string id rendered as an
+ * Twenty-five stylised faces, each a stable string id rendered as an
  * inline SVG by components/Avatar.tsx. Nothing here needs the network
  * and nothing here touches the database: the choice is stored on
  * profiles.avatar_choice (migration 0034) and the app layer only ever
@@ -206,6 +206,18 @@ export const AVATAR_CHOICES: readonly AvatarChoice[] = [
     extra: "horn",
     nose: "#DB2777",
   },
+
+  { id: "bear", label: "Bear", bg: "#FEF3C7", face: "#92400E", earColor: "#451A03", ears: "round", muzzle: "#FDE68A", extra: "none", nose: "#451A03" },
+  { id: "rabbit", label: "Rabbit", bg: "#FCE7F3", face: "#F9A8D4", earColor: "#EC4899", ears: "pointy", muzzle: "#FFF1F2", extra: "none", nose: "#DB2777" },
+  { id: "turtle", label: "Turtle", bg: "#DCFCE7", face: "#4ADE80", earColor: "#166534", ears: "none", muzzle: "#BBF7D0", extra: "none", nose: "#166534" },
+  { id: "elephant", label: "Elephant", bg: "#E0E7FF", face: "#94A3B8", earColor: "#64748B", ears: "floppy", muzzle: "#CBD5E1", extra: "none", nose: "#475569" },
+  { id: "giraffe", label: "Giraffe", bg: "#FEF9C3", face: "#FACC15", earColor: "#A16207", ears: "round", muzzle: "#FEF08A", extra: "none", nose: "#854D0E" },
+  { id: "zebra", label: "Zebra", bg: "#F3F4F6", face: "#F9FAFB", earColor: "#111827", ears: "pointy", muzzle: "#E5E7EB", extra: "stripes", nose: "#111827" },
+  { id: "hippo", label: "Hippo", bg: "#EDE9FE", face: "#A78BFA", earColor: "#6D28D9", ears: "round", muzzle: "#DDD6FE", extra: "none", nose: "#5B21B6" },
+  { id: "deer", label: "Deer", bg: "#FFEDD5", face: "#D97706", earColor: "#92400E", ears: "pointy", muzzle: "#FEF3C7", extra: "none", nose: "#78350F" },
+  { id: "raccoon", label: "Raccoon", bg: "#E5E7EB", face: "#9CA3AF", earColor: "#374151", ears: "pointy", muzzle: "#F3F4F6", extra: "mask", nose: "#111827" },
+  { id: "sheep", label: "Sheep", bg: "#F0FDF4", face: "#FDE68A", earColor: "#F9FAFB", ears: "floppy", muzzle: "#FFFBEB", extra: "mane", nose: "#92400E" },
+  { id: "hamster", label: "Hamster", bg: "#FFF7ED", face: "#FDBA74", earColor: "#EA580C", ears: "round", muzzle: "#FFEDD5", extra: "none", nose: "#C2410C" },
 ];
 
 /** The shipped ids, in picker order. */

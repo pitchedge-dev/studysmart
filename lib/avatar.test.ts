@@ -20,7 +20,7 @@ import {
 // ---------------------------------------------------------------------------
 // The shipped set
 // ---------------------------------------------------------------------------
-assert.equal(AVATAR_IDS.length, 14, "14 built-in avatar choices ship");
+assert.equal(AVATAR_IDS.length, 25, "25 built-in avatar choices ship (25 pets)");
 assert.deepEqual(
   [...AVATAR_IDS],
   [
@@ -37,7 +37,7 @@ assert.deepEqual(
     "tiger",
     "monkey",
     "alien",
-    "unicorn",
+    "unicorn","bear","rabbit","turtle","elephant","giraffe","zebra","hippo","deer","raccoon","sheep","hamster",
   ],
   "ids are stable and in picker order"
 );

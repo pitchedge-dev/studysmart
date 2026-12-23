@@ -21,6 +21,7 @@
  */
 
 import { getSupabase } from "./supabase";
+import { isValidPetSpecies } from "./petSpecies";
 import {
   createPetEgg,
   isValidDateKey,
@@ -103,6 +104,17 @@ export function parsePetEgg(raw: string | null): PetEggState | null {
       petName:
         typeof parsed.petName === "string" && parsed.petName ? parsed.petName : null,
       hatched: parsed.hatched === true,
+      petSpeciesId: isValidPetSpecies(parsed.petSpeciesId)
+        ? (parsed.petSpeciesId as string)
+        : null,
+      habitatTier:
+        typeof parsed.habitatTier === "number" &&
+        Number.isFinite(parsed.habitatTier)
+          ? Math.min(6, Math.max(0, Math.floor(parsed.habitatTier)))
+          : 0,
+      adoptedSpeciesIds: Array.isArray(parsed.adoptedSpeciesIds)
+        ? parsed.adoptedSpeciesIds.filter((id) => isValidPetSpecies(id))
+        : [],
       hatchedAt:
         typeof parsed.hatchedAt === "string" && parsed.hatchedAt
           ? parsed.hatchedAt
@@ -220,5 +232,39 @@ export async function syncPetEggToSupabase(
     if (error) throw error;
   } catch {
     // Table missing / RLS / offline — local state is the source of truth.
+  }
+}
+
+/**
+ * Mirror the chosen pet to the server so it is the user's logo on
+ * every device and to everyone else: profiles.avatar_choice is what
+ * the shared Avatar component reads in Arena / Friends / chats /
+ * profile, and study_mascots.pet_species (migration 0084) records it
+ * on the mascot row. Best-effort and separate from the main egg sync
+ * so a missing column can never break that sync; local state is the
+ * source of truth on this device.
+ */
+export async function syncPetChoiceToSupabase(
+  userId: string | null,
+  speciesId: string
+): Promise<void> {
+  if (!userId || !isValidPetSpecies(speciesId)) return;
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from("profiles")
+      .update({ avatar_choice: speciesId })
+      .eq("user_id", userId);
+  } catch {
+    // Offline / RLS — the local choice still shows on this device.
+  }
+  try {
+    await sb
+      .from("study_mascots")
+      .update({ pet_species: speciesId })
+      .eq("user_id", userId);
+  } catch {
+    // Migration 0084 not applied yet — profiles mirror above is live.
   }
 }

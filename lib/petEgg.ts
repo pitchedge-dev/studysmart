@@ -43,6 +43,8 @@
  */
 
 import { MASCOT_ACCESSORIES } from "./mascot";
+import { isValidPetSpecies } from "./petSpecies";
+import { MAX_HABITAT_TIER } from "./petHabitat";
 
 /** Streak days needed for the egg to hatch into the pet. */
 export const PET_EGG_HATCH_STREAK_DAYS = 1;
@@ -66,6 +68,15 @@ export type PetEggState = {
   petName: string | null;
   hatched: boolean;
   hatchedAt: string | null;
+  /** Species chosen at hatch (Dec 23) — becomes the user's logo
+   *  everywhere via profiles.avatar_choice. Null until chosen;
+   *  once chosen it never changes (accessories change the look,
+   *  not the pet). */
+  petSpeciesId: string | null;
+  /** Habitat upgrade tier 0–4 (lib/petHabitat.ts), bought with XP. */
+  habitatTier: number;
+  /** Extra pets adopted after maxing out (species ids). */
+  adoptedSpeciesIds: string[];
   /** Accessory ids attached to THIS egg (see lib/mascot.ts). */
   accessoryIds: string[];
   /** Streak freezes owned. Spent by computeProtectedStreak, never by a button alone. */
@@ -126,6 +137,9 @@ export function createPetEgg(eggId: string, today: string): PetEggState {
     petName: null,
     hatched: false,
     hatchedAt: null,
+    petSpeciesId: null,
+    habitatTier: 0,
+    adoptedSpeciesIds: [],
     accessoryIds: [],
     shieldsOwned: 0,
     shieldedDates: [],
@@ -270,16 +284,8 @@ export function applyPetEggDailyCheck(
 ): PetEggState {
   if (isPetEggDead(state)) return state;
   if (!isValidDateKey(check.today)) return state;
-  const last = state.lastActiveDate;
-  if (last && daysBetween(last, check.today) >= PET_EGG_DEATH_INACTIVE_DAYS) {
-    const died: PetEggState = {
-      ...state,
-      diedAt: check.today,
-      petDiedAt: state.hatched ? check.today : null,
-      deathEmailStatus: state.hatched ? "pending" : "none",
-    };
-    return died;
-  }
+  // Lives forever (Aarav Dec 23): the pet only ages — inactivity
+  // makes it sleepy, never dead. No death, ever.
   if (!state.hatched && check.streak >= PET_EGG_HATCH_STREAK_DAYS) {
     return { ...state, hatched: true, hatchedAt: check.today };
   }
@@ -364,4 +370,51 @@ export function computeProtectedStreak(
     i = j - 1; // the loop's i++ lands on the study/shielded day at j
   }
   return { streak, shieldsOwned: shields, shieldedDates: [...shielded] };
+}
+
+/** True when the egg has hatched but no pet species is chosen yet —
+ *  the hatch-moment chooser shows exactly then (including accounts
+ *  that hatched before species choice existed). */
+export function needsPetChoice(state: PetEggState): boolean {
+  return state.hatched && !state.petSpeciesId && !isPetEggDead(state);
+}
+
+/**
+ * Choose the pet species at hatch. Permanent by design ("that logo
+ * will stay your logo"): returns null when the egg is dead, not yet
+ * hatched, the species is not a real one, or a species was already
+ * chosen — the choice is never silently overwritten.
+ */
+export function choosePetSpecies(
+  state: PetEggState,
+  speciesId: string
+): PetEggState | null {
+  if (isPetEggDead(state)) return null;
+  if (!state.hatched) return null;
+  if (state.petSpeciesId) return null;
+  if (!isValidPetSpecies(speciesId)) return null;
+  return { ...state, petSpeciesId: speciesId };
+}
+
+/** Upgrade the habitat one tier (XP spend is the caller's ledger —
+ *  lib/shopStore.ts spendXp, same as shields). Null when dead,
+ *  unhatched, or already at the top tier. */
+export function upgradeHabitat(state: PetEggState): PetEggState | null {
+  if (isPetEggDead(state) || !state.hatched) return null;
+  if (state.habitatTier >= MAX_HABITAT_TIER) return null;
+  return { ...state, habitatTier: state.habitatTier + 1 };
+}
+
+/** Adopt another pet after maxing out. The new pet becomes the
+ *  active logo; the old pet stays in the collection forever. */
+export function adoptAnotherPet(state: PetEggState, speciesId: string): PetEggState | null {
+  if (!state.hatched || !state.petSpeciesId) return null;
+  if (!isValidPetSpecies(speciesId)) return null;
+  if (speciesId === state.petSpeciesId || state.adoptedSpeciesIds.includes(speciesId)) return null;
+  return {
+    ...state,
+    adoptedSpeciesIds: [...state.adoptedSpeciesIds, state.petSpeciesId],
+    petSpeciesId: speciesId,
+    habitatTier: 0,
+  };
 }

@@ -55,7 +55,11 @@ import {
 import { clearGuestActivity, isStudyDay, useActivity } from "@/lib/activity";
 import {
   applyPetEggDailyCheck,
+  adoptAnotherPet,
+  choosePetSpecies,
   computeProtectedStreak,
+  namePet,
+  needsPetChoice,
   eggDisplayName,
   isPetEggDead,
   petDisplayName,
@@ -66,6 +70,7 @@ import {
   clearGuestPetEgg,
   ensurePetEggForUser,
   savePetEgg,
+  syncPetChoiceToSupabase,
   syncPetEggToSupabase,
 } from "@/lib/petEggStore";
 import { notifyPetDeath } from "@/lib/petDeathNotify";
@@ -374,6 +379,9 @@ import { CallParentButton, useFamilyStatus } from "@/components/FamilyCall";
 import { hiddenSectionsForPermissions } from "@/lib/familyPortal";
 import VideoResearchHub from "@/components/VideoResearchHub";
 import MascotWidget from "@/components/MascotWidget";
+import PetChoiceModal from "@/components/PetChoiceModal";
+import { isPetMaxed } from "@/lib/petHabitat";
+import Avatar from "@/components/Avatar";
 import PanicMode from "@/components/PanicMode";
 import SyllabusScanner from "@/components/SyllabusScanner";
 import VideoStudio from "@/components/VideoStudio";
@@ -1560,6 +1568,11 @@ export default function Home() {
   // the egg). Legacy shop shields / accessories are adopted at creation
   // only, never on later loads — see lib/petEggStore.ts.
   const [petEgg, setPetEgg] = useState<PetEggState | null>(null);
+  // Hatch-moment pet chooser (Dec 23): "choose later" hides it for
+  // this session only — it returns next visit until a pet is chosen,
+  // and the Mascot widget keeps a Choose button meanwhile.
+  const [petChoiceDismissed, setPetChoiceDismissed] = useState(false);
+  const [adoptRequested, setAdoptRequested] = useState(false);
 
   const handlePetEggChange = useCallback(
     (next: PetEggState) => {
@@ -1569,6 +1582,29 @@ export default function Home() {
       void syncPetEggToSupabase(userId, next);
     },
     [user?.id]
+  );
+
+  // The chosen pet becomes the user's logo everywhere: egg state +
+  // profiles.avatar_choice (read by the shared Avatar in header,
+  // profile, Arena, Friends, chats). Permanent — choosePetSpecies
+  // refuses a second choice.
+  const handleChoosePet = useCallback(
+    (speciesId: string, petName: string) => {
+      if (!petEgg) return;
+      let next = petEgg.petSpeciesId
+        ? isPetMaxed(protectedStreak.streak, petEgg.habitatTier)
+          ? adoptAnotherPet(petEgg, speciesId)
+          : null
+        : choosePetSpecies(petEgg, speciesId);
+      if (!next) return;
+      if (petName.trim()) next = namePet(next, petName) ?? next;
+      handlePetEggChange(next);
+      void syncPetChoiceToSupabase(user?.id ?? null, speciesId);
+      setPetChoiceDismissed(false);
+      setAdoptRequested(false);
+      setCelebration("Your pet is now your logo everywhere — header, Arena, Friends!");
+    },
+    [petEgg, handlePetEggChange, user?.id]
   );
 
   useEffect(() => {
@@ -5541,7 +5577,15 @@ export default function Home() {
               onClick={openSignIn}
               className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700"
             >
-              <User className="h-3.5 w-3.5" />
+              {user && (petEgg?.petSpeciesId || profile?.avatar_choice) ? (
+                <Avatar
+                  displayName={profile?.display_name ?? "Account"}
+                  avatarChoice={petEgg?.petSpeciesId ?? profile?.avatar_choice}
+                  size={22}
+                />
+              ) : (
+                <User className="h-3.5 w-3.5" />
+              )}
               <span className="max-w-20 truncate" title={user ? (profile?.display_name ?? "Account") : "Sign in"}>
                 {user ? (profile?.display_name ?? "Account") : "Sign in"}
               </span>
@@ -6274,6 +6318,14 @@ export default function Home() {
             todayKey={todayKey()}
             egg={petEgg}
             onEggChange={handlePetEggChange}
+            onChoosePet={() => { setAdoptRequested(true); setPetChoiceDismissed(false); }}
+            accuracyPct={(() => {
+              let answered = 0, correct = 0;
+              for (const d of Object.values(activity.state.days)) {
+                answered += d.questionsAnswered; correct += d.questionsCorrect;
+              }
+              return answered > 0 ? Math.round((correct / answered) * 100) : null;
+            })()}
             displayStreak={protectedStreak.streak}
           />
           <div id="syllabus-scanner">
@@ -6284,6 +6336,29 @@ export default function Home() {
             />
           </div>
         </div>
+      )}
+
+      {user && petEgg?.petSpeciesId && (
+        <button
+          type="button"
+          aria-label="Open your pet's habitat"
+          title="Your pet's habitat"
+          onClick={() => {
+            goToSection("generate");
+            window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 60);
+          }}
+          className="fixed bottom-5 left-5 z-40 flex h-14 items-center gap-2 rounded-full bg-white px-3 text-sm font-extrabold text-ink-900 shadow-lift ring-2 ring-brand-200 transition hover:scale-105 dark:bg-ink-800 dark:text-white"
+        >
+          <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} />
+          <span className="hidden sm:inline">{petEgg.petName ?? "My pet"}</span>
+        </button>
+      )}
+      {user && petEgg && (needsPetChoice(petEgg) || (adoptRequested && isPetMaxed(protectedStreak.streak, petEgg.habitatTier))) && !petChoiceDismissed && (
+        <PetChoiceModal
+          eggName={petEgg.eggName}
+          onChoose={handleChoosePet}
+          onLater={() => setPetChoiceDismissed(true)}
+        />
       )}
 
       {/* Create / Input view */}
