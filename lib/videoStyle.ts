@@ -468,6 +468,11 @@ export function captionAtElapsed(scene: ExplainerScene, elapsedSeconds: number):
 // sound-off, no blank first frame).
 // ---------------------------------------------------------------------------
 
+/** Visual beat length: something visibly changes at least this
+ *  often inside every scene (Aarav Dec 23 — no static slides).
+ *  Expression/gag/accent rotate per beat, smoothly. */
+export const BEAT_MS = 2500;
+
 export type StyledFrame = DownloadFrame & {
   role: SceneRole | "practice";
   transition: SceneTransition;
@@ -478,7 +483,13 @@ export type StyledFrame = DownloadFrame & {
   expression: Expression;
   set: SetKind;
   gag: { kind: GagKind; label: string };
+  /** Which 2.5s visual beat of the scene we're in (0-based). */
+  beatIndex: number;
+  /** 0..1 progress through the current beat. */
+  beatProgress: number;
 };
+
+const BEAT_EXPRESSIONS: Expression[] = ["curious", "aha", "thinking", "proud"];
 
 export function styledFrameAt(
   scene: ExplainerScene,
@@ -491,6 +502,13 @@ export function styledFrameAt(
   // Hook and practice are cuts: their key phrase/question is at
   // full opacity from frame 1, never fading in from blank.
   const instant = role === "hook" || role === "practice";
+  const beatIndex = Math.floor(Math.max(0, elapsedMs) / BEAT_MS);
+  const beatProgress = (Math.max(0, elapsedMs) % BEAT_MS) / BEAT_MS;
+  const baseGag = gagForScene(scene, sceneIndex);
+  // Teach/recap scenes rotate expression + gag every beat so a
+  // long narration never sits on one frozen pose; framing scenes
+  // keep their signature expression/gag.
+  const rotate = role === "teach" || role === "recap";
   return {
     ...base,
     keyPhraseAlpha: instant ? 1 : base.keyPhraseAlpha,
@@ -500,9 +518,15 @@ export function styledFrameAt(
     alpha: transitionAlphaAt(transition, elapsedMs),
     zoom: zoomScaleAt(scene, elapsedMs),
     caption: captionAtElapsed(scene, elapsedMs / 1000),
-    expression: expressionForScene(scene, sceneIndex),
+    expression: rotate
+      ? BEAT_EXPRESSIONS[(beatIndex + Math.abs(sceneIndex)) % BEAT_EXPRESSIONS.length]
+      : expressionForScene(scene, sceneIndex),
     set: setForScene(scene),
-    gag: gagForScene(scene, sceneIndex),
+    gag: rotate
+      ? { ...baseGag, kind: TEACH_GAGS[(beatIndex + Math.abs(sceneIndex)) % TEACH_GAGS.length] }
+      : baseGag,
+    beatIndex,
+    beatProgress,
   };
 }
 

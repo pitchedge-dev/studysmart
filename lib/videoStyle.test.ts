@@ -305,4 +305,20 @@ assert.deepStrictEqual(
   "capped mini keeps the practice invariant"
 );
 
+// Dec 23: visual beats — expression/gag rotate every 2.5s in a
+// teach scene so no scene sits on one frozen pose.
+{
+  const scene = teach("Beats", "Keep moving", 60);
+  const f0 = styledFrameAt(scene, 1, 100);
+  const f1 = styledFrameAt(scene, 1, 2600);
+  const f2 = styledFrameAt(scene, 1, 5100);
+  assert.equal(f0.beatIndex, 0);
+  assert.equal(f1.beatIndex, 1);
+  assert.equal(f2.beatIndex, 2);
+  assert.ok(f0.beatProgress >= 0 && f0.beatProgress < 1);
+  assert.notEqual(f0.expression, f1.expression, "expression rotates per beat");
+  assert.notEqual(f1.expression, f2.expression, "expression keeps rotating");
+  assert.notEqual(f0.gag.kind, f1.gag.kind, "gag rotates per beat");
+}
+
 console.log("videoStyle.test.ts: all assertions passed");

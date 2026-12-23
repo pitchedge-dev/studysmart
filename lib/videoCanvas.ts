@@ -74,7 +74,7 @@ export function wrapText(
 // every set is dressed the same way in the player (SVG) and here.
 // ---------------------------------------------------------------------------
 
-function drawProp(ctx: Ctx, prop: SetProp, W: number, H: number, elapsedMs: number) {
+export function drawProp(ctx: Ctx, prop: SetProp, W: number, H: number, elapsedMs: number) {
   const u = W / 1280; // unit scale (design width 1280)
   ctx.save();
   switch (prop) {
@@ -765,6 +765,35 @@ export function drawExplainerFrame(
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
 
+  // Floating shapes drift upward all scene long — the frame is
+  // never a still slide, even between step reveals.
+  ctx.save();
+  for (let i = 0; i < 14; i += 1) {
+    const fx = (((i * 197) % 100) / 100) * W + Math.sin(elapsedMs / 1400 + i * 1.7) * 16 * u;
+    const fy = H - (((elapsedMs / 46 + i * 89) % (H * 1.05)));
+    ctx.globalAlpha = 0.16 + (i % 3) * 0.06;
+    ctx.fillStyle = ["#ffffff", "#fde047", "#67e8f9", "#f9a8d4"][i % 4];
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(elapsedMs / 1600 + i);
+    const s = (7 + (i % 4) * 4) * u;
+    if (i % 3 === 0) ctx.fillRect(-s / 2, -s / 2, s, s);
+    else if (i % 3 === 1) { ctx.beginPath(); ctx.arc(0, 0, s / 2, 0, Math.PI * 2); ctx.fill(); }
+    else { ctx.beginPath(); ctx.moveTo(0, -s / 2); ctx.lineTo(s / 2, s / 2); ctx.lineTo(-s / 2, s / 2); ctx.closePath(); ctx.fill(); }
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Beat pulse ring behind the character every 2.5s beat.
+  ctx.save();
+  ctx.globalAlpha = 0.35 * (1 - frame.beatProgress);
+  ctx.strokeStyle = "#fde047";
+  ctx.lineWidth = 6 * u;
+  ctx.beginPath();
+  ctx.arc(W * 0.8, H * 0.52, (90 + frame.beatProgress * 130) * u, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
   // Character: huge on the hook/closing (scroll-stopper face),
   // present but smaller while teaching so steps stay readable.
   const bigFace = frame.role === "hook" || frame.role === "closing" || frame.role === "recap";
@@ -893,6 +922,23 @@ export function drawExplainerFrame(
       ctx.textAlign = "left";
       wrapText(ctx, step, cardX + 68 * u, cardY + 40 * u, cardW - 88 * u, 31 * u, 2);
       cardY += cardH + 12 * u;
+      // Animated connector: diagram builds downward, dot travels.
+      if (i < Math.min(steps.length, frame.visibleSteps) - 1) {
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 5 * u;
+        ctx.setLineDash([10 * u, 8 * u]);
+        ctx.lineDashOffset = -elapsedMs / 28;
+        ctx.beginPath();
+        ctx.moveTo(cardX + 34 * u, cardY - 12 * u);
+        ctx.lineTo(cardX + 34 * u, cardY + 2 * u);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#fde047";
+        ctx.beginPath();
+        ctx.arc(cardX + 34 * u, cardY - 10 * u + ((elapsedMs / 90) % 12) * u, 6 * u, 0, Math.PI * 2);
+        ctx.fill();
+      }
     });
     ctx.globalAlpha = 1;
   }
