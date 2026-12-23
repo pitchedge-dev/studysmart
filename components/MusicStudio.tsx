@@ -26,6 +26,7 @@ import { recordBinderItem } from "@/lib/binderItems";
 import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import MusicStudioExtras from "@/components/MusicStudioExtras";
+import MusicInstrumentHub from "@/components/MusicInstrumentHub";
 import MusicCalibration from "@/components/MusicCalibration";
 import { useLookaheadMetronome } from "@/components/musicAudio";
 import {
@@ -1248,6 +1249,8 @@ export default function MusicStudio({
           </button>
         )}
       </div>
+
+      <MusicInstrumentHub instrument={instrument} onChoose={setInstrument} />
 
       {/* Step indicator */}
       <ol className="mt-4 flex flex-wrap gap-2">
