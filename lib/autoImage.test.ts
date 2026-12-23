@@ -20,7 +20,13 @@ assert.notEqual(a, arena, "arena variant differs");
 
 // Prompt: relevant, subtle, no text
 const p = autoImagePrompt({ title: "Photosynthesis", subject: "Science" });
-assert.ok(p.includes("Photosynthesis") && p.includes("subtle") && p.includes("no text"));
+assert.ok(p.includes("Photosynthesis") && p.includes("main subject") && p.includes("no text"));
+assert.ok(autoImagePrompt({ title: "Quadratic equations", subject: "Math" }).includes("graph paper"), "subject scene in prompt");
+assert.notEqual(
+  autoImageUrl({ title: "Quadratic equations", subject: "Math" }),
+  autoImageUrl({ title: "Photosynthesis", subject: "Science" }),
+  "different topics get different prompt+seed"
+);
 
 // Cleaning strips quotes/URLs and caps length
 assert.equal(cleanTopicForImage('a "quoted" https://x.com/y topic'), "a quoted topic");
@@ -30,6 +36,8 @@ assert.ok(cleanTopicForImage("x".repeat(200)).length <= 80);
 assert.equal(needsAutoImage(null), true);
 assert.equal(needsAutoImage("data:image/svg+xml;utf8,%3Csvg"), true);
 assert.equal(needsAutoImage(a), false);
+assert.ok(a.includes("&v=2"), "v2 marker");
+assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true"), true, "stale v1 re-derives");
 
 // User cover wins; stored AI next; lazy derivation for old rows
 assert.equal(isUserCover("data:image/jpeg;base64,abc"), true);
@@ -40,6 +48,11 @@ assert.equal(
   "user-chosen cover wins"
 );
 assert.equal(resolveItemImage({ title: "Cells", storedCover: a }), a);
+assert.notEqual(
+  resolveItemImage({ title: "Cells", subject: "Science", storedCover: "https://image.pollinations.ai/prompt/old?seed=1" }),
+  "https://image.pollinations.ai/prompt/old?seed=1",
+  "stale v1 stored cover not shown"
+);
 const lazy = resolveItemImage({ title: "Cells", subject: "Science", storedCover: "data:image/svg+xml;utf8,x" });
 assert.ok(isAutoImageUrl(lazy), "old SVG row lazily gets AI image");
 

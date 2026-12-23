@@ -13,14 +13,18 @@ update public.study_guides
 set cover_image_url =
   'https://image.pollinations.ai/prompt/' ||
   replace(
-    'soft subtle educational illustration about ' ||
+    'detailed flat illustration of ' ||
     left(regexp_replace(topic, '[^a-zA-Z0-9 ]', ' ', 'g'), 80) ||
-    case when kind = 'game' then ', playful game arena scene' else '' end ||
-    ', gentle muted colors, calm simple composition, no text, no words, no letters',
+    ', ' || left(regexp_replace(topic, '[^a-zA-Z0-9 ]', ' ', 'g'), 80) ||
+    ' clearly recognizable as the main subject' ||
+    case when kind = 'game' then ', playful game arena setting' else '' end ||
+    ', soft muted colors, simple centered composition, no text, no words, no letters',
     ' ', '%20'
   ) ||
   '?width=640&height=400&seed=' ||
   (abs(hashtext(kind || ':' || lower(topic))) % 100000)::text ||
-  '&nologo=true'
+  '&nologo=true&v=2'
 where cover_image_url is null
-   or cover_image_url like 'data:image/svg%';
+   or cover_image_url like 'data:image/svg%'
+   or (cover_image_url like 'https://image.pollinations.ai/%'
+       and cover_image_url not like '%&v=2%');

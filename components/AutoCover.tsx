@@ -4,9 +4,10 @@ import { useState } from "react";
 
 /**
  * Small, subtle topic image for saved-item cards (guides, arena
- * games, history/binder rows). Deliberately short (h-24) so it
- * accents the card without dominating it. If the AI image fails
- * to load, swaps to the deterministic SVG cover — never broken.
+ * games, history/binder rows). The wrapper clips everything:
+ * fixed short height (h-24), max card width, overflow-hidden —
+ * the watermark-crop scale on the <img> can never spill outside
+ * the card. If the AI image fails, swaps to the SVG cover.
  */
 export default function AutoCover({
   src,
@@ -21,13 +22,15 @@ export default function AutoCover({
 }) {
   const [failed, setFailed] = useState(false);
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={failed ? fallbackSrc : src}
-      alt={alt}
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className={`h-24 w-full origin-top scale-[1.12] object-cover opacity-90 ${className}`}
-    />
+    <div className={`relative block h-24 w-full max-w-full overflow-hidden ${className}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={failed ? fallbackSrc : src}
+        alt={alt}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="absolute inset-0 h-full w-full origin-top scale-[1.12] object-cover opacity-90"
+      />
+    </div>
   );
 }

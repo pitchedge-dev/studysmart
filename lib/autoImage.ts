@@ -32,25 +32,47 @@ export function cleanTopicForImage(title: string): string {
     .slice(0, 80);
 }
 
+/** Concrete visual scene per subject so the model draws something
+ *  recognizable instead of a generic abstract blob (v1 prompt was
+ *  too vague: unrelated topics all came out as the same flower). */
+const SUBJECT_SCENE: Record<string, string> = {
+  Math: "geometric shapes, parabola curves and angles on graph paper",
+  Science: "nature and laboratory scene with plants, animals and planets",
+  "History & Social Studies": "historical scene with old maps, monuments and period clothing",
+  "English & Literature": "open storybook with a quill and a scene from a story",
+  "Foreign Languages": "world landmarks, flags and people talking in a street cafe",
+  "Computer Science": "computer with glowing circuits and abstract code blocks",
+  "Music & Arts": "musical instruments, paint palette and stage lights",
+  "Test Prep/SSAT": "study desk with pencils, clock and practice papers",
+};
+
 export function autoImagePrompt(opts: { title: string; subject?: string; kind?: AutoImageKind }): string {
   const topic = cleanTopicForImage(opts.title) || "learning";
   const subject = cleanTopicForImage(opts.subject ?? "");
-  const arena = opts.kind === "arena" ? ", playful game arena scene" : "";
+  const scene = SUBJECT_SCENE[subject] ?? "";
+  const arena = opts.kind === "arena" ? ", playful game arena setting" : "";
+  // Topic first and repeated as the main subject: the free model
+  // follows concrete nouns, not "illustration about X" phrasing.
   return (
-    `soft subtle educational illustration about ${topic}` +
-    (subject && subject.toLowerCase() !== topic.toLowerCase() ? `, ${subject}` : "") +
-    `${arena}, gentle muted colors, calm simple composition, ` +
-    `no text, no words, no letters, no people faces close up`
+    `detailed flat illustration of ${topic}` +
+    (scene ? `, ${scene}` : subject ? `, ${subject}` : "") +
+    `, ${topic} clearly recognizable as the main subject${arena}, ` +
+    `soft muted colors, simple centered composition, ` +
+    `no text, no words, no letters, no close-up faces`
   );
 }
 
 /** Deterministic AI image URL for a topic. Same topic+kind = same image. */
 export function autoImageUrl(opts: { title: string; subject?: string; kind?: AutoImageKind }): string {
   const prompt = autoImagePrompt(opts);
-  const seed = hash(`${opts.kind ?? "guide"}:${cleanTopicForImage(opts.title).toLowerCase()}`) % 100000;
+  const seed =
+    hash(
+      `${opts.kind ?? "guide"}:${cleanTopicForImage(opts.subject ?? "").toLowerCase()}:` +
+        cleanTopicForImage(opts.title).toLowerCase()
+    ) % 100000;
   return (
     `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-    `?width=640&height=400&seed=${seed}&nologo=true`
+    `?width=640&height=400&seed=${seed}&nologo=true&v=2`
   );
 }
 
@@ -58,10 +80,18 @@ export function isAutoImageUrl(url: string | null | undefined): boolean {
   return typeof url === "string" && url.startsWith("https://image.pollinations.ai/");
 }
 
-/** A stored cover needs the AI image when it is missing or only the old SVG. */
+/** Current-generation AI image (v2 prompt). Stored v1 URLs are stale:
+ *  their vague prompt produced generic images, so they re-derive. */
+export function isCurrentAutoImageUrl(url: string | null | undefined): boolean {
+  return isAutoImageUrl(url) && (url as string).includes("&v=2");
+}
+
+/** A stored cover needs the AI image when missing, only the old SVG,
+ *  or a stale v1 AI image. */
 export function needsAutoImage(cover: string | null | undefined): boolean {
   if (!cover) return true;
-  if (isAutoImageUrl(cover)) return false;
+  if (isCurrentAutoImageUrl(cover)) return false;
+  if (isAutoImageUrl(cover)) return true;
   return cover.startsWith("data:image/svg");
 }
 
@@ -88,7 +118,7 @@ export function resolveItemImage(opts: {
   guideAutoImage?: string | null;
 }): string {
   if (isUserCover(opts.guideCover)) return opts.guideCover as string;
-  if (isAutoImageUrl(opts.storedCover)) return opts.storedCover as string;
-  if (isAutoImageUrl(opts.guideAutoImage)) return opts.guideAutoImage as string;
+  if (isCurrentAutoImageUrl(opts.storedCover)) return opts.storedCover as string;
+  if (isCurrentAutoImageUrl(opts.guideAutoImage)) return opts.guideAutoImage as string;
   return autoImageUrl(opts);
 }
