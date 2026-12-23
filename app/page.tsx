@@ -344,6 +344,8 @@ import JoinClassButton from "@/components/JoinClassButton";
 import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
 import StudyHubDirectory from "@/components/StudyHubDirectory";
+import YourPath from "@/components/YourPath";
+import { isOpenableGuideKey } from "@/lib/yourPath";
 import {
   STUDY_HOURS_OPTIONS,
   studyHoursLabel,
@@ -6109,6 +6111,32 @@ export default function Home() {
               </p>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Wave 54 — Your Path progress map: subject lanes of real
+          mastered/weak/next concept nodes, tap → guide/review/test. */}
+      {section === "generate" && !result && !loading && (
+        <div className="mt-10">
+          <YourPath
+            userId={user?.id ?? null}
+            onOpenGuide={openGuideDetail}
+            onReview={() => goToSection("review")}
+            onMakeGuide={(topic) => {
+              if (topic) setInputText(topic);
+              goToSection("generate");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            onTest={(node) => {
+              if (isOpenableGuideKey(node.guideKey)) {
+                openGuideDetail(node.guideKey);
+              } else {
+                setInputText(node.conceptTitle);
+                goToSection("generate");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }
+            }}
+          />
         </div>
       )}
 
