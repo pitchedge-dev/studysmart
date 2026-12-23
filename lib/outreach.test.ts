@@ -702,7 +702,7 @@ Your School's Teacher Code: MENLO-TEACHER-9012
 Your School's Student Code: MENLO-STUDENT-7392
 
 Activate and manage your pilot here: https://example.com/schools-partner
-Watch our ~4.5-minute teacher walkthrough here: https://example.com/demo-video
+Watch our ~3-minute teacher walkthrough here: https://example.com/demo-video
 
 Thanks for trying StudySMART — I would love to hear how your teachers get on.
 
@@ -738,7 +738,7 @@ Your School's Teacher Code: MENLO-TEACHER-9012
 Your School's Student Code: MENLO-STUDENT-7392
 
 Manage your school's access here: https://example.com/schools-partner
-Watch our ~4.5-minute teacher walkthrough here: https://example.com/demo-video
+Watch our ~3-minute teacher walkthrough here: https://example.com/demo-video
 
 Thanks for choosing StudySMART.
 

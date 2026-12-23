@@ -270,7 +270,7 @@ export type DripTemplate = {
 };
 
 /**
- * The demo-video link for the emails. The ~4.5-minute Teacher &
+ * The demo-video link for the emails. The ~3-minute Teacher &
  * School Walkthrough Video is recorded automatically only after the
  * site publishes — until then there IS no video URL, so the tag
  * renders as an empty line instead of an invented link. Set
@@ -309,7 +309,7 @@ export function validDripTemplates(value: unknown): DripTemplate[] | null {
 export function demoVideoUrl(): string {
   const value = process.env.OUTREACH_DEMO_VIDEO_URL;
   if (value && value.trim().length > 0) return value.trim();
-  // Walkthrough recorded Dec 12 2026, served from public/. The
+  // Approved full v10 walkthrough (Dec 23 2026), served from public/. The
   // env var still overrides (e.g. after the custom domain lands).
   return `${siteUrl()}/walkthrough.mp4`;
 }
@@ -758,7 +758,7 @@ export function renderDripTemplate(
     school.first_name?.trim() || contactName.split(/\s+/)[0] || "";
   const video = opts?.demoVideoUrl ?? demoVideoUrl();
   const demoLine = video
-    ? `Watch our ~4.5-minute teacher walkthrough here: ${video}`
+    ? `Watch our ~3-minute teacher walkthrough here: ${video}`
     : "";
   const partner = opts?.partnerLink ?? partnerLink();
   // The four shared role codes (Wave 8 Step 4). All-or-nothing:

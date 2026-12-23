@@ -51,19 +51,25 @@ export const metadata: Metadata = {
   robots: "noindex, nofollow",
 };
 
-/** Demo video: recorded Dec 12 2026 from the user's exact script,
- *  real production screens. Served from public/walkthrough.mp4. */
+/** Demo video: full v10 walkthrough, approved by Aarav Dec 23 2026
+ *  (3:03, school-personalized). Served from public/walkthrough.mp4,
+ *  which is also the outreach demo URL default. */
 const VIDEO_URL = "/walkthrough.mp4";
 
 const VIDEO_CHAPTERS: { at: string; label: string }[] = [
-  { at: "0:03", label: "The Problem & 4-Role School Sign-Up" },
-  { at: "0:52", label: "Teacher Portal, Class Codes & Activate Study Mode" },
-  { at: "1:33", label: "Multi-Format Importer, 3-Level Splitter & Symbol Keyboard" },
-  { at: "2:08", label: "Complete Study Guide & Active Recall" },
-  { at: "2:56", label: "Homework Help, Graphing Calculator & Roleplay" },
-  { at: "3:26", label: "3D Battle Arena & Music Studio" },
-  { at: "4:02", label: "Under the Hood: Anti-Cheat & Chromebook Architecture" },
-  { at: "4:27", label: "School Pilot Offer" },
+  { at: "0:00", label: "The Problem & Role Codes" },
+  { at: "0:16", label: "Create: On-Demand Guides" },
+  { at: "0:31", label: "Practice: 1.2x Intensity" },
+  { at: "0:46", label: "Memorize" },
+  { at: "0:59", label: "Live Tutor & Homework Help" },
+  { at: "1:13", label: "Animated Video & Music Studio" },
+  { at: "1:27", label: "Battle Arena" },
+  { at: "1:39", label: "Browse & Kids Colors" },
+  { at: "1:53", label: "Daily News" },
+  { at: "2:04", label: "Pet Habitat & Streaks" },
+  { at: "2:18", label: "For the Whole School" },
+  { at: "2:32", label: "Built for Your School" },
+  { at: "2:50", label: "Free 30-Day Pilot" },
 ];
 
 /** Founding-10 remaining slots, from the DB when the migration has
@@ -126,7 +132,7 @@ export default async function SchoolsPartnerPage() {
       {VIDEO_URL ? (
         <section id="walkthrough" style={{ marginBottom: 24 }}>
           <h2 style={{ fontSize: 20, margin: "0 0 8px" }}>
-            Watch How StudySMART Works for Schools — 5 Min Walkthrough
+            Watch How StudySMART Works for Schools — 3 Min Walkthrough
           </h2>
           <video
             src={VIDEO_URL}

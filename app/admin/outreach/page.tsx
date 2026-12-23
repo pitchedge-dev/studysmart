@@ -49,7 +49,7 @@ import { generateVipCodeBatch } from "@/lib/schoolCodes";
  * dashboard also lets the founder mark a reply by hand. Either way
  * the contact's remaining follow-ups are cancelled at once.
  *
- * The demo video link is unset until the ~4.5-minute walkthrough
+ * The demo video link is unset until the ~3-minute walkthrough
  * video exists (it is recorded after the site publishes) — step-1
  * emails are HELD until OUTREACH_DEMO_VIDEO_URL is set (steps 2–3
  * are unaffected), and this page says so.
