@@ -62,12 +62,13 @@ export function splitCaptionScenes(text:string,maxChars=200):string[]{
  return scenes;
 }
 const decode=(s:string)=>cleanNewsText(s.replace(/<!\[CDATA\[|\]\]>/g,"").replace(/<[^>]+>/g," "));
+export function cleanSummary(s:string){return cleanNewsText(s).replace(/^\s*explanation:\s*/i,"").replace(/\s*(image credit|credit|copyright)\s*:.*$/i,"").replace(/\s*tomorrow'?s picture.*$/i,"").replace(/\s*(read more|continue reading|the post .* appeared first on).*$/i,"").replace(/\s+/g," ").trim()}
 export function parseRss(xml:string,source:string,category:NewsCategory):NewsStory[]{
  const items=xml.split(/<item[\s>]/i).slice(1); const out:NewsStory[]=[];
  for(const it of items){const get=(tag:string)=>{const m=it.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`,"i"));return m?decode(m[1]):""};
   const title=get("title"),summary=get("description")||get("summary"),link=get("link"),date=get("pubDate")||get("published")||get("updated");
   const img=it.match(/<(?:media:content|media:thumbnail|enclosure)[^>]+url=["']([^"']+)["']/i)?.[1]||it.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1];
-  const story:NewsStory={slug:slugify(title),title,category,source,sourceUrl:link,publishedAt:date?new Date(date).toISOString():new Date().toISOString(),summary:summary.length>600?summary.slice(0,summary.lastIndexOf(" ",600)>400?summary.lastIndexOf(" ",600):600).trim():summary,imageUrl:img};
+  const cleaned=cleanSummary(summary);const story:NewsStory={slug:slugify(title),title,category,source,sourceUrl:link,publishedAt:date?new Date(date).toISOString():new Date().toISOString(),summary:cleaned.length>600?cleaned.slice(0,cleaned.lastIndexOf(" ",600)>400?cleaned.lastIndexOf(" ",600):600).trim():cleaned,imageUrl:img};
   if(link.startsWith("http")&&isK12Safe(story))out.push(story);}
  return out;
 }

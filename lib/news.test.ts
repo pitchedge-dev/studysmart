@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { SEED_STORIES,isK12Safe,parseRss,articleFor,quizFor,spotLieFor,decodeHtmlEntities,cleanNewsText,slugify,findStoryBySlug,splitCaptionScenes } from "./news";
+import { SEED_STORIES,isK12Safe,parseRss,articleFor,quizFor,spotLieFor,decodeHtmlEntities,cleanNewsText,slugify,findStoryBySlug,splitCaptionScenes,cleanSummary } from "./news";
 assert.ok(SEED_STORIES.length>=6);assert.ok(SEED_STORIES.every(s=>s.sourceUrl.startsWith("http")&&s.publishedAt));
 assert.equal(isK12Safe({title:"Man killed in shooting downtown today",summary:"x".repeat(60)}),false);
 assert.equal(isK12Safe({title:"Honeybee semen contains a secret weapon against a parasite",summary:"x".repeat(60)}),false);
@@ -32,4 +32,6 @@ assert.equal(findStoryBySlug([{slug:"abc-def"}], "nope"),undefined);
 const capScenes=splitCaptionScenes("First sentence here is fairly long and detailed. ".repeat(12));
 assert.ok(capScenes.length>1&&capScenes.every(s=>s.length<=200),capScenes.map(s=>s.length).join(","));
 assert.ok(splitCaptionScenes("word ".repeat(120)).every(s=>s.length<=200));
+assert.equal(cleanSummary("Explanation: A nebula glows brightly tonight. Image Credit: NASA"),"A nebula glows brightly tonight.");
+assert.equal(cleanSummary("Stars dance over the valley. Tomorrow's picture: Comet"),"Stars dance over the valley.");
 console.log("news tests passed");
