@@ -7,12 +7,13 @@ const BLOCK=[/\b(kill|killed|murder|shooting|shot dead|gunman|terror|bomb|war cr
 export function isK12Safe(s:{title:string;summary:string}){return !BLOCK.some(r=>r.test(s.title+" "+s.summary)) && s.title.length>15 && s.summary.length>40}
 export function slugify(t:string){return t.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,80)}
 const decode=(s:string)=>s.replace(/<!\[CDATA\[|\]\]>/g,"").replace(/<[^>]+>/g," ").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/\s+/g," ").trim();
+export function cleanSummary(s:string){return s.replace(/^\s*explanation:\s*/i,"").replace(/\s*(image credit|credit|copyright)\s*:.*$/i,"").replace(/\s*tomorrow'?s picture.*$/i,"").replace(/\s*(read more|continue reading|the post .* appeared first on).*$/i,"").replace(/\s+/g," ").trim()}
 export function parseRss(xml:string,source:string,category:NewsCategory):NewsStory[]{
  const items=xml.split(/<item[\s>]/i).slice(1); const out:NewsStory[]=[];
  for(const it of items){const get=(tag:string)=>{const m=it.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`,"i"));return m?decode(m[1]):""};
   const title=get("title"),summary=get("description")||get("summary"),link=get("link"),date=get("pubDate")||get("published")||get("updated");
   const img=it.match(/<(?:media:content|media:thumbnail|enclosure)[^>]+url=["']([^"']+)["']/i)?.[1]||it.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1];
-  const story:NewsStory={slug:slugify(title),title,category,source,sourceUrl:link,publishedAt:date?new Date(date).toISOString():new Date().toISOString(),summary:summary.slice(0,600),imageUrl:img};
+  const story:NewsStory={slug:slugify(title),title,category,source,sourceUrl:link,publishedAt:date?new Date(date).toISOString():new Date().toISOString(),summary:cleanSummary(summary).slice(0,600),imageUrl:img};
   if(link.startsWith("http")&&isK12Safe(story))out.push(story);}
  return out;
 }

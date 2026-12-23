@@ -714,8 +714,8 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["google", "gemini-3.6-flash"],
       ["google", "gemini-3.5-flash-lite"],
       ["google", "gemini-3.1-flash-lite"],
-      ["pollinations", "openai"],
       ["sarvam", "sarvam-105b"],
+      ["pollinations", "openai"],
       ["cohere", "command-a-03-2025"],
       ["github", "openai/gpt-4.1-mini"],
       ["nvidia", "nvidia/nemotron-3-ultra-550b-a55b"],
@@ -1590,11 +1590,20 @@ export function modelLabel(model: LanguageModel): string {
 // ---------------------------------------------------------------------------
 
 function errorText(err: unknown): string {
+  // Dec 23: Pollinations' 402 FREE_LIMIT arrived with the useful text
+  // only in statusCode/responseBody — name+message alone classified
+  // it non-retryable, so /api/generate wasted a simplified retry on
+  // a quota-dead provider and the breaker never cooled it. Include
+  // every field the AI SDK / fetch errors carry.
+  const e = err as {
+    statusCode?: unknown; status?: unknown; responseBody?: unknown;
+    data?: unknown; cause?: unknown;
+  } | null;
   return (
     err instanceof Error
-      ? `${err.name} ${err.message} ${JSON.stringify(
-          (err as { cause?: unknown }).cause ?? ""
-        )}`
+      ? `${err.name} ${err.message} ${e?.statusCode ?? ""} ${e?.status ?? ""} ${
+          typeof e?.responseBody === "string" ? e.responseBody : ""
+        } ${JSON.stringify(e?.data ?? "")} ${JSON.stringify(e?.cause ?? "")}`
       : String(err)
   ).toLowerCase();
 }
@@ -1632,7 +1641,7 @@ export function isOverloadedError(err: unknown): boolean {
   const status = (err as { statusCode?: unknown; status?: unknown } | null)
     ?.statusCode ??
     (err as { status?: unknown } | null)?.status;
-  if (status === 429 || status === 503) return true;
+  if (status === 402 || status === 429 || status === 503) return true;
   const text = errorText(err);
   return (
     text.includes("503") ||
