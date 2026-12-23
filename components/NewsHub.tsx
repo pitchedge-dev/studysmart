@@ -2,7 +2,7 @@
 import { useEffect,useMemo,useRef,useState } from "react";
 import Link from "next/link";
 import { Volume2,Play,Pause,BookOpen,Video,Images,Gamepad2,HelpCircle,GraduationCap } from "lucide-react";
-import { articleFor,quizFor,spotLieFor,vocabFor,type NewsStory } from "@/lib/news";
+import { articleFor,quizFor,spotLieFor,vocabFor,cleanNewsText,splitCaptionScenes,type NewsStory } from "@/lib/news";
 import { AGE_TIERS,type AgeTierId } from "@/lib/ageTier";
 import { authedFetch } from "@/lib/authedFetch";
 import MotionPlayer from "@/components/MotionPlayer";
@@ -19,8 +19,8 @@ export default function NewsHub({story,others}:{story:NewsStory;others:NewsStory
  return <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
   <Link href="/" className="text-sm font-bold text-brand-700">← Back to StudySMART</Link>
   <p className="mt-4 text-xs font-extrabold uppercase tracking-wider text-brand-600">[{story.category}] · {story.source} · {new Date(story.publishedAt).toLocaleDateString()}</p>
-  <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">{story.title}</h1>
-  <p className="mt-3 text-ink-500">{story.summary}</p>
+  <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">{cleanNewsText(story.title)}</h1>
+  <p className="mt-3 text-ink-500">{cleanNewsText(story.summary)}</p>
   <div className="mt-4 flex flex-wrap gap-2">
    <a className="btn-secondary" href={story.sourceUrl} target="_blank" rel="noreferrer">Original source ↗</a>
    <button className="btn-secondary" onClick={assign}><GraduationCap className="h-4 w-4"/>Assign as 5-Minute Bell-Ringer</button>
@@ -47,7 +47,7 @@ function ReadTab({article,vocab,tier,setTier,speak}:any){
  <div className="prose mt-4 max-w-none whitespace-pre-wrap leading-8 text-ink-800">{parts}</div>
  <h3 className="mt-6 font-extrabold">Key Vocabulary</h3><div className="mt-2 grid gap-2 sm:grid-cols-2">{vocab.map((v:any)=><button key={v.term} onClick={()=>setOpen(v.term)} className="rounded-2xl border border-ink-100 p-3 text-left"><strong>{v.term}</strong> <span className="text-ink-400">({v.pronunciation})</span><span className="block text-sm text-ink-500">{v.definition}</span></button>)}</div></div>;
 }
-function WatchTab({story}:any){const scenes=[`Here's what's happening. ${story.title}`,humanizeNarration(story.summary),"So why does it matter? Because good evidence helps us ask better questions.","And what happens next? More work will confirm, refine, or challenge this first report."];return <MotionPlayer title={story.category} scenes={scenes}/>}
+function WatchTab({story}:any){const scenes=[...splitCaptionScenes(`Here's what's happening. ${cleanNewsText(story.title)}`),...splitCaptionScenes(humanizeNarration(cleanNewsText(story.summary))),"So why does it matter? Because good evidence helps us ask better questions.","And what happens next? More work will confirm, refine, or challenge this first report."];return <MotionPlayer title={story.category} scenes={scenes}/>}
 function ImagesTab({story}:any){
  const imgs=story.images?.length?story.images:(story.imageUrl?[{url:story.imageUrl,caption:story.title}]:[]);
  if(!imgs.length)return <div><p className="font-bold">Source image</p><p className="mt-2 text-ink-500">This source feed did not provide a reusable image. View the original article for its verified photos and diagrams — we do not substitute stock or AI images.</p><a className="btn-primary mt-4 inline-flex" href={story.sourceUrl} target="_blank" rel="noreferrer">View images at {story.source} ↗</a>

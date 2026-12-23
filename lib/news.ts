@@ -5,14 +5,63 @@ export interface Vocab{term:string;definition:string;pronunciation:string}
 export interface QuizQ{question:string;options:string[];answer:number;hints:string[];explain:string}
 const BLOCK=[/\b(kill|killed|murder|shooting|shot dead|gunman|terror|bomb|war crime|massacre|rape|sexual|porn|adult|suicide|overdose|drug dealer|robbery|stabbed|hostage|election attack|partisan|democrat|republican|trump|biden|semen|sperm|ejaculat\w*|genital\w*|penis|vagina|erotic|nude|naked)\b/i];
 export function isK12Safe(s:{title:string;summary:string}){return !BLOCK.some(r=>r.test(s.title+" "+s.summary)) && s.title.length>15 && s.summary.length>40}
-export function slugify(t:string){return t.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,80)}
-const decode=(s:string)=>s.replace(/<!\[CDATA\[|\]\]>/g,"").replace(/<[^>]+>/g," ").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/\s+/g," ").trim();
+const NAMED_ENTITIES:Record<string,string>={nbsp:" ",quot:'"',apos:"'",lt:"<",gt:">",rsquo:"’",lsquo:"‘",rdquo:"”",ldquo:"“",hellip:"…",mdash:"—",ndash:"–",middot:"·",bull:"•",deg:"°",copy:"©",reg:"®",trade:"™",eacute:"é",egrave:"è",agrave:"à",ccedil:"ç",ntilde:"ñ",ouml:"ö",uuml:"ü",auml:"ä",szlig:"ß",times:"×",divide:"÷",plusmn:"±",frac12:"½",sup2:"²",sup3:"³",micro:"µ",para:"¶",sect:"§",laquo:"«",raquo:"»",iexcl:"¡",iquest:"¿",cent:"¢",pound:"£",yen:"¥",euro:"€"};
+/** Decode HTML entities (numeric, hex, common named, double-encoded) so
+ * feed text like `NASA&#8217;s` never reaches the page, captions, or TTS. */
+export function decodeHtmlEntities(s:string):string{
+ let out=s||"";
+ for(let pass=0;pass<2;pass++){
+  const next=out
+   .replace(/&#x([0-9a-f]+);?/gi,(_,h)=>{try{return String.fromCodePoint(parseInt(h,16))}catch{return _}})
+   .replace(/&#(\d+);?/g,(_,d)=>{try{return String.fromCodePoint(parseInt(d,10))}catch{return _}})
+   .replace(/&([a-z][a-z0-9]+);/gi,(m,name)=>NAMED_ENTITIES[name.toLowerCase()]??m)
+   .replace(/&amp;/gi,"&");
+  if(next===out)break;out=next;
+ }
+ return out;
+}
+export function cleanNewsText(s:string){return decodeHtmlEntities(s||"").replace(/\s+/g," ").trim()}
+export function slugify(t:string){
+ const base=cleanNewsText(t).toLowerCase().replace(/['’]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
+ if(base.length<=80)return base;
+ // Truncate at a word boundary — a mid-word cut slug can mismatch the
+ // stored slug and 404 from the ticker.
+ const cut=base.slice(0,80);const dash=cut.lastIndexOf("-");
+ return (dash>40?cut.slice(0,dash):cut).replace(/-+$/g,"");
+}
+/** Exact match first, then tolerate a truncated/extended slug (ticker
+ * cache from before a slug-format change) via unique prefix match. */
+export function findStoryBySlug<T extends {slug:string}>(stories:T[],slug:string):T|undefined{
+ const want=decodeURIComponent(slug||"").trim().toLowerCase();
+ const exact=stories.find(s=>s.slug===want);if(exact)return exact;
+ const prefix=stories.filter(s=>s.slug.startsWith(want)||want.startsWith(s.slug));
+ return prefix.length===1?prefix[0]:undefined;
+}
+/** Split long narration into caption-sized scenes so Watch captions
+ * never overflow the player (scene 2 was the full 600-char summary). */
+export function splitCaptionScenes(text:string,maxChars=200):string[]{
+ const clean=cleanNewsText(text);if(!clean)return[];
+ const sentences=clean.match(/[^.!?]+[.!?]+["'”)]*\s*|[^.!?]+$/g)||[clean];
+ const scenes:string[]=[];let cur="";
+ for(const raw of sentences){const s=raw.trim();if(!s)continue;
+  if(s.length>maxChars){
+   if(cur){scenes.push(cur);cur=""}
+   let rest=s;
+   while(rest.length>maxChars){const cut=rest.lastIndexOf(" ",maxChars);const at=cut>60?cut:maxChars;scenes.push(rest.slice(0,at).trim());rest=rest.slice(at).trim();}
+   if(rest)cur=rest;
+  }else if(cur&&cur.length+1+s.length>maxChars){scenes.push(cur);cur=s}
+  else cur=cur?`${cur} ${s}`:s;
+ }
+ if(cur)scenes.push(cur);
+ return scenes;
+}
+const decode=(s:string)=>cleanNewsText(s.replace(/<!\[CDATA\[|\]\]>/g,"").replace(/<[^>]+>/g," "));
 export function parseRss(xml:string,source:string,category:NewsCategory):NewsStory[]{
  const items=xml.split(/<item[\s>]/i).slice(1); const out:NewsStory[]=[];
  for(const it of items){const get=(tag:string)=>{const m=it.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`,"i"));return m?decode(m[1]):""};
   const title=get("title"),summary=get("description")||get("summary"),link=get("link"),date=get("pubDate")||get("published")||get("updated");
   const img=it.match(/<(?:media:content|media:thumbnail|enclosure)[^>]+url=["']([^"']+)["']/i)?.[1]||it.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1];
-  const story:NewsStory={slug:slugify(title),title,category,source,sourceUrl:link,publishedAt:date?new Date(date).toISOString():new Date().toISOString(),summary:summary.slice(0,600),imageUrl:img};
+  const story:NewsStory={slug:slugify(title),title,category,source,sourceUrl:link,publishedAt:date?new Date(date).toISOString():new Date().toISOString(),summary:summary.length>600?summary.slice(0,summary.lastIndexOf(" ",600)>400?summary.lastIndexOf(" ",600):600).trim():summary,imageUrl:img};
   if(link.startsWith("http")&&isK12Safe(story))out.push(story);}
  return out;
 }
