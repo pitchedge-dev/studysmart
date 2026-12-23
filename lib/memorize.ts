@@ -44,3 +44,11 @@ export function duelDamage(correct: boolean, msLeft: number, streak: number) {
   const crit = msLeft > 6000;
   return { damage: Math.round((10 + (crit ? 10 : 0)) * (1 + Math.min(streak, 5) * 0.2)), crit, counter: 0 };
 }
+
+/** Title for a Memorize deck built from the study-guide form input:
+ *  first non-empty line, trimmed to a sane length. */
+export function memorizeTitleFromInput(input: string): string {
+  const first = input.split(/\n/).map(l => l.trim()).find(Boolean) ?? "";
+  const clean = first.replace(/^---\s*From (file|Google Doc):\s*/i, "").replace(/\s*---$/, "");
+  return (clean.length > 80 ? clean.slice(0, 80).trimEnd() + "…" : clean) || "Memorize guide";
+}

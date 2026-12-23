@@ -365,7 +365,8 @@ import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
 import HomeworkHelp from "@/components/HomeworkHelp";
 import LiveTutor from "@/components/LiveTutor";
-import MemorizeTool, { MemorizeDuel } from "@/components/MemorizeTool";
+import MemorizeTool, { MemorizeDuel, type MemorizePreset } from "@/components/MemorizeTool";
+import { memorizeTitleFromInput } from "@/lib/memorize";
 import MusicStudio from "@/components/MusicStudio";
 import VirtualEnsemble from "@/components/VirtualEnsemble";
 import SectionErrorBoundary from "@/components/SectionErrorBoundary";
@@ -533,6 +534,11 @@ export default function Home() {
   const [extractionProgress, setExtractionProgress] =
     useState<ExtractionProgress | null>(null);
   const [imageIncludedNote, setImageIncludedNote] = useState<string | null>(null);
+  // Guide type toggle (Dec 23): Memorize merged into Make a Study
+  // Guide — no standalone Memorize section. Normal = full guide;
+  // Memorize = hardcore recall deck built from the same notes.
+  const [guideMode, setGuideMode] = useState<"normal" | "memorize">("normal");
+  const [memorizePreset, setMemorizePreset] = useState<MemorizePreset | null>(null);
   const [includeQuiz, setIncludeQuiz] = useState(true);
   const [extractConcepts, setExtractConcepts] = useState(true);
   const [educationLevel, setEducationLevel] = useState("");
@@ -6019,9 +6025,6 @@ export default function Home() {
           </div>
         )}
 
-      {section === "generate" && !result && !loading && (
-        <div className="mt-6"><MemorizeTool onSendToArena={() => goToSection("arena")} /></div>
-      )}
       {/* Hero */}
       {section === "generate" && !result && !loading && (
         <div className="hero-glow animate-fade-up -mx-4 px-4 pb-2 pt-10 text-center sm:-mx-6 sm:px-6 sm:pt-14">
@@ -6311,6 +6314,7 @@ export default function Home() {
 
           {/* Demo pills (Dec 3 order): one tap generates a REAL guide
               on demand for that topic — never premade content. */}
+          {guideMode === "normal" && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-ink-500">Try one:</span>
             {DEMO_PILLS.map((pill) => (
@@ -6325,6 +6329,31 @@ export default function Home() {
               </button>
             ))}
             <span className="text-xs text-ink-400">Each one builds a fresh guide from the topic.</span>
+          </div>
+          )}
+
+          {/* Guide type — one of the generation options (Dec 23).
+              Memorize lives here now, not as its own section. */}
+          <div className="mt-4">
+            <span className="text-sm font-bold tracking-tight text-ink-900">Guide type</span>
+            <div className="mt-1.5 inline-flex rounded-full border border-ink-200 bg-ink-50 p-1" role="group" aria-label="Guide type">
+              {([["normal", "Normal study guide"], ["memorize", "🧠 Memorize study guide"]] as const).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={guideMode === mode}
+                  onClick={() => setGuideMode(mode)}
+                  className={`rounded-full px-4 py-2 text-sm font-bold transition ${guideMode === mode ? "bg-indigo-600 text-white shadow" : "text-ink-600 hover:text-ink-900"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-ink-400">
+              {guideMode === "memorize"
+                ? "Hardcore recall from your own notes: heavy cloze, mutation traps, then blank-page reconstruction. Paste at least a paragraph of notes."
+                : "The full guide: modules, practice questions, quiz, and games."}
+            </p>
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -6451,6 +6480,7 @@ export default function Home() {
             <span className="text-xs font-medium text-ink-400">
               .pdf, .txt, .md, .csv, or images — 100+ photos welcome; text is read from your files and every photo is read and used
             </span>
+            {guideMode === "normal" && (<>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50">
               <input
                 type="checkbox"
@@ -6469,15 +6499,31 @@ export default function Home() {
               />
               Extract Key Concepts
             </label>
+            </>)}
             <button
               type="button"
-              onClick={() => void generate()}
-              disabled={loading || (!combinedNotes && images.length === 0)}
+              onClick={() => {
+                if (guideMode === "memorize") {
+                  setMemorizePreset((prev) => ({
+                    title: memorizeTitleFromInput(combinedNotes),
+                    source: combinedNotes,
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
+                  window.setTimeout(() => document.getElementById("memorize-guide")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+                } else {
+                  void generate();
+                }
+              }}
+              disabled={loading || (guideMode === "memorize" ? !combinedNotes : (!combinedNotes && images.length === 0))}
               className="btn-primary ml-auto px-6 py-2.5"
             >
               {loading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" /> Generating…
+                </>
+              ) : guideMode === "memorize" ? (
+                <>
+                  <Brain className="h-4 w-4" /> Generate my Memorize guide
                 </>
               ) : (
                 <>
@@ -6698,6 +6744,14 @@ export default function Home() {
           )}
         </div>
       </section>
+      )}
+
+      {/* Memorize guide — built from the form above when the Guide
+          type toggle is set to Memorize (Dec 23 merge). */}
+      {section === "generate" && guideMode === "memorize" && memorizePreset && (
+        <div id="memorize-guide" className="mt-6 scroll-mt-24">
+          <MemorizeTool preset={memorizePreset} onSendToArena={() => goToSection("arena")} />
+        </div>
       )}
 
       {/* Loading state */}
@@ -8006,7 +8060,7 @@ export default function Home() {
           {/* Wave 16 Job D(c): remounted per account, so the chat
               and sketchpad re-read fresh (cleared) state instead of
               showing the previous account's answered problems. */}
-          <div className="space-y-6 mb-6"><LiveTutor /><MemorizeTool onSendToArena={() => goToSection("arena")} /></div>
+          <div className="mb-6"><LiveTutor /></div>
           <HomeworkHelp
             key={user?.id ?? "signed-out"}
             studyGuide={

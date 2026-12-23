@@ -2,19 +2,34 @@
 import { useEffect, useRef, useState } from "react";
 import { duelDamage, type MemorizeDeck } from "@/lib/memorize";
 const DECK_KEY = "studysmart-memorize-deck";
-export default function MemorizeTool({ onSendToArena }: { onSendToArena?: () => void }) {
+export type MemorizePreset = { title: string; source: string; nonce: number };
+export default function MemorizeTool({ onSendToArena, preset }: { onSendToArena?: () => void; preset?: MemorizePreset | null }) {
   const [title, setTitle] = useState(""); const [source, setSource] = useState("");
   const [deck, setDeck] = useState<MemorizeDeck | null>(null); const [err, setErr] = useState("");
   const [stage, setStage] = useState(1); const [answers, setAnswers] = useState<Record<number, string>>({});
   const [trapPick, setTrapPick] = useState<Record<number, boolean>>({}); const [blank, setBlank] = useState("");
   const [checked, setChecked] = useState<Record<number, boolean>>({});
   const [grade, setGrade] = useState<{ recalled: string[]; gaps: string[]; score: number } | null>(null);
-  async function build() {
-    setErr("");
-    const r = await fetch("/api/memorize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title, source }) });
-    const j = await r.json(); if (!r.ok) { setErr(j.error); return; }
-    setDeck(j); setStage(1); localStorage.setItem(DECK_KEY, JSON.stringify(j));
+  const [building, setBuilding] = useState(false);
+  async function build(titleArg = title, sourceArg = source) {
+    setErr(""); setBuilding(true);
+    try {
+      const r = await fetch("/api/memorize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: titleArg, source: sourceArg }) });
+      const j = await r.json(); if (!r.ok) { setErr(j.error); return; }
+      setDeck(j); setStage(1); setGrade(null); setAnswers({}); setChecked({}); setTrapPick({}); setBlank("");
+      localStorage.setItem(DECK_KEY, JSON.stringify(j));
+    } catch { setErr("Couldn't build your Memorize guide — check your connection and try again."); }
+    finally { setBuilding(false); }
   }
+  // Merged into Make a Study Guide (Dec 23): the form's Memorize toggle
+  // hands its notes here and the deck builds immediately.
+  const presetNonce = preset?.nonce;
+  useEffect(() => {
+    if (!preset || presetNonce === undefined) return;
+    setTitle(preset.title); setSource(preset.source); setDeck(null);
+    void build(preset.title, preset.source);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetNonce]);
   async function gradeBlank() {
     const r = await fetch("/api/memorize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "grade", deck, submission: blank }) });
     setGrade(await r.json());
@@ -27,7 +42,7 @@ export default function MemorizeTool({ onSendToArena }: { onSendToArena?: () => 
       <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Title (e.g. Photosynthesis final)" className="w-full border rounded-xl px-3 py-2" />
       <textarea value={source} onChange={e => setSource(e.target.value)} rows={6} placeholder="Paste your notes, terms, formulas…" className="w-full border rounded-xl px-3 py-2" />
       {err && <p className="text-red-600 text-sm">{err}</p>}
-      <button onClick={build} className="bg-indigo-600 text-white font-bold px-5 py-2.5 rounded-full">Build my Memorize guide</button>
+      <button onClick={() => void build()} disabled={building} className="bg-indigo-600 text-white font-bold px-5 py-2.5 rounded-full disabled:opacity-60">{building ? "Building…" : "Build my Memorize guide"}</button>
       </>}
       {deck && <div className="flex flex-wrap items-center gap-3 text-sm"><span className="font-bold">{deck.title}</span>
         <span className="opacity-70">🔒 Your notes are hidden while you recall.</span>
@@ -99,7 +114,7 @@ export function MemorizeDuel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running]);
   function strike() { if (item) hit(item.answers.some(a => typed.toLowerCase().includes(a.toLowerCase()))); }
-  if (!deck) return <section className="rounded-3xl border p-6"><h2 className="text-2xl font-extrabold">⚔️ Memorize Recall Duel</h2><p className="text-sm mt-2">Build a Memorize guide in Study Hub or Homework Help, hit “Send to Battle Arena”, then come back to duel the Boss with it.</p></section>;
+  if (!deck) return <section className="rounded-3xl border p-6"><h2 className="text-2xl font-extrabold">⚔️ Memorize Recall Duel</h2><p className="text-sm mt-2">In Make a Study Guide, flip the toggle to Memorize, generate, hit “Send to Battle Arena”, then come back to duel the Boss with it.</p></section>;
   return (
     <section ref={rootRef} className="rounded-3xl border p-4 sm:p-6 space-y-4 bg-slate-950 text-white">
       <h2 className="text-2xl font-extrabold">⚔️ Memorize Recall Duel — {deck.title}</h2>
