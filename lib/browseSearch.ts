@@ -100,7 +100,7 @@ export type BrowseContentType = "guide" | "game";
 
 export type BrowseDurationId = "quick" | "medium" | "deep";
 
-export type BrowseSortId = "popular" | "recent" | "questions";
+export type BrowseSortId = "popular" | "recent" | "questions" | "title";
 
 export type BrowseCriteria = {
   query: string;
@@ -641,6 +641,9 @@ export function applyBrowseCriteria<T extends { meta: BrowseItemMeta }>(
       filtered.sort(
         (a, b) => b.meta.questionCount - a.meta.questionCount || byRecent(a, b)
       );
+      break;
+    case "title":
+      filtered.sort((a, b) => a.meta.title.localeCompare(b.meta.title) || byRecent(a, b));
       break;
     case "popular":
       filtered.sort(

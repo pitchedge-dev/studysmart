@@ -158,6 +158,37 @@
   --tint-accent: #172554; --tint-accent-text: #bfdbfe;
   --success: #2dd4bf; --focus-hl-bg: #0f766e; --focus-hl-text: #f0fdfa;
 }
+
+/* Kids Rainbow (Dec 23): playful palette for elementary/kids version. */
+:root[data-style="kids"] {
+  --brand-50: 253 242 248; --brand-100: 252 231 243; --brand-200: 251 207 232;
+  --brand-300: 249 168 212; --brand-400: 244 114 182; --brand-500: 236 72 153;
+  --brand-600: 219 39 119; --brand-700: 190 24 93; --brand-800: 157 23 77;
+  --brand-900: 131 24 67; --brand-950: 80 7 36;
+  --accent-50: 254 252 232; --accent-100: 254 249 195; --accent-200: 254 240 138;
+  --accent-300: 253 224 71; --accent-400: 250 204 21; --accent-500: 234 179 8;
+  --accent-600: 202 138 4; --accent-700: 161 98 7;
+  --ink-50: 255 247 237; --ink-100: 255 237 213; --ink-200: 254 215 170;
+  --ink-300: 196 181 253; --ink-400: 167 139 250; --ink-500: 124 58 237;
+  --ink-600: 109 40 217; --ink-700: 76 29 149; --ink-800: 59 7 100;
+  --ink-900: 46 16 101;
+  --page-bg: #fff7ed; --surface: #ffffff; --surface-2: #fff7ed;
+  --surface-3: #ffedd5; --border: #fbcfe8; --border-strong: #f9a8d4;
+  --text: #4a044e; --text-dim: #86198f; --text-strong: #2e1065;
+  --muted: #a21caf; --muted-strong: #86198f;
+  --tint-brand: #fdf2f8; --tint-brand-text: #be185d;
+  --tint-accent: #fefce8; --tint-accent-text: #a16207;
+  --success: #22c55e; --focus-hl-bg: #fde047; --focus-hl-text: #713f12;
+}
+:root.dark[data-style="kids"] {
+  --page-bg: #2a0a2e; --surface: #3b1140; --surface-2: #320d38;
+  --surface-3: #4a1752; --border: #701a75; --border-strong: #a21caf;
+  --text: #fae8ff; --text-dim: #f5d0fe; --text-strong: #fdf4ff;
+  --muted: #e879f9; --muted-strong: #f0abfc;
+  --tint-brand: #701a75; --tint-brand-text: #fbcfe8;
+  --tint-accent: #713f12; --tint-accent-text: #fef08a;
+  --success: #4ade80; --focus-hl-bg: #a16207; --focus-hl-text: #fefce8;
+}
 /* Mastery + streak colors follow the active style. */
 :root {
   --mastery-attempted: var(--ink-400);

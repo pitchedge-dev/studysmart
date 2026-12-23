@@ -1,5 +1,5 @@
 /**
- * Site styles (themes): 5 complete looks for the whole site.
+ * Site styles (themes): 6 complete looks for the whole site.
  *
  * A style is a `data-style` attribute on <html> (see app/layout.tsx, which
  * applies the saved style before first paint so there is no flash).
@@ -19,7 +19,7 @@ import { getSupabase } from "@/lib/supabase";
 
 export const STYLE_KEY = "studysmart-style";
 
-export type StyleId = "indigo" | "midnight" | "forest" | "sunset" | "ocean";
+export type StyleId = "indigo" | "midnight" | "forest" | "sunset" | "ocean" | "kids";
 
 export type SiteStyle = {
   id: StyleId;
@@ -59,6 +59,13 @@ export const STYLES: SiteStyle[] = [
     tagline: "Warm corals, oranges and deep plum — bold and energetic.",
     swatches: ["#ea580c", "#c026d3", "#fff6f1", "#7c2d12"],
     themeColor: "#ea580c",
+  },
+  {
+    id: "kids",
+    name: "Kids Rainbow",
+    tagline: "Bright, playful colors for younger learners — big, friendly, fun.",
+    swatches: ["#ec4899", "#facc15", "#fff7ed", "#7c3aed"],
+    themeColor: "#ec4899",
   },
   {
     id: "ocean",
