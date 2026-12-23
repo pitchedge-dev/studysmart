@@ -688,10 +688,9 @@ export default function YourGuides({
         {binderItems.filter(i=>binderTab==="All"||binderTabFor(i.subject_tag)===binderTab).length>0 && (
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {binderItems.filter(i=>binderTab==="All"||binderTabFor(i.subject_tag)===binderTab).map(i=>(
-              <article key={i.id} className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
+              <article key={i.id} className="flex items-start gap-3 overflow-hidden rounded-2xl border border-ink-100 bg-white p-3 shadow-sm">
                 <AutoCover src={i.cover_image_url} fallbackSrc={generateItemCover({title:i.title,subject:i.subject_tag,subtopic:i.subtopic,kind:i.kind})} />
-                <div className="p-3"><p className="truncate font-bold">{i.title}</p>
+                <div className="min-w-0 flex-1"><p className="truncate font-bold">{i.title}</p>
                 <p className="text-xs text-ink-400">{i.kind} · {i.subject_tag} • {i.subtopic}</p>
                 <select aria-label="Change subject" className="input mt-2 w-auto py-1 text-xs" value={i.subject_tag} onChange={e=>{overrideBinderItem(i.id,e.target.value as SubjectTag);setBinderItems(listBinderItems());}}>
                   {SUBJECT_TAGS.map(t=><option key={t} value={t}>{t}</option>)}
@@ -934,8 +933,9 @@ export default function YourGuides({
               key={row.id}
               className="rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <AutoCover src={subjectOf(row).cover} fallbackSrc={subjectOf(row).fallback} className="mb-3 rounded-xl" />
+              <div className="flex items-start gap-3">
+              <AutoCover src={subjectOf(row).cover} fallbackSrc={subjectOf(row).fallback} />
+              <div className="min-w-0 flex-1">
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">{subjectOf(row).tag} • {subjectOf(row).sub}</span>
                 <select aria-label="Change subject" className="input w-auto py-1 text-xs" value={subjectOf(row).tag} onChange={async e=>{const v=e.target.value as SubjectTag; await setGuideSubject(row,v); setGuides(gs=>gs.map(g=>g.id===row.id?{...g,subject_tag:v,cover_image_url:autoImageUrl({title:titleOf(g),subject:v,kind:g.kind==="game"?"arena":"guide"})}:g));}}>
@@ -966,6 +966,8 @@ export default function YourGuides({
                     <CourseChip course={courseOf(row)} />
                   </p>
                 </div>
+              </div>
+              </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button

@@ -46,10 +46,34 @@ const SUBJECT_SCENE: Record<string, string> = {
   "Test Prep/SSAT": "study desk with pencils, clock and practice papers",
 };
 
+/** Concrete scene for well-known topics the free model otherwise
+ *  renders as a generic blob/flower. First keyword match wins. */
+const TOPIC_SCENE: Array<[RegExp, string]> = [
+  [/photosynthesis/i, "green leaves in sunlight with sun rays and oxygen bubbles"],
+  [/water cycle|evaporation|precipitation/i, "rain clouds over mountains, a river and the sun, circular arrows of water"],
+  [/quadratic|parabola|algebra|equation/i, "parabola curves, geometric shapes and angles drawn on graph paper"],
+  [/fraction|decimal|percent/i, "pie charts and fraction bars divided into equal slices"],
+  [/geometry|triangle|circle|angle/i, "triangles, circles and angle arcs with a protractor"],
+  [/cell|mitosis|dna|gene/i, "a magnified plant cell with nucleus and DNA double helix"],
+  [/volcano|earthquake|plate tectonic/i, "an erupting volcano with lava flowing down a mountain"],
+  [/solar system|planet|space|astronomy|moon/i, "planets orbiting the sun with stars in deep space"],
+  [/human body|heart|brain|anatomy/i, "a stylized human heart and brain with glowing pathways"],
+  [/civil war|world war|revolution|ancient|rome|egypt|greece/i, "a historical battlefield scene with flags, old maps and period uniforms"],
+  [/shakespeare|poem|poetry|novel|literature/i, "an open storybook with a quill, theatre masks and a castle scene"],
+  [/spanish|french|latin|mandarin|language/i, "world landmarks, flags and people talking in a street cafe"],
+  [/code|coding|computer|programming/i, "a computer with glowing circuits and colorful code blocks"],
+  [/music|instrument|piano|guitar/i, "musical instruments with floating notes and stage lights"],
+  [/chemistry|atom|molecule|periodic/i, "molecules, atoms and laboratory flasks with bubbling liquids"],
+  [/physics|force|gravity|energy|electric/i, "a pendulum, magnets, lightning and orbiting electrons"],
+  [/ecosystem|animal|plant|biology|evolution/i, "a lush forest ecosystem with animals, plants and a river"],
+  [/map|geography|continent|country/i, "a world map with mountains, oceans and a compass"],
+];
+
 export function autoImagePrompt(opts: { title: string; subject?: string; kind?: AutoImageKind }): string {
   const topic = cleanTopicForImage(opts.title) || "learning";
   const subject = cleanTopicForImage(opts.subject ?? "");
-  const scene = SUBJECT_SCENE[subject] ?? "";
+  const scene =
+    TOPIC_SCENE.find(([re]) => re.test(topic))?.[1] ?? SUBJECT_SCENE[subject] ?? "";
   const arena = opts.kind === "arena" ? ", playful game arena setting" : "";
   // Topic first and repeated as the main subject: the free model
   // follows concrete nouns, not "illustration about X" phrasing.
@@ -72,7 +96,7 @@ export function autoImageUrl(opts: { title: string; subject?: string; kind?: Aut
     ) % 100000;
   return (
     `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-    `?width=640&height=400&seed=${seed}&nologo=true&v=2`
+    `?width=384&height=256&seed=${seed}&nologo=true&v=3`
   );
 }
 
@@ -80,10 +104,11 @@ export function isAutoImageUrl(url: string | null | undefined): boolean {
   return typeof url === "string" && url.startsWith("https://image.pollinations.ai/");
 }
 
-/** Current-generation AI image (v2 prompt). Stored v1 URLs are stale:
- *  their vague prompt produced generic images, so they re-derive. */
+/** Current-generation AI image (v3 prompt). Stored v1/v2 URLs are
+ *  stale: v1 was vague and the SQL backfill's v2 lacked the subject
+ *  scene (generic flower for math), so both re-derive client-side. */
 export function isCurrentAutoImageUrl(url: string | null | undefined): boolean {
-  return isAutoImageUrl(url) && (url as string).includes("&v=2");
+  return isAutoImageUrl(url) && (url as string).includes("&v=3");
 }
 
 /** A stored cover needs the AI image when missing, only the old SVG,

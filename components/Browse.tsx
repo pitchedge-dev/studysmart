@@ -717,10 +717,11 @@ export default function Browse({
         {visible.map(({ row, meta }) => (
           <article
             key={row.id}
-            className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm"
+            className="overflow-hidden rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
           >
-            {/* Auto AI topic image (subtle h-24); old rows lazily
-                derive it, SVG cover is the on-error fallback. */}
+            <div className="flex items-start gap-3">
+            {/* Auto AI topic thumbnail (96x64, left of text); old rows
+                lazily derive it, SVG cover shows until it loads. */}
             <AutoCover
               src={resolveItemImage({
                 title: meta.title,
@@ -742,7 +743,7 @@ export default function Browse({
               })}
               alt={`Cover for ${meta.title}`}
             />
-            <div className="p-4">
+            <div className="min-w-0 flex-1">
               <p className="flex items-center gap-2 font-bold text-ink-900">
                 {row.kind === "game" ? (
                   <Swords className="h-4 w-4 shrink-0 text-brand-600" />
@@ -798,6 +799,8 @@ export default function Browse({
                 {row.course ? ` · ${row.course}` : ""}
                 {row.published_at ? ` · ${formatDate(row.published_at)}` : ""}
               </p>
+            </div>
+            </div>
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -881,7 +884,6 @@ export default function Browse({
               {/* Wave 46: every public Browse card (shared guide /
                   flashcards / Arena game) carries the watermark. */}
               <ShareWatermark variant="badge" />
-            </div>
           </article>
         ))}
       </div>

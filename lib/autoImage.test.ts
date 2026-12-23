@@ -14,14 +14,15 @@ const a = autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "gu
 const b = autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "guide" });
 assert.equal(a, b, "same topic dedupes to same image");
 assert.ok(isAutoImageUrl(a));
-assert.ok(a.includes("width=640&height=400"), "small subtle size");
+assert.ok(a.includes("width=384&height=256"), "small subtle size");
 const arena = autoImageUrl({ title: "The Water Cycle", kind: "arena" });
 assert.notEqual(a, arena, "arena variant differs");
 
 // Prompt: relevant, subtle, no text
 const p = autoImagePrompt({ title: "Photosynthesis", subject: "Science" });
 assert.ok(p.includes("Photosynthesis") && p.includes("main subject") && p.includes("no text"));
-assert.ok(autoImagePrompt({ title: "Quadratic equations", subject: "Math" }).includes("graph paper"), "subject scene in prompt");
+assert.ok(autoImagePrompt({ title: "Quadratic equations", subject: "Math" }).includes("parabola"), "math scene in prompt");
+assert.ok(autoImagePrompt({ title: "Photosynthesis", subject: "Science" }).includes("green leaves"), "photosynthesis scene in prompt");
 assert.notEqual(
   autoImageUrl({ title: "Quadratic equations", subject: "Math" }),
   autoImageUrl({ title: "Photosynthesis", subject: "Science" }),
@@ -36,8 +37,9 @@ assert.ok(cleanTopicForImage("x".repeat(200)).length <= 80);
 assert.equal(needsAutoImage(null), true);
 assert.equal(needsAutoImage("data:image/svg+xml;utf8,%3Csvg"), true);
 assert.equal(needsAutoImage(a), false);
-assert.ok(a.includes("&v=2"), "v2 marker");
+assert.ok(a.includes("&v=3"), "v3 marker");
 assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true"), true, "stale v1 re-derives");
+assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true&v=2"), true, "stale v2 (no subject scene) re-derives");
 
 // User cover wins; stored AI next; lazy derivation for old rows
 assert.equal(isUserCover("data:image/jpeg;base64,abc"), true);

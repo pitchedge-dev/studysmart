@@ -15,16 +15,26 @@ set cover_image_url =
   replace(
     'detailed flat illustration of ' ||
     left(regexp_replace(topic, '[^a-zA-Z0-9 ]', ' ', 'g'), 80) ||
+    case subject_tag
+      when 'Math' then ', geometric shapes, parabola curves and angles on graph paper'
+      when 'Science' then ', nature and laboratory scene with plants, animals and planets'
+      when 'History & Social Studies' then ', historical scene with old maps, monuments and period clothing'
+      when 'English & Literature' then ', open storybook with a quill and a scene from a story'
+      when 'Foreign Languages' then ', world landmarks, flags and people talking in a street cafe'
+      when 'Computer Science' then ', computer with glowing circuits and abstract code blocks'
+      when 'Music & Arts' then ', musical instruments, paint palette and stage lights'
+      else ''
+    end ||
     ', ' || left(regexp_replace(topic, '[^a-zA-Z0-9 ]', ' ', 'g'), 80) ||
     ' clearly recognizable as the main subject' ||
     case when kind = 'game' then ', playful game arena setting' else '' end ||
     ', soft muted colors, simple centered composition, no text, no words, no letters',
     ' ', '%20'
   ) ||
-  '?width=640&height=400&seed=' ||
+  '?width=384&height=256&seed=' ||
   (abs(hashtext(kind || ':' || lower(topic))) % 100000)::text ||
-  '&nologo=true&v=2'
+  '&nologo=true&v=3'
 where cover_image_url is null
    or cover_image_url like 'data:image/svg%'
    or (cover_image_url like 'https://image.pollinations.ai/%'
-       and cover_image_url not like '%&v=2%');
+       and cover_image_url not like '%&v=3%');

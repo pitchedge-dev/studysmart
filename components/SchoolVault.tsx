@@ -42,6 +42,10 @@ import {
   type SchoolVaultShareable,
   type SchoolVaultSourceType,
 } from "@/lib/schoolVault";
+import AutoCover from "@/components/AutoCover";
+import { resolveItemImage } from "@/lib/autoImage";
+import { generateItemCover } from "@/lib/itemCover";
+import { SUBJECT_TAGS, type SubjectTag } from "@/lib/subjectClassifier";
 
 const TYPE_LABEL: Record<SchoolVaultSourceType, string> = {
   guide: "Study guide",
@@ -322,17 +326,15 @@ export default function SchoolVault({
             {visible.map((item) => (
               <article
                 key={item.id}
-                className="overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-sm"
+                className="overflow-hidden rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
               >
-                {item.coverImage && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={item.coverImage}
-                    alt={`Cover for ${item.title}`}
-                    className="h-40 w-full object-cover"
-                  />
-                )}
-                <div className="p-4">
+                <div className="flex items-start gap-3">
+                <AutoCover
+                  src={resolveItemImage({ title: item.title, subject: item.subject ?? undefined, guideCover: item.coverImage })}
+                  fallbackSrc={generateItemCover({ title: item.title, subject: (SUBJECT_TAGS as readonly string[]).includes(item.subject ?? "") ? (item.subject as SubjectTag) : "Science" })}
+                  alt={`Cover for ${item.title}`}
+                />
+                <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 font-bold text-ink-900">
                     {item.contentType === "deck" ? (
                       <Layers className="h-4 w-4 shrink-0 text-brand-600" />
@@ -356,6 +358,8 @@ export default function SchoolVault({
                       {item.creatorBadge}
                     </span>
                   </p>
+                </div>
+                </div>
                   <div className="mt-3 flex flex-wrap gap-2">
                     {(item.contentType !== "assignment" || onOpenItem) && (
                       <button
@@ -396,7 +400,6 @@ export default function SchoolVault({
                       </button>
                     )}
                   </div>
-                </div>
               </article>
             ))}
           </div>

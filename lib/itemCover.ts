@@ -7,13 +7,34 @@ const PALETTES: Record<string,[string,string,string]> = {
 };
 const esc=(s:string)=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 function hash(s:string){let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h;}
+
+/** Centered, recognizable scene for well-known topics — the instant
+ *  fallback while the AI image queues (free tier: 1 gen/45s/network),
+ *  so a thumbnail is always relevant, never a generic blob. */
+function topicScene(title:string,mid:string,light:string):string|null{
+  const t=title.toLowerCase();
+  if(/photosynthesis|plant|leaf|leaves/.test(t))return `<circle cx="880" cy="170" r="80" fill="#fde68a"/><g fill="${light}"><path d="M520 620 C420 420 480 260 700 180 C720 420 660 580 520 620Z"/><path d="M700 620 C640 460 700 320 880 260 C880 470 820 600 700 620Z" opacity=".75"/></g><path d="M540 600 C580 460 620 330 690 200" stroke="${mid}" stroke-width="10" fill="none"/>`;
+  if(/water cycle|evaporation|rain|river|ocean/.test(t))return `<g fill="#e0f2fe"><ellipse cx="560" cy="240" rx="190" ry="95"/><ellipse cx="720" cy="210" rx="150" ry="85"/></g><g stroke="${light}" stroke-width="12" stroke-linecap="round">${[460,560,660,760].map(x=>`<line x1="${x}" y1="370" x2="${x-35}" y2="470"/>`).join("")}</g><path d="M240 620 Q440 540 640 620 T1040 620 L1040 720 L240 720Z" fill="${mid}" opacity=".8"/>`;
+  if(/volcano|earthquake/.test(t))return `<polygon points="340,660 640,240 940,660" fill="${mid}"/><polygon points="560,360 640,240 720,360 670,400 640,350 610,400" fill="#f97316"/><path d="M640 400 C600 500 700 560 660 660" stroke="#ef4444" stroke-width="26" fill="none" stroke-linecap="round"/><circle cx="640" cy="180" r="55" fill="#e5e7eb" opacity=".85"/>`;
+  if(/cell|dna|gene|mitosis/.test(t))return `<circle cx="640" cy="360" r="230" fill="${light}" opacity=".35"/><circle cx="640" cy="360" r="225" fill="none" stroke="${light}" stroke-width="10"/><circle cx="640" cy="360" r="95" fill="${mid}"/><g fill="#fff">${[[500,250],[780,260],[520,480],[770,470]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="26" opacity=".8"/>`).join("")}</g>`;
+  if(/solar|planet|space|moon|astronomy|star/.test(t))return `<circle cx="640" cy="360" r="95" fill="#fde68a"/><ellipse cx="640" cy="360" rx="330" ry="120" fill="none" stroke="${light}" stroke-width="8" opacity=".7"/><circle cx="950" cy="300" r="52" fill="${light}"/><circle cx="360" cy="440" r="36" fill="${mid}"/><g fill="#fff">${[[300,150],[980,140],[1080,520],[220,560]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="8"/>`).join("")}</g>`;
+  if(/fraction|decimal|percent|pie/.test(t))return `<circle cx="640" cy="360" r="220" fill="${light}" opacity=".45"/><path d="M640 360 L640 140 A220 220 0 0 1 830 470Z" fill="${mid}"/><path d="M640 360 L830 470 A220 220 0 0 1 450 470Z" fill="#fff" opacity=".75"/><path d="M640 360 L450 470 A220 220 0 0 1 640 140Z" fill="${light}"/>`;
+  if(/quadratic|parabola|algebra|equation|geometry|triangle|angle|graph/.test(t))return `<g stroke="${light}" opacity=".3">${Array.from({length:9},(_,i)=>`<line x1="${240+i*100}" y1="80" x2="${240+i*100}" y2="640"/>`).join("")}${Array.from({length:6},(_,i)=>`<line x1="240" y1="${80+i*112}" x2="1040" y2="${80+i*112}"/>`).join("")}</g><path d="M300 600 Q640 40 980 600" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round"/><polygon points="820,600 980,600 980,440" fill="none" stroke="${light}" stroke-width="10"/>`;
+  if(/heart|brain|human body|anatomy/.test(t))return `<path d="M640 620 C420 470 380 300 500 210 C590 145 640 220 640 260 C640 220 690 145 780 210 C900 300 860 470 640 620Z" fill="#f43f5e"/><path d="M470 380 L580 380 L620 300 L680 460 L720 380 L820 380" stroke="#fff" stroke-width="12" fill="none" stroke-linejoin="round"/>`;
+  if(/chemistry|atom|molecule|periodic|acid/.test(t))return `<circle cx="640" cy="360" r="60" fill="${light}"/><g fill="none" stroke="#fff" stroke-width="8" opacity=".8"><ellipse cx="640" cy="360" rx="260" ry="105"/><ellipse cx="640" cy="360" rx="260" ry="105" transform="rotate(60 640 360)"/><ellipse cx="640" cy="360" rx="260" ry="105" transform="rotate(120 640 360)"/></g>`;
+  if(/music|piano|guitar|instrument/.test(t))return `<g fill="#fff"><circle cx="520" cy="540" r="55"/><circle cx="800" cy="480" r="55"/><rect x="565" y="220" width="18" height="320"/><rect x="845" y="160" width="18" height="320"/><polygon points="565,220 863,160 863,260 565,320" fill="${light}"/></g>`;
+  if(/map|geography|continent|globe|world/.test(t))return `<circle cx="640" cy="360" r="235" fill="${mid}"/><g fill="${light}"><path d="M470 260 Q580 180 660 260 Q600 360 500 340 Q440 320 470 260Z"/><path d="M700 420 Q800 380 840 470 Q780 560 700 520 Q660 470 700 420Z"/></g><ellipse cx="640" cy="360" rx="235" ry="90" fill="none" stroke="#fff" stroke-width="6" opacity=".6"/>`;
+  if(/code|coding|computer|programming|circuit/.test(t))return `<rect x="380" y="170" width="520" height="340" rx="24" fill="#0f172a" stroke="${light}" stroke-width="8"/><g stroke-width="16" stroke-linecap="round"><line x1="450" y1="260" x2="640" y2="260" stroke="${light}"/><line x1="490" y1="340" x2="760" y2="340" stroke="#fff"/><line x1="450" y1="420" x2="580" y2="420" stroke="${mid}"/></g><rect x="560" y="540" width="160" height="26" fill="${light}"/>`;
+  return null;
+}
 /** Programmatic 16:9 SVG cover (1280x720 viewBox), deterministic per topic. Returns data URL for cover_image_url caching. */
 export function generateItemCover(opts:{title:string;subject:SubjectTag;subtopic?:string;kind?:ItemKind;realm?:string}): string {
   const [dark,mid,light]=PALETTES[opts.subject]??PALETTES.Science;
   const h=hash(opts.title+opts.subject); const title=esc(opts.title.slice(0,64));
   const words=title.split(" "); const lines:string[]=[]; let cur="";
   for(const w of words){ if((cur+" "+w).trim().length>26){lines.push(cur.trim());cur=w;}else cur+=" "+w; } if(cur.trim())lines.push(cur.trim());
-  let art="";
+  let art=(opts.kind==="arena"||opts.realm)?"":(topicScene(opts.title,mid,light)??"");
+  if(art){/* topic scene wins */} else 
   if(opts.kind==="arena"||opts.realm){
     const realm=esc(opts.realm||"Battle Arena");
     art=`<polygon points="0,720 320,300 520,720" fill="${mid}" opacity=".55"/><polygon points="380,720 760,220 1040,720" fill="${light}" opacity=".35"/><polygon points="820,720 1080,360 1280,720" fill="${mid}" opacity=".7"/><circle cx="${980+(h%120)}" cy="150" r="70" fill="${light}" opacity=".8"/><text x="64" y="120" font-family="Arial" font-size="34" font-weight="bold" fill="${light}">⚔ ${realm.toUpperCase()}</text>`;

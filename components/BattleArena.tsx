@@ -3697,7 +3697,7 @@ export default function BattleArena({
                         <AutoCover
                           src={resolveItemImage({ title: row.topic, subject: row.subject_tag ?? undefined, kind: "arena", storedCover: row.cover_image_url })}
                           fallbackSrc={generateItemCover({ title: row.topic, subject: (row.subject_tag as never) ?? "Science", kind: "arena" })}
-                          className="!h-10 !w-16 shrink-0 rounded-lg"
+                          className="!h-[45px] !w-[72px]"
                         />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-bold text-ink-900">
