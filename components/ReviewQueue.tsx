@@ -32,6 +32,7 @@ import {
   type Sm2Grade,
 } from "@/lib/review";
 import EmptyState from "./EmptyState";
+import ReviewPath from "./ReviewPath";
 import type { PersonalizedQuestion } from "./PersonalizedPractice";
 import OpenEndedAnswer from "./OpenEndedAnswer";
 
@@ -347,6 +348,14 @@ export default function ReviewQueue({
   const q = questions?.[current];
 
   return (
+    <div className="space-y-5">
+      <ReviewPath
+        userId={userId}
+        due={due}
+        educationLevel={educationLevel}
+        ageTier={ageTier}
+        onActivity={onActivity}
+      />
     <div className="card p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -588,6 +597,7 @@ export default function ReviewQueue({
           </button>
         </div>
       )}
+    </div>
     </div>
   );
 }
