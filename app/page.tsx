@@ -8282,6 +8282,10 @@ export default function Home() {
           <a href="/features/battle-arena">3D Battle Arena</a>
           <a href="/features/music-studio">Music Studio</a>
           <a href="/features/graphing-calculator">Graphing Calculator</a>
+          <a href="/features/live-tutor">Live AI Tutor</a>
+          <a href="/features/memorize">Memorize</a>
+          <a href="/features/homework-help">Homework Help</a>
+          <a href="/schools">For Schools</a>
           <a href="/browse">Browse Guides</a>
           <a href="/about">Our Story</a>
           <a href="/founder">Founder&apos;s Story</a>
