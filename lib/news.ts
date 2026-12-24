@@ -3,8 +3,19 @@ export type NewsCategory="SCIENCE"|"SPACE"|"TECH"|"HISTORY"|"ENVIRONMENT"|"MUSIC
 export interface NewsStory{slug:string;title:string;category:NewsCategory;source:string;sourceUrl:string;publishedAt:string;summary:string;imageUrl?:string;imageCaption?:string;images?:{url:string;caption:string}[]}
 export interface Vocab{term:string;definition:string;pronunciation:string}
 export interface QuizQ{question:string;options:string[];answer:number;hints:string[];explain:string}
-const BLOCK=[/\b(kill|killed|murder|shooting|shot dead|gunman|terror|bomb|war crime|massacre|rape|sexual|porn|adult|suicide|overdose|drug dealer|robbery|stabbed|hostage|election attack|partisan|democrat|republican|trump|biden|semen|sperm|ejaculat\w*|genital\w*|penis|vagina|erotic|nude|naked)\b/i];
+const BLOCK=[/\b(kill|killed|murder|shooting|shot dead|gunman|terror|bomb|war crime|massacre|rape|sexual|porn|adult|suicide|overdose|drug dealer|robbery|stabbed|hostage|election attack|partisan|democrat|republican|trump|biden|semen|sperm|ejaculat\w*|genital\w*|penis|vagina|erotic|nude|naked|poison\w*|dangerous|hazard\w*|burns|burned|corpse|fatal|died|death|injured|injuries|hospitali[sz]ed|choking|suffocat\w*|drowning|product recall|viral trend encourages|warning against attempting|imitating the videos)\b/i];
 export function isK12Safe(s:{title:string;summary:string}){return !BLOCK.some(r=>r.test(s.title+" "+s.summary)) && s.title.length>15 && s.summary.length>40}
+/** One row per story: slug format changes left old+new rows for the same
+ * sourceUrl/title in daily_news_stories, and the ticker showed both. */
+export function dedupeStories<T extends {slug:string;title:string;sourceUrl:string}>(stories:T[]):T[]{
+ const seen=new Set<string>();const out:T[]=[];
+ for(const s of stories){
+  const keys=[`url:${(s.sourceUrl||"").trim().toLowerCase()}`,`title:${cleanNewsText(s.title).toLowerCase()}`,`slug:${s.slug}`];
+  if(keys.some(k=>seen.has(k)))continue;
+  keys.forEach(k=>seen.add(k));out.push(s);
+ }
+ return out;
+}
 const NAMED_ENTITIES:Record<string,string>={nbsp:" ",quot:'"',apos:"'",lt:"<",gt:">",rsquo:"’",lsquo:"‘",rdquo:"”",ldquo:"“",hellip:"…",mdash:"—",ndash:"–",middot:"·",bull:"•",deg:"°",copy:"©",reg:"®",trade:"™",eacute:"é",egrave:"è",agrave:"à",ccedil:"ç",ntilde:"ñ",ouml:"ö",uuml:"ü",auml:"ä",szlig:"ß",times:"×",divide:"÷",plusmn:"±",frac12:"½",sup2:"²",sup3:"³",micro:"µ",para:"¶",sect:"§",laquo:"«",raquo:"»",iexcl:"¡",iquest:"¿",cent:"¢",pound:"£",yen:"¥",euro:"€"};
 /** Decode HTML entities (numeric, hex, common named, double-encoded) so
  * feed text like `NASA&#8217;s` never reaches the page, captions, or TTS. */

@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import { SEED_STORIES,isK12Safe,parseRss,articleFor,quizFor,spotLieFor,decodeHtmlEntities,cleanNewsText,slugify,findStoryBySlug,splitCaptionScenes,cleanSummary } from "./news";
+import { SEED_STORIES,isK12Safe,parseRss,articleFor,quizFor,spotLieFor,decodeHtmlEntities,cleanNewsText,slugify,findStoryBySlug,splitCaptionScenes,cleanSummary,dedupeStories } from "./news";
 assert.ok(SEED_STORIES.length>=6);assert.ok(SEED_STORIES.every(s=>s.sourceUrl.startsWith("http")&&s.publishedAt));
 assert.equal(isK12Safe({title:"Man killed in shooting downtown today",summary:"x".repeat(60)}),false);
 assert.equal(isK12Safe({title:"Honeybee semen contains a secret weapon against a parasite",summary:"x".repeat(60)}),false);
@@ -35,3 +35,12 @@ assert.ok(splitCaptionScenes("word ".repeat(120)).every(s=>s.length<=200));
 assert.equal(cleanSummary("Explanation: A nebula glows brightly tonight. Image Credit: NASA"),"A nebula glows brightly tonight.");
 assert.equal(cleanSummary("Stars dance over the valley. Tomorrow's picture: Comet"),"Stars dance over the valley.");
 console.log("news tests passed");
+
+// Dec 24 filter miss: poison-control / dangerous toy trend must never pass
+assert.equal(isK12Safe({title:"Squishies Are at the Top of Kids' Christmas Lists, but Poison Control Logged 21,007 Potentially Dangerous Exposures to the Toys in 2026",summary:"A viral trend encourages children to microwave the gel-filled toys, which can cause them to explode. The U.S. Consumer Product Safety Commission has issued a warning against attempting or imitating the videos after an increase in gel-related burns"}),false);
+assert.ok(SEED_STORIES.every(s=>isK12Safe(s)),"seed stories must stay K12-safe");
+// Dec 23/24 duplicates: same story stored under old+new truncated slugs
+const dupA={slug:"squishies-are-at-the-top-of-kids-christmas-lists-but-poison-control-logged-21",title:"Same Story Title Here",sourceUrl:"https://example.com/story"};
+const dupB={slug:"squishies-are-at-the-top-of-kids-christmas-lists-but-poison-control-logged-21-00",title:"Same Story Title Here",sourceUrl:"https://example.com/story"};
+const other={slug:"another-story",title:"Another Story Title",sourceUrl:"https://example.com/other"};
+assert.deepEqual(dedupeStories([dupA,dupB,other]).map(s=>s.slug),[dupA.slug,other.slug]);
