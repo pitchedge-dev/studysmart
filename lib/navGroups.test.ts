@@ -131,7 +131,7 @@ check("href values are only /school-admin, /schools, /founder, or /school-admin?
   ]);
   for (const i of ALL_ITEMS) {
     if (i.href === undefined) continue;
-    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || i.href === "/news") continue;
+    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || i.href === "/news" || i.href === "/features") continue;
     const m = /^\/school-admin\?tab=([a-z-]+)$/.exec(i.href);
     assert.ok(m, `${i.key}: invalid href ${i.href}`);
     assert.ok(validTabs.has(m[1]), `${i.key}: unknown school-admin tab ${m[1]}`);
@@ -161,6 +161,10 @@ check("music anchors only on section music; hub anchors only on section generate
       assert.strictEqual(i.section, "music", `${i.key}: music anchor on section ${i.section}`);
     } else if (i.anchor === "classroom") {
       assert.strictEqual(i.section, "tasks", `${i.key}: classroom anchor`);
+    } else if (i.anchor === "homework-help") {
+      // Wave 68 Everyday helpers cluster: AI Tutor anchors to the
+      // Homework Help section top (real id in app/page.tsx).
+      assert.strictEqual(i.section, "homework", `${i.key}: homework-help anchor`);
     } else if (i.anchor === "infinite-practice") {
       assert.strictEqual(i.section, "arena", `${i.key}: arena anchor`);
     } else {
@@ -304,12 +308,16 @@ check("Tasks menu ends with Give feedback + Sign out, in that order", () => {
   // Both sit under the Account subheading run with Grade level.
   assert.strictEqual(tail[0].subheading, "Account");
   assert.strictEqual(tail[1].subheading, "Account");
-  // No other group carries them — one home each.
+  // No other group carries feedback/sign-out — one home each.
+  // (Wave 68: the Everyday helpers cluster legitimately carries
+  // open-calculator/open-pet actions in Study Hub.)
   for (const g of NAV_GROUPS) {
     if (g.id === "tasks") continue;
     assert.ok(
-      !g.items.some((i) => i.action !== undefined),
-      `action item also listed in group ${g.id}`,
+      !g.items.some(
+        (i) => i.action === "give-feedback" || i.action === "sign-out",
+      ),
+      `feedback/sign-out also listed in group ${g.id}`,
     );
   }
 });

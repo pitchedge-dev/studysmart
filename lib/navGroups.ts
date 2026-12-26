@@ -1,6 +1,7 @@
 import {
   Activity,
   BookOpen,
+  Bot,
   Bookmark,
   Bug,
   Calculator,
@@ -26,6 +27,7 @@ import {
   LayoutDashboard,
   Library,
   Lightbulb,
+  LayoutGrid,
   LogOut,
   MessageSquareHeart,
   Music,
@@ -95,7 +97,7 @@ import type { NavLabels } from "./ageLabels";
  * `homeworkTool` preselects a Homework Help sub-tool, `arenaSetup`
  * preselects a Battle Arena setup, `anchor` scrolls to an element
  * after landing. `href` items are real routes (only "/school-admin",
- * "/schools", or "/school-admin?tab=<tab id>"); `accountSection`
+ * "/schools", "/features", or "/school-admin?tab=<tab id>"); `accountSection`
  * items open the Account modal to that section. `action` items are
  * the two account actions that live in the You menu permanently
  * (Wave 19 Job C): "give-feedback" opens the full feedback modal,
@@ -165,7 +167,7 @@ export type NavItem = {
   icon: LucideIcon;
   subheading?: string;            // small-caps heading rendered above this item in dropdowns
   section?: SectionId;            // section to open (omit for href/account-only items)
-  href?: string;                  // real route: ONLY "/school-admin", "/schools", "/founder", or "/school-admin?tab=<valid tab id>"
+  href?: string;                  // real route: ONLY "/school-admin", "/schools", "/founder", "/features", "/news", or "/school-admin?tab=<valid tab id>"
   homeworkTool?: HomeworkToolId;  // (section must be "homework")
   arenaSetup?: ArenaSetup;        // (section must be "arena")
   anchor?: string;                // element id to scroll to after landing (section must be set)
@@ -276,6 +278,7 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: Wand2,
     items: [
       { key: "study-hub", label: "Study Hub", subheading: "Create", icon: Wand2, section: "generate" },
+      { key: "all-features", label: "All Features — search", subheading: "Create", icon: LayoutGrid, href: "/features" },
       { key: "your-study-guides", label: "Your Study Guides", icon: Library, subheading: "My Class Binder", section: "my-guides" },
       { key: "browse", label: "Browse", icon: Globe, subheading: "My Class Binder", section: "browse" },
       { key: "flashcards", label: "Flashcards", icon: Layers, subheading: "Practice", section: "flashcards" },
@@ -371,13 +374,15 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "teacher-ai-material", label: "AI Material", icon: Sparkles, subheading: "Classroom (staff)", href: "/school-admin?tab=ai" , staffOnly: true },
       { key: "for-schools", label: "For Schools", icon: School, subheading: "Classroom (staff)", href: "/schools" , staffOnly: true },
       { key: "founder-story", label: "About the Founder", subheading: "About", icon: Feather, href: "/founder" },
+      { key: "hub-ai-tutor", label: "AI Tutor", subheading: "Everyday helpers", icon: Bot, section: "homework", anchor: "homework-help" },
+      { key: "hub-calculator", label: "Calculator", subheading: "Everyday helpers", icon: Calculator, action: "open-calculator" },
+      { key: "hub-my-pet", label: "My Pet", subheading: "Everyday helpers", icon: PawPrint, action: "open-pet" },
       { key: "your-account", label: "Your Account", icon: User, subheading: "Account", accountSection: "account" },
       { key: "change-avatar", label: "Change avatar", icon: Smile, subheading: "Account", accountSection: "avatar" },
       { key: "plan-billing", label: "Plan & billing", icon: CreditCard, subheading: "Account", accountSection: "plan" },
       { key: "pricing", label: "Pricing", icon: Tag, subheading: "Account", section: "pricing" },
       { key: "ai-health", label: "AI services health", icon: Activity, subheading: "Account", accountSection: "ai-health" },
       { key: "grade-level", label: "Grade level", icon: GraduationCap, subheading: "Account", accountSection: "grade" },
-      { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Account", action: "open-calculator" },
       { key: "talk-to-founder", label: "Talk to the Founder (Fans)", icon: Heart, subheading: "Account", href: "/founder" },
       { key: "my-classroom", label: "My Classroom", icon: School, subheading: "Account", section: "tasks", anchor: "classroom" },
       { key: "help-us-decide", label: "Help us decide", icon: Heart, subheading: "Account", action: "help-us-decide" },
