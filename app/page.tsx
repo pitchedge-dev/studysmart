@@ -8113,8 +8113,7 @@ export default function Home() {
 
       {/* Battle Arena — standalone, no guide needed */}
       {section === "arena" && (
-        <section className="mt-8 animate-fade-up">
-          <div className="mb-6"><MemorizeDuel /></div>
+        <section className="mt-4 animate-fade-up">
           <SectionErrorBoundary section="Battle Arena">
           <BattleArena
             guideTopic={result?.guideTitle}
@@ -8138,6 +8137,7 @@ export default function Home() {
             }}
           />
           </SectionErrorBoundary>
+          <div className="mt-6"><MemorizeDuel /></div>
         </section>
       )}
 
