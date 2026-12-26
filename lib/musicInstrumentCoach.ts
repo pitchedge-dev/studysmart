@@ -191,10 +191,20 @@ export function exercisesFor(inst: MusicInstrument, level: 1 | 2 | 3): SheetExer
     id, title, kind, level, instructions, focus,
     notes: offsets.map((o, i) => ({ note: midiToNote(root + o), beats: beats[i % beats.length] })),
   });
-  const scaleUp = [0,2,4,5,7,9,11,12,11,9,7,5,4,2,0];
-  const minor = [0,2,3,5,7,8,10,12,10,8,7,5,3,2,0];
-  const arp = [0,4,7,12,7,4,0,4,7,12,16,12,7,4,0];
-  const intervals = [0,7,0,5,0,4,0,9,0,12,7,4,2,0];
+  // Wave 59: range grows with experience — level 1 stays inside a
+  // five-finger span, level 3 spans two octaves.
+  const scaleUp = level === 1 ? [0,2,4,5,7,5,4,2,0,2,4,2,0]
+    : level === 3 ? [0,2,4,5,7,9,11,12,14,16,17,19,21,23,24,23,21,19,17,16,14,12,11,9,7,5,4,2,0]
+    : [0,2,4,5,7,9,11,12,11,9,7,5,4,2,0];
+  const minor = level === 1 ? [0,2,3,5,7,5,3,2,0,2,3,2,0]
+    : level === 3 ? [0,2,3,5,7,8,11,12,14,15,17,19,20,23,24,23,20,19,17,15,14,12,11,8,7,5,3,2,0]
+    : [0,2,3,5,7,8,10,12,10,8,7,5,3,2,0];
+  const arp = level === 1 ? [0,4,7,4,0,4,7,4,0,4,7,4,0]
+    : level === 3 ? [0,4,7,12,16,19,24,19,16,12,7,4,0]
+    : [0,4,7,12,7,4,0,4,7,12,16,12,7,4,0];
+  const intervals = level === 1 ? [0,2,0,4,0,5,0,4,0,2,0]
+    : level === 3 ? [0,12,0,11,0,9,0,7,12,16,19,16,12,7,4,0]
+    : [0,7,0,5,0,4,0,9,0,12,7,4,2,0];
   const rhythmOff = [0,0,4,4,7,7,4,5,5,4,4,2,2,0];
   const sight = level === 1 ? [0,2,4,2,5,4,2,0,2,4,7,4,2,0]
     : level === 2 ? [0,4,2,7,5,4,9,7,5,4,2,4,0]
@@ -217,12 +227,19 @@ export function exercisesFor(inst: MusicInstrument, level: 1 | 2 | 3): SheetExer
 }
 
 export interface PracticePlanDay { day: string; minutes: number; blocks: string[] }
-export function practicePlan(inst: MusicInstrument, minutesPerDay: number): PracticePlanDay[] {
+export function practicePlan(
+  inst: MusicInstrument, minutesPerDay: number,
+  level: 1 | 2 | 3 = 2
+): PracticePlanDay[] {
   const p = profileFor(inst);
   const warm = Math.max(3, Math.round(minutesPerDay * 0.25));
   const tech = Math.max(4, Math.round(minutesPerDay * 0.3));
   const piece = Math.max(4, minutesPerDay - warm - tech);
-  const focus = ["Scales + arpeggios","Rhythm reading","Interval jumps","Sight-reading","Weak-spot fixes","Full run-through","Light review + favourite piece"];
+  const focus = level === 1
+    ? ["Five-finger patterns, slow","Clap rhythms, then play","Note-name game on the staff","Easy sight-reading, no stopping","One tricky bar on loop","Play your favourite bit","Light review + favourite piece"]
+    : level === 3
+    ? ["Two-octave scales + arpeggios, all keys you know","Odd rhythms + subdivision","Wide interval jumps by ear","Hard sight-reading at tempo","Weak-spot surgery: isolate, slow, rebuild","Full run-through, performance mode","Record yourself + review"]
+    : ["Scales + arpeggios","Rhythm reading","Interval jumps","Sight-reading","Weak-spot fixes","Full run-through","Light review + favourite piece"];
   return ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((day, i) => ({
     day, minutes: minutesPerDay,
     blocks: [

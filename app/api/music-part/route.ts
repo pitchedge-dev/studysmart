@@ -41,6 +41,9 @@ import {
   buildMusicPartSystem,
   resolveAgeTierId,
 } from "@/lib/wave10-age-tier-c";
+import {
+  isExperienceLevel, isMusicGoal, musicTeacherGuidance,
+} from "@/lib/musicProfile";
 export const maxDuration = 60;
 
 const NO_VISION_MUSIC_REPLY =
@@ -71,12 +74,15 @@ export async function POST(req: NextRequest) {
   let slot: Awaited<ReturnType<typeof acquireServiceSlot>> | null = null;
   try {
     const body = await req.json();
-    const { instrument, part, title, audioUrl, ageTier } = body as {
+    const { instrument, part, title, audioUrl, ageTier,
+      experienceLevel, musicGoal } = body as {
       instrument?: unknown;
       part?: unknown;
       title?: unknown;
       audioUrl?: unknown;
       ageTier?: string;
+      experienceLevel?: unknown;
+      musicGoal?: unknown;
     };
 
     if (!isMusicInstrument(instrument)) {
@@ -181,12 +187,17 @@ export async function POST(req: NextRequest) {
     // "middle" only when neither is available.
     // See lib/wave10-age-tier-c.ts.
     const tier = await resolveAgeTierId(ageTier, req.headers);
+    // Wave 59: AI teacher adapts to the saved onboarding profile
+    // (instrument + experience + goal) when the client sends it.
     const system = buildMusicPartSystem({
       instrument,
       part,
       title: cleanTitle,
       tierId: tier,
-    });
+    }) + (isExperienceLevel(experienceLevel)
+      ? musicTeacherGuidance(instrument, experienceLevel,
+          isMusicGoal(musicGoal) ? musicGoal : "just-for-fun")
+      : "");
 
     const userText = `Break down the ${part} part of "${cleanTitle}" for ${instrument}, note by note.${sourceLines.join("")}`;
 
