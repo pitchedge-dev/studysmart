@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { ArrowRight, BookOpen, Calculator, Heart, Music, NotebookPen, PawPrint, School, Swords, UserPlus } from "lucide-react";
+import { ArrowRight, BookOpen, Bot, Calculator, LayoutGrid, Music, NotebookPen, PawPrint, Swords, UserPlus } from "lucide-react";
 import type { SectionId } from "@/lib/navGroups";
 import {
   orderHeroTiles, subjectShortLabel, type Personalization,
@@ -24,17 +24,16 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
   onSignUp: () => void;
 }) {
   const [topic, setTopic] = useState("");
+  // Wave 68 declutter (Aarav: homepage too cluttered, doesn't say
+  // what exists): ONE row of the four main actions, each with a
+  // one-line what-it-does. Everything else lives on /features
+  // (searchable directory) and in the nav/account — Calculator,
+  // My Pet, Founder and Schools keep quiet text links below.
   const allTiles: { label: string; desc: string; icon: typeof BookOpen; run: () => void }[] = [
     { label: "Study Guides", desc: "Notes or a topic → a full guide, practice & quiz", icon: BookOpen, run: () => onTopic(topic) },
     { label: "Battle Arena", desc: "Quiz battles, boss fights & multiplayer", icon: Swords, run: () => onSection("arena") },
-    { label: "Homework Help", desc: "Ask anything, essay & citation tools", icon: NotebookPen, run: () => onSection("homework") },
+    { label: "Homework Help", desc: "AI Video or text — hints first, never just answers", icon: NotebookPen, run: () => onSection("homework") },
     { label: "Music Studio", desc: "Tuner, scales, sheet music & duets", icon: Music, run: () => onSection("music") },
-    { label: "Calculator", desc: "Graphing & scientific, opens anywhere", icon: Calculator, run: () => window.dispatchEvent(new Event("calculator-open")) },
-    { label: "My Pet", desc: "Your study pet, its home & streak", icon: PawPrint, run: () => { onSection("generate"); window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350); } },
-    { label: "Talk to the Founder", desc: "Send Aarav a note — fans & feedback", icon: Heart, run: () => { window.location.href = "/founder"; } },
-    hasClassroom
-      ? { label: "My Classroom", desc: "Teacher tasks, messages & study squads", icon: School, run: () => onSection("tasks") }
-      : { label: "For Schools & Families", desc: "Classrooms, pilots & family plans", icon: School, run: () => { window.location.href = "/schools"; } },
   ];
   const tiles = orderHeroTiles(allTiles, personalization ?? null);
   return (
@@ -95,6 +94,36 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
             <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">{t.desc}</span>
           </button>
         ))}
+      </div>
+      {/* Wave 68 cluster (Aarav): AI Tutor, Calculator and My Pet
+          sit together as one tidy "Everyday helpers" row — pet is
+          1 tap away, none of the three scattered or cluttering. */}
+      <div className="mx-auto mt-6 flex max-w-4xl flex-col items-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-2" role="group" aria-label="Everyday helpers">
+          <span className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-ink-400">Everyday helpers</span>
+          <span className="inline-flex overflow-hidden rounded-full border border-ink-200 bg-white shadow-sm">
+            <button type="button" onClick={() => onSection("homework")} className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-bold text-ink-900 transition hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
+              <Bot className="h-4 w-4 text-brand-600" aria-hidden /> AI Tutor
+            </button>
+            <button type="button" onClick={() => window.dispatchEvent(new Event("calculator-open"))} className="inline-flex items-center gap-1.5 border-l border-ink-100 px-4 py-2 text-sm font-bold text-ink-900 transition hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
+              <Calculator className="h-4 w-4 text-brand-600" aria-hidden /> Calculator
+            </button>
+            <button type="button" onClick={() => { onSection("generate"); window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 350); }} className="inline-flex items-center gap-1.5 border-l border-ink-100 px-4 py-2 text-sm font-bold text-ink-900 transition hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
+              <PawPrint className="h-4 w-4 text-brand-600" aria-hidden /> My Pet
+            </button>
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-bold">
+          <a href="/features" className="inline-flex items-center gap-1.5 rounded-full bg-brand-600 px-4 py-2 text-white shadow-sm transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
+            <LayoutGrid className="h-4 w-4" aria-hidden /> Explore all features
+          </a>
+          {hasClassroom ? (
+            <button type="button" onClick={() => onSection("tasks")} className="text-brand-700 hover:underline">My Classroom</button>
+          ) : (
+            <a href="/schools" className="text-brand-700 hover:underline">For Schools &amp; Families</a>
+          )}
+          <a href="/founder" className="text-brand-700 hover:underline">Talk to the Founder</a>
+        </div>
       </div>
     </section>
   );

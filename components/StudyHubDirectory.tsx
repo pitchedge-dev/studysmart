@@ -3,12 +3,12 @@ import {useMemo,useState} from "react";
 import {Search,ArrowRight} from "lucide-react";
 import {filterHub,type HubItem} from "@/lib/hubDirectory";
 import type {SectionId} from "@/lib/navGroups";
-export default function StudyHubDirectory({onSection,onAnchor,hasClassroom=false}:{onSection:(s:SectionId)=>void;onAnchor:(s:SectionId,a:string)=>void;hasClassroom?:boolean}){
+export default function StudyHubDirectory({onSection,onAnchor,hasClassroom=false,hideHeader=false}:{onSection:(s:SectionId)=>void;onAnchor:(s:SectionId,a:string)=>void;hasClassroom?:boolean;hideHeader?:boolean}){
  const [q,setQ]=useState("");const groups=useMemo(()=>filterHub(q).map(g=>({...g,items:g.items.filter(i=>hasClassroom||i.label!=="My Classroom")})).filter(g=>g.items.length),[q,hasClassroom]);
  const open=(i:HubItem)=>{if(i.href){window.location.href=i.href;return} if(i.section&&i.anchor)onAnchor(i.section,i.anchor);else if(i.section)onSection(i.section)};
  return <section aria-label="All StudySMART features" className="mt-14">
-  <div className="text-center"><h2 className="text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">Everything, in one place</h2>
-  <p className="mx-auto mt-2 max-w-xl text-sm text-ink-500">Grouped by what you're trying to do. Search if you know the name.</p></div>
+  {!hideHeader&&<div className="text-center"><h2 className="text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">Everything, in one place</h2>
+  <p className="mx-auto mt-2 max-w-xl text-sm text-ink-500">Grouped by what you're trying to do. Search if you know the name.</p></div>}
   <label className="mx-auto mt-6 flex max-w-lg items-center gap-2 rounded-full border border-ink-200 bg-white px-4 py-3 shadow-sm focus-within:ring-2 focus-within:ring-brand-400">
    <Search className="h-4 w-4 shrink-0 text-ink-400"/><span className="sr-only">Search features</span>
    <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search features — try “flashcards” or “timer”" className="w-full bg-transparent text-sm outline-none"/></label>

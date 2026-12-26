@@ -29,11 +29,13 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Lab Simulator",desc:"Virtual science labs",section:"generate",anchor:"lab-simulator",keywords:"lab science simulation"},
 {label:"Mega-Merge",desc:"Combine guides into one",section:"generate",anchor:"mega-merge",keywords:"merge combine guides"},
 {label:"Bookmarklet",desc:"Save any page to StudySMART",section:"generate",anchor:"bookmarklet",keywords:"bookmarklet import save page"}]},
+{id:"helpers",label:"Everyday helpers",blurb:"Tutor, calculator & your pet — side by side",items:[
+{label:"AI Tutor",desc:"Homework Help: AI Video or text, hints first",section:"homework",anchor:"homework-help",keywords:"ai tutor homework help video chat hints"},
+{label:"Calculator",desc:"Graphing & scientific",section:"homework",keywords:"calculator graph math scientific"},
+{label:"My Pet",desc:"Habitat, streak & outfits",section:"generate",anchor:"focus-timer",keywords:"pet mascot habitat animal egg"}]},
 {id:"you",label:"You",blurb:"Progress and account",items:[
 {label:"Progress",desc:"XP, streaks & mastery",section:"progress",keywords:"progress xp streak stats"},
 {label:"Achievements",desc:"Badges you've earned",section:"achievements",keywords:"achievements badges trophies"},
-{label:"My Pet",desc:"Habitat, streak & outfits",section:"generate",anchor:"focus-timer",keywords:"pet mascot habitat animal egg"},
-{label:"Calculator",desc:"Graphing & scientific",section:"homework",keywords:"calculator graph math scientific"},
 {label:"Talk to the Founder",desc:"Fans, notes & feedback",href:"/founder",keywords:"fans founder aarav note feedback message"},
 {label:"My Classroom",desc:"Teacher tasks, messages & squads",section:"tasks",anchor:"classroom",keywords:"classroom teacher tasks squads school assignments"},
 {label:"Pricing",desc:"Free, Scholar, Family, School",section:"pricing",keywords:"pricing upgrade plan cost"}]},

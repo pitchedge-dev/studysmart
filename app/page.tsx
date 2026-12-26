@@ -348,7 +348,6 @@ import NewsletterPopup from "@/components/NewsletterPopup";
 import PersonalizationHost from "@/components/PersonalizationHost";
 import type { Personalization } from "@/lib/personalization";
 import MeetYourBots from "@/components/MeetYourBots";
-import StudyHubDirectory from "@/components/StudyHubDirectory";
 import GrandHero from "@/components/GrandHero";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import ReferralClaim from "@/components/ReferralClaim";
@@ -1148,6 +1147,15 @@ export default function Home() {
     // palette path owns Tasks once the user is loaded).
     if (linked === "tasks" && !showTasksRef.current) return;
     setSection(linked);
+    // Wave 68: /features deep-links carry ?section=…&anchor=… so a
+    // directory tap lands on the exact tool, not just the section.
+    const anchorParam = params.get("anchor");
+    if (anchorParam) {
+      setPendingAnchor((prev) => ({
+        anchor: anchorParam,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Wave 34 Job E — the deferred half of the scanned-code deep
@@ -2628,15 +2636,24 @@ export default function Home() {
   }
   useEffect(() => {
     if (!pendingAnchor) return;
-    const t = setTimeout(() => {
-      document
-        .getElementById(pendingAnchor.anchor)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      // Consumed: clear it so a later plain visit to the same
-      // section does not re-scroll to the old anchor.
-      setPendingAnchor(null);
+    // Wave 68: retry briefly — a cold-load deep link from /features
+    // sets the anchor before the section's tools have mounted.
+    let tries = 0;
+    const t = setInterval(() => {
+      tries += 1;
+      const el = document.getElementById(pendingAnchor.anchor);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+        clearInterval(t);
+        // Consumed: clear it so a later plain visit to the same
+        // section does not re-scroll to the old anchor.
+        setPendingAnchor(null);
+      } else if (tries >= 20) {
+        clearInterval(t);
+        setPendingAnchor(null);
+      }
     }, 150);
-    return () => clearTimeout(t);
+    return () => clearInterval(t);
   }, [pendingAnchor, section]);
 
   /** Activate Study Mode (Batch 4, B6): the teacher's live session
@@ -6189,50 +6206,11 @@ export default function Home() {
         </>
       )}
 
-      {/* Wave 54 — Your Path progress map: subject lanes of real
-          mastered/weak/next concept nodes, tap → guide/review/test. */}
-      {section === "generate" && !result && !loading && (
-        <div className="mt-10">
-          <YourPath
-            userId={user?.id ?? null}
-            onOpenGuide={openGuideDetail}
-            onReview={() => goToSection("review")}
-            onMakeGuide={(topic) => {
-              if (topic) setInputText(topic);
-              goToSection("generate");
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-            onTest={(node) => {
-              if (isOpenableGuideKey(node.guideKey)) {
-                openGuideDetail(node.guideKey);
-              } else {
-                setInputText(node.conceptTitle);
-                goToSection("generate");
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }
-            }}
-          />
-        </div>
-      )}
-
-      {section === "generate" && !result && !loading && (
-        <StudyHubDirectory onSection={goToSection} onAnchor={goToAnchor} hasClassroom={matchedSchool !== null} />
-      )}
-
-      {/* Meet your bots — the three AI helpers, introduced up front on
-          the Generate landing page, not buried in menus. */}
-      {section === "generate" && !result && !loading && (
-        <div className="mt-16 space-y-10">
-          <MeetYourBots />
-          <div id="brain-dump" /><PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
-        </div>
-      )}
-
       {/* Continue where you left off + first-run checklist — from real
           activity only. The checklist hides itself once all three steps
           are genuinely done. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-16 space-y-8">
+        <div className="mt-6 space-y-4">
           {activity.state.lastGuide?.guideId && (
             <div className="card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
               <div className="min-w-0">
@@ -6340,123 +6318,7 @@ export default function Home() {
               </ul>
             </div>
           )}
-          <div id="focus-timer">
-            {/* Wave 16 Job D(c): remounted per account, so the
-                timer re-reads fresh state on the next sign-in
-                instead of showing the previous account's paused
-                timer from mount-once memory. Wave 18 Job D: the
-                timer state itself is namespaced per account
-                (focusTimerKeyForUser), so the same account's paused
-                timer survives sign-out and the next account starts
-                fresh — sign-out no longer deletes the key. */}
-            <MascotStudyRoomHost
-              userId={user?.id ?? null}
-              displayName={certificateName}
-              petEgg={petEgg}
-              xp={activity.xp}
-              onBonusXp={(bonusXp) => {
-                activity.recordBonusXp(bonusXp);
-                setCelebration(
-                  `Study room bonus — +${bonusXp} XP for staying locked in together!`
-                );
-              }}
-            >
-              {(onTimerStateChange) => (
-            <FocusTimer
-              key={user?.id ?? "signed-out"}
-              userId={user?.id ?? null}
-              onTimerStateChange={onTimerStateChange}
-              completedSessions={activity.totalFocusSessions}
-              onFocusComplete={(tabLocked) => {
-                activity.recordFocusSession(tabLocked);
-                // Study Pact: a completed Pomodoro is real progress.
-                recordStudyPactActivity("pomodoro");
-                setCelebration(
-                  tabLocked
-                    ? "Focus session done — +50 XP (Tab-Lock!)"
-                    : "Focus session done — +25 XP",
-                );
-                // Automatic feedback prompt (Wave 9 item 5): a
-                // completed focus session is a study session ending —
-                // ask once for it, 1.5s after the celebration lands.
-                promptFeedbackAfterFocusSession();
-              }}
-            />
-              )}
-            </MascotStudyRoomHost>
-          </div>
-          {/* Panic Mode on the hub itself (Dec 5 fix) — the bright red
-              "Test Starts in 15 Mins!" button, ranking the top 20% of
-              your most recent guide's concepts, plus the 3-minute
-              rapid-fire check. With no saved guide yet it still shows
-              and says to generate one first. */}
-          <div id="panic-mode">
-            <PanicMode facts={hubPanicFacts} />
-          </div>
-          {/* Study Pact (Wave 43 Job B): friends-only daily goal,
-              tracked from real activity — replaces the old manual
-              check-in Study Buddy Pact card. */}
-          {/* Wave 45 Part 5 — Call Parent card by the mascot room
-              (linked family children only). */}
-          <CallParentButton userId={user?.id ?? null} variant="card" />
-          <div id="study-buddy">
-            <StudyPactCard
-              key={user?.id ?? "signed-out"}
-              userId={user?.id ?? null}
-            />
-          </div>
-          {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
-              (item 3) — on the Study Hub, next to the focus timer. */}
-          <MascotWidget
-            key={user?.id ?? "guest"}
-            userId={user?.id ?? null}
-            xp={activity.xp}
-            streak={activity.streak}
-            lastStudyDate={lastStudyDate}
-            todayKey={todayKey()}
-            egg={petEgg}
-            onEggChange={handlePetEggChange}
-            onChoosePet={() => { setAdoptRequested(true); setPetChoiceDismissed(false); }}
-            accuracyPct={(() => {
-              let answered = 0, correct = 0;
-              for (const d of Object.values(activity.state.days)) {
-                answered += d.questionsAnswered; correct += d.questionsCorrect;
-              }
-              return answered > 0 ? Math.round((correct / answered) * 100) : null;
-            })()}
-            displayStreak={protectedStreak.streak}
-          />
-          <div id="syllabus-scanner">
-            <SyllabusScanner
-              onPlanFromDate={(d) => {
-                setTestDate(d);
-              }}
-            />
-          </div>
         </div>
-      )}
-
-      {user && petEgg?.petSpeciesId && (
-        <button
-          type="button"
-          aria-label="Open your pet's habitat"
-          title="Your pet's habitat"
-          onClick={() => {
-            goToSection("generate");
-            window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 60);
-          }}
-          className="fixed bottom-5 left-5 z-40 flex h-14 items-center gap-2 rounded-full bg-white px-3 text-sm font-extrabold text-ink-900 shadow-lift ring-2 ring-brand-200 transition hover:scale-105 dark:bg-ink-800 dark:text-white"
-        >
-          <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} />
-          <span className="hidden sm:inline">{petEgg.petName ?? "My pet"}</span>
-        </button>
-      )}
-      {user && petEgg && (needsPetChoice(petEgg) || (adoptRequested && isPetMaxed(protectedStreak.streak, petEgg.habitatTier))) && !petChoiceDismissed && (
-        <PetChoiceModal
-          eggName={petEgg.eggName}
-          onChoose={handleChoosePet}
-          onLater={() => setPetChoiceDismissed(true)}
-        />
       )}
 
       {/* Create / Input view */}
@@ -8228,7 +8090,7 @@ export default function Home() {
           student can work a problem out in one place. The helper
           never just gives the answer (homeworkMode in /api/chat). */}
       {section === "homework" && (
-        <section className="mt-4 animate-fade-up sm:mt-6">
+        <section id="homework-help" className="mt-4 scroll-mt-32 animate-fade-up sm:mt-6">
           {/* Wave 56: one screen, big [AI Video] / [AI Text
               Assistance] toggle. Wave 16 Job D(c): remounted per
               account, so the chat and sketchpad re-read fresh
@@ -8464,6 +8326,154 @@ export default function Home() {
         </div>
       )}
 
+      {/* Wave 68: full feature directory moved to /features —
+          one quiet strip here instead of the whole catalogue. */}
+      {section === "generate" && !result && !loading && (
+        <div className="mt-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink-100 bg-white p-5 shadow-sm">
+          <div>
+            <p className="text-base font-extrabold tracking-tight text-ink-900">Looking for something specific?</p>
+            <p className="mt-0.5 text-sm text-ink-500">Flashcards, timers, worksheets, your pet — every feature, searchable, in one place.</p>
+          </div>
+          <a href="/features" className="btn-primary shrink-0">Search all features</a>
+        </div>
+      )}
+
+      {/* Wave 54 — Your Path progress map: subject lanes of real
+          mastered/weak/next concept nodes, tap → guide/review/test. */}
+      {section === "generate" && !result && !loading && (
+        <div className="mt-10">
+          <YourPath
+            userId={user?.id ?? null}
+            onOpenGuide={openGuideDetail}
+            onReview={() => goToSection("review")}
+            onMakeGuide={(topic) => {
+              if (topic) setInputText(topic);
+              goToSection("generate");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            onTest={(node) => {
+              if (isOpenableGuideKey(node.guideKey)) {
+                openGuideDetail(node.guideKey);
+              } else {
+                setInputText(node.conceptTitle);
+                goToSection("generate");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {/* Meet your bots — the three AI helpers, introduced up front on
+          the Generate landing page, not buried in menus. */}
+      {section === "generate" && !result && !loading && (
+        <div className="mt-16 space-y-10">
+          <MeetYourBots />
+          <div id="brain-dump" /><PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
+        </div>
+      )}
+
+      {/* Hub tools below the fold (Wave 68 declutter): focus timer +
+          pet study room, Panic Mode, Study Pact, mascot, syllabus
+          scanner — same anchors, no longer above the generator. */}
+      {section === "generate" && !result && !loading && (
+        <div className="mt-16 space-y-8">
+          <div id="focus-timer">
+            {/* Wave 16 Job D(c): remounted per account, so the
+                timer re-reads fresh state on the next sign-in
+                instead of showing the previous account's paused
+                timer from mount-once memory. Wave 18 Job D: the
+                timer state itself is namespaced per account
+                (focusTimerKeyForUser), so the same account's paused
+                timer survives sign-out and the next account starts
+                fresh — sign-out no longer deletes the key. */}
+            <MascotStudyRoomHost
+              userId={user?.id ?? null}
+              displayName={certificateName}
+              petEgg={petEgg}
+              xp={activity.xp}
+              onBonusXp={(bonusXp) => {
+                activity.recordBonusXp(bonusXp);
+                setCelebration(
+                  `Study room bonus — +${bonusXp} XP for staying locked in together!`
+                );
+              }}
+            >
+              {(onTimerStateChange) => (
+            <FocusTimer
+              key={user?.id ?? "signed-out"}
+              userId={user?.id ?? null}
+              onTimerStateChange={onTimerStateChange}
+              completedSessions={activity.totalFocusSessions}
+              onFocusComplete={(tabLocked) => {
+                activity.recordFocusSession(tabLocked);
+                // Study Pact: a completed Pomodoro is real progress.
+                recordStudyPactActivity("pomodoro");
+                setCelebration(
+                  tabLocked
+                    ? "Focus session done — +50 XP (Tab-Lock!)"
+                    : "Focus session done — +25 XP",
+                );
+                // Automatic feedback prompt (Wave 9 item 5): a
+                // completed focus session is a study session ending —
+                // ask once for it, 1.5s after the celebration lands.
+                promptFeedbackAfterFocusSession();
+              }}
+            />
+              )}
+            </MascotStudyRoomHost>
+          </div>
+          {/* Panic Mode on the hub itself (Dec 5 fix) — the bright red
+              "Test Starts in 15 Mins!" button, ranking the top 20% of
+              your most recent guide's concepts, plus the 3-minute
+              rapid-fire check. With no saved guide yet it still shows
+              and says to generate one first. */}
+          <div id="panic-mode">
+            <PanicMode facts={hubPanicFacts} />
+          </div>
+          {/* Study Pact (Wave 43 Job B): friends-only daily goal,
+              tracked from real activity — replaces the old manual
+              check-in Study Buddy Pact card. */}
+          {/* Wave 45 Part 5 — Call Parent card by the mascot room
+              (linked family children only). */}
+          <CallParentButton userId={user?.id ?? null} variant="card" />
+          <div id="study-buddy">
+            <StudyPactCard
+              key={user?.id ?? "signed-out"}
+              userId={user?.id ?? null}
+            />
+          </div>
+          {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
+              (item 3) — on the Study Hub, next to the focus timer. */}
+          <MascotWidget
+            key={user?.id ?? "guest"}
+            userId={user?.id ?? null}
+            xp={activity.xp}
+            streak={activity.streak}
+            lastStudyDate={lastStudyDate}
+            todayKey={todayKey()}
+            egg={petEgg}
+            onEggChange={handlePetEggChange}
+            onChoosePet={() => { setAdoptRequested(true); setPetChoiceDismissed(false); }}
+            accuracyPct={(() => {
+              let answered = 0, correct = 0;
+              for (const d of Object.values(activity.state.days)) {
+                answered += d.questionsAnswered; correct += d.questionsCorrect;
+              }
+              return answered > 0 ? Math.round((correct / answered) * 100) : null;
+            })()}
+            displayStreak={protectedStreak.streak}
+          />
+          <div id="syllabus-scanner">
+            <SyllabusScanner
+              onPlanFromDate={(d) => {
+                setTestDate(d);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Study Tools (Batch 3): Lab Simulator (item 21), Mega-Merge
           (item 20) and the Send-to-StudySMART bookmarklet (item 14) —
           on the Study Hub, available before a guide exists. */}
@@ -8484,6 +8494,29 @@ export default function Home() {
             <BookmarkletPanel />
           </div>
         </div>
+      )}
+
+      {user && petEgg?.petSpeciesId && (
+        <button
+          type="button"
+          aria-label="Open your pet's habitat"
+          title="Your pet's habitat"
+          onClick={() => {
+            goToSection("generate");
+            window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 60);
+          }}
+          className="fixed bottom-5 left-5 z-40 flex h-14 items-center gap-2 rounded-full bg-white px-3 text-sm font-extrabold text-ink-900 shadow-lift ring-2 ring-brand-200 transition hover:scale-105 dark:bg-ink-800 dark:text-white"
+        >
+          <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} />
+          <span className="hidden sm:inline">{petEgg.petName ?? "My pet"}</span>
+        </button>
+      )}
+      {user && petEgg && (needsPetChoice(petEgg) || (adoptRequested && isPetMaxed(protectedStreak.streak, petEgg.habitatTier))) && !petChoiceDismissed && (
+        <PetChoiceModal
+          eggName={petEgg.eggName}
+          onChoose={handleChoosePet}
+          onLater={() => setPetChoiceDismissed(true)}
+        />
       )}
 
       </main>
@@ -8508,6 +8541,7 @@ export default function Home() {
           positive one.
         </p>
         <nav className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs underline">
+          <a href="/features">All Features</a>
           <a href="/features/study-guides">AI Study Guides</a>
           <a href="/features/battle-arena">3D Battle Arena</a>
           <a href="/features/music-studio">Music Studio</a>
