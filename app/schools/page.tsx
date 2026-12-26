@@ -110,9 +110,14 @@ export default function SchoolsPage() {
             request-teacher-access flow reachable, while a bare
             direct visit to /school-admin by a student account
             redirects to the Study Hub. */}
-        <Link href="/school-admin?join=1" className="btn-primary mt-4 inline-flex">
-          Go to the school admin portal →
-        </Link>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <Link href="/demo" className="btn-primary inline-flex">
+            See the 60-second teacher demo →
+          </Link>
+          <Link href="/school-admin?join=1" className="btn-secondary inline-flex">
+            Go to the school admin portal →
+          </Link>
+        </div>
       </div>
 
       <div className="mt-6">

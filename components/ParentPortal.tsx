@@ -23,12 +23,14 @@ import {
   Music,
   Flame,
   Star,
+  CalendarRange,
 } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
 import { getSupabase } from "@/lib/supabase";
 import Confetti from "@/components/Confetti";
 import { QuickStart } from "@/components/EmptyState";
 import { ParentCallReceiver } from "@/components/FamilyCall";
+import ParentWeeklyReport from "@/components/ParentWeeklyReport";
 import { AGE_TIERS, type AgeTierId } from "@/lib/ageTier";
 import {
   connectLink,
@@ -93,6 +95,7 @@ type PortalData = {
 
 const TABS = [
   { id: "activity", label: "Child Activity", icon: Activity },
+  { id: "weekly", label: "Weekly Report", icon: CalendarRange },
   { id: "permissions", label: "Permissions", icon: ShieldCheck },
   { id: "codes", label: "Share Codes", icon: Ticket },
   { id: "quests", label: "Family Quests", icon: Trophy },
@@ -242,7 +245,7 @@ export default function ParentPortal() {
         <ParentCallReceiver enabled />
       </div>
 
-      <nav aria-label="Parent Portal sections" className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <nav aria-label="Parent Portal sections" className="mb-5 grid grid-cols-3 gap-2 sm:grid-cols-6">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -285,6 +288,22 @@ export default function ParentPortal() {
           setChildIdx={setChildIdx}
         />
       )}
+      {tab === "weekly" &&
+        (child ? (
+          <ParentWeeklyReport
+            childId={child.activity.userId}
+            childName={child.activity.name}
+          />
+        ) : (
+          <section className="card p-6 text-center">
+            <h2 className="text-xl font-extrabold">No child linked yet</h2>
+            <p className="mx-auto mt-2 max-w-md text-ink-500">
+              Link a child with a FAM-KID code (Share Codes tab) and their
+              Sunday weekly report will appear here, built from their real
+              activity.
+            </p>
+          </section>
+        ))}
       {tab === "permissions" && (
         <PermissionsTab children={children} onSaved={(m) => { setNotice(m); void load(); }} />
       )}
