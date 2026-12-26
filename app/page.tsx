@@ -342,6 +342,8 @@ import {
 } from "@/lib/studentPortal";
 import JoinClassButton from "@/components/JoinClassButton";
 import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
+import PersonalizationHost from "@/components/PersonalizationHost";
+import type { Personalization } from "@/lib/personalization";
 import MeetYourBots from "@/components/MeetYourBots";
 import StudyHubDirectory from "@/components/StudyHubDirectory";
 import GrandHero from "@/components/GrandHero";
@@ -782,6 +784,9 @@ export default function Home() {
     scheduleAutomaticFeedback(null);
   }
   const [welcomeOpen, setWelcomeOpen] = useState(false);
+  // Wave 66 personalization quiz answers (null = not done yet).
+  const [personalization, setPersonalization] =
+    useState<Personalization | null>(null);
   // Wave 30 Job B — Free-plan welcome popup: session-only dismissal
   // for this tab. The durable dismissal is per-account localStorage
   // (lib/freeWelcomePopup.ts); this flag covers the gap between
@@ -6096,6 +6101,7 @@ export default function Home() {
             signedIn={user !== null}
             displayName={profile?.display_name ?? null}
             hasClassroom={matchedSchool !== null}
+            personalization={personalization}
             onTopic={(topic) => {
               if (topic.trim()) setInputText(topic);
               document.getElementById("make-guide")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -8490,6 +8496,19 @@ export default function Home() {
         open={welcomeOpen}
         onClose={() => setWelcomeOpen(false)}
         onGo={goToSection}
+      />
+
+      {/* Wave 66 personalization quiz: after the welcome
+          walkthrough for new accounts, offered once to current
+          accounts, never stacked, never during a test/result. */}
+      <PersonalizationHost
+        userId={user?.id ?? null}
+        blocked={
+          welcomeOpen || authOpen || feedbackOpen ||
+          showFreeWelcomePopup || showOnboardingWizard ||
+          section !== "generate" || result !== null || loading
+        }
+        onPersonalization={setPersonalization}
       />
 
       {/* Free-plan welcome popup (Wave 30 Job B): Upgrade to
