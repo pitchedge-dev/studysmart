@@ -51,6 +51,7 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
         practice and your classroom — built fresh for you, every time.
       </p>
       <form
+        data-tour="make-guide"
         className="mx-auto mt-8 flex max-w-2xl items-center gap-2 rounded-full border border-ink-200 bg-white p-2 shadow-lift focus-within:ring-2 focus-within:ring-brand-400"
         onSubmit={(e) => { e.preventDefault(); onTopic(topic); }}
       >
@@ -89,6 +90,7 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
       <div className="mx-auto mt-10 grid max-w-4xl grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map((t) => (
           <button key={t.label} type="button" onClick={t.run}
+            data-tour={`tile-${t.label.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "")}`}
             className="rounded-2xl border border-ink-100 bg-white/90 p-4 text-left shadow-sm transition hover:border-brand-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
             <t.icon className="h-5 w-5 text-brand-600" aria-hidden />
             <span className="mt-2 block text-sm font-extrabold tracking-tight text-ink-900">{t.label}</span>

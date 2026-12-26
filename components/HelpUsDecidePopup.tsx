@@ -62,6 +62,8 @@ export default function HelpUsDecidePopup({
   useEffect(() => {
     if (!allowAuto) return;
     const timer = window.setTimeout(() => {
+      // Wave 69: never stack over the guided tour or any dialog.
+      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
       if (
         shouldAutoInvite({
           now: Date.now(),
