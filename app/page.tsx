@@ -345,6 +345,9 @@ import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
 import StudyHubDirectory from "@/components/StudyHubDirectory";
 import GrandHero from "@/components/GrandHero";
+import ReferralClaim from "@/components/ReferralClaim";
+import ReferralPanel from "@/components/ReferralPanel";
+import StreakRescueCard from "@/components/StreakRescueCard";
 import YourPath from "@/components/YourPath";
 import { isOpenableGuideKey } from "@/lib/yourPath";
 import {
@@ -3351,7 +3354,7 @@ export default function Home() {
       }
       const { data, error } = await sb
         .from("subscriptions")
-        .select("plan, status")
+        .select("plan, status, ends_at")
         .eq("user_id", userId)
         .maybeSingle();
       if (cancelled) return;
@@ -3359,12 +3362,14 @@ export default function Home() {
         setIsScholar(false);
         return;
       }
-      const row = data as { plan?: string; status?: string };
+      const row = data as { plan?: string; status?: string; ends_at?: string | null };
       // Wave 45: a Family subscription is paid too — the Free
       // pill/nav/Upgrade button must hide for family accounts.
       setIsScholar(
         (row.plan === "scholar" || row.plan === "family") &&
-          (row.status === "active" || row.status === "trialing"),
+          (row.status === "active" || row.status === "trialing") &&
+          // Wave 62: an expired referral week is Free again.
+          !(row.ends_at && new Date(row.ends_at).getTime() <= Date.now()),
       );
     })();
     return () => {
@@ -6089,6 +6094,20 @@ export default function Home() {
           </div>
         )}
 
+      {/* Wave 62 streak rescue / comeback (real activity only) */}
+      {section === "generate" && !result && !loading && user !== null && (
+        <div className="mt-6">
+          <StreakRescueCard
+            userId={user.id}
+            inTest={false}
+            onResume={() => {
+              document.getElementById("make-guide")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              window.setTimeout(() => document.getElementById("study-input")?.focus(), 450);
+            }}
+          />
+        </div>
+      )}
+
       {/* Wave 55 grand public entry */}
       {section === "generate" && !result && !loading && (
         <>
@@ -8050,6 +8069,8 @@ export default function Home() {
           debate) — under the guide, in the Study Hub. */}
       {section === "generate" && result && !loading && (
         <section className="mt-8 space-y-5">
+          {/* Wave 62: invite after a win — compact, hides pre-migration */}
+          {user !== null && <ReferralPanel compact />}
           <PanicMode facts={panicFacts} />
           <GuideBatch3Tools
             result={result}
@@ -8486,6 +8507,7 @@ export default function Home() {
         userId={user?.id ?? null}
       />
 
+      <ReferralClaim userId={user?.id ?? null} />
       <WelcomeModal
         open={welcomeOpen}
         onClose={() => setWelcomeOpen(false)}

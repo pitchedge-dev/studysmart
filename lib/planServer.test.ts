@@ -180,4 +180,22 @@ assert.strictEqual(
   "free"
 );
 
+// Wave 62 referral week: trialing Scholar honoured until ends_at,
+// free the moment it passes.
+const w62now = new Date("2026-12-26T12:00:00Z");
+assert.strictEqual(
+  resolvePlanFromRows(
+    { plan: "scholar", status: "trialing", endsAt: "2027-01-02T12:00:00Z" },
+    [], w62now
+  ),
+  "scholar"
+);
+assert.strictEqual(
+  resolvePlanFromRows(
+    { plan: "scholar", status: "trialing", endsAt: "2026-12-20T12:00:00Z" },
+    [], w62now
+  ),
+  "free"
+);
+
 console.log("planServer.test.ts: all assertions passed");

@@ -1,5 +1,5 @@
 "use client";
-import { Calculator, CreditCard, Heart, PawPrint, School, Ticket } from "lucide-react";
+import { Calculator, CreditCard, Gift, Heart, PawPrint, School, Ticket } from "lucide-react";
 
 /**
  * Wave 55 — account-area quick links. Aarav (Dec 25): fans page,
@@ -23,6 +23,7 @@ export default function AccountQuickLinks({ onClose, hasClassroom }: {
       : { label: "Join a classroom", desc: "Enter a school code", icon: School, run: () => scrollTo("account-plan") },
     { label: "Plan & billing", desc: "Free unless coded", icon: CreditCard, run: () => scrollTo("account-plan") },
     { label: "Redeem a code", desc: "School, family, Scholar", icon: Ticket, run: () => scrollTo("account-redeem") },
+    { label: "Invite a friend", desc: "Both get a Scholar week", icon: Gift, run: () => scrollTo("account-invite") },
   ];
   return (
     <div>

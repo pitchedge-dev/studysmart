@@ -110,6 +110,7 @@ import {
 } from "@/lib/portalGuard";
 import ThemePicker from "@/components/ThemePicker";
 import AccountQuickLinks from "@/components/AccountQuickLinks";
+import ReferralPanel from "@/components/ReferralPanel";
 import AiHealthStatus from "@/components/AiHealthStatus";
 import BookmarkletPanel from "@/components/BookmarkletPanel";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
@@ -2127,6 +2128,7 @@ export default function AuthModal({
               username and display name.
             </p>
             <AccountQuickLinks onClose={onClose} hasClassroom={Boolean(schoolPlanName)} />
+            <ReferralPanel />
             {pendingTeacher && (
               <p
                 role="status"

@@ -120,7 +120,14 @@ export function limitMessage(kind: UsageKind, limit: number): string {
 // Plan resolution (pure part — testable without a database).
 // ---------------------------------------------------------------------------
 
-export type SubscriptionRowLike = { plan: string; status: string } | null;
+export type SubscriptionRowLike = {
+  plan: string;
+  status: string;
+  /** Wave 62 referral weeks: a trialing row past ends_at grants
+   *  nothing (the week is over; account reverts to Free). Paid
+   *  rows keep ends_at in the future while active. */
+  endsAt?: string | null;
+} | null;
 
 export type SchoolMembershipRowLike = {
   /** The school's subscription_status, or null when unknown. */
@@ -168,7 +175,11 @@ export function resolvePlanFromRows(
   // Stripe trial with access (the webhook maps Stripe "trialing" to
   // our "trialing"); only a stopped-paying row (past_due, cancelled)
   // falls back to free or a school membership.
-  if (subscription && (subscription.status === "active" || subscription.status === "trialing")) {
+  const subscriptionLive =
+    subscription &&
+    (subscription.status === "active" || subscription.status === "trialing") &&
+    !(subscription.endsAt && new Date(subscription.endsAt).getTime() <= now.getTime());
+  if (subscription && subscriptionLive) {
     if (subscription.plan === "scholar") return "scholar";
     if (subscription.plan === "school") return "school";
     if (subscription.plan === "family") return "family";
@@ -247,14 +258,15 @@ export async function getPlanContext(
   try {
     const { data, error } = await sb
       .from("subscriptions")
-      .select("plan, status")
+      .select("plan, status, ends_at")
       .eq("user_id", user.id)
       .in("status", ["active", "trialing"])
       .maybeSingle();
     if (error) {
       planResolved = false;
     } else {
-      subscription = (data as SubscriptionRowLike) ?? null;
+      const row = data as { plan: string; status: string; ends_at?: string | null } | null;
+      subscription = row ? { plan: row.plan, status: row.status, endsAt: row.ends_at ?? null } : null;
     }
   } catch {
     planResolved = false;
