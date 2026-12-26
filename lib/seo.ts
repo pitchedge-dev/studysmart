@@ -6,18 +6,25 @@ export const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL || "https://studysmart-tau.vercel.app"
 ).replace(/\/+$/, "");
 export const SITE_TITLE =
-  "StudySMART — All-in-One AI Study Platform, 3D Battle Arena & Music Studio";
+  "StudySMART — Free AI Study Guide Generator, Battle Arena & Homework Help";
 export const SITE_DESCRIPTION =
-  "Built by 8th-grade founder Aarav Khanna. Active-recall AI study guides, anti-cheat classroom tools, Desmos-style graphing calculator, and note-by-note Music Studio.";
+  "Free AI study app for students and teachers: turn your notes into study guides with practice questions, play Battle Arena review games, get hint-first homework help, and practice music. Built by 8th-grade founder Aarav Khanna.";
+export const SITE_KEYWORDS = [
+  "AI study guide generator", "study app for students", "free study guides",
+  "homework help", "flashcards", "practice tests", "Battle Arena",
+  "music practice app", "study app for teachers", "StudySMART",
+];
 export const SAME_AS = [
   "https://www.youtube.com/@StudySMARTApp",
   "https://www.instagram.com/studysmartapp_/",
+  "https://www.facebook.com/studysmartapp",
 ];
 export const PUBLIC_PATHS = [
   "/",
   "/about",
   "/founder",
   "/browse",
+  "/demo",
   "/whats-new",
   "/features/study-guides",
   "/features/battle-arena",
@@ -49,7 +56,7 @@ export function jsonLdGraph() {
   return {
     "@context": "https://schema.org",
     "@graph": [
-      { "@type": "Organization", "@id": `${SITE_URL}/#org`, name: "StudySMART", url: SITE_URL,
+      { "@type": "Organization", "@id": `${SITE_URL}/#org`, name: "StudySMART", alternateName: "StudySMART AI Study App", url: SITE_URL, logo: `${SITE_URL}/icon.svg`,
         founder: { "@type": "Person", name: "Aarav Khanna" }, sameAs: SAME_AS },
       { "@type": "WebSite", "@id": `${SITE_URL}/#site`, name: "StudySMART", url: SITE_URL,
         publisher: { "@id": `${SITE_URL}/#org` },
@@ -58,12 +65,23 @@ export function jsonLdGraph() {
           "query-input": "required name=search_term_string" } },
       { "@type": "SoftwareApplication", name: "StudySMART", url: SITE_URL,
         applicationCategory: "EducationalApplication", operatingSystem: "Web",
-        description: SITE_DESCRIPTION, author: { "@type": "Person", name: "Aarav Khanna" },
+        description: SITE_DESCRIPTION, featureList: ["AI study guide generator", "Battle Arena review games", "Hint-first homework help (AI Video and text)", "Music Studio practice", "Graphing calculator", "Teacher classroom tools"], author: { "@type": "Person", name: "Aarav Khanna" },
         offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }, sameAs: SAME_AS },
       { "@type": "FAQPage", mainEntity: FAQS.map((f) => ({
         "@type": "Question", name: f.q,
         acceptedAnswer: { "@type": "Answer", text: f.a } })) },
     ],
+  };
+}
+/** Per-page metadata with correct canonical + OG/Twitter (Wave 79).
+ *  Root layout must NOT set a canonical: it would be inherited by
+ *  pages that forget their own (that made /demo canonicalize to /). */
+export function pageMeta(title: string, description: string, path: string) {
+  return {
+    title, description,
+    alternates: { canonical: path },
+    openGraph: { title, description, url: `${SITE_URL}${path}`, siteName: "StudySMART", type: "website" as const },
+    twitter: { card: "summary_large_image" as const, title, description },
   };
 }
 export function slugify(text: string): string {
@@ -83,7 +101,7 @@ export const CHANNEL_STATUS = [
   { channel: "YouTube", handle: "@StudySMARTApp", url: SAME_AS[0], status: "Live" },
   { channel: "Instagram", handle: "@studysmartapp_", url: SAME_AS[1], status: "Live (bio link: add in mobile app)" },
   { channel: "TikTok", handle: "—", url: "", status: "Signup rate-limited Dec 12 — auto-retry scheduled" },
-  { channel: "Facebook", handle: "—", url: "", status: "Pending email code for aaravkhannalife@gmail.com" },
+  { channel: "Facebook", handle: "@studysmartapp", url: SAME_AS[2], status: "Live Dec 26 2026" },
   { channel: "LinkedIn", handle: "—", url: "", status: "Not created (dropped by founder Dec 12)" },
   { channel: "X", handle: "—", url: "", status: "Not created" },
 ];

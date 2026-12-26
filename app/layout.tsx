@@ -5,7 +5,7 @@ import "./globals.css";
 import FounderPreviewBar from "@/components/FounderPreviewBar";
 import FounderPreviewProvider from "@/components/FounderPreviewContext";
 import GlobalUx from "@/components/GlobalUx";
-import { SITE_URL, SITE_TITLE, SITE_DESCRIPTION, jsonLdGraph } from "@/lib/seo";
+import { SITE_URL, SITE_TITLE, SITE_DESCRIPTION, SITE_KEYWORDS, jsonLdGraph } from "@/lib/seo";
 import { ogImageUrl } from "@/lib/og";
 import SpotlightTour from "@/components/SpotlightTour";
 import AnnouncementBar from "@/components/AnnouncementBar";
@@ -14,7 +14,14 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: SITE_TITLE,
   description: SITE_DESCRIPTION,
-  alternates: { canonical: "/" },
+  keywords: SITE_KEYWORDS,
+  authors: [{ name: "Aarav Khanna" }],
+  creator: "Aarav Khanna",
+  category: "education",
+  verification: {
+    google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || undefined,
+    other: process.env.NEXT_PUBLIC_BING_SITE_VERIFICATION ? { "msvalidate.01": process.env.NEXT_PUBLIC_BING_SITE_VERIFICATION } : {},
+  },
   openGraph: { title: SITE_TITLE, description: SITE_DESCRIPTION, url: SITE_URL, siteName: "StudySMART", type: "website", images:[{url:ogImageUrl(SITE_TITLE),width:1200,height:630,alt:SITE_TITLE}] },
   twitter: { card: "summary_large_image", title: SITE_TITLE, description: SITE_DESCRIPTION, images:[ogImageUrl(SITE_TITLE)] },
   robots: { index: true, follow: true },
