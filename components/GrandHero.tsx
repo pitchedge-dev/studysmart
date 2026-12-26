@@ -2,6 +2,9 @@
 import { useState } from "react";
 import { ArrowRight, BookOpen, Calculator, Heart, Music, NotebookPen, PawPrint, School, Swords, UserPlus } from "lucide-react";
 import type { SectionId } from "@/lib/navGroups";
+import {
+  orderHeroTiles, subjectShortLabel, type Personalization,
+} from "@/lib/personalization";
 
 /**
  * Wave 55 — grand public entry. Every feature tile is visible
@@ -9,16 +12,19 @@ import type { SectionId } from "@/lib/navGroups";
  * never private data). One primary action: type a topic, make a
  * guide. No decorative animation — hierarchy and space do the work.
  */
-export default function GrandHero({ signedIn, displayName, hasClassroom, onTopic, onSection, onSignUp }: {
+export default function GrandHero({ signedIn, displayName, hasClassroom, personalization, onTopic, onSection, onSignUp }: {
   signedIn: boolean;
   displayName?: string | null;
   hasClassroom: boolean;
+  /** Wave 66 quiz answers: tiles reorder by goal/subjects and a
+   *  "Your subjects" shortcut row appears. Null = default order. */
+  personalization?: Personalization | null;
   onTopic: (topic: string) => void;
   onSection: (s: SectionId) => void;
   onSignUp: () => void;
 }) {
   const [topic, setTopic] = useState("");
-  const tiles: { label: string; desc: string; icon: typeof BookOpen; run: () => void }[] = [
+  const allTiles: { label: string; desc: string; icon: typeof BookOpen; run: () => void }[] = [
     { label: "Study Guides", desc: "Notes or a topic → a full guide, practice & quiz", icon: BookOpen, run: () => onTopic(topic) },
     { label: "Battle Arena", desc: "Quiz battles, boss fights & multiplayer", icon: Swords, run: () => onSection("arena") },
     { label: "Homework Help", desc: "Ask anything, essay & citation tools", icon: NotebookPen, run: () => onSection("homework") },
@@ -30,6 +36,7 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, onTopic
       ? { label: "My Classroom", desc: "Teacher tasks, messages & study squads", icon: School, run: () => onSection("tasks") }
       : { label: "For Schools & Families", desc: "Classrooms, pilots & family plans", icon: School, run: () => { window.location.href = "/schools"; } },
   ];
+  const tiles = orderHeroTiles(allTiles, personalization ?? null);
   return (
     <section aria-label="Welcome to StudySMART" className="relative -mx-4 overflow-hidden px-4 pb-10 pt-12 sm:-mx-6 sm:px-6 sm:pt-16">
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60rem_28rem_at_50%_-10%,rgba(79,70,229,0.16),transparent_65%),radial-gradient(40rem_20rem_at_90%_10%,rgba(20,184,166,0.12),transparent_60%)]" />
@@ -55,6 +62,21 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, onTopic
           Make my guide <ArrowRight className="h-4 w-4" />
         </button>
       </form>
+      {personalization && personalization.subjects.length > 0 && (
+        <div className="mx-auto mt-5 flex max-w-2xl flex-wrap items-center justify-center gap-2"
+          aria-label="Your subjects">
+          <span className="text-xs font-extrabold uppercase tracking-[0.14em] text-ink-400">
+            Your subjects
+          </span>
+          {personalization.subjects.map((s) => (
+            <button key={s} type="button"
+              onClick={() => onTopic(`${subjectShortLabel(s)}: `)}
+              className="rounded-full border border-brand-200 bg-white px-3.5 py-1.5 text-sm font-bold text-brand-700 shadow-sm transition hover:border-brand-400 hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
+              {subjectShortLabel(s)}
+            </button>
+          ))}
+        </div>
+      )}
       {!signedIn && (
         <p className="mt-4 text-center text-sm font-medium text-ink-400">
           Free to start — no card.{" "}

@@ -1,5 +1,6 @@
 "use client";
 import { Calculator, CreditCard, Gift, Heart, PawPrint, School, Sparkles, Ticket } from "lucide-react";
+import { PERSONALIZATION_OPEN_EVENT } from "@/lib/personalization";
 
 /**
  * Wave 55 — account-area quick links. Aarav (Dec 25): fans page,
@@ -25,6 +26,7 @@ export default function AccountQuickLinks({ onClose, hasClassroom }: {
     { label: "Redeem a code", desc: "School, family, Scholar", icon: Ticket, run: () => scrollTo("account-redeem") },
     { label: "Help us decide", desc: "What should we build next?", icon: Sparkles, run: () => { onClose(); window.setTimeout(() => window.dispatchEvent(new Event("help-us-decide-open")), 150); } },
     { label: "Invite a friend", desc: "Both get a Scholar week", icon: Gift, run: () => scrollTo("account-invite") },
+    { label: "Personalize", desc: "Grade, subjects & goal", icon: Sparkles, run: () => { onClose(); window.setTimeout(() => window.dispatchEvent(new Event(PERSONALIZATION_OPEN_EVENT)), 200); } },
   ];
   return (
     <div>

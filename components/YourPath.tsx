@@ -39,6 +39,11 @@ import {
   type PathNode,
 } from "@/lib/yourPath";
 import type { SubjectTag } from "@/lib/subjectClassifier";
+import {
+  PERSONALIZATION_CHANGED_EVENT, orderByPersonalSubjects,
+  subjectShortLabel, yourPathEmptyCopy, type Personalization,
+} from "@/lib/personalization";
+import { loadPersonalizationLocal } from "@/lib/personalizationStore";
 
 const LANE_STYLE: Record<
   SubjectTag,
@@ -168,6 +173,18 @@ export default function YourPath({
     record: GuideErrorRecord;
   }> | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Wave 66: quiz answers — empty state speaks to their goal and
+  // their subject lanes lead the map.
+  const [personalization, setPersonalization] =
+    useState<Personalization | null>(null);
+  useEffect(() => {
+    setPersonalization(loadPersonalizationLocal());
+    const onChange = (e: Event) =>
+      setPersonalization((e as CustomEvent<Personalization>).detail ?? null);
+    window.addEventListener(PERSONALIZATION_CHANGED_EVENT, onChange);
+    return () =>
+      window.removeEventListener(PERSONALIZATION_CHANGED_EVENT, onChange);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,10 +200,16 @@ export default function YourPath({
     };
   }, [userId]);
 
-  const path = useMemo(
-    () => (entries ? buildYourPath(entries) : null),
-    [entries]
-  );
+  const path = useMemo(() => {
+    if (!entries) return null;
+    const built = buildYourPath(entries);
+    if (!personalization) return built;
+    return {
+      ...built,
+      lanes: orderByPersonalSubjects(
+        built.lanes, (l) => l.subject, personalization.subjects),
+    };
+  }, [entries, personalization]);
   const selected: PathNode | null =
     path?.lanes.flatMap((l) => l.nodes).find((n) => n.id === selectedId) ??
     path?.nextStep ??
@@ -251,19 +274,19 @@ export default function YourPath({
             <TrendingUp className="h-7 w-7" />
           </span>
           <p className="mt-4 text-lg font-extrabold tracking-tight text-ink-900 dark:text-white">
-            Your map starts with your first answers.
+            {yourPathEmptyCopy(personalization).title}
           </p>
           <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-ink-500">
-            Make a study guide and answer its questions — mastered, weak,
-            and next-up concepts will appear here as subject lanes, built
-            only from your real answers.
+            {yourPathEmptyCopy(personalization).body}
           </p>
           <button
             type="button"
-            onClick={() => onMakeGuide("")}
+            onClick={() => onMakeGuide(personalization
+              ? `${subjectShortLabel(personalization.subjects[0])}: ` : "")}
             className="btn-primary mt-5"
           >
-            Make my first guide <ArrowRight className="h-4 w-4" />
+            {yourPathEmptyCopy(personalization).cta}
+            <ArrowRight className="h-4 w-4" />
           </button>
         </div>
       ) : (

@@ -58,6 +58,11 @@ import type { GameData } from "./BattleArena";
 import type { GenerateResult } from "@/app/page";
 import EmptyState from "./EmptyState";
 import ShareWatermark from "./ShareWatermark";
+import {
+  BROWSE_ID_BY_SUBJECT, PERSONALIZATION_CHANGED_EVENT,
+  orderBrowseSubjectIds, type Personalization,
+} from "@/lib/personalization";
+import { loadPersonalizationLocal } from "@/lib/personalizationStore";
 
 function formatDate(value: string): string {
   try {
@@ -104,6 +109,18 @@ export default function Browse({
     Record<string, "friend" | "pending">
   >({});
   const [sentIds, setSentIds] = useState<Set<string>>(new Set());
+  // Wave 66: quiz answers reorder Browse shelves — the student's
+  // subjects lead the chips and the default (unsorted) grid.
+  const [personalization, setPersonalization] =
+    useState<Personalization | null>(null);
+  useEffect(() => {
+    setPersonalization(loadPersonalizationLocal());
+    const onChange = (e: Event) =>
+      setPersonalization((e as CustomEvent<Personalization>).detail ?? null);
+    window.addEventListener(PERSONALIZATION_CHANGED_EVENT, onChange);
+    return () =>
+      window.removeEventListener(PERSONALIZATION_CHANGED_EVENT, onChange);
+  }, []);
 
   // Search + filters (Wave 43 Job C). The input updates instantly;
   // the applied query is debounced ~150ms so filtering runs against
@@ -267,8 +284,27 @@ export default function Browse({
   );
   const visible = useMemo(() => {
     const base = applyBrowseCriteria(withMeta, criteria);
-    return favoritesOnly ? base.filter((i) => favorites.has(i.row.id)) : base;
-  }, [withMeta, criteria, favoritesOnly, favorites]);
+    const filtered = favoritesOnly
+      ? base.filter((i) => favorites.has(i.row.id)) : base;
+    // Default view only: their subjects' shelves first. An
+    // explicit sort/filter choice always wins over personalization.
+    if (!personalization || criteria.sort !== "recent" ||
+        criteria.subject !== "all" || favoritesOnly) return filtered;
+    const wanted = personalization.subjects
+      .map((sub) => BROWSE_ID_BY_SUBJECT[sub])
+      .filter((id): id is string => Boolean(id));
+    if (wanted.length === 0) return filtered;
+    const rank = new Map(wanted.map((id, i) => [id, i]));
+    return filtered
+      .map((item, i) => ({ item, i, r: rank.get(item.meta.subject ?? "") }))
+      .sort((a, b) => {
+        if (a.r !== undefined && b.r !== undefined) return a.r - b.r || a.i - b.i;
+        if (a.r !== undefined) return -1;
+        if (b.r !== undefined) return 1;
+        return a.i - b.i;
+      })
+      .map((x) => x.item);
+  }, [withMeta, criteria, favoritesOnly, favorites, personalization]);
   const subjectCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const i of withMeta) if (i.meta.subject) counts[i.meta.subject] = (counts[i.meta.subject] ?? 0) + 1;
@@ -495,7 +531,8 @@ export default function Browse({
           className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ring-inset transition ${criteria.subject === "all" ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300"}`}>
           All ({items.length})
         </button>
-        {BROWSE_SUBJECTS.filter((sub) => (subjectCounts[sub.id] ?? 0) > 0).map((sub) => (
+        {orderBrowseSubjectIds(BROWSE_SUBJECTS, personalization)
+          .filter((sub) => (subjectCounts[sub.id] ?? 0) > 0).map((sub) => (
           <button key={sub.id} type="button" onClick={() => updateCriteria({ subject: criteria.subject === sub.id ? "all" : sub.id })}
             aria-pressed={criteria.subject === sub.id}
             className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ring-inset transition ${criteria.subject === sub.id ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300"}`}>
@@ -509,6 +546,11 @@ export default function Browse({
           </button>
         )}
       </div>
+      {personalization && personalization.subjects.length > 0 && (
+        <p className="mt-2 text-xs font-semibold text-ink-400">
+          Your subjects first — from your personalization quiz.
+        </p>
+      )}
       {/* Active filter chips: remove one at a time. */}
       {criteriaActive && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Active filters">
