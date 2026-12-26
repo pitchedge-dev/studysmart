@@ -244,6 +244,7 @@ import WhyWrongList, { type WhyWrongEntryLike } from "@/components/WhyWrongList"
 import ProgressDashboard from "@/components/ProgressDashboard";
 import GuideNavBar, { type GuideNavSection } from "@/components/GuideNavBar";
 import FeedbackModal from "@/components/FeedbackModal";
+import HelpUsDecidePopup from "@/components/HelpUsDecidePopup";
 import {
   FEEDBACK_PROMPT_DELAY_MS,
   decideAutomaticPrompt,
@@ -5880,6 +5881,10 @@ export default function Home() {
                       window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350);
                       return;
                     }
+                    if (item.action === "help-us-decide") {
+                      window.dispatchEvent(new Event("help-us-decide-open"));
+                      return;
+                    }
                     if (item.action === "open-calculator") {
                       window.dispatchEvent(new Event("calculator-open"));
                       return;
@@ -8487,6 +8492,7 @@ export default function Home() {
           <a href="/browse">Browse Guides</a>
           <a href="/about">Our Story</a>
           <a href="/founder">Founder&apos;s Story</a>
+          <button type="button" onClick={() => window.dispatchEvent(new Event("help-us-decide-open"))}>Help us decide</button>
         </nav>
       </footer>
 
@@ -8535,6 +8541,13 @@ export default function Home() {
         variant={feedbackToast ? "toast" : "modal"}
         topic={result?.guideTitle}
         userId={user?.id ?? null}
+      />
+
+      {/* Wave 63 (#10 popup-only): auto-invite only on the calm
+          home surface — never during a guide/test/arena. */}
+      <HelpUsDecidePopup
+        userId={user?.id ?? null}
+        allowAuto={section === "generate" && !result && !loading}
       />
 
       <WelcomeModal

@@ -76,6 +76,7 @@ const ArenaWorld3D = dynamic(() => import("./ArenaWorld3D"), {
   ),
 });
 import FeedbackModal from "./FeedbackModal";
+import ShareResultCard from "./ShareResultCard";
 import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
@@ -6002,6 +6003,30 @@ export default function BattleArena({
             ))}
           </div>
           )}
+          {/* Wave 63 (#4): shareable result card — real score,
+              preview first, nothing sent until they tap share. */}
+          <div className="mt-4 flex justify-center">
+            {relayActive && relayRoster ? (
+              <ShareResultCard
+                data={{
+                  kind: "arena",
+                  headline: `${relayScore} pts`,
+                  topic: game.title,
+                  detail: `${relayResults.reduce((n, r) => n + r.correct, 0)} of ${relayResults.reduce((n, r) => n + r.answered, 0)} correct as a team`,
+                }}
+              />
+            ) : rankedPlayers[0] ? (
+              <ShareResultCard
+                data={{
+                  kind: "arena",
+                  headline: `${rankedPlayers[0].score} pts`,
+                  topic: game.title,
+                  detail: `${rankedPlayers[0].correct} of ${rankedPlayers[0].answered} correct · ${Math.round(rankedPlayers[0].accuracy * 100)}% accuracy`,
+                  streak: rankedPlayers[0].bestStreak,
+                }}
+              />
+            ) : null}
+          </div>
           {placementBusy && (
             <p className="mt-3 text-sm font-medium text-ink-400">
               Saving your score to the leaderboard…

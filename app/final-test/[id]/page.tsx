@@ -30,7 +30,7 @@ import {
   type BlindSpot,
 } from "@/lib/studySignals";
 import { sanitizeGuide } from "@/lib/guideQuality";
-import TrophyCard from "@/components/TrophyCard";
+import ShareResultCard from "@/components/ShareResultCard";
 import ReviewPromptHost from "@/components/ReviewPromptHost";
 import { createAutosaveStore, type AutosaveStore } from "@/lib/studyModeAutosave";
 
@@ -728,7 +728,17 @@ export default function FinalTestPage() {
             >
               Retake the test
             </button>
-            {score.pending===0&&score.scorePct>=85&&<TrophyCard title="Final Test Achievement" score={`${score.scorePct}%`} detail={`${score.pointsEarned}/${score.total} points`} />}
+            {score.pending === 0 && (
+              <ShareResultCard
+                data={{
+                  kind: "test",
+                  headline: `${score.scorePct}%`,
+                  topic: guideTitle,
+                  detail: `${score.pointsEarned}/${score.total} points`,
+                  grade: score.letter,
+                }}
+              />
+            )}
           </div>
         </div>
         <div className="mt-6 space-y-4">
