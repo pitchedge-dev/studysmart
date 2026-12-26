@@ -6,6 +6,7 @@ import {
   maxRedemptionsFor, type AccessCodeRow,
 } from "./masterAccessCodes";
 import { DRIP_TEMPLATES, renderDripTemplate } from "./outreach";
+import { generateSchoolCode } from "./schoolCode";
 
 // Deterministic rng
 let seed = 42;
@@ -67,14 +68,19 @@ assert.equal(grouped.length, 1);
 assert.equal(grouped[0].codes.length, 4);
 assert.equal(grouped[0].daysRemaining, 30);
 assert.equal(grouped[0].codes[1].linked, 2);
+assert.equal(grouped[0].schoolCode, "", "no school row yet reads blank");
 
-// Templates: all 3 carry the 4 codes, render 0 unresolved
+// Templates: all 3 carry the ONE school code (Wave 73), never the
+// 4 role codes, render 0 unresolved
+const meadowbrookSchoolCode = generateSchoolCode("Meadowbrook", rng);
 for (const t of DRIP_TEMPLATES) {
   const r = renderDripTemplate(t, { name: "Meadowbrook",
     contact_email: "a@b.org", first_name: "Emma", vip_code: "MEADOWBROOK-VIP30",
+    schoolCode: meadowbrookSchoolCode,
     roleCodes: { student: set.stu, teacher: set.tch,
                  admin: set.adm, tech: set.tech } });
-  for (const code of Object.values(set)) assert.ok(r.body.includes(code));
+  assert.ok(r.body.includes(meadowbrookSchoolCode));
+  for (const code of Object.values(set)) assert.ok(!r.body.includes(code));
   assert.ok(!/\{\{[A-Za-z]+\}\}/.test(r.subject + r.body),
     `unresolved placeholder in step ${t.step}`);
 }
@@ -93,6 +99,7 @@ for (const s of schools) {
   for (const t of DRIP_TEMPLATES) {
     const r = renderDripTemplate(t, { name: s.name,
       contact_email: "x@y.org", first_name: "Sam", vip_code: s.vip_code,
+      schoolCode: generateSchoolCode(s.name, rng),
       roleCodes: { student: codes.stu, teacher: codes.tch,
                    admin: codes.adm, tech: codes.tech } });
     assert.ok(!/\{\{[A-Za-z]+\}\}/.test(r.subject + r.body));

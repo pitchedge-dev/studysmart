@@ -28,6 +28,7 @@ import {
 type AuthState = "loading" | "unconfigured" | "locked" | "authed";
 type School = { id: string; name: string; domain: string };
 type PilotSet = { setId: string; schoolName: string; status: string;
+  schoolCode?: string;
   daysRemaining: number | null; expiresAt: string | null;
   codes: { type: string; code: string; linked: number;
            max: number | null; status: string }[] };
@@ -376,6 +377,12 @@ export default function AdminCodesPage() {
                       onClick={() => pilotAction("revoke-set", set.setId)}>Revoke</button>
                   </span>
                 </div>
+                <p className="mt-2 text-sm">
+                  <span className="font-semibold">School code (the one code emailed): </span>
+                  <code className="font-bold text-indigo-700">
+                    {set.schoolCode || "not generated yet"}
+                  </code>
+                </p>
                 <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
                   {set.codes.map((c) => (
                     <li key={c.code} className="flex justify-between gap-2">

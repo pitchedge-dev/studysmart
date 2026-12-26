@@ -8,6 +8,7 @@ import {
 } from "@/lib/school";
 import { onboardingLinkForRole, TRIAL_ROLE_BUTTONS } from "@/lib/roleCodes";
 import SchoolsPartnerForms from "@/components/SchoolsPartnerForms";
+import SchoolCodeReveal from "@/components/SchoolCodeReveal";
 import PraiseForStudySMART from "@/components/PraiseForStudySMART";
 
 /**
@@ -201,6 +202,9 @@ export default async function SchoolsPartnerPage() {
           is built. The VIP pilot form further down stays: it is
           how the school's admin activates the pilot with the VIP
           code in the first place. */}
+      {/* Wave 73: ONE school code reveals the 4 designated codes. */}
+      <SchoolCodeReveal />
+
       <section
         id="trial-roles"
         style={{
@@ -215,9 +219,10 @@ export default async function SchoolsPartnerPage() {
           Activate your 30-day free trial
         </h2>
         <p style={{ margin: "0 0 16px" }}>
-          Your school was emailed four codes — one for each role.
-          Pick your role below to make your account, then enter the
-          code from your school&apos;s email. The trial is 30 days
+          Your school was emailed one school code — enter it above
+          to see your four codes (one for each role), or if your
+          school already gave you your role code, pick your role
+          below to make your account and enter it there. The trial is 30 days
           free for up to 5 teachers and their classes, no card
           required, and the codes stop working when the 30 days are
           up.

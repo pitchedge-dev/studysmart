@@ -13,7 +13,11 @@
  */
 
 export type AccessCodeType =
-  | "stu" | "tch" | "adm" | "tech" | "sch" | "fam-par" | "fam-kid";
+  | "stu" | "tch" | "adm" | "tech" | "sch" | "fam-par" | "fam-kid"
+  // Wave 73: the ONE school code emailed to a school; entering it
+  // on /schools-partner reveals the 4 pilot codes. Never redeemable
+  // as a role (migration 0099 rejects it in redeem_access_code).
+  | "school";
 
 export const PILOT_TYPES: AccessCodeType[] = ["stu", "tch", "adm", "tech"];
 export const PILOT_DAYS = 30;
@@ -40,7 +44,7 @@ export type AccessCodeRow = {
 export const TYPE_ROLE: Record<AccessCodeType, string> = {
   stu: "student", tch: "teacher", adm: "administration",
   tech: "tech_department", sch: "student",
-  "fam-par": "parent", "fam-kid": "child",
+  "fam-par": "parent", "fam-kid": "child", school: "school",
 };
 
 export const TYPE_PREFIX: Record<string, string> = {
@@ -152,6 +156,8 @@ export function redemptionAllowed(input: {
 
 export type PilotSetView = {
   setId: string; schoolName: string; schoolId: string | null;
+  /** Wave 73 one school code for this set ("" until backfilled). */
+  schoolCode: string;
   status: string; activatedAt: string | null; expiresAt: string | null;
   daysRemaining: number | null;
   codes: { type: AccessCodeType; code: string; linked: number;
@@ -164,17 +170,18 @@ export function groupPilotSets(
 ): PilotSetView[] {
   const bySet = new Map<string, AccessCodeRow[]>();
   for (const r of rows) {
-    if (!PILOT_TYPES.includes(r.type)) continue;
+    if (!PILOT_TYPES.includes(r.type) && r.type !== "school") continue;
     const key = r.set_id ?? r.id;
     bySet.set(key, [...(bySet.get(key) ?? []), r]);
   }
   return [...bySet.entries()].map(([setId, set]) => {
-    const first = set[0];
+    const first = set.find((r) => PILOT_TYPES.includes(r.type)) ?? set[0];
     const expired = set.some((r) => isPilotExpired(r, now));
     return {
       setId,
       schoolName: first.school_name ?? "(unnamed school)",
       schoolId: first.school_id,
+      schoolCode: set.find((r) => r.type === "school")?.code ?? "",
       status: expired ? "expired" : first.status,
       activatedAt: first.activated_at,
       expiresAt: first.expires_at,

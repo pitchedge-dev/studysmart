@@ -286,22 +286,23 @@ async function dueDrafts(
     if (await alreadySentStep(sb, row.id, step)) continue; // dedup guard
     const template = templates.find((t) => t.step === step);
     if (!template) continue;
-    // Wave 47: every email carries the school's 4 pilot codes.
-    // Ensure the set exists (idempotent); pre-0078 the block is
-    // omitted by the renderer rather than faked.
+    // Wave 73: every email carries the ONE school code (the 4
+    // role codes are revealed on /schools-partner). Ensure the
+    // pilot set + school code exist (idempotent, backfills).
     const pilot = await ensurePilotSet(sb, { schoolName: row.name,
       outreachSchoolId: row.id, domain: row.domain || null });
     const rendered = renderDripTemplate(template,
-      { ...row, roleCodes: pilot.codes }, {
+      { ...row, roleCodes: pilot.codes, schoolCode: pilot.schoolCode }, {
       demoVideoUrl: demoVideoUrl(),
       partnerLink: partnerLink(),
     });
-    // Wave 48 Pre-Send Validator: unreplaced {{...}} or any of the
-    // 4 pilot codes missing/invalid blocks this email outright.
+    // Pre-Send Validator: unreplaced {{...}}, a missing/invalid
+    // school code, or a leaked role code blocks this email.
     const validation = validateOutreachEmail({
       subject: rendered.subject,
       body: rendered.body,
       codes: pilot.codes ?? {},
+      schoolCode: pilot.schoolCode ?? "",
     });
     drafts.push({
       schoolId: row.id,

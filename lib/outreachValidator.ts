@@ -2,12 +2,12 @@
  * Outreach email validator — pure logic (Wave 48 Part B, Dec 12 2026).
  *
  * Last gate before any outreach email is sent: a rendered email must
- * have NO unreplaced {{...}} placeholders and must carry all four
- * Wave 47 pilot codes (STU/TCH/ADM/TECH-[SCHOOL]-XXXX, see
- * lib/masterAccessCodes.ts generatePilotSet) verbatim in the body.
- * If anything is missing or malformed the send is BLOCKED with the
- * exact problems listed — a school must never receive a template tag
- * or a partial/wrong code block.
+ * have NO unreplaced {{...}} placeholders and must carry the
+ * school's ONE school code (Wave 73, SCHOOL-[SLUG]-XXXXXXXX, see
+ * lib/schoolCode.ts) verbatim in the body — and must NOT carry any
+ * of the four role codes (those are revealed on /schools-partner
+ * after entering the school code, never printed in the email).
+ * If anything is missing or malformed the send is BLOCKED.
  *
  * Pure: no env, no network, no sending. The send path (parent wiring:
  * app/api/outreach/drip + any pilot-activation sender) calls
@@ -16,6 +16,7 @@
  */
 import { DRIP_TEMPLATES, renderDripTemplate, type RoleCodes } from "./outreach";
 import { generatePilotSet, type PilotSet } from "./masterAccessCodes";
+import { generateSchoolCode, isSchoolCode } from "./schoolCode";
 
 /**
  * The 4 codes, in either naming the codebase uses: RoleCodes
@@ -99,17 +100,18 @@ export type OutreachValidation = { ok: boolean; problems: string[] };
  * Validate one rendered outreach email. Blocks (ok: false) on:
  *  - empty subject or body
  *  - any unreplaced {{...}} placeholder in subject or body
- *  - any of the 4 codes missing, malformed for its role, duplicated
- *    across roles, or not present verbatim in the body (the renderer
- *    strips the whole code block when a code is missing — that email
- *    must not go out either)
- *  - any STU-/TCH-/ADM-/TECH- shaped token in the body that is not
- *    one of the four valid codes (a typo'd or stale code)
+ *  - the one school code (Wave 73) missing, malformed, or not
+ *    present verbatim in the body
+ *  - any of the 4 role codes present in the body (leak of the old
+ *    format), or any STU-/TCH-/ADM-/TECH-/SCHOOL- shaped token
+ *    that is not this school's school code
  */
 export function validateOutreachEmail(input: {
   subject: string;
   body: string;
   codes: OutreachValidatorCodes;
+  /** Wave 73: the one school code the email must carry. */
+  schoolCode?: string | null;
 }): OutreachValidation {
   const problems: string[] = [];
   const subject = input.subject ?? "";
@@ -126,39 +128,36 @@ export function validateOutreachEmail(input: {
 
   const codes = normalizeValidatorCodes(input.codes);
   const roles = Object.keys(ROLE_LABEL) as PilotCodeRole[];
+  // Wave 73: the email carries ONE school code, never the four
+  // role codes. A role code in the body is a leak of the old
+  // format — block it so no school gets a mix of both systems.
   for (const role of roles) {
     const code = codes[role];
-    if (!code) {
-      problems.push(`${ROLE_LABEL[role]} code is missing.`);
-      continue;
-    }
-    if (!isValidPilotCode(role, code)) {
+    if (code && body.includes(code)) {
       problems.push(
-        `${ROLE_LABEL[role]} code "${code}" is not in the ` +
-          `${role === "tech" ? "TECH" : role === "student" ? "STU" : role === "teacher" ? "TCH" : "ADM"}-[SCHOOL]-XXXX format.`,
-      );
-      continue;
-    }
-    if (!body.includes(code)) {
-      problems.push(
-        `${ROLE_LABEL[role]} code ${code} does not appear in the email body.`,
+        `${ROLE_LABEL[role]} code ${code} appears in the email body — ` +
+          `outreach emails carry only the one school code (Wave 73).`,
       );
     }
   }
-
-  const present = roles.map((r) => codes[r]).filter(Boolean);
-  if (new Set(present).size !== present.length) {
-    problems.push("The same code is used for more than one role — each role needs its own code.");
+  const schoolCode = (input.schoolCode ?? "").trim();
+  if (!schoolCode) {
+    problems.push("School code is missing — the email must carry the one school code.");
+  } else if (!isSchoolCode(schoolCode)) {
+    problems.push(
+      `School code "${schoolCode}" is not in the SCHOOL-[SCHOOL]-XXXXXXXX format.`,
+    );
+  } else if (!body.includes(schoolCode)) {
+    problems.push(`School code ${schoolCode} does not appear in the email body.`);
   }
-
-  // Any code-shaped token in the body that is not one of the four
-  // valid codes is a stale/typo'd code a school would try and fail.
-  const valid = new Set(present.filter((c) =>
-    roles.some((r) => isValidPilotCode(r, c)),
-  ));
+  // Any code-shaped token that is not this school's school code is
+  // a stale/typo'd code a school would try and fail.
   for (const match of body.matchAll(/\b(?:STU|TCH|ADM|TECH)-[A-Z0-9]+(?:-[A-Z0-9]+)?\b/g)) {
-    if (!valid.has(match[0])) {
-      problems.push(`Body contains an unrecognised code "${match[0]}" that is not one of this school's 4 codes.`);
+    problems.push(`Body contains a role code "${match[0]}" — outreach emails carry only the one school code.`);
+  }
+  for (const match of body.matchAll(/\bSCHOOL-[A-Z0-9]+-[A-Z0-9]+\b/g)) {
+    if (match[0] !== schoolCode) {
+      problems.push(`Body contains an unrecognised school code "${match[0]}" that is not this school's code.`);
     }
   }
 
@@ -173,6 +172,7 @@ export type SampleOutreachEmail = {
   subject: string;
   body: string;
   codes: RoleCodes & PilotSet;
+  schoolCode: string;
   validation: OutreachValidation;
   /** Always true — this render is a sample, never a real school email. */
   sample: true;
@@ -199,19 +199,21 @@ export function buildSampleOutreachEmail(
     tech: pilot.tech,
   };
   const template = DRIP_TEMPLATES.find((t) => t.step === 1) ?? DRIP_TEMPLATES[0];
+  const schoolCode = generateSchoolCode("Sample School", rng);
   const rendered = renderDripTemplate(template, {
     name: "Sample School",
     contact_email: "sample@example.invalid",
     first_name: "Sample",
     vip_code: "SAMPLE-VIP30",
+    schoolCode,
     roleCodes: codes,
   });
   const subject = `[SAMPLE — do not forward to a school] ${rendered.subject}`;
   const body =
     "SAMPLE EMAIL — rendered by the StudySMART health panel so the founder " +
-    "can see exactly what Email 1 looks like. The school and the 4 codes " +
+    "can see exactly what Email 1 looks like. The school and the school code " +
     "below are samples in the real format; they belong to no school.\n\n" +
     rendered.body;
-  const validation = validateOutreachEmail({ subject, body, codes });
-  return { subject, body, codes, validation, sample: true };
+  const validation = validateOutreachEmail({ subject, body, codes, schoolCode });
+  return { subject, body, codes, schoolCode, validation, sample: true };
 }

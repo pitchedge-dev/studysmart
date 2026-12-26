@@ -243,6 +243,7 @@ const campaignRendered = renderDripTemplate(
     contact_name: "Jane Smith",
     role: "Tech Director",
     vip_code: "MENLO-VIP30",
+    schoolCode: "SCHOOL-MENLO-K7QX2M9P",
   },
   { demoVideoUrl: "", partnerLink: "https://studysmart-tau.vercel.app/schools-partner" }
 );
@@ -250,7 +251,8 @@ assert.ok(campaignRendered.subject.includes("Menlo School"));
 // Step 1 is the founder's Email 1: it greets by first name only
 // ("Dear Jane,") — {{ContactName}} does not appear in it.
 assert.ok(campaignRendered.body.startsWith("Dear Jane,"));
-assert.ok(campaignRendered.body.includes("MENLO-VIP30"));
+assert.ok(campaignRendered.body.includes("SCHOOL-MENLO-K7QX2M9P"), "Wave 73: one school code");
+assert.ok(!campaignRendered.body.includes("MENLO-VIP30"), "no VIP code in email");
 const roleRendered = renderDripTemplate(
   { step: 1, subject: "For our {{Role}}", body: "Hi {{ContactName}}, our {{Role}} contact." },
   {
@@ -292,6 +294,7 @@ const menloStep1 = renderDripTemplate(
     contact_name: "Douglas Kiang",
     first_name: "Douglas",
     vip_code: "MENLO-VIP30",
+    schoolCode: "SCHOOL-MENLO-K7QX2M9P",
   },
   { demoVideoUrl: "https://example.com/demo-video", partnerLink: "https://example.com/schools-partner" }
 );
@@ -302,7 +305,7 @@ assert.equal(
 assert.ok(!/\{\{[^}]+\}\}/.test(menloStep1.subject), "step-1 subject must have no unreplaced tags");
 assert.ok(!/\{\{[^}]+\}\}/.test(menloStep1.body), "step-1 body must have no unreplaced tags");
 assert.ok(menloStep1.body.startsWith("Dear Douglas,"));
-assert.ok(menloStep1.body.includes("Your School's 30-Day VIP Pilot Code: MENLO-VIP30"));
+assert.ok(menloStep1.body.includes("Your school code: SCHOOL-MENLO-K7QX2M9P"));
 assert.ok(
   menloStep1.body.includes("Private School Partner & Activation Page: https://example.com/schools-partner")
 );
@@ -513,10 +516,10 @@ assert.equal(
 
 // ---------------------------------------------------------------------------
 // Steps 2 and 3 are Email 2 (Day 4 bump) and Email 3 (Day 9
-// final), Dec 5 Wave 6, updated Dec 26 Wave 67 in the same voice;
-// DRIP_TEMPLATES and migration 0094 carry the same text. Rendered
-// here for a sample
-// Menlo School contact (first name Test, VIP code MENLO-VIP30) —
+// final), Dec 5 Wave 6, updated Dec 26 Waves 67+73 in the same
+// voice; DRIP_TEMPLATES and migration 0099 carry the same text.
+// Rendered here for a sample Menlo School contact (first name
+// Test, school code SCHOOL-MENLO-K7QX2M9P) —
 // zero unreplaced tags, every line verbatim, including the curly
 // apostrophes (I’d, don’t, I’ll) and the em-dashes.
 // ---------------------------------------------------------------------------
@@ -526,6 +529,7 @@ const menloSample = {
   contact_name: "Test Person",
   first_name: "Test",
   vip_code: "MENLO-VIP30",
+  schoolCode: "SCHOOL-MENLO-K7QX2M9P",
 };
 const menloSampleOpts = {
   demoVideoUrl: "https://example.com/demo-video",
@@ -555,7 +559,9 @@ Whenever you have 2 minutes, you can watch the full walkthrough video here: http
 
 Or skip the video and click through the teacher demo yourself, no sign-up: https://studysmart-tau.vercel.app/demo
 
-Or activate your school's free 30-day pilot right away at https://example.com/schools-partner using code: MENLO-VIP30
+Or activate your school's free 30-day pilot right away at https://example.com/schools-partner — just enter your school code there: SCHOOL-MENLO-K7QX2M9P
+
+It will show your 4 codes (Administration, Tech Department, Teacher, and Student) for everyone to sign up with. The 30 days start when the first code is activated, not when you look at them.
 
 Let me know what you think!
 
@@ -565,7 +571,7 @@ Founder of StudySMART`
 );
 assert.ok(menloStep2.body.includes("I’d genuinely love for a few teachers at Menlo School"));
 assert.ok(menloStep2.body.includes("30 days—including our anti-cheat"));
-assert.ok(menloStep2.body.includes("using code: MENLO-VIP30"));
+assert.ok(menloStep2.body.includes("enter your school code there: SCHOOL-MENLO-K7QX2M9P"));
 
 const menloStep3 = renderDripTemplate(DRIP_TEMPLATES[2], menloSample, menloSampleOpts);
 assert.equal(
@@ -582,7 +588,7 @@ I’ll keep this super brief so I don’t crowd your inbox—this will be my las
 
 One quick thing I forgot to mention: because StudySMART replaces separate tools for core academics (math, science, languages, essays) AND performing arts (band, orchestra, and choir in Music Studio), your Academic Dean and Performing Arts Chair can split the $299/month Founding Schools rate ($149.50/mo each) for unlimited building-wide access. Parents also get a short weekly report on what their kid studied, which tends to be the part families mention first.
 
-Your free 30-day pilot code (MENLO-VIP30) is still active whenever a few teachers at Menlo School want to give it a test run: https://example.com/schools-partner
+Your school code (SCHOOL-MENLO-K7QX2M9P) is still active whenever a few teachers at Menlo School want to give it a test run — enter it at https://example.com/schools-partner and it will show your 4 codes (Administration, Tech Department, Teacher, and Student). The 30 days start when the first code is activated.
 
 And if a minute is all you have, the teacher demo needs no sign-up: https://studysmart-tau.vercel.app/demo
 
@@ -594,9 +600,9 @@ Aarav Khanna
 );
 assert.ok(menloStep3.body.includes("I’ll keep this super brief so I don’t crowd your inbox—this will be my last note!"));
 assert.ok(menloStep3.body.includes("($149.50/mo each) for unlimited building-wide access."));
-assert.ok(menloStep3.body.includes("Your free 30-day pilot code (MENLO-VIP30) is still active"));
+assert.ok(menloStep3.body.includes("Your school code (SCHOOL-MENLO-K7QX2M9P) is still active"));
 
-// Wave 67: all 3 steps render zero unreplaced tags for a sample
+// Waves 67+73: all 3 steps render zero unreplaced tags for a sample
 // contact WITH role codes, and carry the new-feature lines.
 for (const t of DRIP_TEMPLATES) {
   const r = renderDripTemplate(t, {
@@ -924,10 +930,14 @@ assert.ok(
   "a caller-supplied plan summary renders on the plan line",
 );
 
-// DRIP_TEMPLATES steps 1–3 are UNCHANGED (founder-supplied verbatim):
-// pin at least one anchor per step so a future edit breaks loudly.
+// DRIP_TEMPLATES steps 1–3 anchors (founder voice; Wave 73 one
+// school code): pin at least one anchor per step.
 assert.equal(DRIP_TEMPLATES[0].subject, "Built by an 8th grader: The only study subscription {{SchoolName}} will ever need");
-assert.ok(DRIP_TEMPLATES[0].body.includes("Your School's 30-Day VIP Pilot Code: {{VIPCode}}"));
+assert.ok(DRIP_TEMPLATES[0].body.includes("Your school code: {{SchoolCode}}"));
+for (const t of DRIP_TEMPLATES) {
+  assert.ok(!t.body.includes("{{VIPCode}}"), `step ${t.step}: no VIP code tag`);
+  assert.ok(!t.body.includes("{{AdminCode}}"), `step ${t.step}: no role code tags`);
+}
 assert.ok(DRIP_TEMPLATES[0].body.includes("Full Walkthrough Demo Video: {{DemoVideoURL}}"));
 assert.ok(DRIP_TEMPLATES[1].body.includes("Just floating this back up to the top of your inbox"));
 assert.ok(DRIP_TEMPLATES[1].body.includes("I’d genuinely love for a few teachers at {{SchoolName}}"));

@@ -212,7 +212,7 @@ export async function GET(req: NextRequest) {
   // Wave 47 master pilot sets + linked counts (pre-0078: warning).
   let pilotSets: ReturnType<typeof groupPilotSets> = [];
   const access = await sb.from("access_codes").select("*")
-    .in("type", ["stu", "tch", "adm", "tech"]).limit(2000);
+    .in("type", ["stu", "tch", "adm", "tech", "school"]).limit(2000);
   if (access.error) {
     warnings.push(`access_codes unreadable (migration 0078?): ${access.error.message}`);
   } else {

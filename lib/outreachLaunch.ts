@@ -516,6 +516,8 @@ export type AuditContact = {
   timezone: string;
   region: string;
   vipCode: string;
+  /** Wave 73 one school code (blank = render audit flags it). */
+  schoolCode?: string;
   sourceUrl: string;
   roleCodes?: { student: string; teacher: string;
                 admin: string; tech: string };
@@ -659,6 +661,7 @@ export function auditRenderedTemplates(
           first_name: contact.firstName,
           role: contact.role,
           vip_code: contact.vipCode,
+          schoolCode: contact.schoolCode,
           roleCodes: contact.roleCodes,
         },
         { partnerLink: urls.partnerLink, demoVideoUrl: urls.demoVideoUrl }
@@ -675,7 +678,7 @@ export function auditRenderedTemplates(
       const blankRequired =
         !contact.firstName.trim() ||
         !contact.schoolName.trim() ||
-        !contact.vipCode.trim() ||
+        !(contact.schoolCode ?? "").trim() ||
         !urls.partnerLink.trim() ||
         (template.step <= 2 && !urls.demoVideoUrl.trim());
       if (blankRequired) rendersWithBlankRequired++;

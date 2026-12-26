@@ -218,6 +218,9 @@ export type OutreachSchool = {
   timezone: string;
   region: string;
   vip_code: string;
+  /** Wave 73 one school code, attached by the schools API from
+   *  access_codes ("" until the pilot set is ensured). */
+  school_code?: string;
   campaign_status: CampaignStatus;
   source_url: string;
   thread_message_id: string | null;
@@ -251,11 +254,12 @@ export type OutreachSchoolInput = {
 
 // ---------------------------------------------------------------------------
 // Drip — 3 steps. Originally the founder's exact Emails 1-3
-// (Dec 5, 2026, Wave 6); updated Dec 26, 2026 (Wave 67) on
-// Aarav's instruction — same structure, subjects and voice, with
-// the new features woven into the existing paragraphs. These code
-// defaults mirror the rows in outreach_templates (migrations
-// 0033 + 0036, superseded by 0094); the dashboard
+// (Dec 5, 2026, Wave 6); updated Dec 26, 2026 (Wave 67) with new
+// features, then Dec 26 night (Wave 73): ONE school code instead
+// of four codes in the email — entering it on /schools-partner
+// reveals the 4 role codes. Same structure, subjects and voice.
+// These code defaults mirror outreach_templates (migrations
+// 0033 + 0036, superseded by 0094, then 0099); the dashboard
 // template editor can change the stored rows, and the send engine
 // uses the STORED wording, never these defaults, until the founder
 // saves their own. Step order matters: step 1 is the intro, step 2
@@ -329,9 +333,8 @@ export function partnerLink(): string {
 export const DRIP_TEMPLATES: DripTemplate[] = [
   {
     step: 1,
-    // Email 1 — founder's Dec 5 text, updated Dec 26 (Wave 67) in
-    // the same voice with new features woven in. The dashboard
-    // template editor and migration 0094 carry this same text.
+    // Email 1 — founder's Dec 5 text, updated Dec 26 (Waves 67+73)
+    // in the same voice. Dashboard editor + migration 0099 match.
     subject: "Built by an 8th grader: The only study subscription {{SchoolName}} will ever need",
     body: [
       "Dear {{FirstName}},",
@@ -374,12 +377,8 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
       "",
       "I am emailing to pitch StudySMART as the only subscription {{SchoolName}} will ever need. We are currently offering a free 30-day test run for up to 5 teachers—I hope you will use the school code below and have a few of your teachers test it out before making a decision. New features go on our What's New page, with a short newsletter when something big goes live:",
       "",
-      "Your School's 30-Day VIP Pilot Code: {{VIPCode}}",
-      "Your school's 4 role codes (each person uses their own — the 30 days start when the first code is activated):",
-      "Your School's Administration Code: {{AdminCode}}",
-      "Your School's Tech Department Code: {{TechCode}}",
-      "Your School's Teacher Code: {{TeacherCode}}",
-      "Your School's Student Code: {{StudentCode}}",
+      "Your school code: {{SchoolCode}}",
+      "That's the only code you need from me. Enter it on our school page and it will show your school's 4 codes — Administration, Tech Department, Teacher, and Student — so each person can sign up with the right one. Your 30 days don't start until the first of those codes is activated, so there's no rush to use it today:",
       "Private School Partner & Activation Page: {{SchoolsPartnerURL}}",
       "Full Walkthrough Demo Video: {{DemoVideoURL}}",
       "",
@@ -396,8 +395,8 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
   {
     step: 2,
     // Email 2 (Day 4 bump) — founder's Dec 5 text, updated Dec 26
-    // (Wave 67) in the same voice. Dashboard editor + migration
-    // 0094 carry this same text. Curly apostrophe in "I’d" and the
+    // (Waves 67+73) in the same voice. Dashboard + 0099 match.
+    // Curly apostrophe in "I’d" and the
     // em-dash in "30 days—including" kept from the original.
     subject: "Re: Built by an 8th grader: The only study subscription {{SchoolName}} will ever need",
     body: [
@@ -411,13 +410,9 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
       "",
       "Or skip the video and click through the teacher demo yourself, no sign-up: https://studysmart-tau.vercel.app/demo",
       "",
-      "Or activate your school's free 30-day pilot right away at {{SchoolsPartnerURL}} using code: {{VIPCode}}",
+      "Or activate your school's free 30-day pilot right away at {{SchoolsPartnerURL}} — just enter your school code there: {{SchoolCode}}",
       "",
-      "Your school's 4 role codes (the 30 days start when the first code is activated):",
-      "Your School's Administration Code: {{AdminCode}}",
-      "Your School's Tech Department Code: {{TechCode}}",
-      "Your School's Teacher Code: {{TeacherCode}}",
-      "Your School's Student Code: {{StudentCode}}",
+      "It will show your 4 codes (Administration, Tech Department, Teacher, and Student) for everyone to sign up with. The 30 days start when the first code is activated, not when you look at them.",
       "",
       "Let me know what you think!",
       "",
@@ -429,8 +424,8 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
   {
     step: 3,
     // Email 3 (Day 9 final) — founder's Dec 5 text, updated Dec 26
-    // (Wave 67) in the same voice. Dashboard editor + migration
-    // 0094 carry this same text. Curly apostrophes in "I’ll" /
+    // (Waves 67+73) in the same voice. Dashboard + 0099 match.
+    // Curly apostrophes in "I’ll" /
     // "don’t" and the em-dash in "inbox—this" kept.
     subject: "Re: Built by an 8th grader: The only study subscription {{SchoolName}} will ever need",
     body: [
@@ -440,15 +435,9 @@ export const DRIP_TEMPLATES: DripTemplate[] = [
       "",
       "One quick thing I forgot to mention: because StudySMART replaces separate tools for core academics (math, science, languages, essays) AND performing arts (band, orchestra, and choir in Music Studio), your Academic Dean and Performing Arts Chair can split the $299/month Founding Schools rate ($149.50/mo each) for unlimited building-wide access. Parents also get a short weekly report on what their kid studied, which tends to be the part families mention first.",
       "",
-      "Your free 30-day pilot code ({{VIPCode}}) is still active whenever a few teachers at {{SchoolName}} want to give it a test run: {{SchoolsPartnerURL}}",
+      "Your school code ({{SchoolCode}}) is still active whenever a few teachers at {{SchoolName}} want to give it a test run — enter it at {{SchoolsPartnerURL}} and it will show your 4 codes (Administration, Tech Department, Teacher, and Student). The 30 days start when the first code is activated.",
       "",
       "And if a minute is all you have, the teacher demo needs no sign-up: https://studysmart-tau.vercel.app/demo",
-      "",
-      "Your school's 4 role codes (the 30 days start when the first code is activated):",
-      "Your School's Administration Code: {{AdminCode}}",
-      "Your School's Tech Department Code: {{TechCode}}",
-      "Your School's Teacher Code: {{TeacherCode}}",
-      "Your School's Student Code: {{StudentCode}}",
       "",
       "Thanks again for everything you do for your students!",
       "",
@@ -648,7 +637,11 @@ export type DripRenderContext = {
   first_name?: string;
   role?: string;
   vip_code?: string;
-  /** The school's four shared role codes (Wave 8 Step 4). */
+  /** Wave 73: the ONE school code the drip emails carry. */
+  schoolCode?: string;
+  /** The school's four shared role codes (Wave 8 Step 4). Still
+   *  used by the step 4/5 activation/welcome templates; the drip
+   *  emails no longer print them (Wave 73). */
   roleCodes?: RoleCodes;
   /** Plan summary for the Stripe welcome email, built by the caller
    * from the Stripe price — e.g. "$299/month — Founding Schools
@@ -780,6 +773,7 @@ export function renderDripTemplate(
     codes.teacher !== "" &&
     codes.student !== "";
   const planSummary = school.planSummary?.trim() || "";
+  const schoolCode = school.schoolCode?.trim() || "";
   const stripIncompleteLines = (text: string): string => {
     let out = text;
     if (!codesComplete) {
@@ -792,6 +786,15 @@ export function renderDripTemplate(
             ) &&
             !line.trimStart().startsWith("Your school's 4 role codes")
         )
+        .join("\n");
+    }
+    if (!schoolCode) {
+      // Never render a dangling "Your school code:" with nothing
+      // after it — the send validator blocks blank school codes,
+      // this only keeps previews honest.
+      out = out
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("Your school code:"))
         .join("\n");
     }
     if (!planSummary) {
@@ -818,6 +821,8 @@ export function renderDripTemplate(
       .join(school.role?.trim() || "")
       .split("{{VIPCode}}")
       .join(school.vip_code?.trim() || "")
+      .split("{{SchoolCode}}")
+      .join(schoolCode)
       .split("{{AdminCode}}")
       .join(codes.admin)
       .split("{{TechCode}}")

@@ -598,13 +598,14 @@ export function roleFromQueryParam(
 
 /**
  * The notice the make-an-account page (OnboardingWizard, code
- * step) shows so nobody wonders where their code is: the school
- * was emailed all four codes, one per role. Built from
- * ROLE_CODE_LABELS so the four code names can never drift from
- * the labels the wizard shows elsewhere.
+ * step) shows so nobody wonders where their code is. Wave 73:
+ * the school was emailed ONE school code; entering it on
+ * /schools-partner shows the four role codes. Built from
+ * ROLE_CODE_LABELS so the four code names can never drift.
  */
 export const EMAILED_CODES_NOTICE =
-  `Your school was emailed four codes — one for each role ` +
+  `Your school was emailed one school code — entering it on our ` +
+  `schools page shows the four codes, one for each role ` +
   `(${ROLE_CODE_LABELS.student}, ${ROLE_CODE_LABELS.teacher}, ` +
   `${ROLE_CODE_LABELS.administration}, ${ROLE_CODE_LABELS.tech_department}). ` +
   `Enter the code for your role below.`;

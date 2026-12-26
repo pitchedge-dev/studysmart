@@ -164,6 +164,7 @@ function normalizeSchool(raw: Partial<OutreachSchool> & Record<string, unknown>)
     timezone: String(raw.timezone ?? "EST"),
     region: String(raw.region ?? ""),
     vip_code: String(raw.vip_code ?? ""),
+    school_code: String(raw.school_code ?? ""),
     source_url: String(raw.source_url ?? ""),
     campaign_status: (raw.campaign_status as CampaignStatus) ?? "queued",
     thread_message_id: (raw.thread_message_id as string | null) ?? null,
@@ -182,6 +183,7 @@ const TEMPLATE_TAGS = [
   "{{ContactName}}",
   "{{SchoolName}}",
   "{{Role}}",
+  "{{SchoolCode}}",
   "{{VIPCode}}",
   "{{SchoolsPartnerURL}}",
   "{{DemoVideoURL}}",
@@ -1176,7 +1178,7 @@ export default function OutreachDashboardPage() {
                   <th className="px-3 py-2">Email</th>
                   <th className="px-3 py-2">Time zone</th>
                   <th className="px-3 py-2">Region</th>
-                  <th className="px-3 py-2">VIP code</th>
+                  <th className="px-3 py-2">School code (one code)</th>
                   <th className="px-3 py-2">Campaign</th>
                   <th className="px-3 py-2">Actions</th>
                 </tr>
@@ -1294,7 +1296,16 @@ export default function OutreachDashboardPage() {
                           className={inputCls}
                         />
                       ) : (
-                        school.vip_code || "—"
+                        <>
+                          <span className="font-bold text-indigo-700">
+                            {school.school_code || "not generated yet"}
+                          </span>
+                          {school.vip_code ? (
+                            <span className="block text-[11px] text-gray-400">
+                              VIP {school.vip_code}
+                            </span>
+                          ) : null}
+                        </>
                       )}
                     </td>
                     <td className="px-3 py-2 text-gray-700">
