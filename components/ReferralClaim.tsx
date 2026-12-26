@@ -129,7 +129,7 @@ export default function ReferralClaim({ userId }: { userId: string | null }) {
   return (
     <div
       role="status"
-      className="fixed bottom-4 left-1/2 z-50 flex w-[min(92vw,28rem)] -translate-x-1/2 items-start gap-3 rounded-2xl border border-violet-200 bg-white p-4 shadow-xl"
+      className="fixed bottom-24 left-1/2 z-50 md:bottom-4 flex w-[min(92vw,28rem)] -translate-x-1/2 items-start gap-3 rounded-2xl border border-violet-200 bg-white p-4 shadow-xl"
     >
       <span className="rounded-xl bg-gradient-to-br from-violet-600 to-fuchsia-500 p-2 text-white">
         <Gift className="h-5 w-5" aria-hidden />

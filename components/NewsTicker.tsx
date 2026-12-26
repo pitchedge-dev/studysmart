@@ -12,13 +12,13 @@ export default function NewsTicker({hidden=false}:{hidden?:boolean}){
  if(min)return <div className="mx-auto max-w-5xl px-4 pt-2"><button onClick={()=>{setMin(false);try{localStorage.setItem("news-ticker-min","0")}catch{}}} className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-3 py-1 text-xs font-bold text-white"><Newspaper className="h-3.5 w-3.5"/>News</button></div>;
  const s=stories[i%stories.length];
  const move=(d:number)=>{setAnim(a=>a+1);setI(v=>(v+d+stories.length)%stories.length)};
- return <div data-news-ticker onMouseEnter={()=>setPaused(true)} onMouseLeave={()=>setPaused(false)} className="flex h-9 items-center gap-2 overflow-hidden bg-slate-900 px-3 text-slate-100 border-b border-slate-800 dark:bg-slate-950 sm:px-4" role="region" aria-label="Live daily news">
+ return <div data-news-ticker onMouseEnter={()=>setPaused(true)} onMouseLeave={()=>setPaused(false)} className="flex h-11 items-center gap-2 overflow-hidden bg-slate-900 px-3 text-slate-100 border-b border-slate-800 dark:bg-slate-950 sm:px-4" role="region" aria-label="Live daily news">
   <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-600/30 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-indigo-300"><span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400"/>Live Pulse</span>
-  <button aria-label="Previous headline" onClick={()=>move(-1)} className="shrink-0 rounded p-1 hover:bg-white/10"><ChevronLeft className="h-4 w-4"/></button>
-  <Link key={anim} href={`/news/${encodeURIComponent(s.slug)}`} className="news-slot min-w-0 flex-1 truncate text-sm font-semibold hover:underline"><span className="mr-2 text-[11px] font-extrabold text-sky-300">[{s.category}]</span>{cleanNewsText(s.title)}</Link>
+  <button aria-label="Previous headline" onClick={()=>move(-1)} className="inline-flex min-h-10 min-w-9 shrink-0 items-center justify-center rounded hover:bg-white/10"><ChevronLeft className="h-4 w-4"/></button>
+  <Link key={anim} href={`/news/${encodeURIComponent(s.slug)}`} className="news-slot flex min-h-10 min-w-0 flex-1 items-center truncate text-sm font-semibold hover:underline"><span className="mr-2 text-[11px] font-extrabold text-sky-300">[{s.category}]</span>{cleanNewsText(s.title)}</Link>
   <span className="hidden shrink-0 rounded-full bg-amber-400/20 px-2 py-0.5 text-[11px] font-extrabold text-amber-300 sm:inline">+50 XP</span>
-  <button aria-label="Next headline" onClick={()=>move(1)} className="shrink-0 rounded p-1 hover:bg-white/10"><ChevronRight className="h-4 w-4"/></button>
-  <button aria-label="Minimize news ticker" onClick={()=>{setMin(true);try{localStorage.setItem("news-ticker-min","1")}catch{}}} className="shrink-0 rounded p-1 hover:bg-white/10"><X className="h-4 w-4"/></button>
+  <button aria-label="Next headline" onClick={()=>move(1)} className="inline-flex min-h-10 min-w-9 shrink-0 items-center justify-center rounded hover:bg-white/10"><ChevronRight className="h-4 w-4"/></button>
+  <button aria-label="Minimize news ticker" onClick={()=>{setMin(true);try{localStorage.setItem("news-ticker-min","1")}catch{}}} className="inline-flex min-h-10 min-w-9 shrink-0 items-center justify-center rounded hover:bg-white/10"><X className="h-4 w-4"/></button>
   <style jsx>{`.news-slot{animation:slot .28s ease-out}@keyframes slot{from{transform:translateY(100%);opacity:0}to{transform:translateY(0);opacity:1}}@media(prefers-reduced-motion:reduce){.news-slot{animation:none}}`}</style>
  </div>;
 }

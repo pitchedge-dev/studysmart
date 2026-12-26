@@ -145,18 +145,23 @@ export default function PraiseForStudySMART({
         <button
           type="button"
           onClick={() => void openReview()}
-          className="ml-auto text-sm font-semibold text-ink-500 underline decoration-amber-400 decoration-2 underline-offset-4 transition hover:text-ink-800 dark:text-ink-300 dark:hover:text-white"
+          className="ml-auto inline-flex min-h-11 items-center px-2 text-sm font-semibold text-ink-500 underline decoration-amber-400 decoration-2 underline-offset-4 transition hover:text-ink-800 dark:text-ink-300 dark:hover:text-white"
         >
           Leave a Review
         </button>
       </div>
 
+      {/* overflow-hidden below is load-bearing (Wave 70): three
+          w-72 shrink-0 skeletons in a plain flex row are ~900px
+          wide; on a phone that expanded the layout viewport to
+          933px, flipped every breakpoint to tablet, and pushed
+          the fixed bottom nav + calculator off-screen. */}
       {state.kind === "loading" && (
-        <div className="mt-4 flex gap-4" aria-busy="true" aria-label="Loading reviews">
+        <div className="mt-4 flex gap-4 overflow-hidden" aria-busy="true" aria-label="Loading reviews">
           {[0, 1, 2].map((i) => (
             <div
               key={i}
-              className="h-36 w-72 shrink-0 animate-pulse rounded-2xl border border-ink-100 bg-white/50 dark:border-ink-700 dark:bg-white/5"
+              className="h-36 w-72 max-w-full shrink-0 animate-pulse rounded-2xl border border-ink-100 bg-white/50 dark:border-ink-700 dark:bg-white/5"
             />
           ))}
         </div>

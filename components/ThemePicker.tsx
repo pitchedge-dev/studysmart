@@ -95,12 +95,14 @@ export default function ThemePicker({
         aria-label={`Customize colors: ${current.name}. Change colors`}
         title={`Customize colors: ${current.name}`}
         aria-expanded={open}
-        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border-2 border-brand-300 bg-brand-50 px-3 py-2 text-sm font-extrabold text-brand-700 shadow-sm transition hover:border-brand-500 hover:bg-brand-100"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border-2 border-brand-300 bg-brand-50 px-2.5 py-2 text-sm font-extrabold text-brand-700 shadow-sm transition hover:border-brand-500 hover:bg-brand-100 sm:px-3"
       >
         <Palette className="h-4 w-4" />
-        <span>Colors</span>
+        {/* Wave 70: icon-only on phones — the full pill pushed the
+            header hamburger off the right edge at 390px. */}
+        <span className="hidden sm:inline">Colors</span>
         <span
-          className="flex -space-x-1"
+          className="hidden -space-x-1 sm:flex"
           aria-hidden
           style={{ lineHeight: 0 }}
         >

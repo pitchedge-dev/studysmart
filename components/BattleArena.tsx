@@ -3570,11 +3570,11 @@ export default function BattleArena({
 
   return (
     <div className="card p-5 sm:p-6">
-      <div className="flex items-center gap-2">
-        <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-accent-400 to-accent-600 text-white shadow-glow">
+      <div className="flex items-start gap-2 sm:items-center">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-accent-400 to-accent-600 text-white shadow-glow">
           <Trophy className="h-5 w-5" />
         </span>
-        <div>
+        <div className="min-w-0 flex-1">
           <h2 className="text-xl font-extrabold tracking-tight">Battle Arena</h2>
           <p className="text-sm leading-relaxed text-ink-400">
             Three steps, then you play: <strong className="text-ink-700">1 — your material &amp; how many questions</strong> (any number up to {MAX_ARENA_QUESTIONS}),{" "}
@@ -3585,7 +3585,7 @@ export default function BattleArena({
         <button
           type="button"
           onClick={() => setMuted((m) => !m)}
-          className="btn-ghost ml-auto"
+          className="btn-ghost ml-auto inline-flex min-h-11 shrink-0 items-center gap-1.5"
           aria-label={muted ? "Turn sound on" : "Mute sound"}
           title={muted ? "Turn sound on" : "Mute sound"}
         >
