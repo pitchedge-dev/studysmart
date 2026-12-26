@@ -8,6 +8,7 @@ import GlobalUx from "@/components/GlobalUx";
 import { SITE_URL, SITE_TITLE, SITE_DESCRIPTION, jsonLdGraph } from "@/lib/seo";
 import { ogImageUrl } from "@/lib/og";
 import SpotlightTour from "@/components/SpotlightTour";
+import AnnouncementBar from "@/components/AnnouncementBar";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -43,6 +44,7 @@ export default function RootLayout({
       <body className="min-h-screen font-sans text-ink-900 antialiased">
         <script type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph()) }} />
+        <AnnouncementBar />
         <FounderPreviewProvider>{children}</FounderPreviewProvider>
         <GlobalUx /><SpotlightTour /><FounderPreviewBar />
         <Analytics />

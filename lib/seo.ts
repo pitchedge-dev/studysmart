@@ -18,6 +18,7 @@ export const PUBLIC_PATHS = [
   "/about",
   "/founder",
   "/browse",
+  "/whats-new",
   "/features/study-guides",
   "/features/battle-arena",
   "/features/music-studio",

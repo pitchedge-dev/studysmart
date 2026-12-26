@@ -345,6 +345,7 @@ import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
 import StudyHubDirectory from "@/components/StudyHubDirectory";
 import GrandHero from "@/components/GrandHero";
+import WhatsNewCard from "@/components/WhatsNewCard";
 import YourPath from "@/components/YourPath";
 import { isOpenableGuideKey } from "@/lib/yourPath";
 import {
@@ -6105,6 +6106,7 @@ export default function Home() {
             onSignUp={openSignUp}
           />
           <ResumeBanner onResume={(r)=>{ if(r.kind==="Flashcards") goToSection("flashcards"); else if(r.href) window.location.href=r.href; }} />
+          <WhatsNewCard userId={user?.id ?? null} accountCreatedAt={profile?.created_at ?? null} />
         </>
       )}
 
