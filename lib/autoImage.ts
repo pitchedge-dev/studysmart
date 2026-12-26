@@ -1,119 +1,165 @@
 /**
- * Auto-generated topic image for every saved item (Aarav, Dec 23):
- * study guides, Battle Arena games, and anything saved in history
- * (Class Binder) get a small, subtle AI image relevant to the topic.
+ * Auto topic image for every saved item (guides, Battle Arena games,
+ * history/Class Binder, Browse) — COMPLETE RESET, Wave 58 (Aarav,
+ * Dec 25: old images "absolutely horrible… unupdated… not in depth…
+ * not accurately related to the topic… sloppy, Google Sites").
  *
- * Route: Pollinations image API — free, no key/card (free-to-start).
- * The URL is deterministic per topic+kind (seeded), so the same topic
- * dedupes to the same image and the CDN caches it immutably; storing
- * the URL is storing the image. Generation happens on first load of
- * the URL (async by nature — cards render instantly, image fades in).
+ * Why v4 failed (diagnosed Dec 26):
+ *  1. Pollinations anonymous free tier = 1 image / 45s PER NETWORK.
+ *     A school NAT or a page of 20 cards saturates it instantly;
+ *     measured live: repeated HTTP 402 FREE_LIMIT even after waiting
+ *     out the window. Most stored v4 URLs never generated at all.
+ *  2. So most cards silently showed the crude SVG fallback (tiny
+ *     duplicated title text + clip-art motif) — the "Google Sites"
+ *     look Aarav rejected. Cards that did load got a muted generic
+ *     flat illustration from a prompt built on the raw guide title.
+ *  3. The 1.12x watermark-crop scale in AutoCover cropped content.
  *
- * Honest fallback: if generation fails, the <AutoCover> component
- * swaps to the deterministic SVG cover (lib/itemCover) — never a
- * broken image. A user-chosen cover always wins over the AI image.
+ * v5 pipeline (free-to-start, no key/card):
+ *  topic understanding (strip guide/test suffixes, curated concept
+ *  map for common school topics whose literal title searches badly)
+ *  → Wikipedia lead image for that concept (real, curated, in-depth:
+ *  paintings, photos, proper diagrams) via /api/cover-image, with a
+ *  relevance gate (article title must share a content token with the
+ *  topic, unless the concept was curated) and long-lived caching
+ *  → redesigned professional SVG cover (lib/itemCover) if no
+ *  relevant image exists. Never broken, never a generic blob.
+ * A user-chosen cover always wins. Sampled 16 diverse topics Dec 26
+ * (files/wave58/): 14/16 relevant+professional before concept fixes
+ * for the rest; Pollinations could not produce even one sample.
  */
 
 export type AutoImageKind = "guide" | "arena" | "homework" | "worksheet" | "music" | "graph" | string;
 
-function hash(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return h;
-}
+export const AUTO_IMAGE_VERSION = 5;
 
-/** Clean a topic for use in an image prompt: short, no quotes/URLs. */
+/** Clean a topic: short, no quotes/URLs, no guide/test suffixes. */
 export function cleanTopicForImage(title: string): string {
   return title
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/["'`<>{}[\]\\]/g, " ")
+    .replace(/\s*[—–-]\s*(study guide|guide|final test|test|quiz|worksheet|homework|battle arena|arena game).*$/i, "")
+    .replace(/\b(study guide|final test|worksheet)\b/gi, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80);
 }
 
-/** Concrete visual scene per subject so the model draws something
- *  recognizable instead of a generic abstract blob (v1 prompt was
- *  too vague: unrelated topics all came out as the same flower). */
-const SUBJECT_SCENE: Record<string, string> = {
-  Math: "geometric shapes, parabola curves and angles on graph paper",
-  Science: "nature and laboratory scene with plants, animals and planets",
-  "History & Social Studies": "historical scene with old maps, monuments and period clothing",
-  "English & Literature": "open storybook with a quill and a scene from a story",
-  "Foreign Languages": "world landmarks, flags and people talking in a street cafe",
-  "Computer Science": "computer with glowing circuits and abstract code blocks",
-  "Music & Arts": "musical instruments, paint palette and stage lights",
-  "Test Prep/SSAT": "study desk with pencils, clock and practice papers",
-};
-
-/** Concrete scene for well-known topics the free model otherwise
- *  renders as a generic blob/flower. First keyword match wins. */
-const TOPIC_SCENE: Array<[RegExp, string]> = [
-  [/photosynthesis/i, "green leaves in sunlight with sun rays and oxygen bubbles"],
-  [/water cycle|evaporation|precipitation/i, "rain clouds over mountains, a river and the sun, circular arrows of water"],
-  [/quadratic|parabola|algebra|equation/i, "parabola curves, geometric shapes and angles drawn on graph paper"],
-  [/linear|exponential|function|graph|slope|coordinate/i, "a straight line and a rising exponential curve plotted on a coordinate grid with axes"],
-  [/fraction|decimal|percent/i, "pie charts and fraction bars divided into equal slices"],
-  [/geometry|triangle|circle|angle/i, "triangles, circles and angle arcs with a protractor"],
-  [/cell|mitosis|dna|gene/i, "a magnified plant cell with nucleus and DNA double helix"],
-  [/volcano|earthquake|plate tectonic/i, "an erupting volcano with lava flowing down a mountain"],
-  [/solar system|planet|space|astronomy|moon/i, "planets orbiting the sun with stars in deep space"],
-  [/human body|heart|brain|anatomy/i, "a stylized human heart and brain with glowing pathways"],
-  [/civil war|world war|revolution|ancient|rome|egypt|greece/i, "a historical battlefield scene with flags, old maps and period uniforms"],
-  [/shakespeare|poem|poetry|novel|literature/i, "an open storybook with a quill, theatre masks and a castle scene"],
-  [/spanish|french|latin|mandarin|language/i, "world landmarks, flags and people talking in a street cafe"],
-  [/code|coding|computer|programming/i, "a computer with glowing circuits and colorful code blocks"],
-  [/music|instrument|piano|guitar/i, "musical instruments with floating notes and stage lights"],
-  [/chemistry|atom|molecule|periodic/i, "molecules, atoms and laboratory flasks with bubbling liquids"],
-  [/physics|force|gravity|energy|electric/i, "a pendulum, magnets, lightning and orbiting electrons"],
-  [/ecosystem|animal|plant|biology|evolution/i, "a lush forest ecosystem with animals, plants and a river"],
-  [/map|geography|continent|country/i, "a world map with mountains, oceans and a compass"],
+/**
+ * Curated concept overrides: topics whose literal Wikipedia search
+ * lands on a weak/off-topic lead image (verified in the Dec 26
+ * sample: "Spanish verbs" → medieval manuscript, "Ancient Egypt" →
+ * pale map, "Newton's laws"/"Jazz" → no lead image at all), plus
+ * common school topics mapped to their most recognisable visual.
+ * First match wins; value = Wikipedia article title to use.
+ */
+const CONCEPT_MAP: Array<[RegExp, string]> = [
+  [/quadratic|parabola/i, "Parabola"],
+  [/linear (and|&) exponential|exponential function/i, "Exponential function"],
+  [/fraction|decimal/i, "Fraction"],
+  [/geometry|triangle|pythagor/i, "Pythagorean theorem"],
+  [/trigonometry|sine|cosine/i, "Trigonometry"],
+  [/calculus|derivative|integral/i, "Calculus"],
+  [/probability/i, "Probability"],
+  [/photosynthesis/i, "Photosynthesis"],
+  [/cellular respiration/i, "Cellular respiration"],
+  [/water cycle/i, "Water cycle"],
+  [/cell|mitosis|meiosis/i, "Cell (biology)"],
+  [/dna|gene|heredity|punnett/i, "DNA"],
+  [/\bevolution\b|natural selection|darwin/i, "Evolution"],
+  [/ecosystem|food web|food chain/i, "Ecosystem"],
+  [/volcano/i, "Volcano"],
+  [/plate tectonic|earthquake/i, "Plate tectonics"],
+  [/solar system|planet/i, "Solar System"],
+  [/moon phase|lunar/i, "Moon"],
+  [/human heart|heart/i, "Heart"],
+  [/human brain|brain|nervous system/i, "Human brain"],
+  [/periodic table/i, "Periodic table"],
+  [/atom|atomic/i, "Atom"],
+  [/chemical reaction|chemistry/i, "Chemical reaction"],
+  [/newton|force|gravity|motion/i, "Newton's cradle"],
+  [/electric|circuit/i, "Electric circuit"],
+  [/magnet/i, "Magnet"],
+  [/light|optics|refraction/i, "Refraction"],
+  [/sound wave/i, "Sound"],
+  [/ancient egypt|egypt/i, "Giza pyramid complex"],
+  [/ancient rome|roman empire/i, "Roman Empire"],
+  [/ancient greece|athens/i, "Ancient Greece"],
+  [/french revolution/i, "French Revolution"],
+  [/american revolution/i, "American Revolutionary War"],
+  [/civil war/i, "American Civil War"],
+  [/world war (i|1|one)\b/i, "World War I"],
+  [/world war (ii|2|two)\b/i, "World War II"],
+  [/great depression/i, "Great Depression"],
+  [/cold war/i, "Cold War"],
+  [/constitution|bill of rights/i, "United States Constitution"],
+  [/shakespeare/i, "William Shakespeare"],
+  [/poetry|poem/i, "Poetry"],
+  [/spanish/i, "Spanish language"],
+  [/french (language|verb|vocab)/i, "French language"],
+  [/latin/i, "Latin"],
+  [/binary search/i, "Binary search"],
+  [/sorting algorithm|bubble sort/i, "Sorting algorithm"],
+  [/python|coding|programming|computer science/i, "Computer programming"],
+  [/jazz/i, "Louis Armstrong"],
+  [/piano/i, "Piano"],
+  [/guitar/i, "Guitar"],
+  [/violin/i, "Violin"],
+  [/music theory|scales|chords/i, "Music theory"],
+  [/map|geography|continent/i, "World map"],
+  [/climate|weather/i, "Climate"],
 ];
 
-export function autoImagePrompt(opts: { title: string; subject?: string; kind?: AutoImageKind }): string {
-  const topic = cleanTopicForImage(opts.title) || "learning";
-  const subject = cleanTopicForImage(opts.subject ?? "");
-  const scene =
-    TOPIC_SCENE.find(([re]) => re.test(topic))?.[1] ?? SUBJECT_SCENE[subject] ?? "";
-  const arena = opts.kind === "arena" ? ", playful game arena setting" : "";
-  // Topic first and repeated as the main subject: the free model
-  // follows concrete nouns, not "illustration about X" phrasing.
-  return (
-    `detailed flat illustration of ${topic}` +
-    (scene ? `, ${scene}` : subject ? `, ${subject}` : "") +
-    `, ${topic} clearly recognizable as the main subject${arena}, ` +
-    `soft muted colors, simple centered composition, ` +
-    `no text, no words, no letters, no close-up faces`
-  );
+/** The visual concept to look up for a topic. */
+export function conceptForTopic(title: string): string {
+  const topic = cleanTopicForImage(title);
+  return CONCEPT_MAP.find(([re]) => re.test(topic))?.[1] ?? topic;
 }
 
-/** Deterministic AI image URL for a topic. Same topic+kind = same image.
- *  Seed hashes the FULL prompt (v4): distinct topics/scenes get
- *  distinct seeds, so a provider/CDN cache keyed by seed can never
- *  serve one topic's image (e.g. a bee) on another topic's card. */
+const STOP = new Set(["the", "and", "of", "a", "an", "in", "to", "for", "study", "guide", "introduction", "intro", "basics", "chapter", "unit", "part"]);
+
+/** Relevance gate: article title must share a content token with the
+ *  topic/concept, so a bad search hit never lands on a card. */
+export function isRelevantArticle(topic: string, articleTitle: string): boolean {
+  const tokens = (s: string) =>
+    new Set(s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w)));
+  const a = tokens(topic);
+  const b = tokens(articleTitle);
+  for (const w of a) if (b.has(w) || [...b].some((x) => x.startsWith(w) || w.startsWith(x))) return true;
+  return false;
+}
+
+/**
+ * Deterministic v5 cover URL. Same topic+kind = same URL; the API
+ * route resolves it to a real curated image (302) or 404s so the
+ * client shows the designed SVG cover. Stored in cover_image_url
+ * exactly like v4 was, so every call site keeps working.
+ */
 export function autoImageUrl(opts: { title: string; subject?: string; kind?: AutoImageKind }): string {
-  const prompt = autoImagePrompt(opts);
-  const seed = hash(`v4:${opts.kind ?? "guide"}:${prompt.toLowerCase()}`) % 1000000;
-  return (
-    `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}` +
-    `?width=384&height=256&seed=${seed}&nologo=true&v=4`
-  );
+  const p = new URLSearchParams({
+    title: cleanTopicForImage(opts.title) || "learning",
+    v: String(AUTO_IMAGE_VERSION),
+  });
+  if (opts.subject) p.set("subject", opts.subject);
+  if (opts.kind) p.set("kind", opts.kind);
+  return `/api/cover-image?${p.toString()}`;
 }
 
 export function isAutoImageUrl(url: string | null | undefined): boolean {
-  return typeof url === "string" && url.startsWith("https://image.pollinations.ai/");
+  return (
+    typeof url === "string" &&
+    (url.startsWith("/api/cover-image?") || url.startsWith("https://image.pollinations.ai/"))
+  );
 }
 
-/** Current-generation AI image (v4 prompt+seed). Stored v1–v3 URLs
- *  are stale: v1 was vague, v2 lacked the subject scene, and v3's
- *  narrow seed could collide across topics at the provider cache
- *  (math card showed the photosynthesis bee), so all re-derive. */
+/** Current generation = v5. ALL Pollinations URLs (v1–v4) are stale:
+ *  invalidated wholesale by the Wave 58 reset. */
 export function isCurrentAutoImageUrl(url: string | null | undefined): boolean {
-  return isAutoImageUrl(url) && (url as string).includes("&v=4");
+  return typeof url === "string" && url.startsWith("/api/cover-image?") && url.includes(`v=${AUTO_IMAGE_VERSION}`);
 }
 
-/** A stored cover needs the AI image when missing, only the old SVG,
- *  or a stale v1 AI image. */
+/** A stored cover needs re-deriving when missing, only the old SVG,
+ *  or any stale Pollinations image. */
 export function needsAutoImage(cover: string | null | undefined): boolean {
   if (!cover) return true;
   if (isCurrentAutoImageUrl(cover)) return false;
@@ -132,8 +178,8 @@ export function isUserCover(cover: string | null | undefined): boolean {
 
 /**
  * Resolve the image to show for a saved item, in priority order:
- * user-chosen cover > stored AI image > freshly derived AI image
- * (lazy backfill for pre-feature rows) > SVG fallback (via onError).
+ * user-chosen cover > stored current auto image > freshly derived
+ * v5 image (lazy backfill) > SVG fallback (via onError in AutoCover).
  */
 export function resolveItemImage(opts: {
   title: string;
@@ -144,12 +190,15 @@ export function resolveItemImage(opts: {
   guideAutoImage?: string | null;
 }): string {
   if (isUserCover(opts.guideCover)) return opts.guideCover as string;
-  // A stored AI URL is only trusted when it is exactly the image
-  // derived for THIS title/subject/kind. A mismatched stored URL
-  // (wrong-topic backfill, renamed item, seed collision) is ignored
-  // and re-derived — relevance beats trusting the stored value.
   const derived = autoImageUrl(opts);
   if (opts.storedCover === derived) return opts.storedCover;
   if (opts.guideAutoImage === derived) return opts.guideAutoImage;
   return derived;
+}
+
+/** Legacy v4 prompt builder, kept only so old stored prompts can be
+ *  recognised in tests/migrations. Not used to generate anything. */
+export function autoImagePrompt(opts: { title: string; subject?: string; kind?: AutoImageKind }): string {
+  const topic = cleanTopicForImage(opts.title) || "learning";
+  return `detailed flat illustration of ${topic}, ${topic} clearly recognizable as the main subject, no text`;
 }

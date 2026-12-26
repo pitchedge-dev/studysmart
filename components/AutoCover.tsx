@@ -3,47 +3,19 @@
 import { useEffect, useState } from "react";
 
 /**
- * Small, subtle topic thumbnail for saved-item rows (guides, arena
- * games, history/binder, Browse): 96x64 rounded, left of the text —
- * never a full-width banner. The wrapper clips everything so the
- * watermark-crop scale on the <img> can never spill outside.
+ * Small topic thumbnail for saved-item rows (guides, arena games,
+ * history/binder, Browse): 96x64 rounded, left of the text — never
+ * a full-width banner.
  *
- * Pollinations free tier rate-limits anonymous bursts (HTTP 402 JSON,
- * ~1 concurrent request). A page of cards firing at once mostly got
- * 402s, so loads are serialized through one module-level queue and
- * retried with backoff; the deterministic SVG cover shows meanwhile
- * and the AI image swaps in when it actually loads. Never broken,
- * never a placeholder.
+ * Wave 58 reset: src is now a /api/cover-image URL that redirects
+ * to a real curated image (or 404s), or a user-chosen cover. The
+ * designed SVG cover shows instantly and the real image swaps in
+ * when it loads; on any error the SVG stays. No generation queue,
+ * no 46s retries, no watermark-crop scaling (that cropped content
+ * in v4) — pages never hang and never show a broken image.
  */
 
-let queue: Promise<void> = Promise.resolve();
 const loaded = new Set<string>();
-
-function enqueueLoad(src: string): Promise<boolean> {
-  if (loaded.has(src)) return Promise.resolve(true);
-  const attempt = () =>
-    new Promise<boolean>((resolve) => {
-      const img = new window.Image();
-      img.onload = () => {
-        loaded.add(src);
-        resolve(true);
-      };
-      img.onerror = () => resolve(false);
-      img.src = src;
-    });
-  const run = queue.then(async () => {
-    const ok = await attempt();
-    // Space request starts out: anonymous free tier allows roughly
-    // one generation every few seconds.
-    await new Promise((r) => setTimeout(r, ok ? 1000 : 3000));
-    return ok;
-  });
-  queue = run.then(
-    () => undefined,
-    () => undefined
-  );
-  return run;
-}
 
 export default function AutoCover({
   src,
@@ -56,44 +28,36 @@ export default function AutoCover({
   alt?: string;
   className?: string;
 }) {
-  const isAi = src.startsWith("https://image.pollinations.ai/");
   // Track WHICH src finished loading, never a bare boolean: if the
   // src prop changes (list reuse/filtering), the previous item's
   // image must not stay swapped in on the new item's card.
-  const [readySrc, setReadySrc] = useState<string | null>(
-    !isAi || loaded.has(src) ? src : null
-  );
+  const [readySrc, setReadySrc] = useState<string | null>(loaded.has(src) ? src : null);
   const ready = readySrc === src;
 
   useEffect(() => {
-    if (!isAi || loaded.has(src)) {
+    if (loaded.has(src)) {
       setReadySrc(src);
       return;
     }
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const tryLoad = (attemptNo: number) => {
-      void enqueueLoad(src).then((ok) => {
-        if (cancelled) return;
-        if (ok) setReadySrc(src);
-        else if (attemptNo < 5) {
-          // 402: free tier is 1 generation / 45s per network. Back
-          // off past that window and rejoin the back of the queue;
-          // the relevant SVG scene shows meanwhile.
-          timer = setTimeout(() => tryLoad(attemptNo + 1), 46000 + attemptNo * 15000);
-        }
-      });
+    const img = new window.Image();
+    img.onload = () => {
+      loaded.add(src);
+      if (!cancelled) setReadySrc(src);
     };
-    tryLoad(0);
+    img.onerror = () => {
+      // No relevant image (404) or network error: designed SVG stays.
+      if (!cancelled) setReadySrc(null);
+    };
+    img.src = src;
     return () => {
       cancelled = true;
-      if (timer) clearTimeout(timer);
     };
-  }, [src, isAi]);
+  }, [src]);
 
   return (
     <div
-      className={`relative block h-16 w-24 shrink-0 overflow-hidden rounded-xl ${className}`}
+      className={`relative block h-16 w-24 shrink-0 overflow-hidden rounded-xl ring-1 ring-black/10 ${className}`}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
@@ -101,7 +65,7 @@ export default function AutoCover({
         alt={alt}
         loading="lazy"
         onError={() => setReadySrc(null)}
-        className="absolute inset-0 h-full w-full origin-top scale-[1.12] object-cover opacity-90"
+        className="absolute inset-0 h-full w-full object-cover"
       />
     </div>
   );
