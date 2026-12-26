@@ -23,6 +23,7 @@ class FakeStorage implements WelcomeStorage {
   private map = new Map<string, string>();
   getItem(k: string) { return this.map.get(k) ?? null; }
   setItem(k: string, v: string) { this.map.set(k, v); }
+  removeItem(k: string) { this.map.delete(k); }
 }
 const now = new Date("2026-12-26T12:00:00Z");
 const hub = { now, blocked: false, suppressed: false, onHubLanding: true };
