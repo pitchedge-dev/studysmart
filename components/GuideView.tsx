@@ -31,7 +31,7 @@ import {
   getProfilesByIds,
   listFriendships,
   sendGuideToFriend,
-  setGuidePublic,
+  setGuidePublicChecked,
   updateGuideContent,
   type Profile,
 } from "@/lib/supabase";
@@ -528,6 +528,7 @@ export default function GuideView({
   // JSON, not the row), so it loads once when the owner opens the page.
   const [isPublic, setIsPublic] = useState<boolean | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [publishReasons, setPublishReasons] = useState<string[]>([]);
   // "Turn into Battle Arena" from the standalone page: the export is
   // stored and the Arena picks it up when it next mounts.
   const [arenaReady, setArenaReady] = useState(false);
@@ -609,9 +610,11 @@ export default function GuideView({
   async function setPublic(next: boolean) {
     if (!guideId || publishing) return;
     setPublishing(true);
-    const ok = await setGuidePublic(guideId, next);
+    setPublishReasons([]);
+    const result = await setGuidePublicChecked(guideId, next);
     setPublishing(false);
-    if (ok) setIsPublic(next);
+    if (result.ok) setIsPublic(next);
+    else setPublishReasons(result.reasons);
   }
 
   // One-tap send to a friend (owner only, saved guide). Friends load
@@ -1353,9 +1356,21 @@ export default function GuideView({
       </div>
       {isOwner && guideId && (
         <p className="mt-2 text-xs leading-relaxed text-ink-400">
-          Publishing makes this guide public — anyone can view it in Browse.
-          Don&apos;t publish anything with personal information in it.
+          Publishing puts this guide in the public Browse library — anyone
+          on Google can find and read it. Only publish guides with no
+          personal information in them. You can unpublish anytime.
         </p>
+      )}
+
+      {publishReasons.length > 0 && (
+        <div role="alert" className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+          <p className="font-bold">Not published yet:</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {publishReasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {/* Builder Bot, unmissable: a bright banner right under the title

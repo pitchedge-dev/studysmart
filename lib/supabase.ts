@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { autoClassifySubject } from "./subjectClassifier";
 import { autoImageUrl, isUserCover, needsAutoImage } from "./autoImage";
+import { publishQualityGate } from "./browseLibrary";
 
 /**
  * Supabase client for StudySMART accounts, saved guides, Browse, favorites,
@@ -1187,12 +1188,40 @@ export async function updateGuideContent(args: {
   return true;
 }
 
-export async function setGuidePublic(
+export type SetGuidePublicResult = { ok: boolean; reasons: string[] };
+
+/**
+ * Publish / unpublish with the Wave 64 quality gate. Publishing is
+ * explicit owner opt-in to the public SEO library ("anyone on
+ * Google can find this"), so it is gated centrally here — every
+ * surface (GuideView, YourGuides, Battle Arena) gets the same
+ * minimum-questions / completeness / personal-info checks.
+ * Unpublishing is never gated. Already-public rows are
+ * grandfathered (the gate runs only on the publish transition).
+ * Fails closed: if the row cannot be read, nothing is published.
+ */
+export async function setGuidePublicChecked(
   id: string,
   isPublic: boolean
-): Promise<boolean> {
+): Promise<SetGuidePublicResult> {
   const sb = getSupabase();
-  if (!sb) return false;
+  if (!sb) return { ok: false, reasons: ["Accounts are not set up yet."] };
+  if (isPublic) {
+    const { data: row, error: readError } = await sb
+      .from("study_guides")
+      .select("topic,kind,guide,game,quiz,author_name")
+      .eq("id", id)
+      .maybeSingle();
+    if (readError || !row) {
+      console.error("[supabase] publish gate read failed:", readError?.message);
+      return {
+        ok: false,
+        reasons: ["Could not check this guide before publishing — try again."],
+      };
+    }
+    const gate = publishQualityGate(row);
+    if (!gate.ok) return { ok: false, reasons: gate.reasons };
+  }
   const { error } = await sb
     .from("study_guides")
     .update({
@@ -1201,7 +1230,17 @@ export async function setGuidePublic(
     })
     .eq("id", id);
   if (error) console.error("[supabase] publish failed:", error.message);
-  return !error;
+  return {
+    ok: !error,
+    reasons: error ? ["Publishing failed — try again."] : [],
+  };
+}
+
+export async function setGuidePublic(
+  id: string,
+  isPublic: boolean
+): Promise<boolean> {
+  return (await setGuidePublicChecked(id, isPublic)).ok;
 }
 
 // ---------------------------------------------------------------------------

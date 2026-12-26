@@ -1851,6 +1851,22 @@ export default function Home() {
     if (checkout === "success" || checkout === "cancelled") {
       goToSection("pricing");
     }
+    // Wave 64: public-library "Make your own like this" deep link
+    // (/?section=generate&topic=Photosynthesis) prefills the
+    // generator with that topic; param stripped so reloads don't
+    // overwrite what the student typed.
+    const topicParam = params.get("topic");
+    if (topicParam && topicParam.trim()) {
+      setInputText(topicParam.trim().slice(0, 300));
+      params.delete("topic");
+      const rest = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + (rest ? `?${rest}` : "")
+      );
+      goToSection("generate");
+    }
     if (params.get("arena") === "1") {
       params.delete("arena");
       const rest = params.toString();
