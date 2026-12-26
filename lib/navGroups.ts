@@ -209,10 +209,12 @@ export function isNavItemVisible(item: NavItem, signedIn: boolean): boolean {
 }
 
 /**
- * The nav groups a user may see (Wave 8): sections listed in
- * `hiddenSections` are omitted entirely — e.g. "tasks" for
- * individual learners, who have no Tasks section
- * (lib/studentPortal.ts). Items without a section (href /
+ * The nav groups a user may see: sections listed in
+ * `hiddenSections` are omitted entirely — e.g. parent-disabled
+ * sections for a child account. (Wave 75: Tasks is for every
+ * signed-in account and is never hidden; only the teacher block
+ * inside it is school-gated — lib/studentPortal.ts.) Items
+ * without a section (href /
  * account-only actions) are never hidden by this; a group left
  * with no items is dropped. SectionNav renders these, never
  * NAV_GROUPS directly, when a filter is active.
@@ -340,7 +342,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Tasks",
     icon: ClipboardList,
     items: [
-      { key: "my-tasks", label: "Teacher Assignments & Study Pacts", icon: ClipboardList, subheading: "Assignments & Pacts", section: "tasks" },
+      { key: "my-tasks", label: "My Tasks — Your Path Plan", icon: ClipboardList, subheading: "Your Path", section: "tasks" },
       { key: "friends", label: "Friends", subheading: "People", icon: Users, section: "friends" },
       { key: "progress", label: "Progress", icon: TrendingUp, subheading: "Progress", section: "progress" },
       { key: "achievements", label: "Achievements", icon: Trophy, subheading: "Progress", section: "achievements" },

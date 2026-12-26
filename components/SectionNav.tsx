@@ -101,12 +101,11 @@ export default function SectionNav({
    *  gets simpler words, 9–12 exam terms, 18+ plain academic
    *  labels. Defaults to Middle when the caller does not pass it. */
   ageTier?: AgeTierId;
-  /** Sections the current user must not see at all (Wave 8:
-   *  "tasks" for individual learners — lib/studentPortal.ts).
-   *  Items naming a hidden section are omitted; a group left with
-   *  no items is omitted too. The parent still guards goToSection,
-   *  so a hidden section can never be reached by shortcut or
-   *  palette either. */
+  /** Sections the current user must not see at all (parent-set
+   *  child permissions). Items naming a hidden section are
+   *  omitted; a group left with no items is omitted too. Wave 75:
+   *  Tasks is never hidden — it is every signed-in account's Your
+   *  Path plan; only its teacher block is school-gated. */
   hiddenSections?: SectionId[];
   /** Whether an account is signed in (Wave 19 Job C): only the
    *  "Sign out" row is hidden while signed out — "Give feedback"

@@ -211,7 +211,7 @@ import { MasteryBadge, MasterySummary } from "@/components/MasteryBadge";
 import StudyPlan from "@/components/StudyPlan";
 import ConfidencePulse from "@/components/ConfidencePulse";
 import ExplainButtons from "@/components/ExplainButtons";
-import EmptyState, { QuickStart } from "@/components/EmptyState";
+import EmptyState from "@/components/EmptyState";
 import Pronunciation from "@/components/Pronunciation";
 import ShowYourReasoning from "@/components/ShowYourReasoning";
 import SectionCheckpoint from "@/components/SectionCheckpoint";
@@ -339,8 +339,9 @@ import {
 import { savePendingSignupCode } from "@/lib/signupCode";
 import {
   isIndividualLearner,
-  shouldShowTasksForUser,
+  shouldShowTeacherTasksForUser,
 } from "@/lib/studentPortal";
+import PathTasks, { type PathTaskAction } from "@/components/PathTasks";
 import JoinClassButton from "@/components/JoinClassButton";
 import WelcomeModal from "@/components/WelcomeModal";
 import { readWelcomeState, shouldAutoShowWelcome, writeWelcomeState } from "@/lib/welcomePrompt";
@@ -1049,32 +1050,28 @@ export default function Home() {
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const profileUserIdRef = useRef<string | null>(null);
 
-  // The Tasks gate, evaluated from the signals above (see
-  // lib/studentPortal.ts): true only for school users. A matched
-  // school implies an existing approved membership — the wizard
-  // creates it on the verified-code school path (Wave 12: the
-  // detection effect never auto-joins) — so matchedSchool feeds
-  // both the membership and the legacy domain-match signals.
-  const showTasks = shouldShowTasksForUser({
+  // Wave 75: Tasks is for every signed-in account (Your Path
+  // improvement plan). This gate decides only the "From Your
+  // Teachers" block inside it: true only for school-linked users
+  // (lib/studentPortal.ts). A matched school implies an existing
+  // approved membership — the wizard creates it on the
+  // verified-code school path (Wave 12: the detection effect never
+  // auto-joins) — so matchedSchool feeds both the membership and
+  // the legacy domain-match signals.
+  const showTeacherTasks = shouldShowTeacherTasksForUser({
     onboardingCompleted: onboardingState?.completed ?? null,
     onboardingSchoolId: onboardingState?.schoolId ?? null,
     hasSchoolMembership: matchedSchool !== null,
     schoolMatched: matchedSchool !== null,
   });
-  // Ref mirror of showTasks for the goToSection / popstate guards,
-  // which run outside the render that computes it.
-  // Wave 45 Part 5 — nav sections hidden by tasks gate + parent-set
-  // child permissions (arena/friends/video/music).
-  const navHiddenSections: Array<"tasks" | "arena" | "friends" | "video-studio" | "video-hub" | "music"> = [
-    ...(showTasks ? [] : ["tasks" as const]),
+  // Wave 45 Part 5 — nav sections hidden by parent-set child
+  // permissions (arena/friends/video/music). Tasks is never hidden
+  // (Wave 75).
+  const navHiddenSections: Array<"arena" | "friends" | "video-studio" | "video-hub" | "music"> = [
     ...(hiddenSectionsForPermissions(
       familyStatus.role === "child" ? familyStatus.permissions : null
     ) as Array<"arena" | "friends" | "video-studio" | "video-hub" | "music">),
   ];
-  const showTasksRef = useRef(false);
-  useEffect(() => {
-    showTasksRef.current = showTasks;
-  });
   // Wave 12 Fix 3: ?section= deep link (the /friends route
   // redirects here as /?section=friends — Friends is an in-page
   // section, not a page of its own). Read once on mount from
@@ -1141,28 +1138,23 @@ export default function Home() {
         : null) ??
       (hasBrowseUrlParams(window.location.search) ? "browse" : null);
     if (!linked) return;
-    // Tasks respects the same gate as the nav — but the gate can
-    // only hold once detection has matched a school, which has not
-    // happened on a cold load, so ?section=tasks opens the default
-    // section on a fresh visit instead of an empty one (the nav /
-    // palette path owns Tasks once the user is loaded).
-    if (linked === "tasks" && !showTasksRef.current) return;
+    // Wave 75: ?section=tasks opens for everyone — personal Path
+    // tasks for all signed-in accounts, teacher block school-only.
     setSection(linked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Wave 34 Job E — the deferred half of the scanned-code deep
-  // link: once detection has run and Tasks exists for this user,
-  // open it so the Join Class dialog (pre-filled with the scanned
+  // link: open Tasks so the Join Class dialog (pre-filled with the scanned
   // code) is what the student sees. Runs once per scanned code —
   // the flag below stops it yanking the student back to Tasks
   // after they navigate away, and JoinClassButton clears the code
   // once it has consumed it.
   const classCodeRedirectDone = useRef(false);
   useEffect(() => {
-    if (!pendingClassCode || !showTasks || classCodeRedirectDone.current) return;
+    if (!pendingClassCode || classCodeRedirectDone.current) return;
     classCodeRedirectDone.current = true;
     if (section !== "tasks") setSection("tasks");
-  }, [pendingClassCode, showTasks, section]);
+  }, [pendingClassCode, section]);
   // Navbar Upgrade button: signed-in Free individual learners only
   // (isScholar === false; null while the subscription read is still
   // resolving). School users and Scholars never see it.
@@ -2440,11 +2432,7 @@ export default function Home() {
     { id: "go-arena", label: "Start Battle Arena", group: "Navigate", hint: "G A", run: () => goToSection("arena") },
     { id: "go-homework", label: "Get Homework Help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
     { id: "go-review", label: "Open Review queue", group: "Navigate", hint: "G R", run: () => goToSection("review") },
-    // Wave 8: the "Open My Tasks" palette entry exists only for
-    // school users — individuals get no Tasks row at all.
-    ...(showTasks
-      ? [{ id: "go-tasks", label: "Open My Tasks", group: "Navigate", hint: "G T", run: () => goToSection("tasks") }]
-      : []),
+    { id: "go-tasks", label: "Open My Tasks — Your Path plan", group: "Navigate", hint: "G T", run: () => goToSection("tasks") },
     { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
     { id: "go-mascot-room", label: "Open Silent Mascot Study Room", group: "Navigate", run: () => goToAnchor("generate", "mascot-study-room") },
@@ -2505,12 +2493,6 @@ export default function Home() {
   // Switching sections never clears the input or the generated guide —
   // all of that state lives here and survives the switch.
   function goToSection(next: Section) {
-    // Wave 8: Tasks does not exist for individual learners — a
-    // stale nav entry, shortcut, or palette action naming it is a
-    // no-op instead of landing on a section that renders nothing.
-    // (The desktop SectionNav row is hidden via the hiddenSections
-    // prop; the mobile menu below filters it out.)
-    if (next === "tasks" && !showTasksRef.current) return;
     if (next !== section && typeof window !== "undefined") {
       // Tag the entry being left with its section (the initial load
       // has no state) and push one for the new section, so the
@@ -2540,9 +2522,6 @@ export default function Home() {
         typeof s === "string" &&
         (ALL_NAV_SECTIONS as readonly string[]).includes(s)
       ) {
-        // Wave 8: a Back-button entry for Tasks is ignored when
-        // Tasks is hidden for this user.
-        if (s === "tasks" && !showTasksRef.current) return;
         setSection(s as Section);
         setMenuOpen(false);
         window.scrollTo({ top: 0 });
@@ -2607,6 +2586,27 @@ export default function Home() {
       nonce: (prev?.nonce ?? 0) + 1,
     }));
     goToSection("arena");
+  }
+
+  /** Wave 75 — a personal Path task's exact action. */
+  function onPathTaskAction(action: PathTaskAction) {
+    if (action.kind === "review") {
+      goToSection("review");
+    } else if (action.kind === "arena") {
+      goToSection("arena");
+    } else if (action.kind === "open-guide" && action.guideId) {
+      openGuideDetail(action.guideId);
+    } else {
+      // make-guide / memorize: prefill the topic, set the toggle.
+      if (action.topic) setInputText(action.topic);
+      setGuideMode(action.kind === "memorize" ? "memorize" : "normal");
+      goToSection("generate");
+      window.setTimeout(() => {
+        document
+          .getElementById("make-guide")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 80);
+    }
   }
 
   /** Study Hub / Play anchor deep-link (Wave 5): land on a section
@@ -6067,53 +6067,93 @@ export default function Home() {
         </div>
       )}
 
-      {/* My Tasks — the "From Your Teachers" feed as its own
-          section (Dec 5 fix, live test 2026-12-05): the same panel
-          as the Study Hub top, reachable from More → My Tasks,
-          G then T, the command palette, and /tasks.
-          Wave 8: the whole section renders ONLY for school users
-          (lib/studentPortal.ts — showTasks). For individuals it
-          does not exist at all: no section, no link, no empty
-          state. The Join Class button sits above the task list so
-          students can join a teacher's class from here. */}
-      {section === "tasks" && showTasks && (
+      {/* My Tasks (Wave 75 rework): personal Your Path improvement
+          plan for EVERY signed-in account first; the "From Your
+          Teachers" block below it ONLY for school-linked accounts
+          (lib/studentPortal.ts — showTeacherTasks). Individual /
+          family / free accounts never see teacher-task UI, not
+          even an empty state — just their path tasks and a small
+          join-a-class entry for a class code. */}
+      {section === "tasks" && (
         <div id="classroom" className="mt-6 scroll-mt-32 space-y-4">
-          {matchedSchool ? (
-            <>
-              <SchoolBranding school={matchedSchool} />
-              {/* Keyed per account (Wave 36 Job C): an account switch
-                  remounts, so the joined-classes list (and any
-                  just-joined entry) never carries across accounts. */}
-              <JoinClassButton
-                key={user?.id ?? "signed-out"}
-                initialCode={pendingClassCode}
-                onInitialCodeConsumed={() => setPendingClassCode(null)}
-              />
-              {schoolStudentPanel}
-            </>
+          <div>
+            <h2 className="text-xl font-extrabold tracking-tight text-ink-900 dark:text-white">
+              My Tasks
+            </h2>
+            <p className="mt-0.5 text-sm text-ink-500 dark:text-ink-400">
+              {showTeacherTasks
+                ? "Your path plan, plus work from your teachers."
+                : "What to do next to improve Your Path."}
+            </p>
+          </div>
+          {user ? (
+            <PathTasks userId={user.id} onAction={onPathTaskAction} />
           ) : (
-            <>
-              <div className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-700 dark:bg-ink-800">
-                <h3 className="font-bold text-ink-900 dark:text-white">My Tasks</h3>
-                <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
-                  Your school is connected, but your tasks haven&apos;t
-                  loaded yet — your school email domain needs to match a
-                  registered school for assigned work to appear here. You
-                  can already join your classes below with the Class Code
-                  your teacher gave you.
-                </p>
+            <div className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-700 dark:bg-ink-800">
+              <h3 className="font-bold text-ink-900 dark:text-white">Your path tasks</h3>
+              <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+                Sign in and your tasks build themselves from your real
+                progress — due reviews, weak spots, and your streak.
+              </p>
+              <button
+                type="button"
+                onClick={openSignUp}
+                className="btn-primary mt-3 justify-center"
+              >
+                Sign in
+              </button>
+            </div>
+          )}
+          {showTeacherTasks &&
+            (matchedSchool ? (
+              <>
+                <SchoolBranding school={matchedSchool} />
+                {/* Keyed per account (Wave 36 Job C): an account switch
+                    remounts, so the joined-classes list (and any
+                    just-joined entry) never carries across accounts. */}
+                <JoinClassButton
+                  key={user?.id ?? "signed-out"}
+                  initialCode={pendingClassCode}
+                  onInitialCodeConsumed={() => setPendingClassCode(null)}
+                />
+                {schoolStudentPanel}
+              </>
+            ) : (
+              <>
+                <div className="rounded-2xl border border-ink-200 bg-white p-4 shadow-sm dark:border-ink-700 dark:bg-ink-800">
+                  <h3 className="font-bold text-ink-900 dark:text-white">From Your Teachers</h3>
+                  <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
+                    Your school is connected, but your teacher tasks
+                    haven&apos;t loaded yet — your school email domain
+                    needs to match a registered school for assigned work
+                    to appear here. You can already join your classes
+                    below with the Class Code your teacher gave you.
+                  </p>
+                </div>
+                <JoinClassButton
+                  key={user?.id ?? "signed-out"}
+                  initialCode={pendingClassCode}
+                  onInitialCodeConsumed={() => setPendingClassCode(null)}
+                />
+              </>
+            ))}
+          {!showTeacherTasks && user && (
+            <div className="rounded-2xl border border-dashed border-ink-200 p-4 dark:border-ink-700">
+              <p className="text-sm font-semibold text-ink-700 dark:text-ink-200">
+                Have a class code from a teacher?
+              </p>
+              <p className="mt-0.5 text-xs text-ink-500 dark:text-ink-400">
+                Joining a class adds your teacher&apos;s tasks here, under
+                your path tasks.
+              </p>
+              <div className="mt-3">
+                <JoinClassButton
+                  key={user.id}
+                  initialCode={pendingClassCode}
+                  onInitialCodeConsumed={() => setPendingClassCode(null)}
+                />
               </div>
-              <QuickStart title="Quick start" cards={[
-                {icon:<ClipboardList className="h-5 w-5"/>,label:"Join your class",hint:"Enter the class code from your teacher.",onAction:()=>document.querySelector<HTMLInputElement>("input[placeholder*=code i]")?.focus()},
-                {icon:<BookOpen className="h-5 w-5"/>,label:"Make a study guide",hint:"Assignments become guides in one click.",onAction:()=>goToSection("generate")},
-                {icon:<Users className="h-5 w-5"/>,label:"Study Pact",hint:"Daily accountability with a friend.",onAction:()=>goToSection("friends")},
-              ]} />
-              <JoinClassButton
-                key={user?.id ?? "signed-out"}
-                initialCode={pendingClassCode}
-                onInitialCodeConsumed={() => setPendingClassCode(null)}
-              />
-            </>
+            </div>
           )}
         </div>
       )}
