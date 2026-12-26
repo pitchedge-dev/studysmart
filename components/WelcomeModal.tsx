@@ -143,7 +143,7 @@ export default function WelcomeModal({ open, onClose, onGo, userId }: {
             </button>
           </div>
           <p className="mt-4 text-center text-xs font-medium text-ink-400">
-            <button type="button" onClick={close} className="font-bold text-ink-500 hover:underline">Skip for now</button>
+            <button type="button" onClick={close} className="-my-2 px-2 py-2 font-bold text-ink-500 hover:underline">Skip for now</button>
             {" "}· Reopen anytime: menu → How it works, or Ctrl/⌘ K → Show welcome.
           </p>
         </div>

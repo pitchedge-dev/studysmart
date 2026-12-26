@@ -53,7 +53,7 @@ export default function MusicOnboarding({
             </p>
           </div>
           <button type="button" onClick={onSkip} aria-label="Skip setup for now"
-            className="rounded-full bg-white/20 p-2 transition hover:bg-white/35">
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/20 p-2 transition hover:bg-white/35">
             <X className="h-4 w-4" />
           </button>
         </div>
