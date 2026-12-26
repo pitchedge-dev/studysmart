@@ -91,7 +91,35 @@ export async function GET(req: NextRequest) {
       { status: 503 }
     );
   }
-  return NextResponse.json({ ok: true, schools: data ?? [] });
+  // Wave 73: attach each school's ONE school code (access_codes
+  // type 'school') so the dashboard shows it prominently. Best
+  // effort — pre-0099 rows simply read as "".
+  const schools = (data ?? []) as Record<string, unknown>[];
+  try {
+    const { data: codeRows } = await sb
+      .from("access_codes")
+      .select("code, school_name, outreach_school_id")
+      .eq("type", "school")
+      .in("status", ["active", "paid"]);
+    const byOutreachId = new Map<string, string>();
+    const byName = new Map<string, string>();
+    for (const r of (codeRows ?? []) as {
+      code: string; school_name: string | null;
+      outreach_school_id: string | null;
+    }[]) {
+      if (r.outreach_school_id) byOutreachId.set(r.outreach_school_id, r.code);
+      if (r.school_name) byName.set(r.school_name.toLowerCase(), r.code);
+    }
+    for (const school of schools) {
+      school.school_code =
+        byOutreachId.get(String(school.id ?? "")) ??
+        byName.get(String(school.name ?? "").toLowerCase()) ??
+        "";
+    }
+  } catch {
+    // Dashboard still loads without codes.
+  }
+  return NextResponse.json({ ok: true, schools });
 }
 
 export async function POST(req: NextRequest) {

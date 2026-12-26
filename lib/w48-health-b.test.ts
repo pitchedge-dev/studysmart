@@ -86,38 +86,49 @@ async function main() {
   // Outreach validator
   // -----------------------------------------------------------------
   const codes = generatePilotSet("Meadowbrook School", rng);
-  const goodBody = [
-    "Your School's Administration Code: " + codes.adm,
-    "Your School's Tech Department Code: " + codes.tech,
-    "Your School's Teacher Code: " + codes.tch,
-    "Your School's Student Code: " + codes.stu,
-  ].join("\n");
+  // Wave 73: the email carries ONE school code, never the 4 role codes.
+  const schoolCode = "SCHOOL-MEADOWBROOK-K7QX2M9P";
+  const goodBody = "Your school code: " + schoolCode;
   assert.equal(
-    validateOutreachEmail({ subject: "Hi Meadowbrook", body: goodBody, codes }).ok,
+    validateOutreachEmail({ subject: "Hi Meadowbrook", body: goodBody, codes, schoolCode }).ok,
     true,
   );
-  // RoleCodes naming is accepted too.
+  // RoleCodes naming is accepted too (for the leak check).
   assert.equal(
     validateOutreachEmail({
       subject: "Hi",
       body: goodBody,
       codes: { student: codes.stu, teacher: codes.tch, admin: codes.adm, tech: codes.tech },
+      schoolCode,
     }).ok,
     true,
+  );
+  // Old format (4 role codes in the email) is blocked as a leak.
+  assert.equal(
+    validateOutreachEmail({
+      subject: "Hi",
+      body: goodBody + "\nYour School's Student Code: " + codes.stu,
+      codes, schoolCode,
+    }).ok,
+    false,
   );
   // Unreplaced placeholders block.
   const placeholder = validateOutreachEmail({
     subject: "For {{SchoolName}}",
     body: goodBody + "\nCode: {{StudentCode}}",
-    codes,
+    codes, schoolCode,
   });
   assert.equal(placeholder.ok, false);
   assert.ok(placeholder.problems.some((p) => p.includes("{{SchoolName}}")));
   assert.ok(placeholder.problems.some((p) => p.includes("{{StudentCode}}")));
   assert.deepEqual(unreplacedPlaceholders("{{A}} x {{B}} {{A}}"), ["{{A}}", "{{B}}"]);
-  // Missing / malformed / absent-from-body codes block.
+  // Missing / malformed school code blocks.
   assert.equal(
-    validateOutreachEmail({ subject: "Hi", body: goodBody, codes: { ...codes, tch: "" } }).ok,
+    validateOutreachEmail({ subject: "Hi", body: goodBody, codes }).ok,
+    false,
+  );
+  assert.equal(
+    validateOutreachEmail({ subject: "Hi", body: goodBody, codes, schoolCode: "MEADOWBROOK-VIP30" }).ok,
     false,
   );
   assert.equal(isValidPilotCode("student", codes.stu), true);
@@ -128,7 +139,7 @@ async function main() {
   const absent = validateOutreachEmail({
     subject: "Hi",
     body: "No codes here.",
-    codes,
+    codes, schoolCode,
   });
   assert.equal(absent.ok, false);
   assert.ok(absent.problems.some((p) => p.includes("does not appear")));
@@ -136,16 +147,16 @@ async function main() {
   const stale = validateOutreachEmail({
     subject: "Hi",
     body: goodBody + "\nOld code: STU-OLDSCHOOL-AB23",
-    codes,
+    codes, schoolCode,
   });
   assert.equal(stale.ok, false);
   assert.ok(stale.problems.some((p) => p.includes("STU-OLDSCHOOL-AB23")));
-  // Duplicate code across roles blocks.
+  // Another school's school code in the body blocks.
   assert.equal(
     validateOutreachEmail({
       subject: "Hi",
-      body: goodBody,
-      codes: { ...codes, adm: codes.stu },
+      body: goodBody + "\nSCHOOL-OTHER-Q2M9PK7X",
+      codes, schoolCode,
     }).ok,
     false,
   );
@@ -158,8 +169,9 @@ async function main() {
   assert.equal(sample.validation.ok, true, sample.validation.problems.join("; "));
   assert.ok(!/\{\{[^{}]+\}\}/.test(sample.subject + sample.body));
   assert.match(sample.codes.stu, /^STU-SAMPLE-[A-Z2-9]{4}$/);
+  assert.ok(sample.body.includes(sample.schoolCode), "one school code in sample");
   for (const code of [sample.codes.stu, sample.codes.tch, sample.codes.adm, sample.codes.tech]) {
-    assert.ok(sample.body.includes(code));
+    assert.ok(!sample.body.includes(code), "no role code leak in sample");
   }
 
   // -----------------------------------------------------------------

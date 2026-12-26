@@ -10,6 +10,7 @@ import { randomUUID } from "crypto";
 import {
   generatePilotSet, pilotSetRows, type AccessCodeRow, type PilotSet,
 } from "./masterAccessCodes";
+import { generateSchoolCode } from "./schoolCode";
 
 const missing = (e: { message?: string } | null) =>
   !!e && /access_codes|code_redemptions|redeem_access_code|expire_access_codes|does not exist|schema cache/i
@@ -20,7 +21,7 @@ export async function findPilotSet(
 ): Promise<AccessCodeRow[] | null> {
   const { data, error } = await sb.from("access_codes").select("*")
     .ilike("school_name", schoolName)
-    .in("type", ["stu", "tch", "adm", "tech"])
+    .in("type", ["stu", "tch", "adm", "tech", "school"])
     .in("status", ["active", "paid"]);
   if (error) return null;
   return (data ?? []) as AccessCodeRow[];
@@ -34,33 +35,86 @@ export function setToCodes(rows: AccessCodeRow[]):
   return Object.values(codes).every(Boolean) ? codes : null;
 }
 
-/** Ensure one school's 4-code pilot set exists; returns its codes. */
+export function setToSchoolCode(rows: AccessCodeRow[]): string {
+  return rows.find((r) => r.type === "school")?.code ?? "";
+}
+
+/** Insert the ONE school code (Wave 73) for a set that lacks one.
+ *  Shares the pilot set's set_id/status so expiry + paid lift stay
+ *  in sync. Pre-0099 the type check rejects it: degrade to "" —
+ *  the 4 codes keep working, the email validator then blocks any
+ *  send that would carry a blank school code. */
+async function ensureSchoolCodeRow(
+  sb: SupabaseClient,
+  input: { schoolName: string; schoolId?: string | null;
+    outreachSchoolId?: string | null; domain?: string | null;
+    paid?: boolean },
+  setRows: AccessCodeRow[],
+): Promise<string> {
+  const existing = setToSchoolCode(setRows);
+  if (existing) return existing;
+  const anchor = setRows[0];
+  const code = generateSchoolCode(input.schoolName);
+  const { error } = await sb.from("access_codes").insert({
+    code,
+    type: "school",
+    set_id: anchor?.set_id ?? null,
+    school_id: input.schoolId ?? anchor?.school_id ?? null,
+    school_name: input.schoolName,
+    outreach_school_id:
+      input.outreachSchoolId ?? anchor?.outreach_school_id ?? null,
+    status: input.paid || anchor?.status === "paid" ? "paid" : "active",
+    activated_at: anchor?.activated_at ?? null,
+    expires_at: anchor?.status === "paid" ? null : anchor?.expires_at ?? null,
+    max_redemptions: null,
+    metadata: { domain: input.domain ?? null, source: "wave73-school-code" },
+  });
+  if (!error) return code;
+  // Unique race / pre-0099: re-read once, else honest "".
+  const retry = await findPilotSet(sb, input.schoolName);
+  return retry ? setToSchoolCode(retry) : "";
+}
+
+/** Ensure one school's 4-code pilot set + its ONE school code
+ *  (Wave 73) exist; returns both. Existing sets are backfilled
+ *  with a school code on first touch — already-issued 4 codes are
+ *  never regenerated. */
 export async function ensurePilotSet(sb: SupabaseClient, input: {
   schoolName: string; schoolId?: string | null;
   outreachSchoolId?: string | null; domain?: string | null;
   paid?: boolean;
 }): Promise<{ ok: boolean; pending?: boolean;
-  codes?: { student: string; teacher: string; admin: string; tech: string } }> {
+  codes?: { student: string; teacher: string; admin: string; tech: string };
+  schoolCode?: string }> {
   const existing = await findPilotSet(sb, input.schoolName);
   if (existing === null) return { ok: false, pending: true };
   const found = setToCodes(existing);
   if (found) {
-    if (input.paid) await markSchoolPaid(sb, input.schoolName);
-    return { ok: true, codes: found };
+    const schoolCode = await ensureSchoolCodeRow(sb, input, existing);
+    return { ok: true, codes: found, schoolCode };
   }
   const codes: PilotSet = generatePilotSet(input.schoolName);
-  const rows = pilotSetRows({ ...input, setId: randomUUID(), codes });
+  const setId = randomUUID();
+  const rows = pilotSetRows({ ...input, setId, codes });
   const { error } = await sb.from("access_codes").insert(rows);
   if (error) {
     if (missing(error)) return { ok: false, pending: true };
     // Unique race: another request created the set — re-read.
     const retry = await findPilotSet(sb, input.schoolName);
     const retryCodes = retry ? setToCodes(retry) : null;
-    return retryCodes ? { ok: true, codes: retryCodes }
-                      : { ok: false, pending: true };
+    if (!retry || !retryCodes) return { ok: false, pending: true };
+    const schoolCode = await ensureSchoolCodeRow(sb, input, retry);
+    return { ok: true, codes: retryCodes, schoolCode };
   }
+  const schoolCode = await ensureSchoolCodeRow(sb, input, [
+    { set_id: setId, school_id: input.schoolId ?? null,
+      outreach_school_id: input.outreachSchoolId ?? null,
+      status: input.paid ? "paid" : "active",
+      activated_at: null, expires_at: null } as AccessCodeRow,
+  ]);
   return { ok: true, codes: { student: codes.stu, teacher: codes.tch,
-                              admin: codes.adm, tech: codes.tech } };
+                              admin: codes.adm, tech: codes.tech },
+           schoolCode };
 }
 
 /** Pre-populate sets for every outreach school row (125 verified;
@@ -90,7 +144,7 @@ export async function markSchoolPaid(sb: SupabaseClient, schoolName: string,
     .update({ status: "paid", expires_at: null,
               ...(schoolId ? { school_id: schoolId } : {}) })
     .ilike("school_name", schoolName)
-    .in("type", ["stu", "tch", "adm", "tech"])
+    .in("type", ["stu", "tch", "adm", "tech", "school"])
     .neq("status", "revoked");
   return { ok: !error && ensured.ok, pending: missing(error) };
 }

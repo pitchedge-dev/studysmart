@@ -85,11 +85,13 @@ export async function GET(req: NextRequest) {
   const templates = saved && savedTemplates ? savedTemplates : DRIP_TEMPLATES;
   // Wave 47: ensure each school's pilot set, render with real codes.
   const pilotBySchool = new Map<string, AuditContact["roleCodes"]>();
+  const schoolCodeBySchool = new Map<string, string>();
   for (const row of schools) {
     if (pilotBySchool.has(row.name)) continue;
     const pilot = await ensurePilotSet(sb, { schoolName: row.name,
       outreachSchoolId: row.id, domain: row.domain || null });
     pilotBySchool.set(row.name, pilot.codes);
+    schoolCodeBySchool.set(row.name, pilot.schoolCode ?? "");
   }
   const contacts: AuditContact[] = schools.map((row) => ({
     schoolName: row.name,
@@ -102,6 +104,7 @@ export async function GET(req: NextRequest) {
     vipCode: row.vip_code,
     sourceUrl: row.source_url,
     roleCodes: pilotBySchool.get(row.name),
+    schoolCode: schoolCodeBySchool.get(row.name) ?? "",
   }));
   const audit = auditContacts(contacts, []);
   const renderAudit = auditRenderedTemplates(contacts, templates, {

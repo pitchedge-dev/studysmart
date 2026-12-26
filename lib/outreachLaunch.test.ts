@@ -249,6 +249,7 @@ const fixture: AuditContact[] = [
     timezone: "EST",
     region: "Northeast",
     vipCode: "EXAMPLE-VIP30",
+    schoolCode: "SCHOOL-EXAMPLE-K7QX2M9P",
     sourceUrl: "https://example.org/directory",
   },
   {
@@ -260,6 +261,7 @@ const fixture: AuditContact[] = [
     timezone: "EST",
     region: "Northeast",
     vipCode: "EXAMPLE-VIP30", // shared per school: by design
+    schoolCode: "SCHOOL-EXAMPLE-K7QX2M9P",
     sourceUrl: "https://example.org/directory",
   },
   {
@@ -271,6 +273,7 @@ const fixture: AuditContact[] = [
     timezone: "PST",
     region: "",
     vipCode: "OTHER-VIP30",
+    schoolCode: "SCHOOL-OTHER-Q2M9PK7X",
     sourceUrl: "https://other.org/staff",
   },
 ];
@@ -387,10 +390,11 @@ for (const code of Object.values(roleCodes)) {
   );
 }
 
-// --- Templates verbatim: code defaults == migration 0094 ------------------
-// Wave 67 (Dec 26): Aarav updated Emails 1/2/3 in the same voice with
-// new features woven in; repo defaults and the outreach_templates
-// rows seeded by 0094 must never drift.
+// --- Templates verbatim: code defaults == migration 0099 ------------------
+// Waves 67+73 (Dec 26): new features + ONE school code; repo
+// defaults and the outreach_templates rows seeded by 0099 must
+// never drift. 0099 also carries schema SQL, so check presence of
+// each subject/body literal rather than exact literal list.
 function sqlLiterals(file: string): string[] {
   const sql = readFileSync(join(process.cwd(), file), "utf8")
     .split("\n")
@@ -415,14 +419,15 @@ function sqlLiterals(file: string): string[] {
   }
   return literals;
 }
-for (const t of DRIP_TEMPLATES)
-  assert.ok(t.body.includes("{{StudentCode}}") &&
-            t.body.includes("{{TeacherCode}}"));
-const v2Literals = sqlLiterals("supabase/migrations/0094_outreach_templates_v2.sql");
-assert.deepEqual(v2Literals, [
-  DRIP_TEMPLATES[0].subject, DRIP_TEMPLATES[0].body,
-  DRIP_TEMPLATES[1].subject, DRIP_TEMPLATES[1].body,
-  DRIP_TEMPLATES[2].subject, DRIP_TEMPLATES[2].body,
-]);
+for (const t of DRIP_TEMPLATES) {
+  assert.ok(t.body.includes("{{SchoolCode}}"), `step ${t.step} one school code`);
+  assert.ok(!t.body.includes("{{StudentCode}}"), `step ${t.step} no role codes`);
+  assert.ok(!t.body.includes("{{VIPCode}}"), `step ${t.step} no VIP code`);
+}
+const v3Literals = sqlLiterals("supabase/migrations/0099_one_school_code.sql");
+for (const t of DRIP_TEMPLATES) {
+  assert.ok(v3Literals.includes(t.subject), `step ${t.step} subject in 0099`);
+  assert.ok(v3Literals.includes(t.body), `step ${t.step} body in 0099`);
+}
 
 console.log("lib/outreachLaunch.test.ts: all assertions passed");
