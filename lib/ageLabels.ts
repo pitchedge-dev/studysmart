@@ -37,6 +37,7 @@ export type NavLabels = {
   achievements: string;
   pricing: string;
   tasks: string;
+  pet: string;
 };
 
 export type GuideLabels = {
@@ -76,6 +77,7 @@ const BASE_NAV: NavLabels = {
   achievements: "Achievements",
   pricing: "Pricing",
   tasks: "My Tasks",
+  pet: "My Pet",
 };
 
 const BASE_GUIDE: GuideLabels = {

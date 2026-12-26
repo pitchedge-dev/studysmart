@@ -349,7 +349,7 @@ check("visibleNavGroups: hiding a section never drops href/account items", () =>
   const visible = visibleNavGroups([
     "generate", "flashcards", "my-guides", "browse", "arena",
     "homework", "review", "music", "video-hub", "video-studio",
-    "progress", "friends", "achievements", "pricing", "tasks",
+    "progress", "friends", "achievements", "pricing", "tasks", "pet",
   ]);
   for (const group of visible) {
     for (const item of group.items) {

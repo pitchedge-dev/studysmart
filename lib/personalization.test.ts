@@ -40,13 +40,13 @@ assert.deepEqual(
 
 // Hero tiles: goal drives order, subject boosts its tile.
 const tiles = [
-  "Study Guides", "Battle Arena", "Homework Help", "Music Studio",
+  "Study Guides", "Battle Arena", "AI Tutor", "Music Studio",
   "Calculator", "My Pet", "Talk to the Founder", "For Schools & Families",
 ].map((label) => ({ label }));
 assert.equal(orderHeroTiles(tiles, p)[0].label, "Battle Arena");
 assert.equal(
   orderHeroTiles(tiles, { ...p, goal: "homework-help" })[0].label,
-  "Homework Help");
+  "AI Tutor");
 assert.equal(
   orderHeroTiles(tiles, { ...p, goal: "better-grades", subjects: ["Music & Arts"] })[0].label,
   "Music Studio");

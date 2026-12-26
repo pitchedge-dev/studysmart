@@ -164,7 +164,7 @@ function DeskSeat({
         role="img"
         aria-label={
           mascot.dead
-            ? `${presence.displayName}'s mascot ${mascot.name} has died`
+            ? `${presence.displayName}'s pet ${mascot.name} is resting`
             : `${isSelf ? "Your" : `${presence.displayName}'s`} mascot ${mascot.name}, a ${mascot.tier}`
         }
       >

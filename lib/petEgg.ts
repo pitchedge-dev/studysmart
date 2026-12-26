@@ -183,10 +183,10 @@ export function normalizePetName(name: unknown): string | null {
  * invalid (empty / over 30 chars) — the old name is kept.
  */
 export function nameEgg(state: PetEggState, name: string): PetEggState | null {
-  if (isPetEggDead(state)) return null;
   const clean = normalizePetName(name);
   if (!clean) return null;
-  return { ...state, eggName: clean };
+  // Wave 71: the egg IS the pet — one name, carried through hatching.
+  return { ...state, eggName: clean, petName: clean };
 }
 
 /**
@@ -195,10 +195,9 @@ export function nameEgg(state: PetEggState, name: string): PetEggState | null {
  * dead or the name is invalid.
  */
 export function namePet(state: PetEggState, name: string): PetEggState | null {
-  if (isPetEggDead(state)) return null;
   const clean = normalizePetName(name);
   if (!clean) return null;
-  return { ...state, petName: clean };
+  return { ...state, eggName: clean, petName: clean };
 }
 
 /** Egg name, or the honest default when it was never named. */
@@ -214,7 +213,8 @@ export function petDisplayName(state: PetEggState): string {
 /** The name shown everywhere the mascot appears: the pet's name once
  *  hatched, the egg's name before that. */
 export function mascotDisplayName(state: PetEggState): string {
-  return state.hatched ? petDisplayName(state) : eggDisplayName(state);
+  // One companion, one name — before and after hatching.
+  return state.petName ?? state.eggName ?? "Your pet";
 }
 
 /**
@@ -282,14 +282,17 @@ export function applyPetEggDailyCheck(
   state: PetEggState,
   check: PetEggDailyCheck
 ): PetEggState {
-  if (isPetEggDead(state)) return state;
   if (!isValidDateKey(check.today)) return state;
-  // Lives forever (Aarav Dec 23): the pet only ages — inactivity
-  // makes it sleepy, never dead. No death, ever.
-  if (!state.hatched && check.streak >= PET_EGG_HATCH_STREAK_DAYS) {
-    return { ...state, hatched: true, hatchedAt: check.today };
+  // Lives forever (Aarav Dec 23, reaffirmed Dec 26): inactivity
+  // makes it sleepy, never dead. Legacy diedAt from the old rule
+  // is cleared — the same companion wakes back up.
+  const alive = isPetEggDead(state)
+    ? { ...state, diedAt: null, petDiedAt: null, deathEmailStatus: "none" as const, deathEmailError: null }
+    : state;
+  if (!alive.hatched && check.streak >= PET_EGG_HATCH_STREAK_DAYS) {
+    return { ...alive, hatched: true, hatchedAt: check.today };
   }
-  return state;
+  return alive;
 }
 
 export type ProtectedStreakInput = {
