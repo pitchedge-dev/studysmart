@@ -343,8 +343,7 @@ import {
 } from "@/lib/studentPortal";
 import PathTasks, { type PathTaskAction } from "@/components/PathTasks";
 import JoinClassButton from "@/components/JoinClassButton";
-import WelcomeModal from "@/components/WelcomeModal";
-import { readWelcomeState, shouldAutoShowWelcome, writeWelcomeState } from "@/lib/welcomePrompt";
+import { GUIDED_TOUR_OPEN_EVENT } from "@/lib/guidedTour";
 import NewsletterPopup from "@/components/NewsletterPopup";
 import PersonalizationHost from "@/components/PersonalizationHost";
 import GuideFeedbackSection from "@/components/GuideFeedbackSection";
@@ -817,7 +816,7 @@ export default function Home() {
   function promptFeedbackAfterFocusSession() {
     scheduleAutomaticFeedback(null);
   }
-  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const [welcomeOpen] = useState(false);
   // Wave 66 personalization quiz answers (null = not done yet).
   const [personalization, setPersonalization] =
     useState<Personalization | null>(null);
@@ -1416,59 +1415,10 @@ export default function Home() {
   const freeWelcomeOpen = showFreeWelcomePopup && freeWelcomeGranted;
 
   // Wave 60 — welcome walkthrough auto-show: per-account state,
-  // completed = never again, dismissed = re-offer after 30 days
-  // (max 3 auto shows), current accounts who saw the old
-  // walkthrough get one re-offer. Hub landing only, never
-  // stacked on another popup, never in a test/focus session.
-  useEffect(() => {
-    if (!authSettled || welcomeOpen) return;
-    let cancelled = false;
-    let timer: number | undefined;
-    const attempt = (retriesLeft: number) => {
-      if (cancelled) return;
-      let storage: Storage | null = null;
-      try { storage = window.localStorage; } catch { storage = null; }
-      const state = readWelcomeState(storage, user?.id ?? null);
-      const show = shouldAutoShowWelcome({
-        state,
-        now: new Date(),
-        blocked:
-          authOpen || showOnboardingWizard || preAuthWizardOpen ||
-          showFreeWelcomePopup || feedbackOpen || menuOpen,
-        suppressed: activeStudyMode !== null,
-        onHubLanding: section === "generate" && !result && !loading,
-      });
-      if (!show) return;
-      // Wave 72: coordinator slot (5-min spacing, signup grace).
-      // Denied queues the re-offer instead of dropping it; the
-      // show count is only stamped when it actually opens.
-      registerPopupIntent("welcome");
-      const claim = claimAutoPopup("welcome", {
-        suppressed: activeStudyMode !== null,
-      });
-      if (!claim.granted) {
-        if (retriesLeft > 0) {
-          timer = window.setTimeout(
-            () => attempt(retriesLeft - 1),
-            Math.min(Math.max(claim.retryAfterMs, 5_000), 60_000),
-          );
-        }
-        return;
-      }
-      writeWelcomeState(storage, user?.id ?? null, {
-        ...state,
-        showCount: state.showCount + 1,
-        lastShownAt: new Date().toISOString(),
-      });
-      setWelcomeOpen(true);
-    };
-    timer = window.setTimeout(() => attempt(20), 1500);
-    return () => {
-      cancelled = true;
-      if (timer) window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSettled, user?.id, section]);
+  // Wave 69: the WelcomeModal auto-show is retired — the guided
+  // spotlight tour (components/GuidedTour.tsx, layout-mounted)
+  // is the ONE first-run walkthrough. welcomeOpen stays as a
+  // permanently-false gate input for the popup blockers below.
 
   // Wave 12 Fix 4: the role a signed-out /?role=<role> deep link
   // preselected (validated by roleFromQueryParam — only the four
@@ -2572,7 +2522,7 @@ export default function Home() {
         window.dispatchEvent(new Event("studysmart:open-style-picker")),
     },
     { id: "open-tutor", label: "Open AI tutor", group: "Actions", run: () => setTutorOpen(true) },
-    { id: "show-welcome", label: "Show welcome — how StudySMART works", group: "Help", run: () => { claimAutoPopup("welcome", { userInvoked: true }); setWelcomeOpen(true); } },
+    { id: "show-welcome", label: "Take the tour — how StudySMART works", group: "Help", run: () => { claimAutoPopup("welcome", { userInvoked: true }); window.dispatchEvent(new Event(GUIDED_TOUR_OPEN_EVENT)); } },
     { id: "give-feedback", label: "Give feedback", group: "Help", run: () => { setFeedbackToast(false); setFeedbackOpen(true); } },
   ];
 
@@ -5762,6 +5712,7 @@ export default function Home() {
             </button>
             <button
               type="button"
+              data-tour="account"
               onClick={openSignIn}
               className="inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700"
             >
@@ -6072,11 +6023,11 @@ export default function Home() {
               onClick={() => {
                 setMenuOpen(false);
                 claimAutoPopup("welcome", { userInvoked: true });
-                setWelcomeOpen(true);
+                window.setTimeout(() => window.dispatchEvent(new Event(GUIDED_TOUR_OPEN_EVENT)), 150);
               }}
               className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold text-ink-600 transition hover:bg-ink-100/70"
             >
-              <Sparkles className="h-4 w-4" /> How it works
+              <Sparkles className="h-4 w-4" /> Take the tour
             </button>
             {/* Wave 19 Job C: no standalone "Give feedback" button
                 here any more — it lives permanently in the You menu
@@ -6345,7 +6296,7 @@ export default function Home() {
       {/* Wave 54 — Your Path progress map: subject lanes of real
           mastered/weak/next concept nodes, tap → guide/review/test. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-10">
+        <div className="mt-10" data-tour="your-path">
           <YourPath
             userId={user?.id ?? null}
             onOpenGuide={openGuideDetail}
@@ -6369,7 +6320,9 @@ export default function Home() {
       )}
 
       {section === "generate" && !result && !loading && (
-        <StudyHubDirectory onSection={goToSection} onAnchor={goToAnchor} hasClassroom={matchedSchool !== null} />
+        <div data-tour="features">
+          <StudyHubDirectory onSection={goToSection} onAnchor={goToAnchor} hasClassroom={matchedSchool !== null} />
+        </div>
       )}
 
       {/* Meet your bots — the three AI helpers, introduced up front on
@@ -6659,7 +6612,7 @@ export default function Home() {
               Memorize lives here now, not as its own section. */}
           <div className="mt-4">
             <span className="text-sm font-bold tracking-tight text-ink-900">How do you want to make your study guide?</span>
-            <div className="mt-1.5 inline-flex rounded-full border border-ink-200 bg-ink-50 p-1" role="group" aria-label="Guide type">
+            <div data-tour="guide-mode" className="mt-1.5 inline-flex rounded-full border border-ink-200 bg-ink-50 p-1" role="group" aria-label="Guide type">
               {([["normal", "Normal"], ["memorize", "🧠 Memorization"]] as const).map(([mode, label]) => (
                 <button
                   key={mode}
@@ -8737,16 +8690,6 @@ export default function Home() {
       />
 
       <ReferralClaim userId={user?.id ?? null} />
-      <WelcomeModal
-        open={welcomeOpen}
-        onClose={() => {
-          setWelcomeOpen(false);
-          notePopupClosed("welcome");
-        }}
-        onGo={goToSection}
-        userId={user?.id ?? null}
-      />
-
       {/* Wave 60 newsletter signup popup — new accounts, current
           accounts, and signed-out visitors alike. Blocked while
           any other popup/modal is open (one at a time, queued),

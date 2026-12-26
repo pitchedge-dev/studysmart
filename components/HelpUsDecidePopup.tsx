@@ -72,6 +72,8 @@ export default function HelpUsDecidePopup({
     // Wave 72: retry on an interval so a coordinator denial
     // (5-min spacing / signup grace) queues the invite instead
     // of dropping it; its own 30/90-day cadence is unchanged.
+    // Wave 69: never stack over the guided tour or any dialog
+    // (claim below suppresses on [role="dialog"]).
     let waited = 0;
     const timer = window.setInterval(() => {
       waited += 15_000;
