@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import FounderNoteBox from "@/components/FounderNoteBox";
+import FounderNewsletter from "@/components/FounderNewsletter";
 import { SAME_AS, SITE_URL } from "@/lib/seo";
 import { ogImageUrl } from "@/lib/og";
 
@@ -54,11 +55,24 @@ export default function FounderPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <p className="text-sm font-semibold uppercase tracking-wide text-indigo-600">
-        Founder&apos;s Story
+        About the Founder
       </p>
       <h1 className="mt-2 text-4xl font-extrabold tracking-tight">
-        A Letter from Our Founder
+        Hi, I&apos;m Aarav. I built StudySMART.
       </h1>
+      <p className="mt-3 max-w-2xl text-lg leading-relaxed text-ink-500 dark:text-ink-400">
+        I&apos;m an 8th grader at The Rivers School in Weston, Massachusetts.
+        StudySMART started as study guides I coded for myself — it&apos;s now
+        the platform below, built so students can study properly without
+        the test stress. Here&apos;s the story, in my own words.
+      </p>
+      <ul className="mt-5 flex flex-wrap gap-2 text-sm font-bold" aria-label="Quick facts">
+        {["8th grade · The Rivers School", "Founder, StudySMART", "Built for students, teachers & schools"].map((chip) => (
+          <li key={chip} className="rounded-full border border-brand-100 bg-brand-50 px-3.5 py-1.5 text-brand-700 dark:border-brand-900/50 dark:bg-brand-950/30 dark:text-brand-300">
+            {chip}
+          </li>
+        ))}
+      </ul>
 
       {/* The founder's letter, word-for-word as Aarav wrote it. */}
       <article className="mt-8 rounded-3xl border border-ink-100 bg-white p-6 shadow-sm dark:border-ink-800 dark:bg-ink-900 sm:p-10">
@@ -104,16 +118,24 @@ export default function FounderPage() {
         <Link href="/" className="btn-primary px-6 py-3 text-base">
           Try StudySMART Free
         </Link>
-        <Link href="/schools-partner" className="btn-secondary px-6 py-3 text-base">
-          Explore School Pilots
+        <Link href="/demo" className="btn-secondary px-6 py-3 text-base">
+          See the 60-Second Teacher Demo
+        </Link>
+        <Link href="/schools" className="btn-secondary px-6 py-3 text-base">
+          For Schools
         </Link>
       </div>
 
-      <div className="mt-10">
+      <div id="note" className="mt-10 scroll-mt-24">
         <FounderNoteBox />
       </div>
 
+      <div className="mt-6">
+        <FounderNewsletter />
+      </div>
+
       <nav className="mt-12 flex flex-wrap gap-4 text-sm underline">
+        <Link href="/whats-new">What&apos;s New</Link>
         <Link href="/about">Our Story</Link>
         <Link href="/features/study-guides">Study Guides</Link>
         <Link href="/features/battle-arena">Battle Arena</Link>

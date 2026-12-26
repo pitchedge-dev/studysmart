@@ -8518,7 +8518,8 @@ export default function Home() {
           <a href="/schools">For Schools</a>
           <a href="/browse">Browse Guides</a>
           <a href="/about">Our Story</a>
-          <a href="/founder">Founder&apos;s Story</a>
+          <a href="/founder">About the Founder</a>
+          <a href="/founder#note">Talk to the Founder</a>
           <button type="button" onClick={() => window.dispatchEvent(new Event("help-us-decide-open"))}>Help us decide</button>
         </nav>
       </footer>
