@@ -50,6 +50,12 @@ const TABS = [
       "Brand presence tracker, search-engine submission checklist, directory launch kit.",
   },
   {
+    href: "/admin/announcements",
+    label: "Announcements",
+    blurb:
+      "Slim top banner for site news — set text, link, priority, and expiry. Changelog lives at /whats-new.",
+  },
+  {
     href: "/admin/name-flags",
     label: "Name Flags",
     blurb: "Blocked username and display-name attempts, flagged for review.",
