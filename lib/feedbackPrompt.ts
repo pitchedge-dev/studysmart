@@ -147,7 +147,63 @@ export function feedbackLastPromptDayKey(
 }
 
 /** How long after the trigger event the prompt appears. */
-export const FEEDBACK_PROMPT_DELAY_MS = 20000; // Wave 55: was 1.5s — popped over the fresh result. 20s lets the student read first; the toast is a compact pill until tapped.
+export const FEEDBACK_PROMPT_DELAY_MS = 12000; // Wave 55: 1.5s popped over the fresh result; Wave 60: 20s -> 12s (Aarav: increase popup frequency) — the toast is a compact pill, never covering the result.
+
+/** Wave 60 frequency increase: at most TWO automatic prompts per
+ *  day per account (was one), at least 4 hours apart, so a
+ *  dismissed morning prompt can ask once more later — never a
+ *  nag loop. Manual "Give feedback" is untouched. */
+export const FEEDBACK_MAX_PROMPTS_PER_DAY = 2;
+export const FEEDBACK_MIN_GAP_MS = 4 * 60 * 60 * 1000;
+export const FEEDBACK_PROMPT_TIMES_KEY_PREFIX =
+  "studysmart-feedback-prompt-times";
+
+export function feedbackPromptTimesKey(userId?: string | null): string {
+  const id = typeof userId === "string" ? userId.trim() : "";
+  return id
+    ? `${FEEDBACK_PROMPT_TIMES_KEY_PREFIX}:${id}`
+    : FEEDBACK_PROMPT_TIMES_KEY_PREFIX;
+}
+
+export function readPromptTimes(
+  storage: PromptStorage | null | undefined,
+  userId?: string | null,
+): number[] {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(feedbackPromptTimesKey(userId));
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (n): n is number => typeof n === "number" && Number.isFinite(n),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** True when the Wave 60 cap blocks another automatic prompt:
+ *  already 2 today, or the last one was under 4 hours ago.
+ *  Legacy day-stamp-only state (pre-Wave-60) counts as one prompt
+ *  today with unknown time — one more is allowed. */
+export function feedbackCapReached(
+  storage: PromptStorage | null | undefined,
+  now: Date = new Date(),
+  userId?: string | null,
+): boolean {
+  const times = readPromptTimes(storage, userId).filter(
+    (t) => dayStringFor(new Date(t)) === dayStringFor(now),
+  );
+  if (times.length >= FEEDBACK_MAX_PROMPTS_PER_DAY) return true;
+  if (times.length === 0) {
+    // No timestamps: fall back to the legacy day stamp only if it
+    // is somehow ahead (defensive; markPromptedToday writes both).
+    return false;
+  }
+  const last = Math.max(...times);
+  return now.getTime() - last < FEEDBACK_MIN_GAP_MS;
+}
 
 /** The smallest storage surface the prompt rules need. */
 export type PromptStorage = {
@@ -223,6 +279,11 @@ export function markPromptedToday(
   if (!storage) return;
   try {
     storage.setItem(feedbackLastPromptDayKey(userId), dayStringFor(now));
+    const times = readPromptTimes(storage, userId)
+      .filter((t) => dayStringFor(new Date(t)) === dayStringFor(now))
+      .slice(-(FEEDBACK_MAX_PROMPTS_PER_DAY - 1));
+    times.push(now.getTime());
+    storage.setItem(feedbackPromptTimesKey(userId), JSON.stringify(times));
   } catch {
     // Best-effort only.
   }

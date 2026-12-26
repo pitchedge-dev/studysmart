@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Compass, PawPrint, ShieldCheck, Swords, X } from "lucide-react";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
 import type { SectionId } from "@/lib/navGroups";
+import { readWelcomeState, writeWelcomeState } from "@/lib/welcomePrompt";
 
 /**
  * New-account walkthrough (Wave 55, Dec 25 order: professional,
@@ -19,6 +20,9 @@ import type { SectionId } from "@/lib/navGroups";
 
 export const WELCOME_STORAGE_KEY = "studysmart-welcome-seen";
 
+/** Legacy helpers kept for compatibility; Wave 60 frequency rules
+ *  live in lib/welcomePrompt.ts (per-account, 30-day re-offer,
+ *  max 3 auto shows, completed = never again). */
 export function markWelcomeSeen() {
   try { window.localStorage.setItem(WELCOME_STORAGE_KEY, "1"); } catch { /* may show again */ }
 }
@@ -60,10 +64,11 @@ const STEPS: Step[] = [
   },
 ];
 
-export default function WelcomeModal({ open, onClose, onGo }: {
+export default function WelcomeModal({ open, onClose, onGo, userId }: {
   open: boolean;
   onClose: () => void;
   onGo?: (section: SectionId) => void;
+  userId?: string | null;
 }) {
   const [step, setStep] = useState(0);
   useEffect(() => { if (open) setStep(0); }, [open ]);
@@ -75,7 +80,18 @@ export default function WelcomeModal({ open, onClose, onGo }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open ]);
   if (!open) return null;
-  function close() { markWelcomeSeen(); onClose(); }
+  function record(completed: boolean) {
+    try {
+      const state = readWelcomeState(window.localStorage, userId ?? null);
+      writeWelcomeState(window.localStorage, userId ?? null, {
+        ...state,
+        completed: state.completed || completed,
+      });
+    } catch { /* best-effort */ }
+    markWelcomeSeen();
+  }
+  function close() { record(false); onClose(); }
+  function finish() { record(true); onClose(); }
   const s = STEPS[step];
   const last = step === STEPS.length - 1;
   return (
@@ -122,7 +138,7 @@ export default function WelcomeModal({ open, onClose, onGo }: {
               </button>
             )}
             <button type="button" className="btn-primary ml-auto"
-              onClick={() => (last ? close() : setStep(step + 1))}>
+              onClick={() => (last ? finish() : setStep(step + 1))}>
               {last ? "Start studying" : "Next"} {!last && <ArrowRight className="h-4 w-4" />}
             </button>
           </div>

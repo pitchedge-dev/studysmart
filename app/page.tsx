@@ -247,7 +247,7 @@ import FeedbackModal from "@/components/FeedbackModal";
 import {
   FEEDBACK_PROMPT_DELAY_MS,
   decideAutomaticPrompt,
-  hasPromptedToday,
+  feedbackCapReached,
   hasSubmittedFeedback,
   localPromptStorage,
   markGuidePrompted,
@@ -310,7 +310,7 @@ import {
   type OnboardingRole,
 } from "@/lib/roleCodes";
 import {
-  hasSeenFreeWelcomePopup,
+  freeWelcomeSeenForGate,
   shouldShowFreeWelcomePopup,
 } from "@/lib/freeWelcomePopup";
 import FreeWelcomePopup from "@/components/FreeWelcomePopup";
@@ -341,7 +341,9 @@ import {
   shouldShowTasksForUser,
 } from "@/lib/studentPortal";
 import JoinClassButton from "@/components/JoinClassButton";
-import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
+import WelcomeModal from "@/components/WelcomeModal";
+import { readWelcomeState, shouldAutoShowWelcome, writeWelcomeState } from "@/lib/welcomePrompt";
+import NewsletterPopup from "@/components/NewsletterPopup";
 import MeetYourBots from "@/components/MeetYourBots";
 import StudyHubDirectory from "@/components/StudyHubDirectory";
 import GrandHero from "@/components/GrandHero";
@@ -724,7 +726,7 @@ export default function Home() {
           userIdRef.current
         ),
         promptOpen: feedbackOpenRef.current,
-        promptedToday: hasPromptedToday(
+        promptedToday: feedbackCapReached(
           dayStorage,
           new Date(),
           userIdRef.current,
@@ -758,7 +760,7 @@ export default function Home() {
               accountId
             ),
             promptOpen: feedbackOpenRef.current,
-            promptedToday: hasPromptedToday(
+            promptedToday: feedbackCapReached(
               fireDayStorage,
               new Date(),
               accountId,
@@ -983,12 +985,10 @@ export default function Home() {
     onSkip: () => void;
   }> | null>(null);
 
-  // Welcome popup: show once, the first time the app is opened. The
-  // flag lives in localStorage; the popup is reopenable from the header
-  // ("How it works") and the command palette ("Show welcome").
-  useEffect(() => {
-    if (!hasSeenWelcome()) setWelcomeOpen(true);
-  }, []);
+  // Welcome walkthrough auto-show lives below, after the popup
+  // gates are defined (Wave 60: per-account, re-offer current
+  // accounts, never stacked). Manual reopen: header "How it
+  // works" / command palette "Show welcome" — unlimited.
 
   // Account / library state
   const [user, setUser] = useState<AppUser | null>(null);
@@ -1323,9 +1323,42 @@ export default function Home() {
       isScholar,
       wizardOpen: showOnboardingWizard,
       welcomeOpen,
-      seen: hasSeenFreeWelcomePopup(onboardingLocalStorage(), user?.id),
+      seen: freeWelcomeSeenForGate(onboardingLocalStorage(), user?.id),
       dismissedThisSession: freeWelcomeDismissed,
     });
+  // Wave 60 — welcome walkthrough auto-show: per-account state,
+  // completed = never again, dismissed = re-offer after 30 days
+  // (max 3 auto shows), current accounts who saw the old
+  // walkthrough get one re-offer. Hub landing only, never
+  // stacked on another popup, never in a test/focus session.
+  useEffect(() => {
+    if (!authSettled || welcomeOpen) return;
+    const t = window.setTimeout(() => {
+      let storage: Storage | null = null;
+      try { storage = window.localStorage; } catch { storage = null; }
+      const state = readWelcomeState(storage, user?.id ?? null);
+      const show = shouldAutoShowWelcome({
+        state,
+        now: new Date(),
+        blocked:
+          authOpen || showOnboardingWizard || preAuthWizardOpen ||
+          showFreeWelcomePopup || feedbackOpen || menuOpen,
+        suppressed: activeStudyMode !== null,
+        onHubLanding: section === "generate" && !result && !loading,
+      });
+      if (show) {
+        writeWelcomeState(storage, user?.id ?? null, {
+          ...state,
+          showCount: state.showCount + 1,
+          lastShownAt: new Date().toISOString(),
+        });
+        setWelcomeOpen(true);
+      }
+    }, 1500);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authSettled, user?.id, section]);
+
   // Wave 12 Fix 4: the role a signed-out /?role=<role> deep link
   // preselected (validated by roleFromQueryParam — only the four
   // real roles ever land here). Shown in the make-an-account modal
@@ -8490,6 +8523,29 @@ export default function Home() {
         open={welcomeOpen}
         onClose={() => setWelcomeOpen(false)}
         onGo={goToSection}
+        userId={user?.id ?? null}
+      />
+
+      {/* Wave 60 newsletter signup popup — new accounts, current
+          accounts, and signed-out visitors alike. Blocked while
+          any other popup/modal is open (one at a time, queued),
+          suppressed during test/focus sessions. Frequency rules
+          in lib/newsletter.ts. */}
+      <NewsletterPopup
+        userId={user?.id ?? null}
+        userEmail={user?.email ?? null}
+        sectionId={section}
+        blocked={
+          welcomeOpen ||
+          authOpen ||
+          showOnboardingWizard ||
+          preAuthWizardOpen ||
+          showFreeWelcomePopup ||
+          feedbackOpen ||
+          tutorOpen ||
+          menuOpen
+        }
+        suppressed={activeStudyMode !== null || resultView === "quiz" || loading}
       />
 
       {/* Free-plan welcome popup (Wave 30 Job B): Upgrade to

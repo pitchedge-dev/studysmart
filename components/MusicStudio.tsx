@@ -381,7 +381,15 @@ export default function MusicStudio({
         if (best === account && account) void saveMusicProfile(userId, account);
       } else {
         let skipped = false;
-        try { skipped = localStorage.getItem("studysmart-music-onboarding-skipped") === "1"; } catch { /* ignore */ }
+        try {
+          // Wave 60: skip is timestamped; re-offer after 30 days
+          // (legacy "1" = skipped long ago, one re-offer due).
+          const raw = localStorage.getItem("studysmart-music-onboarding-skipped");
+          if (raw && raw !== "1") {
+            const at = Date.parse(raw);
+            skipped = Number.isFinite(at) && Date.now() - at < 30 * 24 * 60 * 60 * 1000;
+          }
+        } catch { /* ignore */ }
         if (!skipped) setShowOnboarding(true);
       }
     });
@@ -396,7 +404,7 @@ export default function MusicStudio({
   }
   function handleOnboardingSkip() {
     setShowOnboarding(false);
-    try { localStorage.setItem("studysmart-music-onboarding-skipped", "1"); } catch { /* ignore */ }
+    try { localStorage.setItem("studysmart-music-onboarding-skipped", new Date().toISOString()); } catch { /* ignore */ }
   }
   const [part, setPart] = useState<MusicPart | "">("");
   const imageInputRef = useRef<HTMLInputElement>(null);

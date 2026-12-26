@@ -74,17 +74,59 @@ export function freeWelcomePopupKey(userId: string): string {
  *  A missing store reads as NOT seen (the onboarding skip
  *  precedent): a storage failure must never hide the popup
  *  forever — the session flag still hides it this visit. */
+/** Wave 60: dismissal is timestamped + counted. Re-show to
+ *  current Free accounts at most once per 30 days, max 3 shows
+ *  total (was once per account ever). Legacy "1" = one show long
+ *  ago, so current Free accounts get one re-offer. */
+export const FREE_WELCOME_REOFFER_DAYS = 30;
+export const FREE_WELCOME_MAX_SHOWS = 3;
+
+export type FreeWelcomeState = { count: number; lastAt: string | null };
+
+export function readFreeWelcomeState(
+  storage: OnboardingChoiceStorage | null,
+  userId: string | null | undefined,
+): FreeWelcomeState {
+  if (!storage || !userId) return { count: 0, lastAt: null };
+  try {
+    const raw = storage.getItem(freeWelcomePopupKey(userId));
+    if (!raw) return { count: 0, lastAt: null };
+    if (raw === "1") return { count: 1, lastAt: null };
+    const p = JSON.parse(raw) as Partial<FreeWelcomeState>;
+    return {
+      count: typeof p.count === "number" && p.count > 0 ? Math.floor(p.count) : 0,
+      lastAt: typeof p.lastAt === "string" ? p.lastAt : null,
+    };
+  } catch {
+    return { count: 0, lastAt: null };
+  }
+}
+
 export function hasSeenFreeWelcomePopup(
   storage: OnboardingChoiceStorage | null,
   userId: string | null | undefined,
 ): boolean {
   if (!userId) return true;
   if (!storage) return false;
-  try {
-    return storage.getItem(freeWelcomePopupKey(userId)) === "1";
-  } catch {
-    return false;
-  }
+  return readFreeWelcomeState(storage, userId).count > 0;
+}
+
+/** Gate input for app/page.tsx: true = treat as seen (suppress).
+ *  False when never shown, or a 30-day re-offer is due. */
+export function freeWelcomeSeenForGate(
+  storage: OnboardingChoiceStorage | null,
+  userId: string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!userId) return true;
+  if (!storage) return false;
+  const state = readFreeWelcomeState(storage, userId);
+  if (state.count === 0) return false;
+  if (state.count >= FREE_WELCOME_MAX_SHOWS) return true;
+  if (!state.lastAt) return false; // legacy: one re-offer due
+  const last = Date.parse(state.lastAt);
+  if (!Number.isFinite(last)) return false;
+  return now.getTime() - last < FREE_WELCOME_REOFFER_DAYS * 24 * 60 * 60 * 1000;
 }
 
 /** Remember the dismissal for this account on this device.
@@ -94,10 +136,15 @@ export function hasSeenFreeWelcomePopup(
 export function markFreeWelcomePopupSeen(
   storage: OnboardingChoiceStorage | null,
   userId: string | null | undefined,
+  now: Date = new Date(),
 ): void {
   if (!storage || !userId) return;
   try {
-    storage.setItem(freeWelcomePopupKey(userId), "1");
+    const state = readFreeWelcomeState(storage, userId);
+    storage.setItem(
+      freeWelcomePopupKey(userId),
+      JSON.stringify({ count: state.count + 1, lastAt: now.toISOString() }),
+    );
   } catch {
     // Private mode / full storage: the popup may show again next
     // visit — the session flag still hides it this visit.
