@@ -387,9 +387,10 @@ for (const code of Object.values(roleCodes)) {
   );
 }
 
-// --- Templates verbatim: code defaults == migrations 0033 + 0036 -----------
-// The owner-supplied Email 1/2/3 are locked word-for-word; the repo
-// defaults and the seeded outreach_templates rows must never drift.
+// --- Templates verbatim: code defaults == migration 0094 ------------------
+// Wave 67 (Dec 26): Aarav updated Emails 1/2/3 in the same voice with
+// new features woven in; repo defaults and the outreach_templates
+// rows seeded by 0094 must never drift.
 function sqlLiterals(file: string): string[] {
   const sql = readFileSync(join(process.cwd(), file), "utf8")
     .split("\n")
@@ -414,24 +415,14 @@ function sqlLiterals(file: string): string[] {
   }
   return literals;
 }
-// Wave 47: founder directive adds ONLY the 4-code block to each
-// email; stripping those lines must reproduce 0033/0036 verbatim.
-const stripCodeBlock = (body: string) => body.split("\n").filter((l) =>
-  !l.startsWith("Your school's 4 role codes") &&
-  !/^Your School's (Administration|Tech Department|Teacher|Student) Code:/.test(l))
-  .join("\n").replace(/\n{3,}/g, "\n\n");
 for (const t of DRIP_TEMPLATES)
   assert.ok(t.body.includes("{{StudentCode}}") &&
             t.body.includes("{{TeacherCode}}"));
-const step1Literals = sqlLiterals("supabase/migrations/0033_outreach_step1_template.sql");
-assert.deepEqual(step1Literals,
-  [DRIP_TEMPLATES[0].subject, stripCodeBlock(DRIP_TEMPLATES[0].body)]);
-const step23Literals = sqlLiterals("supabase/migrations/0036_outreach_templates_steps_2_3.sql");
-assert.deepEqual(step23Literals, [
-  DRIP_TEMPLATES[1].subject,
-  stripCodeBlock(DRIP_TEMPLATES[1].body),
-  DRIP_TEMPLATES[2].subject,
-  stripCodeBlock(DRIP_TEMPLATES[2].body),
+const v2Literals = sqlLiterals("supabase/migrations/0094_outreach_templates_v2.sql");
+assert.deepEqual(v2Literals, [
+  DRIP_TEMPLATES[0].subject, DRIP_TEMPLATES[0].body,
+  DRIP_TEMPLATES[1].subject, DRIP_TEMPLATES[1].body,
+  DRIP_TEMPLATES[2].subject, DRIP_TEMPLATES[2].body,
 ]);
 
 console.log("lib/outreachLaunch.test.ts: all assertions passed");

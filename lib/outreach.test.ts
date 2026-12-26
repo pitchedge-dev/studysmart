@@ -281,7 +281,7 @@ assert.ok(withVideo.body.includes("https://example.org/walkthrough.mp4"));
 assert.ok(!withVideo.body.includes("{{DemoVideoLine}}"));
 
 // ---------------------------------------------------------------------------
-// Step 1 is the founder's exact Email 1 (Dec 5): it renders clean
+// Step 1 is Email 1 (Dec 5, updated Dec 26 Wave 67): renders clean
 // for a sample Menlo contact, and the new aliases match the old tags.
 // ---------------------------------------------------------------------------
 const menloStep1 = renderDripTemplate(
@@ -512,9 +512,10 @@ assert.equal(
 );
 
 // ---------------------------------------------------------------------------
-// Steps 2 and 3 are the founder's exact Email 2 (Day 4 bump) and
-// Email 3 (Day 9 final follow-up), Dec 5, Wave 6: saved word-for-word
-// in DRIP_TEMPLATES and migration 0036. Rendered here for a sample
+// Steps 2 and 3 are Email 2 (Day 4 bump) and Email 3 (Day 9
+// final), Dec 5 Wave 6, updated Dec 26 Wave 67 in the same voice;
+// DRIP_TEMPLATES and migration 0094 carry the same text. Rendered
+// here for a sample
 // Menlo School contact (first name Test, VIP code MENLO-VIP30) —
 // zero unreplaced tags, every line verbatim, including the curly
 // apostrophes (I’d, don’t, I’ll) and the em-dashes.
@@ -548,9 +549,11 @@ assert.equal(
 
 Just floating this back up to the top of your inbox in case it got buried during a busy school week!
 
-As an 8th grader building StudySMART, I’d genuinely love for a few teachers at Menlo School to test it out completely free for 30 days—including our anti-cheat "Activate Study Mode" tab-lock, the drag-and-drop Assignment Builder, and Music Studio.
+As an 8th grader building StudySMART, I’d genuinely love for a few teachers at Menlo School to test it out completely free for 30 days—including our anti-cheat "Activate Study Mode" tab-lock, the drag-and-drop Assignment Builder, and Music Studio. Since I first wrote, Homework Help also got an AI Video mode where students talk a problem through face to face (hints first, never just the answer), and Battle Arena students now earn coins and spend them in a shop between questions.
 
 Whenever you have 2 minutes, you can watch the full walkthrough video here: https://example.com/demo-video
+
+Or skip the video and click through the teacher demo yourself, no sign-up: https://studysmart-tau.vercel.app/demo
 
 Or activate your school's free 30-day pilot right away at https://example.com/schools-partner using code: MENLO-VIP30
 
@@ -577,9 +580,11 @@ assert.equal(
 
 I’ll keep this super brief so I don’t crowd your inbox—this will be my last note!
 
-One quick thing I forgot to mention: because StudySMART replaces separate tools for core academics (math, science, languages, essays) AND performing arts (band, orchestra, and choir in Music Studio), your Academic Dean and Performing Arts Chair can split the $299/month Founding Schools rate ($149.50/mo each) for unlimited building-wide access.
+One quick thing I forgot to mention: because StudySMART replaces separate tools for core academics (math, science, languages, essays) AND performing arts (band, orchestra, and choir in Music Studio), your Academic Dean and Performing Arts Chair can split the $299/month Founding Schools rate ($149.50/mo each) for unlimited building-wide access. Parents also get a short weekly report on what their kid studied, which tends to be the part families mention first.
 
 Your free 30-day pilot code (MENLO-VIP30) is still active whenever a few teachers at Menlo School want to give it a test run: https://example.com/schools-partner
+
+And if a minute is all you have, the teacher demo needs no sign-up: https://studysmart-tau.vercel.app/demo
 
 Thanks again for everything you do for your students!
 
@@ -590,6 +595,20 @@ Aarav Khanna
 assert.ok(menloStep3.body.includes("I’ll keep this super brief so I don’t crowd your inbox—this will be my last note!"));
 assert.ok(menloStep3.body.includes("($149.50/mo each) for unlimited building-wide access."));
 assert.ok(menloStep3.body.includes("Your free 30-day pilot code (MENLO-VIP30) is still active"));
+
+// Wave 67: all 3 steps render zero unreplaced tags for a sample
+// contact WITH role codes, and carry the new-feature lines.
+for (const t of DRIP_TEMPLATES) {
+  const r = renderDripTemplate(t, {
+    ...menloSample,
+    roleCodes: { admin: "ADM-MENLO-2345", tech: "TECH-MENLO-2345", teacher: "TCH-MENLO-2345", student: "STU-MENLO-2345" },
+  }, menloSampleOpts);
+  assert.ok(!/\{\{[^}]+\}\}/.test(r.subject + r.body), `step ${t.step} must have no unreplaced tags`);
+  assert.ok(r.body.includes("studysmart-tau.vercel.app/demo"), `step ${t.step} mentions the no-sign-up demo`);
+}
+assert.ok(DRIP_TEMPLATES[0].body.includes("AI Video"));
+assert.ok(DRIP_TEMPLATES[0].body.includes("Your Path"));
+assert.ok(DRIP_TEMPLATES[0].body.includes("What's New"));
 
 // Auto-stop guard (Wave 6): a replied / pilot-activated / paid
 // contact NEVER gets step 2 or 3 — the remaining follow-ups are
