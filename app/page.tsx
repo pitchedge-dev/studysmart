@@ -400,6 +400,7 @@ import { CallParentButton, useFamilyStatus } from "@/components/FamilyCall";
 import { hiddenSectionsForPermissions } from "@/lib/familyPortal";
 import VideoResearchHub from "@/components/VideoResearchHub";
 import PetSection from "@/components/PetSection";
+import MascotWidget from "@/components/MascotWidget";
 import PetChoiceModal from "@/components/PetChoiceModal";
 import { isPetMaxed } from "@/lib/petHabitat";
 import Avatar from "@/components/Avatar";

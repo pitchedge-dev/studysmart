@@ -109,7 +109,8 @@ export type SectionId =
   | "friends"
   | "achievements"
   | "pricing"
-  | "tasks";
+  | "tasks"
+  | "pet";
 
 export type ArenaSetup = {
   mode?: "1 Player" | "2 Player Local" | "Multiplayer";
@@ -292,7 +293,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: "homework-ask", label: "AI Tutor — Ask a question", icon: NotebookPen, subheading: "Tutor, calculator & pet", section: "homework" },
       { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Tutor, calculator & pet", action: "open-calculator" },
-      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "Tutor, calculator & pet", action: "open-pet" },
+      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "Tutor, calculator & pet", section: "pet" },
       { key: "homework-calculator", label: "Graphing Calculator (Homework)", icon: Calculator, subheading: "Ask", section: "homework", homeworkTool: "calculator" },
       { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Write", section: "homework", homeworkTool: "roast-essay" },
       { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Write", section: "homework", homeworkTool: "thesis" },
