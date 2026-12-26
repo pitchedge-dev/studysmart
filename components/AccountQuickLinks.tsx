@@ -15,7 +15,7 @@ export default function AccountQuickLinks({ onClose, hasClassroom }: {
   const scrollTo = (id: string) =>
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   const tiles = [
-    { label: "My pet", desc: "Habitat & streak", icon: PawPrint, run: () => { onClose(); window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 120); } },
+    { label: "My pet", desc: "Habitat & streak", icon: PawPrint, run: () => { onClose(); window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 200); } },
     { label: "Calculator", desc: "Graphing & scientific", icon: Calculator, run: () => { onClose(); window.setTimeout(() => window.dispatchEvent(new Event("calculator-open")), 120); } },
     { label: "Talk to the founder", desc: "Fans & feedback", icon: Heart, run: () => { window.location.href = "/founder"; } },
     hasClassroom

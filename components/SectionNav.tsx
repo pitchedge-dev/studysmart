@@ -187,7 +187,7 @@ export default function SectionNav({
     }
     if (item.action === "open-pet") {
       goToSection("generate");
-      window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 350);
+      window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350);
       return;
     }
     if (item.action === "open-calculator") {
