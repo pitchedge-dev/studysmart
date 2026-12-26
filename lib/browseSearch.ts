@@ -23,8 +23,9 @@
  *   which counts real favorite rows for public guides.
  *
  * Honesty rules applied here:
- * - Subject is derived ONLY from the stored classification
- *   (guide.topicType) and the owner-typed course label. No match =
+ * - Subject comes from the stored subject_tag first (backfilled on
+ *   every row Dec 26), then the owner-typed course label, then the
+ *   stored classification (guide.topicType). No match =
  *   no subject (null): the item shows no subject badge and is
  *   excluded by a subject filter rather than guessed into one.
  * - Level comes from the stored education_level. "AP / Honors" has
@@ -70,7 +71,8 @@ export type BrowseSubjectId =
   | "english"
   | "foreign-languages"
   | "computer-science"
-  | "music-arts";
+  | "music-arts"
+  | "test-prep";
 
 export const BROWSE_SUBJECTS: Array<{ id: BrowseSubjectId; label: string }> = [
   { id: "math", label: "Math" },
@@ -80,6 +82,7 @@ export const BROWSE_SUBJECTS: Array<{ id: BrowseSubjectId; label: string }> = [
   { id: "foreign-languages", label: "Foreign Languages" },
   { id: "computer-science", label: "Computer Science" },
   { id: "music-arts", label: "Music & Arts" },
+  { id: "test-prep", label: "Test Prep / SSAT" },
 ];
 
 export type BrowseLevelId =
@@ -249,6 +252,8 @@ const SUBJECT_KEYWORDS: Array<[BrowseSubjectId, string[]]> = [
       "korean",
       "arabic",
       "foreign language",
+      "foreign languages",
+      "languages",
       "language",
     ],
   ],
@@ -314,6 +319,10 @@ const SUBJECT_KEYWORDS: Array<[BrowseSubjectId, string[]]> = [
       "choir",
       "band",
     ],
+  ],
+  [
+    "test-prep",
+    ["test prep", "ssat", "sat prep", "act prep", "isee"],
   ],
 ];
 

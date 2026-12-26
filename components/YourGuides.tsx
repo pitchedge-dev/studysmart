@@ -47,7 +47,7 @@ import {
   renameCourseGuides,
   sendGuideToFriend,
   setGuideCourse,
-  setGuidePublic,
+  setGuidePublicChecked,
   updateGuideContent,
   type AppUser,
   type FavoriteRow,
@@ -481,15 +481,19 @@ export default function YourGuides({
   async function setRowPublic(row: StudyGuideRow, makePublic: boolean) {
     if (publishingId) return;
     setPublishingId(row.id);
-    const ok = await setGuidePublic(row.id, makePublic);
+    const result = await setGuidePublicChecked(row.id, makePublic);
     setPublishingId(null);
-    if (!ok) {
-      setNotice("Couldn't change that — please try again.");
+    if (!result.ok) {
+      setNotice(
+        result.reasons.length > 0
+          ? `Not published yet: ${result.reasons.join(" ")}`
+          : "Couldn't change that — please try again."
+      );
       return;
     }
     setNotice(
       makePublic
-        ? "Published ✓ — it now appears in Browse."
+        ? "Published ✓ — it is now in the public Browse library, where anyone on Google can find it. Unpublish anytime."
         : "Unpublished — it is private again."
     );
     refresh();
@@ -673,9 +677,9 @@ export default function YourGuides({
         </p>
         {notice && <p className="feedback-neutral mt-3">{notice}</p>}
         <p className="mt-2 text-xs leading-relaxed text-ink-400">
-          Publishing makes a guide or game public — anyone can view it in
-          Browse. Don&apos;t publish anything with personal information in
-          it.
+          Publishing puts a guide or game in the public Browse library —
+          anyone on Google can find and read it. Only publish work with no
+          personal information in it. You can unpublish anytime.
         </p>
         {loading && (
           <p className="mt-4 flex items-center gap-2 text-sm text-ink-400">
