@@ -91,7 +91,7 @@ const DESTINATIONS: Array<{
   },
   {
     id: "homework",
-    label: "Hint-Only Homework Helper",
+    label: "AI Text Assistance (hint-only)",
     detail: "Hints about this text — never the answer",
     icon: Lightbulb,
   },

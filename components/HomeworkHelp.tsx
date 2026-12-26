@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Bot,
+  ArrowUp,
   Calculator as CalculatorIcon,
   Camera,
   ChevronDown,
@@ -16,7 +16,7 @@ import {
   Paperclip,
   PenLine,
   RotateCcw,
-  Send,
+  Sparkles,
   Wrench,
   X,
 } from "lucide-react";
@@ -179,6 +179,9 @@ export default function HomeworkHelp({
   /** Graphing & Scientific Calculator sub-tool (Batch 4, B7.1) —
    *  a full-screen split-view workspace under the helper. */
   const [showCalculator, setShowCalculator] = useState(false);
+  /** Wave 56 — sketchpad is a drawer over the chat, so the chat
+   *  and composer always fit the screen. */
+  const [showSketch, setShowSketch] = useState(false);
   /** Graph inserted from the calculator's Graphing tab ("Insert
    *  graph into scratchpad / lab report") — shown below the
    *  calculator so the student can save it into their work. */
@@ -502,77 +505,65 @@ export default function HomeworkHelp({
       ? snippetImportText(studyGuide)
       : null;
 
+  const starters = [
+    "I don't know where to start",
+    "Check my first step",
+    "Give me one hint",
+  ];
+
   return (
-    <div className="animate-fade-up">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-extrabold tracking-tight sm:text-2xl">
-            Homework Help
-          </h2>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-500">
-            Paste your homework question — or snap a photo of it — work
-            it out on the sketchpad, and the helper will guide you to
-            the answer, explaining the idea behind it, one hint at a
-            time.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setShowTools((v) => !v)}
-            className="btn-secondary"
-            aria-expanded={showTools}
-          >
-            <Wrench className="h-4 w-4" /> {showTools ? "Hide sub-tools" : "Sub-tools — mnemonics, citations, essay, code…"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowCalculator((v) => !v)}
-            className="btn-secondary"
-            aria-expanded={showCalculator}
-          >
-            <CalculatorIcon className="h-4 w-4" /> {showCalculator ? "Hide calculator" : "Graphing & Scientific Calculator"}
-          </button>
-          <button
-            type="button"
-            onClick={newProblem}
-            className="btn-secondary"
-          >
-            <RotateCcw className="h-4 w-4" /> New problem
-          </button>
-        </div>
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-[1.75rem] border border-ink-200/80 bg-white shadow-card dark:border-ink-700 dark:bg-ink-800">
+      {/* Toolbar — one slim row, never a stack of banners. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ink-100 px-4 py-2.5 dark:border-ink-700 sm:px-5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1.5 text-xs font-bold text-brand-700 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/60 dark:text-brand-200 dark:ring-brand-900">
+          <Lightbulb className="h-3.5 w-3.5" />
+          {strictHintOnly
+            ? "Strict hint-only (set by your parent)"
+            : "Hint-first — I won't just give you the answer"}
+        </span>
+        <span className="flex-1" />
+        <button
+          type="button"
+          onClick={() => setShowSketch((v) => !v)}
+          aria-expanded={showSketch}
+          className="btn-secondary px-3 py-2 text-xs"
+        >
+          <PenLine className="h-4 w-4" />
+          <span className="hidden sm:inline">Sketchpad</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowTools((v) => !v)}
+          aria-expanded={showTools}
+          className="btn-secondary px-3 py-2 text-xs"
+        >
+          <Wrench className="h-4 w-4" />
+          <span className="hidden sm:inline">Tools</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowCalculator((v) => !v)}
+          aria-expanded={showCalculator}
+          className="btn-secondary px-3 py-2 text-xs"
+        >
+          <CalculatorIcon className="h-4 w-4" />
+          <span className="hidden sm:inline">Calculator</span>
+        </button>
+        <button type="button" onClick={newProblem} className="btn-secondary px-3 py-2 text-xs">
+          <RotateCcw className="h-4 w-4" />
+          <span className="hidden sm:inline">New problem</span>
+        </button>
       </div>
 
-      <div className="mt-4 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
-        <Lightbulb className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
-        <p>
-          <span className="font-bold">
-            {strictHintOnly
-              ? "Strict hint-only is on (set by your parent) — hints only, never the final answer."
-              : "I won't just give you the answer."}
-          </span>{" "}
-          I&apos;ll ask what you&apos;ve tried, explain the principle the
-          problem turns on, and give you one hint at a time — so you
-          understand it and can do the next one yourself.
-        </p>
-      </div>
-
-      {/* Wave 31 Job E — imported-context banner: the helper's
-          studyGuide used to be invisible context (sent to /api/chat
-          only), so the Dec 10 re-test saw an empty question box with
-          no sign the import had arrived — and a hint answer was
-          indistinguishable from general knowledge. When the context
-          came from /import, SHOW it: the article title + source
-          link and the text itself (a snippet, expandable to the
-          full text), so the student can see what the helper is
-          working from before asking anything. A saved guide's
-          context shows no banner (unchanged). */}
+      {/* Imported context (Wave 31 Job E) — shown, compact, and
+          expandable, so the student can see what the helper is
+          working from. A saved guide's context shows no banner. */}
       {studyGuide && studyGuide.trim() && importedFrom && (
         <div
           data-imported-context-banner
-          className="mt-4 rounded-2xl border border-brand-200 bg-brand-50/70 p-4 text-sm leading-relaxed text-ink-800 dark:border-brand-900/50 dark:bg-brand-950/40 dark:text-ink-100"
+          className="shrink-0 border-b border-brand-100 bg-brand-50/70 px-4 py-3 text-sm leading-relaxed text-ink-800 dark:border-brand-900/50 dark:bg-brand-950/40 dark:text-ink-100 sm:px-5"
         >
-          <div className="flex items-start gap-3">
+          <div className="mx-auto flex max-w-3xl items-start gap-3">
             <Globe className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
             <div className="min-w-0 flex-1">
               <p className="font-bold">
@@ -593,11 +584,11 @@ export default function HomeworkHelp({
                   Pasted text — no source page.
                 </p>
               )}
-              <p className="mt-1 text-ink-600 dark:text-ink-200">
-                This text is the helper&apos;s context — ask about it
-                and I&apos;ll give hints from it, not just the answer.
-              </p>
-              <p className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl bg-white/70 px-3 py-2 text-ink-700 ring-1 ring-inset ring-brand-100 dark:bg-ink-800 dark:text-ink-100 dark:ring-ink-700">
+              <p
+                className={`mt-2 whitespace-pre-wrap rounded-xl bg-white/70 px-3 py-2 text-ink-700 ring-1 ring-inset ring-brand-100 dark:bg-ink-800 dark:text-ink-100 dark:ring-ink-700 ${
+                  showFullImport ? "max-h-40 overflow-y-auto" : "line-clamp-2"
+                }`}
+              >
                 {showFullImport || !importPreview?.truncated
                   ? studyGuide.trim()
                   : importPreview.snippet}
@@ -614,9 +605,8 @@ export default function HomeworkHelp({
                     </>
                   ) : (
                     <>
-                      <ChevronDown className="h-3.5 w-3.5" /> Show full
-                      text ({studyGuide.trim().length.toLocaleString()}{" "}
-                      characters)
+                      <ChevronDown className="h-3.5 w-3.5" /> Show full text (
+                      {studyGuide.trim().length.toLocaleString()} characters)
                     </>
                   )}
                 </button>
@@ -626,302 +616,404 @@ export default function HomeworkHelp({
         </div>
       )}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        {/* Chat — hint-first helper */}
-        <div className="card flex min-h-[480px] flex-col overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-ink-100 bg-gradient-to-r from-brand-50 to-white px-4 py-3 dark:border-ink-700 dark:from-ink-800 dark:to-ink-800">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow">
-              <Bot className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h3 className="text-base font-semibold">Homework Helper</h3>
-              <p className="truncate text-xs font-medium text-ink-400">
-                Hints and explanations — not just answers
+      {/* Transcript — the only part that scrolls. */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <div className="mx-auto max-w-3xl">
+          {messages.length === 0 && (
+            <div className="flex flex-col items-center pt-6 text-center sm:pt-14">
+              <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white shadow-glow">
+                <Sparkles className="h-7 w-7" />
+              </span>
+              <h3 className="mt-5 text-2xl font-extrabold tracking-tight text-ink-900 dark:text-white sm:text-3xl">
+                What are you working on?
+              </h3>
+              <p className="mt-2 max-w-md text-sm leading-relaxed text-ink-500">
+                Paste your homework question below — or attach a photo of
+                it — and tell me what you&apos;ve tried so far, even if
+                it&apos;s just your first idea. I&apos;ll explain the idea
+                behind it, then give you one hint at a time.
               </p>
-            </div>
-          </div>
-
-          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
-            {messages.length === 0 && (
-              <div className="rounded-xl bg-brand-50/70 p-4 text-sm leading-relaxed text-ink-600 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/50 dark:text-ink-200">
-                Paste your homework question below — or attach a photo
-                of it — and tell me what you&apos;ve tried so far, even
-                if it&apos;s just your first idea. I&apos;ll start from
-                the principle behind it, then give you one hint at a
-                time while you work it out on the sketchpad.
+              <div className="mt-6 flex flex-wrap justify-center gap-2">
+                {starters.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    disabled={hintsBlocked || loading}
+                    onClick={() => void sendMessage(s, [])}
+                    className="rounded-full border border-ink-200 bg-white px-4 py-2 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:text-brand-700 disabled:opacity-50 dark:border-ink-600 dark:bg-ink-700 dark:text-ink-100"
+                  >
+                    {s}
+                  </button>
+                ))}
               </div>
-            )}
-            {messages.map((m, i) => (
-              <div
-                key={i}
-                className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap ${
-                  m.role === "user"
-                    ? "ml-auto bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
-                    : "bg-ink-100 text-ink-800 dark:bg-ink-700 dark:text-ink-100"
-                }`}
-              >
-                {m.attachments && m.attachments.length > 0 && (
-                  <span className="mb-2 flex flex-wrap gap-2">
-                    {m.attachments.map((a, j) => (
-                      <span
-                        key={j}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-white/20 px-2 py-1 text-xs font-medium"
-                      >
-                        {a.kind === "image" && a.thumb ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={a.thumb}
-                            alt={a.name}
-                            className="h-8 w-8 rounded object-cover"
-                          />
-                        ) : (
-                          <Paperclip className="h-3.5 w-3.5" />
-                        )}
-                        <span className="max-w-[140px] truncate">{a.name}</span>
+            </div>
+          )}
+
+          <div className="space-y-6">
+            {messages.map((m, i) =>
+              m.role === "user" ? (
+                <div key={i} className="flex justify-end">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-3xl rounded-br-lg bg-ink-100 px-4 py-3 text-[15px] leading-relaxed text-ink-900 dark:bg-ink-700 dark:text-white sm:max-w-[75%]">
+                    {m.attachments && m.attachments.length > 0 && (
+                      <span className="mb-2 flex flex-wrap gap-2">
+                        {m.attachments.map((a, j) => (
+                          <span
+                            key={j}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-white/70 px-2 py-1 text-xs font-medium dark:bg-ink-800"
+                          >
+                            {a.kind === "image" && a.thumb ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={a.thumb}
+                                alt={a.name}
+                                className="h-8 w-8 rounded object-cover"
+                              />
+                            ) : (
+                              <Paperclip className="h-3.5 w-3.5" />
+                            )}
+                            <span className="max-w-[140px] truncate">{a.name}</span>
+                          </span>
+                        ))}
                       </span>
+                    )}
+                    <MathText text={m.content} />
+                  </div>
+                </div>
+              ) : (
+                <div key={i} className="flex gap-3">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white shadow-glow">
+                    <Sparkles className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1 whitespace-pre-wrap pt-1 text-[15px] leading-relaxed text-ink-800 dark:text-ink-100">
+                    <MathText text={m.content} />
+                    {m.cached ? (
+                      <div className="mt-1 text-[11px] font-medium text-ink-400">
+                        Cached answer — asked before
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )
+            )}
+            {loading && (
+              <div className="flex items-center gap-3" role="status">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white">
+                  <Sparkles className="h-4 w-4" />
+                </span>
+                <span className="flex items-center gap-2 text-sm font-medium text-ink-400">
+                  <span className="flex gap-1" aria-hidden>
+                    {[0, 1, 2].map((d) => (
+                      <span
+                        key={d}
+                        className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand-400"
+                        style={{ animationDelay: `${d * 180}ms` }}
+                      />
                     ))}
                   </span>
-                )}
-                {/* Wave 33 Job E — messages render through MathText:
-                    the models answer in raw LaTeX ("$5 \times 5$",
-                    "\9 \times 6") and the app has no maths renderer,
-                    so a plain {m.content} showed the raw LaTeX. The
-                    maths now reads formatted ("5 × 5", "9 × 6"). */}
-                <MathText text={m.content} />
-                {m.role === "assistant" && m.cached ? (
-                  <div className="mt-1 text-[11px] opacity-60">
-                    Cached answer — asked before
-                  </div>
-                ) : null}
-              </div>
-            ))}
-            {loading && (
-              <div className="flex items-center gap-2 text-sm font-medium text-ink-400">
-                <Loader2 className="h-4 w-4 animate-spin" />{" "}
-                {retrying ? "No answer yet — trying again…" : "Thinking…"}
+                  {retrying ? "No answer yet — trying again…" : "Thinking…"}
+                </span>
               </div>
             )}
             {error && (
-              <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
                 {error}
               </div>
             )}
             <div ref={bottomRef} />
           </div>
+        </div>
+      </div>
 
-          <div className="border-t border-ink-100 bg-white p-3 dark:border-ink-700 dark:bg-ink-800">
-            {pending.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-2">
-                {pending.map((a, i) => (
-                  <span
-                    key={i}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-ink-100 px-2 py-1 text-xs font-medium text-ink-700 dark:bg-ink-700 dark:text-ink-100"
-                  >
-                    {a.kind === "image" && a.dataUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={a.dataUrl}
-                        alt={a.name}
-                        className="h-10 w-10 rounded object-cover"
-                      />
-                    ) : (
-                      <Paperclip className="h-3.5 w-3.5" />
-                    )}
-                    <span className="max-w-[140px] truncate">{a.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => removePending(i)}
-                      aria-label={`Remove ${a.name}`}
-                      className="rounded p-0.5 hover:bg-ink-200 dark:hover:bg-ink-600"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            <UploadProgressBar progress={uploadProgress} />
-            <ExtractionProgressBar progress={extractionProgress} />
-            <StagedImagesSummary
-              images={pending
-                .filter((a) => a.kind === "image" && a.dataUrl)
-                .map((a) => ({ dataUrl: a.dataUrl as string }))}
-            />
-            {imageIncludedNote && (
-              <p className="mt-1 text-xs font-semibold text-ink-600" role="status">
-                {imageIncludedNote}
-              </p>
-            )}
-            {attachError && (
-              <div className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-                {attachError}
-              </div>
-            )}
-            <div className="flex gap-2">
-              <div className="relative self-end">
-                <button
-                  type="button"
-                  onClick={() => setAttachMenuOpen((v) => !v)}
-                  disabled={loading}
-                  aria-label="Attach a photo or file"
-                  aria-expanded={attachMenuOpen}
-                  className="btn-secondary px-3 py-3"
+      {/* Composer — pinned, always on screen. */}
+      <div className="shrink-0 px-4 pb-4 pt-1 sm:px-6">
+        <div className="mx-auto max-w-3xl">
+          {pending.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {pending.map((a, i) => (
+                <span
+                  key={i}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-ink-100 px-2 py-1 text-xs font-medium text-ink-700 dark:bg-ink-700 dark:text-ink-100"
                 >
-                  <Paperclip className="h-4 w-4" />
-                </button>
-                {attachMenuOpen && (
-                  <div className="absolute bottom-full left-0 z-10 mb-2 w-64 overflow-hidden rounded-xl border border-ink-100 bg-white shadow-lg dark:border-ink-700 dark:bg-ink-800">
-                    <button
-                      type="button"
-                      onClick={() => imageInputRef.current?.click()}
-                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
-                    >
-                      <ImagePlus className="h-4 w-4 shrink-0" /> Upload
-                      images (100+ OK)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => cameraInputRef.current?.click()}
-                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
-                    >
-                      <Camera className="h-4 w-4 shrink-0" /> Take a photo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
-                    >
-                      <FileUp className="h-4 w-4 shrink-0" /> Upload a file
-                      (.txt, .md, .pdf)
-                    </button>
-                    <p className="border-t border-ink-100 px-3 py-2 text-xs text-ink-400 dark:border-ink-700">
-                      100+ photos welcome — every one is read and used.
-                      Photos are compressed before sending and never stored.
-                    </p>
-                  </div>
-                )}
-              </div>
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void send();
-                  }
-                }}
-                rows={3}
-                disabled={hintsBlocked}
-                placeholder={hintsBlocked ? "Hints are blocked during Study Mode — work it out on the sketchpad." : "Paste your homework question here… (Enter to send, Shift+Enter for a new line)"}
-                className="input min-w-0 flex-1 resize-none"
-              />
+                  {a.kind === "image" && a.dataUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={a.dataUrl}
+                      alt={a.name}
+                      className="h-10 w-10 rounded-lg object-cover"
+                    />
+                  ) : (
+                    <Paperclip className="h-3.5 w-3.5" />
+                  )}
+                  <span className="max-w-[140px] truncate">{a.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => removePending(i)}
+                    aria-label={`Remove ${a.name}`}
+                    className="rounded p-0.5 hover:bg-ink-200 dark:hover:bg-ink-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <UploadProgressBar progress={uploadProgress} />
+          <ExtractionProgressBar progress={extractionProgress} />
+          <StagedImagesSummary
+            images={pending
+              .filter((a) => a.kind === "image" && a.dataUrl)
+              .map((a) => ({ dataUrl: a.dataUrl as string }))}
+          />
+          {imageIncludedNote && (
+            <p className="mt-1 text-xs font-semibold text-ink-600" role="status">
+              {imageIncludedNote}
+            </p>
+          )}
+          {attachError && (
+            <div className="mb-2 rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
+              {attachError}
+            </div>
+          )}
+          <div className="flex items-end gap-1.5 rounded-[1.75rem] border border-ink-200 bg-white p-1.5 shadow-lift transition focus-within:border-brand-300 focus-within:ring-4 focus-within:ring-brand-500/10 dark:border-ink-600 dark:bg-ink-700">
+            <div className="relative shrink-0">
               <button
                 type="button"
-                onClick={send}
-                disabled={hintsBlocked || loading || (!input.trim() && pending.length === 0)}
-                aria-label="Send to the homework helper"
-                className="btn-primary self-end px-4 py-3"
+                onClick={() => setAttachMenuOpen((v) => !v)}
+                disabled={loading}
+                aria-label="Attach a photo or file"
+                aria-expanded={attachMenuOpen}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-ink-500 transition hover:bg-ink-100 hover:text-ink-800 disabled:opacity-50 dark:hover:bg-ink-600 dark:hover:text-white"
               >
-                <Send className="h-4 w-4" />
+                <Paperclip className="h-5 w-5" />
               </button>
+              {attachMenuOpen && (
+                <div className="absolute bottom-full left-0 z-30 mb-2 w-64 overflow-hidden rounded-2xl border border-ink-100 bg-white shadow-lift dark:border-ink-600 dark:bg-ink-800">
+                  <button
+                    type="button"
+                    onClick={() => imageInputRef.current?.click()}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
+                  >
+                    <ImagePlus className="h-4 w-4 shrink-0" /> Upload images
+                    (100+ OK)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cameraInputRef.current?.click()}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
+                  >
+                    <Camera className="h-4 w-4 shrink-0" /> Take a photo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm hover:bg-ink-50 dark:hover:bg-ink-700"
+                  >
+                    <FileUp className="h-4 w-4 shrink-0" /> Upload a file
+                    (.txt, .md, .pdf)
+                  </button>
+                  <p className="border-t border-ink-100 px-3 py-2 text-xs text-ink-400 dark:border-ink-700">
+                    100+ photos welcome — every one is read and used. Photos
+                    are compressed before sending and never stored.
+                  </p>
+                </div>
+              )}
             </div>
-            {hintsBlocked && (
-              <p className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
-                Hints are blocked during Study Mode (your teacher turned them off). Work it out on the sketchpad — the helper unlocks when Study Mode ends.
-              </p>
-            )}
-            {/* Hidden pickers: images, camera (opens the camera on a
-                phone, behaves like the image picker on a computer),
-                and text/PDF files. */}
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              aria-hidden="true"
-              tabIndex={-1}
-              onChange={(e) => {
-                void onPickFiles(e.target.files);
-                e.target.value = "";
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void send();
+                }
               }}
+              rows={1}
+              disabled={hintsBlocked}
+              placeholder={
+                hintsBlocked
+                  ? "Hints are blocked during Study Mode — use the sketchpad."
+                  : "Ask about your homework…"
+              }
+              aria-label="Ask about your homework"
+              className="max-h-32 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-relaxed text-ink-900 outline-none placeholder:text-ink-400 dark:text-white"
             />
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="hidden"
-              aria-hidden="true"
-              tabIndex={-1}
-              onChange={(e) => {
-                void onPickFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".txt,.md,.pdf"
-              multiple
-              className="hidden"
-              aria-hidden="true"
-              tabIndex={-1}
-              onChange={(e) => {
-                void onPickFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
+            <button
+              type="button"
+              onClick={send}
+              disabled={
+                hintsBlocked ||
+                loading ||
+                (!input.trim() && pending.length === 0)
+              }
+              aria-label="Send to AI Text Assistance"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white shadow-glow transition hover:brightness-110 active:scale-95 disabled:opacity-40 disabled:shadow-none"
+            >
+              {loading ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <ArrowUp className="h-5 w-5" strokeWidth={2.5} />
+              )}
+            </button>
           </div>
+          <p className="mt-2 text-center text-xs font-medium text-ink-400">
+            {hintsBlocked
+              ? "Hints are blocked during Study Mode (your teacher turned them off). Work it out on the sketchpad — help unlocks when Study Mode ends."
+              : "Attachments are never stored · Enter to send"}
+          </p>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              void onPickFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              void onPickFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".txt,.md,.pdf"
+            multiple
+            className="hidden"
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              void onPickFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
         </div>
+      </div>
 
-        {/* Sketchpad — work the problem out right here */}
-        <div>
+      {/* Drawers — sketchpad / tools / calculator slide over the
+          chat instead of pushing it off the screen. */}
+      {showSketch && (
+        <div className="absolute inset-y-0 right-0 z-40 flex w-full flex-col overflow-y-auto border-l border-ink-100 bg-white p-4 shadow-lift dark:border-ink-700 dark:bg-ink-800 sm:w-[430px] sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 className="text-base font-extrabold tracking-tight">Sketchpad</h3>
+            <button
+              type="button"
+              onClick={() => setShowSketch(false)}
+              aria-label="Close sketchpad"
+              className="btn-secondary px-2.5 py-2"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
           <Sketchpad storageKey={HOMEWORK_SKETCH_KEY} resetKey={sketchResetKey} />
-          <p className="mt-2 flex items-start gap-2 text-xs leading-relaxed text-ink-400">
+          <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-ink-400">
             <Eraser className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             Your sketch is saved in this browser, so it&apos;s still here if
             you leave and come back. &ldquo;New problem&rdquo; clears it.
           </p>
           <button
             type="button"
-            onClick={() => { setActiveTool("scratchpad"); setShowTools(true); }}
-            className="btn-secondary btn-sm mt-2"
+            onClick={() => {
+              setActiveTool("scratchpad");
+              setShowSketch(false);
+              setShowTools(true);
+            }}
+            className="btn-secondary mt-3 px-3 py-2 text-xs self-start"
           >
             <PenLine className="h-4 w-4" /> Check my working, line by line
           </button>
         </div>
-      </div>
+      )}
 
       {showTools && (
-        <div className="card mt-4 p-4 sm:p-5">
-          <h3 className="text-base font-bold">Homework Sub-tools</h3>
-          <p className="mt-1 text-sm text-ink-500">
-            Twelve tools that work from what you supply — memory tricks, citations, line-by-line working checks, essay critique, thesis outlines, code hints, roleplay, lab graphs, source decoding, unit conversion, and the graphing calculator.
+        <div className="absolute inset-y-0 right-0 z-40 flex w-full flex-col overflow-y-auto border-l border-ink-100 bg-white p-4 shadow-lift dark:border-ink-700 dark:bg-ink-800 sm:w-[580px] sm:p-5">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <h3 className="text-base font-extrabold tracking-tight">
+              Homework Tools
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowTools(false)}
+              aria-label="Close homework tools"
+              className="btn-secondary px-2.5 py-2"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <p className="text-sm text-ink-500">
+            Twelve tools that work from what you supply — memory tricks,
+            citations, line-by-line working checks, essay critique, thesis
+            outlines, code hints, roleplay, lab graphs, source decoding,
+            unit conversion, and the graphing calculator.
           </p>
           <div className="mt-4">
-            <HomeworkSubTools studyGuide={studyGuide} initialTool={activeTool} ageTier={ageTier} />
+            <HomeworkSubTools
+              studyGuide={studyGuide}
+              initialTool={activeTool}
+              ageTier={ageTier}
+            />
           </div>
         </div>
       )}
 
       {showCalculator && (
-        <div className="card mt-4 p-4 sm:p-5">
-          <h3 className="text-base font-bold">Graphing &amp; Scientific Calculator</h3>
-          <p className="mt-1 text-sm text-ink-500">
-            Graph up to 4 equations, solve quadratics and systems, run stats, or look up a formula — every answer is really computed.
+        <div className="absolute inset-y-0 right-0 z-40 flex w-full flex-col overflow-y-auto border-l border-ink-100 bg-white p-4 shadow-lift dark:border-ink-700 dark:bg-ink-800 sm:w-[640px] sm:p-5">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <h3 className="text-base font-extrabold tracking-tight">
+              Graphing &amp; Scientific Calculator
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowCalculator(false)}
+              aria-label="Close calculator"
+              className="btn-secondary px-2.5 py-2"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <p className="text-sm text-ink-500">
+            Graph up to 4 equations, solve quadratics and systems, run
+            stats, or look up a formula — every answer is really computed.
           </p>
           <div className="mt-4">
             <Calculator onInsertGraph={setInsertedGraph} />
           </div>
           {insertedGraph && (
-            <div className="mt-4 rounded-2xl border border-ink-200 p-4">
+            <div className="mt-4 rounded-2xl border border-ink-200 p-4 dark:border-ink-600">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-bold">Graph inserted from the calculator</p>
-                <button type="button" onClick={() => setInsertedGraph(null)} className="btn-secondary btn-sm">Remove</button>
+                <p className="text-sm font-bold">
+                  Graph inserted from the calculator
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setInsertedGraph(null)}
+                  className="btn-secondary px-3 py-2 text-xs"
+                >
+                  Remove
+                </button>
               </div>
-              <img src={insertedGraph} alt="Graph inserted from the calculator" className="mt-2 w-full rounded-xl border border-ink-200" />
-              <p className="mt-2 text-xs text-ink-500">Right-click / long-press the image to save it into your lab report or scratchpad work.</p>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={insertedGraph}
+                alt="Graph inserted from the calculator"
+                className="mt-2 w-full rounded-xl border border-ink-200 dark:border-ink-600"
+              />
+              <p className="mt-2 text-xs text-ink-500">
+                Right-click / long-press the image to save it into your lab
+                report or scratchpad work.
+              </p>
             </div>
           )}
         </div>
