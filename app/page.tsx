@@ -379,7 +379,8 @@ import {
 import type { PanicFact } from "@/lib/panic";
 import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
-import Friends, { type FriendEntry } from "@/components/Friends";
+import FriendsHub from "@/components/FriendsHub";
+import { type FriendEntry } from "@/components/Friends";
 import HomeworkStudio from "@/components/HomeworkStudio";
 import MemorizeTool, { MemorizeDuel, type MemorizePreset } from "@/components/MemorizeTool";
 import { memorizeTitleFromInput } from "@/lib/memorize";
@@ -8354,27 +8355,17 @@ export default function Home() {
         </section>
       )}
 
-      {/* Friends — search, requests, friends list */}
+      {/* Friends hub (Wave 74) — people, squads & pact, quests,
+          invite, consolidated in one findable section. */}
       {section === "friends" && (
         <section className="mt-8 animate-fade-up">
-          {user ? (
-            <>
-              <Friends user={user} onFriendsChanged={setFriends} />
-              {/* Study Pact entry point in Friends too (Wave 43
-                  Job B) — same card as the Study Hub. */}
-              <div className="mt-4">
-                <StudyPactCard key={user.id} userId={user.id} />
-              </div>
-            </>
-          ) : (
-            <EmptyState
-              icon={<Users className="h-6 w-6" />}
-              headline="Friends live here"
-              outcome="Sign in to find friends by username, accept friend requests, and send study guides to your friends."
-              buttonLabel="Sign in"
-              onAction={openSignIn}
-            />
-          )}
+          <FriendsHub
+            user={user}
+            onFriendsChanged={setFriends}
+            squads={schoolSquads}
+            onSection={goToSection}
+            onSignIn={openSignIn}
+          />
         </section>
       )}
 
@@ -8487,9 +8478,9 @@ export default function Home() {
       )}
 
       </main>
-      <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-6 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
-          ["generate","Study",BookOpen],["homework","Homework",NotebookPen],["arena","Arena",Swords],["music","Studios",Music],["tasks","Tasks",ClipboardList],
+          ["generate","Study",BookOpen],["homework","Homework",NotebookPen],["arena","Arena",Swords],["music","Studios",Music],["friends","Friends",Users],["tasks","Tasks",ClipboardList],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-5 w-5"/>{label}

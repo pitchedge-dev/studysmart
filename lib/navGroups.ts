@@ -14,8 +14,10 @@ import {
   Crown,
   Eye,
   Feather,
+  Flame,
   FlaskConical,
   Gauge,
+  Gift,
   Globe,
   GraduationCap,
   Handshake,
@@ -77,8 +79,10 @@ import type { NavLabels } from "./ageLabels";
  *                    Tournament Bracket setups) and Make music &
  *                    video (Music Studio + its deep-link anchors,
  *                    Video Studio)
- *   Friends       → Friends (direct button; group chats live inside
- *                    the Friends section)
+ *   Friends       → Wave 74: its OWN top-level group (was buried in
+ *                    Tasks). My friends / Squads & Pact / Quests &
+ *                    challenges / Invite, anchor deep-links into the
+ *                    one Friends hub (components/FriendsHub.tsx).
  *   Teacher       → Classroom (Teacher Dashboard + /school-admin
  *                    deep-links) and School (For Schools)
  *   You           → Progress (Progress, Achievements, My Tasks) and
@@ -336,12 +340,23 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: "friends",
+    label: "Friends",
+    icon: Users,
+    items: [
+      { key: "friends", label: "Friends", subheading: "People", icon: Users, section: "friends" },
+      { key: "friends-people", label: "My friends & chats", icon: Users, subheading: "People", section: "friends", anchor: "friends-people" },
+      { key: "friends-squads", label: "Squads & Study Pact", icon: Handshake, subheading: "Together", section: "friends", anchor: "friends-squads" },
+      { key: "friends-quests", label: "Quests & challenges", icon: Flame, subheading: "Together", section: "friends", anchor: "friends-quests" },
+      { key: "friends-invite", label: "Invite a friend", icon: Gift, subheading: "Together", section: "friends", anchor: "friends-invite" },
+    ],
+  },
+  {
     id: "tasks",
     label: "Tasks",
     icon: ClipboardList,
     items: [
       { key: "my-tasks", label: "Teacher Assignments & Study Pacts", icon: ClipboardList, subheading: "Assignments & Pacts", section: "tasks" },
-      { key: "friends", label: "Friends", subheading: "People", icon: Users, section: "friends" },
       { key: "progress", label: "Progress", icon: TrendingUp, subheading: "Progress", section: "progress" },
       { key: "achievements", label: "Achievements", icon: Trophy, subheading: "Progress", section: "achievements" },
       { key: "teacher-dashboard", label: "Teacher Dashboard", icon: LayoutDashboard, subheading: "Classroom (staff)", href: "/school-admin" , staffOnly: true },

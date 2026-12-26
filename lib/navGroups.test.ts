@@ -49,10 +49,10 @@ const isPlain = (i: (typeof ALL_ITEMS)[number]) =>
   i.href === undefined &&
   i.accountSection === undefined;
 
-check("five top-level groups in the spec order", () => {
+check("six top-level groups in the spec order (Wave 74: Friends top-level)", () => {
   assert.deepStrictEqual(
     NAV_GROUPS.map((g) => g.id),
-    ["study-hub", "homework", "battle-arena", "studios", "tasks"],
+    ["study-hub", "homework", "battle-arena", "studios", "friends", "tasks"],
   );
 });
 
