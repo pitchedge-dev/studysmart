@@ -3079,7 +3079,10 @@ export default function Home() {
     setFeedbackToast(false);
     setMenuOpen(false);
     setWorkspaceOpen(false);
-    setWelcomeOpen(false);
+    // Wave 55: do NOT close the welcome walkthrough here — it is
+    // device-level (localStorage seen flag), and this clear runs
+    // on every signed-out load, which silently killed the
+    // new-account popup before it could be read.
     // Session-only wizard / routing flags, so the next sign-in in
     // this tab starts clean (a stale dismissal would hide the
     // wizard from a different account).
