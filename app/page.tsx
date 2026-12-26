@@ -370,8 +370,7 @@ import type { PanicFact } from "@/lib/panic";
 import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
-import HomeworkHelp from "@/components/HomeworkHelp";
-import LiveTutor from "@/components/LiveTutor";
+import HomeworkStudio from "@/components/HomeworkStudio";
 import MemorizeTool, { MemorizeDuel } from "@/components/MemorizeTool";
 import MusicStudio from "@/components/MusicStudio";
 import VirtualEnsemble from "@/components/VirtualEnsemble";
@@ -8113,12 +8112,13 @@ export default function Home() {
           student can work a problem out in one place. The helper
           never just gives the answer (homeworkMode in /api/chat). */}
       {section === "homework" && (
-        <section className="mt-8 animate-fade-up">
-          {/* Wave 16 Job D(c): remounted per account, so the chat
-              and sketchpad re-read fresh (cleared) state instead of
-              showing the previous account's answered problems. */}
-          <div className="space-y-6 mb-6"><LiveTutor /><MemorizeTool onSendToArena={() => goToSection("arena")} /></div>
-          <HomeworkHelp
+        <section className="mt-4 animate-fade-up sm:mt-6">
+          {/* Wave 56: one screen, big [AI Video] / [AI Text
+              Assistance] toggle. Wave 16 Job D(c): remounted per
+              account, so the chat and sketchpad re-read fresh
+              (cleared) state instead of showing the previous
+              account's answered problems. */}
+          <HomeworkStudio
             key={user?.id ?? "signed-out"}
             studyGuide={
               importedHomeworkText ??
@@ -8134,6 +8134,9 @@ export default function Home() {
             }
             ageTier={effectiveAgeTier}
           />
+          <div className="mt-6">
+            <MemorizeTool onSendToArena={() => goToSection("arena")} />
+          </div>
         </section>
       )}
 
@@ -8393,7 +8396,7 @@ export default function Home() {
           <a href="/features/battle-arena">3D Battle Arena</a>
           <a href="/features/music-studio">Music Studio</a>
           <a href="/features/graphing-calculator">Graphing Calculator</a>
-          <a href="/features/live-tutor">Live AI Tutor</a>
+          <a href="/features/live-tutor">AI Video</a>
           <a href="/features/memorize">Memorize</a>
           <a href="/features/homework-help">Homework Help</a>
           <a href="/schools">For Schools</a>

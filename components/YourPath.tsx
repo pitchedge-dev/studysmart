@@ -1,24 +1,34 @@
 "use client";
 
 /**
- * Wave 54 — Your Path (home section).
- * Subject lanes of real concept nodes (mastered / learning / weak,
- * weakest flagged NEXT) from the student's own answer records.
- * Tap a node → guide / review / test actions. Vibrant, one glance:
- * where you are, what's weak, what's next.
+ * Wave 56 — Your Path, redesigned.
+ *
+ * Aarav (Dec 25): "the your path thingy visuals look like made on
+ * google slides. Make it look professional." Same real data and
+ * function as Wave 54 — subject lanes of concept nodes (mastered /
+ * learning / weak, weakest flagged NEXT) from the student's own
+ * answer records, tap a node for guide / review / test — in a
+ * refined visual system: quiet surface, fine rules, subject icon
+ * tiles, thin progress tracks, and a detail rail. No rainbow
+ * header, no emoji, no pulsing blobs.
  */
 import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowRight,
   BookOpen,
+  Calculator,
   Check,
-  ChevronRight,
   ClipboardCheck,
-  Flame,
+  FlaskConical,
+  Globe2,
+  Landmark,
+  Languages,
   Loader2,
-  Map as MapIcon,
+  Music4,
   RotateCcw,
-  Sparkles,
   Sprout,
+  Target,
+  TrendingUp,
 } from "lucide-react";
 import { loadAllErrors } from "@/lib/review";
 import type { GuideErrorRecord } from "@/lib/errorTracking";
@@ -30,16 +40,58 @@ import {
 } from "@/lib/yourPath";
 import type { SubjectTag } from "@/lib/subjectClassifier";
 
-const LANE_STYLE: Record<SubjectTag, { grad: string; chip: string; emoji: string }> = {
-  Math: { grad: "from-violet-500 to-fuchsia-500", chip: "bg-violet-100 text-violet-800", emoji: "🧮" },
-  Science: { grad: "from-emerald-500 to-teal-500", chip: "bg-emerald-100 text-emerald-800", emoji: "🔬" },
-  "History & Social Studies": { grad: "from-amber-500 to-orange-500", chip: "bg-amber-100 text-amber-800", emoji: "🏛️" },
-  "English & Literature": { grad: "from-sky-500 to-blue-600", chip: "bg-sky-100 text-sky-800", emoji: "📚" },
-  "Foreign Languages": { grad: "from-pink-500 to-rose-500", chip: "bg-pink-100 text-pink-800", emoji: "🌍" },
-  "Computer Science": { grad: "from-indigo-500 to-cyan-500", chip: "bg-indigo-100 text-indigo-800", emoji: "💻" },
-  "Music & Arts": { grad: "from-purple-500 to-pink-500", chip: "bg-purple-100 text-purple-800", emoji: "🎵" },
-  "Test Prep / SSAT": { grad: "from-red-500 to-amber-500", chip: "bg-red-100 text-red-800", emoji: "🎯" },
+const LANE_STYLE: Record<
+  SubjectTag,
+  { icon: typeof Calculator; tile: string; bar: string }
+> = {
+  Math: {
+    icon: Calculator,
+    tile: "bg-violet-50 text-violet-600 ring-violet-100 dark:bg-violet-950/50 dark:text-violet-300 dark:ring-violet-900",
+    bar: "bg-violet-500",
+  },
+  Science: {
+    icon: FlaskConical,
+    tile: "bg-emerald-50 text-emerald-600 ring-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900",
+    bar: "bg-emerald-500",
+  },
+  "History & Social Studies": {
+    icon: Landmark,
+    tile: "bg-amber-50 text-amber-600 ring-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900",
+    bar: "bg-amber-500",
+  },
+  "English & Literature": {
+    icon: BookOpen,
+    tile: "bg-sky-50 text-sky-600 ring-sky-100 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-900",
+    bar: "bg-sky-500",
+  },
+  "Foreign Languages": {
+    icon: Languages,
+    tile: "bg-rose-50 text-rose-600 ring-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-900",
+    bar: "bg-rose-500",
+  },
+  "Computer Science": {
+    icon: Globe2,
+    tile: "bg-indigo-50 text-indigo-600 ring-indigo-100 dark:bg-indigo-950/50 dark:text-indigo-300 dark:ring-indigo-900",
+    bar: "bg-indigo-500",
+  },
+  "Music & Arts": {
+    icon: Music4,
+    tile: "bg-fuchsia-50 text-fuchsia-600 ring-fuchsia-100 dark:bg-fuchsia-950/50 dark:text-fuchsia-300 dark:ring-fuchsia-900",
+    bar: "bg-fuchsia-500",
+  },
+  "Test Prep / SSAT": {
+    icon: Target,
+    tile: "bg-red-50 text-red-600 ring-red-100 dark:bg-red-950/50 dark:text-red-300 dark:ring-red-900",
+    bar: "bg-red-500",
+  },
 };
+
+function statusLabel(node: PathNode): string {
+  if (node.isNext) return "Next up";
+  if (node.status === "mastered") return "Mastered";
+  if (node.status === "weak") return "Weak spot";
+  return "Learning";
+}
 
 function NodeButton({
   node,
@@ -50,41 +102,48 @@ function NodeButton({
   selected: boolean;
   onTap: () => void;
 }) {
-  const base =
-    "relative flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-lg font-black shadow-md transition hover:scale-110 focus:outline-none focus:ring-4 focus:ring-offset-2";
   const look =
     node.status === "mastered"
-      ? "bg-gradient-to-br from-emerald-400 to-green-600 text-white focus:ring-emerald-300"
+      ? "border-emerald-500 bg-emerald-500 text-white"
       : node.isNext
-        ? "bg-gradient-to-br from-amber-400 to-orange-500 text-white ring-4 ring-amber-300 animate-pulse focus:ring-amber-300"
+        ? "border-amber-400 bg-amber-400 text-amber-950 shadow-[0_0_0_5px_rgba(251,191,36,0.22)]"
         : node.status === "weak"
-          ? "bg-gradient-to-br from-rose-400 to-red-500 text-white focus:ring-rose-300"
-          : "bg-gradient-to-br from-sky-400 to-blue-500 text-white focus:ring-sky-300";
+          ? "border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+          : "border-sky-200 bg-sky-50 text-sky-600 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300";
   return (
-    <div className="flex w-20 shrink-0 flex-col items-center gap-1">
+    <div className="flex w-[4.75rem] shrink-0 flex-col items-center">
       <button
         type="button"
         onClick={onTap}
         aria-label={`${node.conceptTitle} — ${node.isNext ? "next up, " : ""}${node.status}`}
         aria-pressed={selected}
-        className={`${base} ${look} ${selected ? "scale-110 ring-4 ring-ink-900/30" : ""}`}
+        title={node.conceptTitle}
+        className={`relative z-10 flex h-11 w-11 items-center justify-center rounded-full border-2 transition duration-200 hover:-translate-y-0.5 focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-500/30 ${look} ${
+          selected
+            ? "ring-4 ring-ink-900/15 dark:ring-white/25"
+            : ""
+        }`}
       >
         {node.status === "mastered" ? (
-          <Check className="h-6 w-6" strokeWidth={3.5} />
+          <Check className="h-5 w-5" strokeWidth={3} />
         ) : node.isNext ? (
-          <Flame className="h-6 w-6" />
+          <ArrowRight className="h-5 w-5" strokeWidth={2.75} />
         ) : node.status === "weak" ? (
-          <RotateCcw className="h-5 w-5" />
+          <RotateCcw className="h-[18px] w-[18px]" />
         ) : (
-          <Sprout className="h-5 w-5" />
-        )}
-        {node.isNext && (
-          <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full bg-ink-900 px-1.5 py-px text-[9px] font-black tracking-wide text-white">
-            NEXT
-          </span>
+          <Sprout className="h-[18px] w-[18px]" />
         )}
       </button>
-      <span className="line-clamp-2 text-center text-[10px] font-bold leading-tight text-ink-600">
+      {node.isNext && (
+        <span className="mt-1.5 rounded-full bg-ink-900 px-1.5 py-px text-[9px] font-extrabold tracking-[0.08em] text-white dark:bg-white dark:text-ink-900">
+          NEXT
+        </span>
+      )}
+      <span
+        className={`line-clamp-2 text-center text-[11px] font-semibold leading-tight ${
+          node.isNext ? "mt-1" : "mt-2"
+        } ${selected ? "text-ink-900 dark:text-white" : "text-ink-500"}`}
+      >
         {node.conceptTitle}
       </span>
     </div>
@@ -104,9 +163,10 @@ export default function YourPath({
   onMakeGuide: (topic: string) => void;
   onTest: (node: PathNode) => void;
 }) {
-  const [entries, setEntries] = useState<
-    Array<{ guideKey: string; record: GuideErrorRecord }> | null
-  >(null);
+  const [entries, setEntries] = useState<Array<{
+    guideKey: string;
+    record: GuideErrorRecord;
+  }> | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -131,161 +191,250 @@ export default function YourPath({
     path?.lanes.flatMap((l) => l.nodes).find((n) => n.id === selectedId) ??
     path?.nextStep ??
     null;
+  const overall =
+    path && path.totalNodes > 0
+      ? Math.round((path.totalMastered / path.totalNodes) * 100)
+      : 0;
 
   return (
     <section
       aria-label="Your Path progress map"
-      className="overflow-hidden rounded-3xl border border-ink-100 bg-white/80 shadow-sm"
+      className="overflow-hidden rounded-[1.75rem] border border-ink-200/80 bg-white shadow-card dark:border-ink-700 dark:bg-ink-800"
     >
-      <div className="bg-gradient-to-r from-violet-600 via-fuchsia-500 to-amber-400 px-5 py-4 text-white sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-xl font-black tracking-tight">
-            <MapIcon className="h-6 w-6" /> Your Path
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-ink-100 px-5 py-5 dark:border-ink-700 sm:px-7">
+        <div>
+          <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.16em] text-brand-600 dark:text-brand-300">
+            <TrendingUp className="h-3.5 w-3.5" /> Progress map
+          </p>
+          <h2 className="mt-1.5 text-2xl font-extrabold tracking-tight text-ink-900 dark:text-white">
+            Your Path
           </h2>
-          {path && path.totalNodes > 0 && (
-            <div className="flex gap-2 text-xs font-black">
-              <span className="rounded-full bg-white/25 px-2.5 py-1">
-                ✅ {path.totalMastered} mastered
-              </span>
-              <span className="rounded-full bg-white/25 px-2.5 py-1">
-                🔥 {path.totalWeak} to fix
-              </span>
-            </div>
-          )}
+          <p className="mt-1 max-w-lg text-sm leading-relaxed text-ink-500">
+            Every concept you have actually answered, by subject. Tap a
+            node to open its guide, review it, or test yourself.
+          </p>
         </div>
-        <p className="mt-1 text-sm font-semibold text-white/90">
-          Every subject is a map. Tap a node to open its guide, review it, or
-          test yourself.
-        </p>
+        {path && path.totalNodes > 0 && (
+          <div className="flex items-center gap-6">
+            <div className="text-right">
+              <p className="text-2xl font-extrabold tabular-nums tracking-tight text-ink-900 dark:text-white">
+                {overall}
+                <span className="text-base font-bold text-ink-400">%</span>
+              </p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-400">
+                Mastered
+              </p>
+            </div>
+            <div className="h-10 w-px bg-ink-100 dark:bg-ink-700" aria-hidden />
+            <div className="space-y-1 text-sm font-semibold">
+              <p className="flex items-center gap-2 text-ink-700 dark:text-ink-200">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                {path.totalMastered} mastered
+              </p>
+              <p className="flex items-center gap-2 text-ink-700 dark:text-ink-200">
+                <span className="h-2 w-2 rounded-full bg-rose-400" />
+                {path.totalWeak} to fix
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
-      <div className="px-5 py-4 sm:px-6">
-        {!path ? (
-          <p className="flex items-center gap-2 py-4 text-sm font-semibold text-ink-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading your path…
+      {!path ? (
+        <p className="flex items-center gap-2 px-5 py-8 text-sm font-semibold text-ink-500 sm:px-7">
+          <Loader2 className="h-4 w-4 animate-spin" /> Loading your path…
+        </p>
+      ) : path.totalNodes === 0 ? (
+        <div className="px-5 py-10 text-center sm:px-7">
+          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-brand-600 ring-1 ring-inset ring-brand-100 dark:bg-brand-950/60 dark:text-brand-300 dark:ring-brand-900">
+            <TrendingUp className="h-7 w-7" />
+          </span>
+          <p className="mt-4 text-lg font-extrabold tracking-tight text-ink-900 dark:text-white">
+            Your map starts with your first answers.
           </p>
-        ) : path.totalNodes === 0 ? (
-          <div className="py-2 text-center">
-            <p className="text-3xl" aria-hidden>🗺️</p>
-            <p className="mt-2 font-bold text-ink-800">
-              Your map starts with your first answers.
-            </p>
-            <p className="mx-auto mt-1 max-w-md text-sm font-medium text-ink-500">
-              Make a study guide and answer its questions — mastered, weak,
-              and next-up concepts will appear here as subject lanes.
-            </p>
-            <button
-              type="button"
-              onClick={() => onMakeGuide("")}
-              className="btn-primary mt-4"
-            >
-              <Sparkles className="h-4 w-4" /> Make my first guide
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="space-y-5">
-              {path.lanes.map((lane: PathLane) => {
-                const style = LANE_STYLE[lane.subject];
-                return (
-                  <div key={lane.subject}>
-                    <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-black ${style.chip}`}
-                      >
-                        {style.emoji} {lane.subject}
-                      </span>
-                      <span className="text-xs font-bold text-ink-500">
-                        {lane.mastered}/{lane.nodes.length} mastered
+          <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-ink-500">
+            Make a study guide and answer its questions — mastered, weak,
+            and next-up concepts will appear here as subject lanes, built
+            only from your real answers.
+          </p>
+          <button
+            type="button"
+            onClick={() => onMakeGuide("")}
+            className="btn-primary mt-5"
+          >
+            Make my first guide <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
+      ) : (
+        <div className="grid lg:grid-cols-[minmax(0,1fr)_300px]">
+          {/* Lanes */}
+          <div className="divide-y divide-ink-100 dark:divide-ink-700">
+            {path.lanes.map((lane: PathLane) => {
+              const style = LANE_STYLE[lane.subject];
+              const Icon = style.icon;
+              return (
+                <div key={lane.subject} className="px-5 py-5 sm:px-7">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset ${style.tile}`}
+                    >
+                      <Icon className="h-[18px] w-[18px]" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-extrabold tracking-tight text-ink-900 dark:text-white">
+                        {lane.subject}
+                      </p>
+                      <p className="text-xs font-semibold text-ink-400">
+                        {lane.mastered} of {lane.nodes.length} mastered
                         {lane.weak > 0 ? ` · ${lane.weak} weak` : ""}
-                      </span>
-                      <span className="h-2 min-w-16 flex-1 overflow-hidden rounded-full bg-ink-100">
+                      </p>
+                    </div>
+                    <span className="ml-auto flex items-center gap-2.5">
+                      <span className="hidden h-1.5 w-28 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-700 sm:block">
                         <span
-                          className={`block h-full rounded-full bg-gradient-to-r ${style.grad}`}
-                          style={{ width: `${Math.round(lane.progress * 100)}%` }}
+                          className={`block h-full rounded-full transition-[width] duration-500 ${style.bar}`}
+                          style={{
+                            width: `${Math.round(lane.progress * 100)}%`,
+                          }}
                         />
                       </span>
-                    </div>
-                    <div className="flex items-start gap-1 overflow-x-auto pb-1 pt-3">
-                      {lane.nodes.map((node, i) => (
-                        <div key={node.id} className="flex items-start">
-                          {i > 0 && (
-                            <span
-                              aria-hidden
-                              className={`mt-7 h-1.5 w-5 shrink-0 rounded-full bg-gradient-to-r ${style.grad} opacity-50`}
-                            />
-                          )}
-                          <NodeButton
-                            node={node}
-                            selected={selected?.id === node.id}
-                            onTap={() => setSelectedId(node.id)}
-                          />
-                        </div>
+                      <span className="text-xs font-extrabold tabular-nums text-ink-500">
+                        {Math.round(lane.progress * 100)}%
+                      </span>
+                    </span>
+                  </div>
+
+                  {/* Node track */}
+                  <div className="relative mt-4 overflow-x-auto pb-1">
+                    <span
+                      aria-hidden
+                      className="absolute left-10 right-10 top-[22px] h-px bg-ink-200 dark:bg-ink-600"
+                    />
+                    <div className="relative flex items-start gap-2 px-1 pt-0.5">
+                      {lane.nodes.map((node) => (
+                        <NodeButton
+                          key={node.id}
+                          node={node}
+                          selected={selected?.id === node.id}
+                          onTap={() => setSelectedId(node.id)}
+                        />
                       ))}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-
-            {selected && (
-              <div className="mt-5 rounded-2xl bg-gradient-to-r from-violet-50 via-fuchsia-50 to-amber-50 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-black uppercase tracking-[0.14em] text-fuchsia-600">
-                      {selected.isNext
-                        ? "🔥 Next up"
-                        : selected.status === "mastered"
-                          ? "✅ Mastered"
-                          : selected.status === "weak"
-                            ? "💪 Weak spot"
-                            : "🌱 Learning"}{" "}
-                      · {selected.subject}
-                    </p>
-                    <p className="mt-0.5 truncate text-base font-black text-ink-900">
-                      {selected.conceptTitle}
-                    </p>
-                    <p className="text-xs font-semibold text-ink-500">
-                      {selected.totalAttempts} answers · {selected.misses}{" "}
-                      misses · {Math.round(selected.accuracy * 100)}% clean
-                    </p>
-                  </div>
                 </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {isOpenableGuideKey(selected.guideKey) ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenGuide(selected.guideKey)}
-                      className="btn-primary"
-                    >
-                      <BookOpen className="h-4 w-4" /> Open guide
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => onMakeGuide(selected.conceptTitle)}
-                      className="btn-primary"
-                    >
-                      <BookOpen className="h-4 w-4" /> Make a guide
-                    </button>
-                  )}
-                  <button type="button" onClick={onReview} className="btn-secondary">
+              );
+            })}
+
+            {/* Legend */}
+            <div className="flex flex-wrap gap-x-5 gap-y-1.5 px-5 py-4 text-xs font-semibold text-ink-500 sm:px-7">
+              <span className="flex items-center gap-1.5">
+                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-white">
+                  <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+                </span>
+                Mastered
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-4 w-4 rounded-full bg-amber-400 ring-2 ring-amber-200" />
+                Next up
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-4 w-4 rounded-full border-2 border-sky-200 bg-sky-50 dark:border-sky-800 dark:bg-sky-950/50" />
+                Learning
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-4 w-4 rounded-full border-2 border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50" />
+                Weak spot
+              </span>
+            </div>
+          </div>
+
+          {/* Detail rail */}
+          {selected && (
+            <aside className="border-t border-ink-100 bg-ink-50/60 px-5 py-5 dark:border-ink-700 dark:bg-ink-900/40 lg:border-l lg:border-t-0 sm:px-6">
+              <p
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-[0.1em] ring-1 ring-inset ${
+                  selected.isNext
+                    ? "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800"
+                    : selected.status === "mastered"
+                      ? "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800"
+                      : selected.status === "weak"
+                        ? "bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:ring-rose-800"
+                        : "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:ring-sky-800"
+                }`}
+              >
+                {statusLabel(selected)}
+              </p>
+              <h3 className="mt-3 text-lg font-extrabold leading-snug tracking-tight text-ink-900 dark:text-white">
+                {selected.conceptTitle}
+              </h3>
+              <p className="mt-1 text-sm font-semibold text-ink-500">
+                {selected.subject}
+                {selected.moduleTitle ? ` · ${selected.moduleTitle}` : ""}
+              </p>
+
+              <dl className="mt-5 grid grid-cols-3 gap-3">
+                {[
+                  { label: "Answers", value: selected.totalAttempts },
+                  { label: "Misses", value: selected.misses },
+                  {
+                    label: "Clean",
+                    value: `${Math.round(selected.accuracy * 100)}%`,
+                  },
+                ].map((s) => (
+                  <div
+                    key={s.label}
+                    className="rounded-2xl border border-ink-100 bg-white px-3 py-2.5 text-center dark:border-ink-700 dark:bg-ink-800"
+                  >
+                    <dd className="text-lg font-extrabold tabular-nums tracking-tight text-ink-900 dark:text-white">
+                      {s.value}
+                    </dd>
+                    <dt className="text-[10px] font-bold uppercase tracking-[0.12em] text-ink-400">
+                      {s.label}
+                    </dt>
+                  </div>
+                ))}
+              </dl>
+
+              <div className="mt-5 space-y-2">
+                {isOpenableGuideKey(selected.guideKey) ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenGuide(selected.guideKey)}
+                    className="btn-primary w-full"
+                  >
+                    <BookOpen className="h-4 w-4" /> Open guide
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onMakeGuide(selected.conceptTitle)}
+                    className="btn-primary w-full"
+                  >
+                    <BookOpen className="h-4 w-4" /> Make a guide
+                  </button>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onReview}
+                    className="btn-secondary px-3"
+                  >
                     <RotateCcw className="h-4 w-4" /> Review it
                   </button>
                   <button
                     type="button"
                     onClick={() => onTest(selected)}
-                    className="btn-secondary"
+                    className="btn-secondary px-3"
                   >
                     <ClipboardCheck className="h-4 w-4" /> Test me
-                    <ChevronRight className="h-4 w-4" />
                   </button>
                 </div>
               </div>
-            )}
-          </>
-        )}
-      </div>
+            </aside>
+          )}
+        </div>
+      )}
     </section>
   );
 }
