@@ -615,6 +615,30 @@ const pure = read("lib/arenaRoom.ts");
 assert.ok(!pure.includes("@supabase"), "pure core has no Supabase import");
 assert.ok(!pure.includes("fetch("), "pure core has no network");
 
+// Wave 57 distractor alignment: every screen in a live room must see the
+// SAME choices (distractors included) in the SAME order. The host's set is
+// validated once, stored, and served via publicQuestion — pin that neither
+// step reshuffles, drops, or rewrites a choice.
+{
+  const hostSet = Array.from({ length: 10 }, (_, i) => ({
+    question: `Aligned ${i + 1}?`,
+    options: [`Right ${i}`, `Tempting wrong ${i}`, `Other wrong ${i}`, `Far wrong ${i}`],
+    correctAnswer: `Right ${i}`,
+    explanation: "Because.",
+  }));
+  const validated = validateArenaQuestions(hostSet);
+  assert.equal(validated.ok, true);
+  if (validated.ok) {
+    validated.questions.forEach((q, i) => {
+      assert.deepEqual(q.choices, hostSet[i].options, `choices preserved Q${i + 1}`);
+      const screenA = publicQuestion(q, i, "question");
+      const screenB = publicQuestion(q, i, "question");
+      assert.deepEqual(screenA.choices, screenB.choices, `screens aligned Q${i + 1}`);
+      assert.deepEqual(screenA.choices, hostSet[i].options, `distractors aligned Q${i + 1}`);
+    });
+  }
+}
+
 codeRetryTests()
   .then(() => console.log("arenaRoom.test.ts: all assertions passed"))
   .catch((error) => {

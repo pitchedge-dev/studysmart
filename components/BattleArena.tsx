@@ -57,6 +57,8 @@ import {
   loadActiveArenaRoom,
 } from "@/lib/arenaRoomRestore";
 import ArenaOverlay from "./ArenaOverlay";
+import ArenaOrganizer, { type ArenaTab, type ArenaModePick } from "./ArenaOrganizer";
+import { applyCorrect, applyWrong, buyShopItem, coinsForCorrect, freshEconomy, shopItemCost, SHOP_ITEMS, type ArenaEconomyState, type ArenaShopItemId } from "@/lib/arenaEconomy";
 import ArenaRealm from "./ArenaRealm";
 import { InfinitePracticeQuickStart } from "./InfinitePractice";
 /** The 3D world (Wave 17, Job 4) loads LAZILY — dynamic import,
@@ -453,6 +455,10 @@ export default function BattleArena({
 } = {}) {
   const [topic, setTopic] = useState("");
   const [mode, setMode] = useState<Mode>("1 Player");
+  const [arenaTab, setArenaTab] = useState<ArenaTab>("generate");
+  const [economy, setEconomy] = useState<ArenaEconomyState>(freshEconomy);
+  const [lastCoins, setLastCoins] = useState<number | null>(null);
+  const [shopNote, setShopNote] = useState<string | null>(null);
   /** A 3-player game keeps Multiplayer mode but plays with 3 local
    *  players (Multiplayer defaults to 4). Set only by the
    *  player-count prompt; cleared when the mode buttons are used. */
@@ -1238,6 +1244,9 @@ export default function BattleArena({
     setOvertime(null);
     setOvertimeNote(null);
     setBossState(bossEnabled ? createBossBattle(bossDifficulty) : null);
+    setEconomy(freshEconomy());
+    setLastCoins(null);
+    setShopNote(null);
   }
 
   // Load a saved / published game passed in from Your Study Guides or Browse.
@@ -3069,6 +3078,14 @@ export default function BattleArena({
         if (tileKind) setPowerUps((prev) => [...prev, tileKind]);
       }
       setLastAward({ base: q.points, speed: speedBonus, combo: comboBonus, total });
+      // Wave 57 Gimkit economy: correct answers earn Arena Coins.
+      const earnedCoins = coinsForCorrect({
+        speedFraction: timedSeconds && timeLeft !== null ? timeLeft / timedSeconds : 0,
+        streakAfter: newStreak,
+        multiplierLevel: economy.multiplierLevel,
+      });
+      setLastCoins(earnedCoins);
+      setEconomy((prev) => applyCorrect(prev, earnedCoins));
       // Boss Battle: a correct answer damages the boss — more with a
       // longer streak (10 base + 2 per streak step past the first).
       setBossState((prev) =>
@@ -3114,11 +3131,19 @@ export default function BattleArena({
         },
       ]);
       setLastAward(null);
-      setStreaks((prev) => {
-        const next = [...prev];
-        next[turn] = 0;
-        return next;
-      });
+      const wrongEconomy = applyWrong(economy);
+      setEconomy(wrongEconomy.state);
+      setLastCoins(wrongEconomy.coinsLost > 0 ? -wrongEconomy.coinsLost : 0);
+      if (wrongEconomy.streakProtected) {
+        setShopNote("🛡️ Streak Insurance used — your streak survives!");
+      }
+      if (!wrongEconomy.streakProtected) {
+        setStreaks((prev) => {
+          const next = [...prev];
+          next[turn] = 0;
+          return next;
+        });
+      }
       setPlayerStats((prev) =>
         prev.map((s, i) =>
           i === turn ? { ...s, answered: s.answered + 1 } : s
@@ -3144,6 +3169,42 @@ export default function BattleArena({
 
   /** Use a mystery-box power-up (Batch 4, B3). Freeze needs an
    *  opponent (2+ players) — in solo play the button is disabled. */
+  function buyFromShop(id: ArenaShopItemId) {
+    const result = buyShopItem(economy, id);
+    if (!result.ok) { setShopNote(result.error); return; }
+    setEconomy(result.state);
+    if (id === "fifty" && game && !selected) {
+      const q = game.questions[current];
+      const wrong = q.options.filter((o) => !sameAnswer(o, q.correctAnswer));
+      setRemovedOptions(wrong.slice(0, 2));
+      setShopNote("50/50 used — two wrong options removed.");
+    } else if (id === "time-bank") {
+      setTimeLeft((t) => (t === null ? t : t + 10));
+      setShopNote("⏱️ +10 seconds added to this question.");
+    } else if (id === "multiplier") {
+      setShopNote(`🪙 Coin Multiplier upgraded to ×${result.state.multiplierLevel} — every correct answer now earns more.`);
+    } else {
+      setShopNote("🛡️ Streak Insurance armed — your next miss keeps the streak.");
+    }
+  }
+
+  function pickArenaMode(pickMode: ArenaModePick) {
+    blitzAfterGenerateRef.current = pickMode === "blitz";
+    lieAfterGenerateRef.current = pickMode === "spot-the-lie";
+    if (pickMode === "boss") { setMode("1 Player"); setBossEnabled(true); }
+    else if (pickMode === "two-player") setMode("2 Player Local");
+    else if (pickMode === "multiplayer" || pickMode === "bounty" || pickMode === "relay") {
+      setMode("Multiplayer");
+      if (pickMode === "bounty") setBountyMode(true);
+      if (pickMode === "relay") setRelayEnabled(true);
+      setArenaTab("join");
+      return;
+    } else if (pickMode === "tournament") { setShowTournament(true); setArenaTab("boards"); return; }
+    else if (pickMode === "royale" || pickMode === "infinite") { setArenaTab("modes"); return; }
+    else setMode("1 Player");
+    setArenaTab("generate");
+  }
+
   function usePowerUp(kind: PowerUpKind) {
     if (!game || selected || !powerUps.includes(kind)) return;
     if (kind === "freeze" && playerCount < 2) return;
@@ -3572,16 +3633,30 @@ export default function BattleArena({
 
       {!liveActive && !game && !loading && !templates && !templatesLoading && !concepts && !conceptsLoading && (
         <div className="mt-4 space-y-3">
+          <ArenaOrganizer
+            tab={arenaTab}
+            onTab={setArenaTab}
+            topic={topic}
+            onTopic={setTopic}
+            questionCount={gameLength}
+            canGenerate={canGenerateGame({ topic, imageCount: arenaImages.length }) || !!guideContent}
+            onGenerate={() => {
+              blitzAfterGenerateRef.current = false;
+              lieAfterGenerateRef.current = false;
+              void generateFullGame(topic.trim() ? topic : guideContent ?? topic);
+            }}
+            onPickMode={pickArenaMode}
+          />
           {/* Wave 43 D3 — Enter Battle Code + Scan QR, prominent at
               the top of the Arena landing. */}
-          <ArenaJoinCard
+          {arenaTab === "join" && (<ArenaJoinCard
             defaultName={liveDisplayName}
             signedIn={!!user}
             onJoin={(code, nickname) => setLiveJoin({ code, nickname })}
-          />
+          />)}
           {/* Wave 43 K — Endless Royale hub card: multiplayer room
               (host-authoritative, battle code) or solo vs AI. */}
-          <div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-amber-50 p-4">
+          {arenaTab === "modes" && (<div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-amber-50 p-4">
             <h3 className="flex items-center gap-2 text-base font-extrabold tracking-tight">
               <Swords className="h-5 w-5 text-rose-600" /> Endless Royale
             </h3>
@@ -3621,12 +3696,12 @@ export default function BattleArena({
                 <Play className="h-4 w-4" /> Solo vs AI
               </button>
             </div>
-          </div>
+          </div>)}
           {/* Wave 43 Job J — Infinite Practice Endless Mode quick-start
               (topic + Survival/Chill Zen) at the top of the Arena hub.
               Self-contained in components/InfinitePractice.tsx; uses
               the guide material / uploaded notes already loaded here. */}
-          <div id="infinite-practice" /><InfinitePracticeQuickStart
+          {arenaTab === "modes" && (<><div id="infinite-practice" /><InfinitePracticeQuickStart
             guideTopic={guideTopic}
             guideContent={guideContent}
             uploadedText={arenaFiles
@@ -3635,14 +3710,14 @@ export default function BattleArena({
               .slice(0, 12000)}
             userId={user?.id ?? null}
             ageTier={arenaAgeTier}
-          />
+          /></>)}
           {/* Wave 26 Job B — Your saved games: every arena game
               the account built is saved automatically, and this
               list opens one back into the Arena (a saved game's Q1
               plays from here). It loads fresh on every Arena visit
               (see loadSavedGames), so it is there on the second
               visit exactly as on the first. */}
-          {onOpenSavedGame && user && (
+          {arenaTab === "boards" && onOpenSavedGame && user && (
             <div>
               <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
                 Your saved games
@@ -3727,6 +3802,7 @@ export default function BattleArena({
               )}
             </div>
           )}
+          {arenaTab === "generate" && (<>
           <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
             Step 1 of 3 — Your material &amp; question count
           </p>
@@ -4193,6 +4269,8 @@ export default function BattleArena({
               </p>
             )}
           </div>
+          </>)}
+          {arenaTab === "boards" && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -4216,11 +4294,12 @@ export default function BattleArena({
               </p>
             )}
           </div>
+          )}
           {/* Bounty Hunter target mode (Batch 4, B3) — 4+ player lobbies
               (Multiplayer) only. The top scorer holds a High-Value
               Bounty; beating their score next round steals it for
               double bonus points. */}
-          {mode === "Multiplayer" && (
+          {arenaTab === "join" && mode === "Multiplayer" && (
             <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-sm leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
               <input
                 type="checkbox"
@@ -4245,7 +4324,7 @@ export default function BattleArena({
               plays its own copy — so the relay plays on one shared
               device, and the panel says so instead of claiming
               teammates answer live from their own devices. */}
-          {mode === "Multiplayer" && (
+          {arenaTab === "join" && mode === "Multiplayer" && (
             <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-sm leading-relaxed text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-100">
               <input
                 type="checkbox"
@@ -4268,7 +4347,7 @@ export default function BattleArena({
               correct answers damage it (more on a streak), wrong
               answers let it hit you. The game ends when either side
               hits 0 HP. */}
-          {mode === "1 Player" && (
+          {arenaTab === "generate" && mode === "1 Player" && (
             <div className="mt-3 rounded-xl border border-ink-100 bg-white px-3 py-2.5 text-sm leading-relaxed shadow-sm">
               <label className="flex cursor-pointer items-start gap-2 font-medium text-ink-900">
                 <input
@@ -4309,7 +4388,7 @@ export default function BattleArena({
               Live score sync across devices is NOT built yet: each
               player plays the game on their own device once the host
               starts it. The panel never claims otherwise. */}
-          {mode === "Multiplayer" && (
+          {arenaTab === "join" && mode === "Multiplayer" && (
             <div className="mt-3 rounded-xl border border-ink-100 bg-white px-3 py-3 text-sm leading-relaxed shadow-sm">
               <p className="font-bold text-ink-900">Multiplayer lobby</p>
               {lobbyTransport === "unavailable" ? (
@@ -4448,14 +4527,14 @@ export default function BattleArena({
               )}
             </div>
           )}
-          {showTournament && (
+          {arenaTab === "boards" && showTournament && (
             <div className="mt-3">
               <TournamentBracket />
             </div>
           )}
-          <div id="weekend-cup" className="mt-3">
+          {arenaTab === "boards" && (<div id="weekend-cup" className="mt-3">
             <WeekendCup mySchoolId={mySchoolId} />
-          </div>
+          </div>)}
           {(error || templatesError) && (
             <div className="feedback-wrong mt-3 font-medium">
               {error || templatesError}
@@ -5295,6 +5374,9 @@ export default function BattleArena({
                     row — combo bonus!
                   </span>
                 )}
+                <span className="chip-amber" aria-label={`${economy.coins} Arena Coins`}>
+                  🪙 {economy.coins} coins{economy.multiplierLevel > 1 ? ` · ×${economy.multiplierLevel}` : ""}{economy.insuranceArmed ? " · 🛡️ insured" : ""}
+                </span>
                 {timedSeconds && timeLeft !== null && (
                   <span
                     className={
@@ -5343,6 +5425,35 @@ export default function BattleArena({
                   })}
                 </div>
               )}
+              {/* Wave 57 Arena Coin shop (Gimkit economy): spend coins
+                  between questions — multiplier compounds, insurance
+                  protects the streak, time bank and 50/50 help now. */}
+              <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-3">
+                <p className="text-xs font-black uppercase tracking-wide text-amber-800">
+                  🪙 Arena Coin Shop — {economy.coins} coins
+                  {lastCoins !== null && selected ? (
+                    <span className="arena-pop ml-2 inline-block text-sm normal-case">
+                      {lastCoins > 0 ? `+${lastCoins} coins!` : lastCoins < 0 ? `${lastCoins} coins` : ""}
+                    </span>
+                  ) : null}
+                </p>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {SHOP_ITEMS.map((item) => {
+                    const cost = shopItemCost(item.id, economy);
+                    return (
+                      <button key={item.id} type="button" disabled={cost === null || economy.coins < cost}
+                        onClick={() => buyFromShop(item.id)}
+                        className="rounded-xl bg-white p-2.5 text-left ring-1 ring-inset ring-amber-200 transition hover:ring-amber-400 disabled:opacity-50">
+                        <span className="block text-xs font-extrabold text-ink-900">
+                          {item.name}{item.id === "multiplier" && economy.multiplierLevel < 3 ? ` → ×${economy.multiplierLevel + 1}` : ""} · {cost === null ? "Maxed/armed" : `${cost} coins`}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] leading-snug text-ink-500">{item.blurb}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {shopNote && <p className="mt-2 text-xs font-bold text-amber-900" role="status">{shopNote}</p>}
+              </div>
               {/* Co-Op Relay handoff banner: whose turn this question
                   is, in plain words — the turn passing is always
                   visible, never a silent switch. */}
