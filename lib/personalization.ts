@@ -116,9 +116,9 @@ export function orderByPersonalSubjects<T>(
  *  Music students see Music Studio early, test-prep students see
  *  Battle Arena first, homework students see Homework Help first. */
 const GOAL_TILE_PRIORITY: Record<PersonalizationGoal, string[]> = {
-  "better-grades": ["Study Guides", "Homework Help", "Battle Arena", "Music Studio"],
-  "test-prep": ["Battle Arena", "Study Guides", "Homework Help", "Music Studio"],
-  "homework-help": ["Homework Help", "Study Guides", "Battle Arena", "Music Studio"],
+  "better-grades": ["Study Guides", "AI Tutor", "Battle Arena", "Music Studio"],
+  "test-prep": ["Battle Arena", "Study Guides", "AI Tutor", "Music Studio"],
+  "homework-help": ["AI Tutor", "Study Guides", "Battle Arena", "Music Studio"],
   "just-for-fun": ["Battle Arena", "Music Studio", "My Pet", "Study Guides"],
 };
 const SUBJECT_TILE_BOOST: Partial<Record<SubjectTag, string>> = {

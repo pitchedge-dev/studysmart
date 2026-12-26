@@ -329,6 +329,42 @@ export default function PetHabitat3D({
       h.visible = false; world.add(h); hearts.push(h);
     }
 
+    // Wave 71 clear controls. Modes: wander (default), stay, sit, eat.
+    // Buttons dispatch window "pet-command"; tapping grass walks there;
+    // WASD/arrows walk when the habitat is focused.
+    let hopT = 99;
+    let mode: "wander" | "stay" | "sit" | "eat" = "wander";
+    let modeUntil = 0;
+    const commandTarget = new THREE.Vector3(1.6, 0, 1.4);
+    let hasCommandTarget = false;
+    const clampToIsland = (v: THREE.Vector3) => {
+      const maxR = Math.max(1.5, islandR - 1.6);
+      const len = Math.hypot(v.x, v.z);
+      if (len > maxR) { v.x *= maxR / len; v.z *= maxR / len; }
+      v.y = 0;
+      return v;
+    };
+    const onCommand = (e: Event) => {
+      const cmd = (e as CustomEvent<string>).detail;
+      const nowS = performance.now() / 1000;
+      if (cmd === "walk") {
+        mode = "wander"; hasCommandTarget = true;
+        const a = Math.random() * Math.PI * 2;
+        commandTarget.copy(clampToIsland(new THREE.Vector3(Math.cos(a) * 3, 0, Math.sin(a) * 2.4 + 0.8)));
+      } else if (cmd === "come") {
+        mode = "wander"; hasCommandTarget = true;
+        commandTarget.set(0, 0, Math.max(2, islandR - 2.2));
+      } else if (cmd === "sit") { mode = "sit"; modeUntil = nowS + 4; hasCommandTarget = false; }
+      else if (cmd === "stay") { mode = "stay"; modeUntil = nowS + 30; hasCommandTarget = false; }
+      else if (cmd === "eat") {
+        mode = "eat"; modeUntil = nowS + 6; hasCommandTarget = true;
+        commandTarget.copy(clampToIsland(new THREE.Vector3(islandR - 3.4, 0, 2.2)));
+      } else if (cmd === "hi") {
+        hopT = 0; heartT = 0; hearts.forEach((h) => (h.visible = true));
+      }
+    };
+    window.addEventListener("pet-command", onCommand);
+
     // Camera orbit (drag) + zoom (wheel), gentle auto-rotate.
     let azimuth = 0.65, polar = 1.07, radius = 12.4 + tier * 0.38, autoRotate = true;
     let dragging = false, lastX = 0, lastY = 0, moved = 0;
@@ -343,7 +379,6 @@ export default function PetHabitat3D({
       polar = THREE.MathUtils.clamp(polar - dy * 0.005, 0.55, 1.35);
       lastX = e.clientX; lastY = e.clientY;
     };
-    let hopT = 99;
     const ray = new THREE.Raycaster();
     const onUp = (e: PointerEvent) => {
       dragging = false;
@@ -358,6 +393,14 @@ export default function PetHabitat3D({
         hopT = 0; heartT = 0;
         hearts.forEach((h) => (h.visible = true));
         tapRef.current?.();
+        return;
+      }
+      // Tap the grass: walk there.
+      const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      const hit = new THREE.Vector3();
+      if (ray.ray.intersectPlane(ground, hit)) {
+        mode = "wander"; hasCommandTarget = true;
+        commandTarget.copy(clampToIsland(hit));
       }
     };
     const onWheel = (e: WheelEvent) => {
@@ -368,6 +411,22 @@ export default function PetHabitat3D({
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", onUp);
     el.addEventListener("wheel", onWheel, { passive: false });
+    el.tabIndex = 0;
+    el.setAttribute("role", "application");
+    el.setAttribute("aria-label", "Pet habitat. Use W A S D or arrow keys to walk your pet, drag to look around.");
+    const onKey = (e: KeyboardEvent) => {
+      const step = 2.2;
+      const dirs: Record<string, [number, number]> = {
+        w: [0, -step], arrowup: [0, -step], s: [0, step], arrowdown: [0, step],
+        a: [-step, 0], arrowleft: [-step, 0], d: [step, 0], arrowright: [step, 0],
+      };
+      const dir = dirs[e.key.toLowerCase()];
+      if (!dir) return;
+      e.preventDefault();
+      mode = "wander"; hasCommandTarget = true;
+      commandTarget.copy(clampToIsland(new THREE.Vector3(pet.position.x + dir[0], 0, pet.position.z + dir[1])));
+    };
+    el.addEventListener("keydown", onKey);
 
     const resize = () => {
       const w = mount.clientWidth || 640, h = mount.clientHeight || 420;
@@ -395,11 +454,17 @@ export default function PetHabitat3D({
       camera.lookAt(0, 1.1, 0);
 
       // Wander: stroll to a point, pause, pick another. Smooth turns.
+      // Wave 71 modes: stay/sit hold still; eat walks to the pond then
+      // nibbles (head down); command targets override wandering.
+      const nowS = performance.now() / 1000;
+      if ((mode === "stay" || mode === "sit" || mode === "eat") && nowS > modeUntil) mode = "wander";
+      const holding = mode === "stay" || mode === "sit";
       wander.wait -= dt;
-      const toTarget = wander.target.clone().sub(pet.position); toTarget.y = 0;
+      const goal = hasCommandTarget ? commandTarget : wander.target;
+      const toTarget = goal.clone().sub(pet.position); toTarget.y = 0;
       const dist = toTarget.length();
       let walking = false;
-      if (dist > 0.25 && wander.wait <= 0) {
+      if (!holding && dist > 0.25 && (hasCommandTarget || wander.wait <= 0)) {
         walking = true;
         const dir = toTarget.normalize();
         pet.position.addScaledVector(dir, dt * 1.15 * moodSpeed);
@@ -408,7 +473,10 @@ export default function PetHabitat3D({
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         pet.rotation.y += diff * Math.min(1, dt * 5);
-      } else if (wander.wait <= 0) {
+      } else if (!holding && hasCommandTarget && dist <= 0.25 && mode !== "eat") {
+        hasCommandTarget = false;
+        wander.wait = 1.2;
+      } else if (!holding && !hasCommandTarget && wander.wait <= 0) {
         wander.wait = 1.6 + Math.random() * 2.2;
         const a = Math.random() * Math.PI * 2;
         const r = 1.2 + Math.random() * (islandR - 2.6);
@@ -418,13 +486,15 @@ export default function PetHabitat3D({
       hopT += dt;
       const hop = hopT < 0.55 ? Math.sin((hopT / 0.55) * Math.PI) * 0.85 : 0;
       const bob = walking ? Math.abs(Math.sin(t * 9)) * 0.09 : Math.sin(t * 2.2) * 0.03;
-      pet.position.y = hop + bob;
+      pet.position.y = hop + bob - (mode === "sit" ? 0.22 * stage.scale : 0);
+      pet.rotation.x = mode === "sit" ? -0.18 : 0;
       if (tail) tail.rotation.y = Math.sin(t * (walking ? 10 : 5) * moodSpeed) * (mood === "sleepy" ? 0.18 : 0.55);
       if (head) {
         head.rotation.z = Math.sin(t * 1.6 * moodSpeed) * 0.05;
         // Facial movement by mood: proud = chin up, brows raised;
         // sleepy = head droops, slow heavy blinks; excited = bouncy.
-        head.rotation.x = mood === "proud" ? -0.16 + Math.sin(t * 2) * 0.03
+        head.rotation.x = mode === "eat" && !walking ? 0.55 + Math.sin(t * 6) * 0.12
+          : mood === "proud" ? -0.16 + Math.sin(t * 2) * 0.03
           : mood === "sleepy" ? 0.34 + Math.sin(t * 0.8) * 0.06
           : Math.sin(t * 3.2) * 0.06;
       }
@@ -490,6 +560,8 @@ export default function PetHabitat3D({
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerup", onUp);
       el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("keydown", onKey);
+      window.removeEventListener("pet-command", onCommand);
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.geometry.dispose();

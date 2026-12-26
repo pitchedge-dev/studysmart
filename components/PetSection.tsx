@@ -1,0 +1,107 @@
+"use client";
+
+import { BookOpen, Egg, PawPrint } from "lucide-react";
+import MascotWidget from "@/components/MascotWidget";
+import type { PetEggState } from "@/lib/petEgg";
+import { companionName, petStage, petStatusLine, PET_LIFECYCLE } from "@/lib/petSection";
+
+/**
+ * Wave 71 — My Pet section. The pet Aarav already likes, given its
+ * own calm home instead of a squeezed homepage widget. Study-first
+ * framing: the pet is a small reward for studying, explained plainly.
+ * Egg = pet: one companion, one name, never dies.
+ */
+export default function PetSection({
+  userId, egg, onEggChange, onChoosePet, xp, streak, displayStreak,
+  lastStudyDate, todayKey, accuracyPct, onStudy, onSignUp,
+}: {
+  userId: string | null;
+  egg: PetEggState | null;
+  onEggChange: (next: PetEggState) => void;
+  onChoosePet: () => void;
+  xp: number;
+  streak: number;
+  displayStreak: number;
+  lastStudyDate: string | null;
+  todayKey: string;
+  accuracyPct: number | null;
+  onStudy: () => void;
+  onSignUp: () => void;
+}) {
+  const stage = petStage(userId, egg);
+  const name = companionName(egg);
+  return (
+    <section aria-label="My Pet" className="mx-auto mt-6 max-w-4xl space-y-4">
+      <header className="card p-5 sm:p-7">
+        <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand-600">
+          <PawPrint className="h-4 w-4" /> My Pet
+        </p>
+        <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-ink-900">
+          {stage === "pet" ? `${name}'s home` : "Your study pet"}
+        </h2>
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-500 sm:text-base">
+          A small friend that grows while you study. It starts as an egg — the egg
+          <em> is</em> your pet, just young — hatches after one study day, and gets
+          bigger, better dressed and better housed the more you learn. It never
+          dies; a break only makes it sleepy.
+        </p>
+        <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand-50 px-3.5 py-1.5 text-sm font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
+          <Egg className="h-4 w-4" /> {petStatusLine(stage, name, displayStreak)}
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button type="button" onClick={onStudy} className="btn-primary">
+            <BookOpen className="h-4 w-4" /> Make a study guide
+          </button>
+          {stage === "signed-out" && (
+            <button type="button" onClick={onSignUp} className="btn-secondary">
+              Make a free account to get your egg
+            </button>
+          )}
+          {stage === "choose" && (
+            <button type="button" onClick={onChoosePet} className="btn-secondary">
+              Choose your pet
+            </button>
+          )}
+        </div>
+      </header>
+
+      {userId ? (
+        <MascotWidget
+          key={userId}
+          embedded
+          userId={userId}
+          xp={xp}
+          streak={streak}
+          displayStreak={displayStreak}
+          lastStudyDate={lastStudyDate}
+          todayKey={todayKey}
+          egg={egg}
+          onEggChange={onEggChange}
+          onChoosePet={onChoosePet}
+          accuracyPct={accuracyPct}
+        />
+      ) : (
+        <div className="card p-5 text-sm font-medium text-ink-500 sm:p-7">
+          No pet yet — pets belong to an account so your streak, XP and accessories
+          are saved. Make a free account, study one day, and your egg hatches.
+        </div>
+      )}
+
+      <div className="card p-5 sm:p-7">
+        <h3 className="text-base font-extrabold tracking-tight text-ink-900">How your pet works</h3>
+        <ol className="mt-3 grid gap-3 sm:grid-cols-2">
+          {PET_LIFECYCLE.map((step) => (
+            <li key={step.title} className="rounded-2xl bg-ink-50 p-4 dark:bg-ink-800">
+              <p className="text-sm font-extrabold text-ink-900 dark:text-white">{step.title}</p>
+              <p className="mt-1 text-sm leading-relaxed text-ink-500">{step.body}</p>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-4 text-sm font-medium text-ink-500">
+          Studying comes first — your pet is the reward, not homework. Earn XP from
+          guides, tests and Arena games, then spend it here on its home and accessories.
+        </p>
+      </div>
+    </section>
+  );
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Egg, Moon, Shield, Skull, Sparkles } from "lucide-react";
+import { Egg, Moon, Shield, Sparkles } from "lucide-react";
 import {
   isMascotSleepy,
   mascotDisplay,
@@ -15,7 +15,6 @@ import { petSpeciesById } from "@/lib/petSpecies";
 import {
   addShieldToEgg,
   attachAccessory,
-  isPetEggDead,
   mascotDisplayName,
   nameEgg,
   needsPetChoice,
@@ -70,6 +69,7 @@ export default function MascotWidget({
   accuracyPct,
   displayStreak,
   userId,
+  embedded = false,
 }: {
   xp: number;
   streak: number;
@@ -87,6 +87,9 @@ export default function MascotWidget({
   accuracyPct?: number | null;
   /** Shield-aware streak (computeProtectedStreak). Falls back to `streak`. */
   displayStreak?: number;
+  /** Wave 71: inside the My Pet section the habitat is already on
+   *  the page, so the "visit habitat" button/modal is hidden. */
+  embedded?: boolean;
 }) {
   const [shop, setShop] = useState<ShopState>(() => loadShop(userId));
   // Account switch without a remount must not keep the previous
@@ -97,17 +100,13 @@ export default function MascotWidget({
   }, [userId]);
   const [celebrating, setCelebrating] = useState(false);
   const [habitatOpen, setHabitatOpen] = useState(false);
-  useEffect(() => {
-    const open = () => setHabitatOpen(true);
-    window.addEventListener("pet-habitat-open", open);
-    return () => window.removeEventListener("pet-habitat-open", open);
-  }, []);
   const [note, setNote] = useState<string | null>(null);
   const [eggNameInput, setEggNameInput] = useState(egg?.eggName ?? "");
   const [petNameInput, setPetNameInput] = useState(egg?.petName ?? "");
 
   const eggActive = egg != null && onEggChange != null;
-  const dead = eggActive && egg ? isPetEggDead(egg) : false;
+  // Wave 71: the pet never dies — legacy diedAt is cleared by the daily check; a break only makes it sleepy.
+  const dead = false;
 
   const balance = effectiveXp(xp, shop);
   // Wave 35 Job D: tier/emoji/blurb/next come from ONE
@@ -191,7 +190,7 @@ export default function MascotWidget({
       }
       const nextEgg = addShieldToEgg(egg);
       if (!nextEgg) {
-        setNote("Your egg has died — a shield cannot help it now.");
+        setNote("That did not work — try again in a moment.");
         return;
       }
       setShop(nextShop);
@@ -254,7 +253,7 @@ export default function MascotWidget({
       return;
     }
     onEggChange(nextEgg);
-    setNote(`Your egg is now called ${nextEgg.eggName}.`);
+    setNote(`Your pet is now called ${nextEgg.petName}. Same name after it hatches.`);
   }
 
   function onSavePetName() {
@@ -284,13 +283,11 @@ export default function MascotWidget({
           role="img"
           aria-label={
             dead
-              ? "Your mascot has died"
+              ? `Your pet, ${displayName}`
               : `Your mascot, ${displayName}, a ${tier.tier}`
           }
         >
-          {dead ? (
-            "💀"
-          ) : egg?.petSpeciesId ? (
+          {egg?.petSpeciesId ? (
             <Avatar displayName={displayName} avatarChoice={egg.petSpeciesId} size={72} />
           ) : (
             tier.emoji
@@ -301,7 +298,7 @@ export default function MascotWidget({
             {equipped ? `${equipped.emoji} ` : ""}
             {dead ? (
               <span className="inline-flex items-center gap-1">
-                <Skull className="h-4 w-4" /> {displayName} has died
+                {displayName}
               </span>
             ) : (
               displayName
@@ -322,9 +319,7 @@ export default function MascotWidget({
           </p>
           {dead && egg ? (
             <p className="mt-0.5 text-sm font-medium text-ink-500">
-              {egg.hatched
-                ? `Your pet died on ${egg.petDiedAt ?? egg.diedAt} after 3 days without studying. There is no way to bring a pet back — your account keeps its one egg's history.`
-                : `Your egg died on ${egg.diedAt} after 3 days without studying. It never hatched, and no replacement egg is ever given.`}
+              {`${displayName} is resting. Your pet never dies — study a little and it wakes right up.`}
             </p>
           ) : (
             <p className="mt-0.5 text-sm font-medium text-ink-500">{display.blurb}</p>
@@ -335,7 +330,7 @@ export default function MascotWidget({
           </p>
           {eggActive && egg && egg.hatched && !dead && (
             <p className="mt-1 text-xs font-semibold text-ink-400">
-              Hatched {egg.hatchedAt} after a 1-day streak — same egg since {egg.createdAt}.
+              Hatched {egg.hatchedAt} after a 1-day streak — same pet since {egg.createdAt}, egg first.
             </p>
           )}
           {eggActive && egg && egg.petSpeciesId && !dead && (
@@ -344,7 +339,7 @@ export default function MascotWidget({
               {petSpeciesById(egg.petSpeciesId)?.label} — your logo everywhere.
             </p>
           )}
-          {eggActive && egg && egg.petSpeciesId && !dead && (
+          {!embedded && eggActive && egg && egg.petSpeciesId && !dead && (
             <button type="button" onClick={() => setHabitatOpen(true)} className="btn-primary mt-2 text-xs">
               🏡 Visit {displayName}&rsquo;s habitat
             </button>
@@ -356,7 +351,7 @@ export default function MascotWidget({
           )}
           {eggActive && egg && !egg.hatched && !dead && (
             <p className="mt-1 text-xs font-semibold text-ink-400">
-              Your one egg since {egg.createdAt} — study one day to hatch it.
+              Your pet since {egg.createdAt} — it starts as an egg; study one day to hatch it.
             </p>
           )}
           {next && !dead && (
@@ -374,14 +369,14 @@ export default function MascotWidget({
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
           {!egg.hatched ? (
             <label className="flex flex-1 items-center gap-2 text-xs font-bold text-ink-900">
-              Name your egg
+              Name your pet
               <input
                 type="text"
                 value={eggNameInput}
                 maxLength={30}
                 onChange={(e) => setEggNameInput(e.target.value)}
                 placeholder="Your egg"
-                aria-label="Name your egg"
+                aria-label="Name your pet"
                 className="min-w-0 flex-1 rounded-full border border-ink-200 px-3 py-1.5 text-xs font-medium text-ink-900"
               />
               <button type="button" onClick={onSaveEggName} className="btn-secondary shrink-0 text-xs">
@@ -481,7 +476,30 @@ export default function MascotWidget({
           })}
         </div>
       </details>
-      {habitatOpen && egg?.petSpeciesId && !dead && (
+      {embedded && egg?.petSpeciesId && !dead && (
+        <div className="mt-4">
+          <PetHabitat
+            embedded
+            speciesId={egg.petSpeciesId}
+            petName={displayName}
+            streak={shownStreak}
+            totalXp={xp}
+            mood={petMoodFor(accuracyPct ?? null, sleepy)}
+            accuracyPct={accuracyPct ?? null}
+            habitatTier={egg.habitatTier}
+            accessoryIds={egg.accessoryIds}
+            xpBalance={balance}
+            onUpgrade={onUpgradeHabitat}
+            ownedAccessoryIds={egg.accessoryIds}
+            onBuyAccessory={onBuyPetAccessory}
+            canAdopt={isPetMaxed(shownStreak, egg.habitatTier)}
+            collection={egg.adoptedSpeciesIds}
+            onAdopt={onChoosePet}
+            onJumpToStudy={() => window.dispatchEvent(new Event("pet-jump-study"))}
+          />
+        </div>
+      )}
+      {!embedded && habitatOpen && egg?.petSpeciesId && !dead && (
         <PetHabitat
           speciesId={egg.petSpeciesId}
           petName={displayName}

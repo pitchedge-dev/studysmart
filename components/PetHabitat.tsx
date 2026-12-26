@@ -14,6 +14,7 @@ import {
 } from "@/lib/petHabitat";
 import { petSpeciesById } from "@/lib/petSpecies";
 import { petGuideNextStep } from "@/lib/petGuide";
+import { PET_CONTROLS, PET_CONTROL_HELP, type PetCommand } from "@/lib/petSection";
 
 const PetHabitat3D = dynamic(() => import("./PetHabitat3D"), {
   ssr: false,
@@ -47,6 +48,7 @@ export default function PetHabitat({
   onAdopt,
   onJumpToStudy,
   onClose,
+  embedded = false,
 }: {
   speciesId: string;
   petName: string;
@@ -66,7 +68,9 @@ export default function PetHabitat({
   onAdopt?: () => void;
   /** Tap-the-bubble jump: close habitat, land on the study generator. */
   onJumpToStudy?: () => void;
-  onClose: () => void;
+  onClose?: () => void;
+  /** Wave 71: rendered inside the My Pet section (not full-screen). */
+  embedded?: boolean;
 }) {
   const species = petSpeciesById(speciesId);
   const stage = evolutionStageForStreak(streak);
@@ -79,14 +83,18 @@ export default function PetHabitat({
     if (guide.action === "adopt") onAdopt?.();
     else if (guide.action === "upgrade") onUpgrade();
     else if (onJumpToStudy) onJumpToStudy();
-    else onClose();
+    else onClose?.();
   };
+  const sendCommand = (command: PetCommand) =>
+    window.dispatchEvent(new CustomEvent("pet-command", { detail: command }));
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex flex-col bg-sky-100 dark:bg-ink-900"
-      role="dialog"
-      aria-modal="true"
+      className={embedded
+        ? "flex flex-col overflow-hidden rounded-3xl bg-sky-100 ring-1 ring-ink-100 dark:bg-ink-900"
+        : "fixed inset-0 z-[90] flex flex-col bg-sky-100 dark:bg-ink-900"}
+      role={embedded ? "region" : "dialog"}
+      aria-modal={embedded ? undefined : true}
       aria-label={`${petName}'s habitat`}
     >
       <div className="flex items-center gap-3 px-4 py-3 sm:px-6">
@@ -109,6 +117,7 @@ export default function PetHabitat({
             )}
           </p>
         </div>
+        {!embedded && (
         <button
           type="button"
           onClick={onClose}
@@ -117,9 +126,10 @@ export default function PetHabitat({
         >
           <X className="h-5 w-5" />
         </button>
+        )}
       </div>
 
-      <div className="relative min-h-0 flex-1">
+      <div className={embedded ? "relative h-[420px] sm:h-[480px]" : "relative min-h-0 flex-1"}>
         <PetHabitat3D
           speciesId={speciesId}
           streak={streak}
@@ -132,7 +142,7 @@ export default function PetHabitat({
           type="button"
           onClick={onGuideTap}
           aria-label={`${petName} says: ${guide.message} ${guide.cta}`}
-          className="group absolute left-3 top-3 max-w-[290px] animate-bounce text-left [animation-duration:2.6s] sm:left-6 sm:top-5"
+          className="group absolute left-3 top-3 max-w-[290px] text-left sm:left-6 sm:top-5"
         >
           <span className="relative block rounded-3xl bg-white px-4 py-3 shadow-lift ring-2 ring-brand-200 transition group-hover:scale-[1.03] dark:bg-ink-800">
             <span className="block text-sm font-extrabold leading-snug text-ink-900 dark:text-white">
@@ -144,9 +154,22 @@ export default function PetHabitat({
             <span className="absolute -bottom-2 left-10 h-4 w-4 rotate-45 bg-white ring-2 ring-brand-200 [clip-path:polygon(100%_0,100%_100%,0_100%)] dark:bg-ink-800" />
           </span>
         </button>
-        <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink-900/55 px-3 py-1 text-[11px] font-bold text-white">
-          Drag to look around · tap {petName} to say hi
-        </p>
+      </div>
+
+      {/* Wave 71 clear controls: buttons + plain how-to. */}
+      <div className="px-4 pt-3 sm:px-6">
+        <div className="flex flex-wrap gap-2" role="group" aria-label={`Controls for ${petName}`}>
+          {PET_CONTROLS.map((c) => (
+            <button key={c.command} type="button" onClick={() => sendCommand(c.command)}
+              title={c.hint} aria-label={`${c.label} — ${c.hint}`}
+              className="min-h-11 rounded-full bg-white px-4 py-2 text-sm font-extrabold text-ink-900 shadow-sm ring-1 ring-ink-200 transition hover:ring-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 dark:bg-ink-800 dark:text-white">
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <ul className="mt-2 space-y-0.5 text-xs font-semibold text-ink-500">
+          {PET_CONTROL_HELP.map((line) => <li key={line}>{line}</li>)}
+        </ul>
       </div>
 
       <div className="flex gap-2 overflow-x-auto px-4 pb-1 sm:px-6" aria-label="Pet accessories">

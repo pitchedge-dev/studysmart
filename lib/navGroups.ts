@@ -126,7 +126,8 @@ export type SectionId =
   | "friends"
   | "achievements"
   | "pricing"
-  | "tasks";
+  | "tasks"
+  | "pet";
 
 export type ArenaSetup = {
   mode?: "1 Player" | "2 Player Local" | "Multiplayer";
@@ -289,8 +290,9 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Homework Help",
     icon: NotebookPen,
     items: [
-      { key: "homework-ask", label: "Ask a question", icon: NotebookPen, subheading: "Ask", section: "homework" },
-      { key: "homework-calculator", label: "Graphing & Scientific Calculator", icon: Calculator, subheading: "Ask", section: "homework", homeworkTool: "calculator" },
+      { key: "homework-ask", label: "AI Tutor — ask a question", icon: NotebookPen, subheading: "Tools & friends", section: "homework" },
+      { key: "homework-calculator", label: "Calculator", icon: Calculator, subheading: "Tools & friends", section: "homework", homeworkTool: "calculator" },
+      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "Tools & friends", section: "pet" },
       { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Write", section: "homework", homeworkTool: "roast-essay" },
       { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Write", section: "homework", homeworkTool: "thesis" },
       { key: "homework-citation", label: "Citation Builder", icon: Quote, subheading: "Write", section: "homework", homeworkTool: "citation" },
@@ -358,7 +360,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "pricing", label: "Pricing", icon: Tag, subheading: "Account", section: "pricing" },
       { key: "ai-health", label: "AI services health", icon: Activity, subheading: "Account", accountSection: "ai-health" },
       { key: "grade-level", label: "Grade level", icon: GraduationCap, subheading: "Account", accountSection: "grade" },
-      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "Account", action: "open-pet" },
       { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Account", action: "open-calculator" },
       { key: "talk-to-founder", label: "Talk to the Founder (Fans)", icon: Heart, subheading: "Account", href: "/founder" },
       { key: "my-classroom", label: "My Classroom", icon: School, subheading: "Account", section: "tasks", anchor: "classroom" },

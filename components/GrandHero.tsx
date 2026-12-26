@@ -27,16 +27,21 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
   const allTiles: { label: string; desc: string; icon: typeof BookOpen; run: () => void }[] = [
     { label: "Study Guides", desc: "Notes or a topic → a full guide, practice & quiz", icon: BookOpen, run: () => onTopic(topic) },
     { label: "Battle Arena", desc: "Quiz battles, boss fights & multiplayer", icon: Swords, run: () => onSection("arena") },
-    { label: "Homework Help", desc: "Ask anything, essay & citation tools", icon: NotebookPen, run: () => onSection("homework") },
+    { label: "AI Tutor", desc: "Homework Help — talk or type, hints first", icon: NotebookPen, run: () => onSection("homework") },
     { label: "Music Studio", desc: "Tuner, scales, sheet music & duets", icon: Music, run: () => onSection("music") },
     { label: "Calculator", desc: "Graphing & scientific, opens anywhere", icon: Calculator, run: () => window.dispatchEvent(new Event("calculator-open")) },
-    { label: "My Pet", desc: "Your study pet, its home & streak", icon: PawPrint, run: () => { onSection("generate"); window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350); } },
+    { label: "My Pet", desc: "Your study pet, its home & streak", icon: PawPrint, run: () => onSection("pet") },
     { label: "Talk to the Founder", desc: "Send Aarav a note — fans & feedback", icon: Heart, run: () => { window.location.href = "/founder"; } },
     hasClassroom
       ? { label: "My Classroom", desc: "Teacher tasks, messages & study squads", icon: School, run: () => onSection("tasks") }
       : { label: "For Schools & Families", desc: "Classrooms, pilots & family plans", icon: School, run: () => { window.location.href = "/schools"; } },
   ];
-  const tiles = orderHeroTiles(allTiles, personalization ?? null);
+  const ordered = orderHeroTiles(allTiles, personalization ?? null);
+  // Wave 71 (Aarav): AI Tutor + Calculator + My Pet sit together as one
+  // tidy "Tools & friends" row instead of scattering through the grid.
+  const TRIO = ["AI Tutor", "Calculator", "My Pet"];
+  const trio = TRIO.map((label) => allTiles.find((t) => t.label === label)!).filter(Boolean);
+  const tiles = ordered.filter((t) => !TRIO.includes(t.label));
   return (
     <section aria-label="Welcome to StudySMART" className="relative -mx-4 overflow-hidden px-4 pb-10 pt-12 sm:-mx-6 sm:px-6 sm:pt-16">
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60rem_28rem_at_50%_-10%,rgba(79,70,229,0.16),transparent_65%),radial-gradient(40rem_20rem_at_90%_10%,rgba(20,184,166,0.12),transparent_60%)]" />
@@ -86,7 +91,7 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
           to save guides and keep your streak.
         </p>
       )}
-      <div className="mx-auto mt-10 grid max-w-4xl grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="mx-auto mt-10 grid max-w-4xl grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {tiles.map((t) => (
           <button key={t.label} type="button" onClick={t.run}
             className="rounded-2xl border border-ink-100 bg-white/90 p-4 text-left shadow-sm transition hover:border-brand-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
@@ -95,6 +100,19 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
             <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">{t.desc}</span>
           </button>
         ))}
+      </div>
+      <div className="mx-auto mt-3 max-w-4xl">
+        <p className="mb-2 text-center text-[11px] font-extrabold uppercase tracking-[0.18em] text-ink-400">Tools &amp; friends</p>
+        <div className="grid grid-cols-3 gap-3" aria-label="Tools and friends: AI Tutor, Calculator, My Pet">
+          {trio.map((t) => (
+            <button key={t.label} type="button" onClick={t.run}
+              className="rounded-2xl border border-brand-100 bg-brand-50/70 p-4 text-left shadow-sm transition hover:border-brand-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
+              <t.icon className="h-5 w-5 text-brand-600" aria-hidden />
+              <span className="mt-2 block text-sm font-extrabold tracking-tight text-ink-900">{t.label}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">{t.desc}</span>
+            </button>
+          ))}
+        </div>
       </div>
     </section>
   );

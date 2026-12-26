@@ -390,7 +390,7 @@ import MascotStudyRoomHost from "@/components/MascotStudyRoomHost";
 import { CallParentButton, useFamilyStatus } from "@/components/FamilyCall";
 import { hiddenSectionsForPermissions } from "@/lib/familyPortal";
 import VideoResearchHub from "@/components/VideoResearchHub";
-import MascotWidget from "@/components/MascotWidget";
+import PetSection from "@/components/PetSection";
 import PetChoiceModal from "@/components/PetChoiceModal";
 import { isPetMaxed } from "@/lib/petHabitat";
 import Avatar from "@/components/Avatar";
@@ -1931,7 +1931,12 @@ export default function Home() {
       }, 120);
     };
     window.addEventListener("pet-jump-study", jump);
-    return () => window.removeEventListener("pet-jump-study", jump);
+    const openPet = () => goToSection("pet");
+    window.addEventListener("pet-habitat-open", openPet);
+    return () => {
+      window.removeEventListener("pet-jump-study", jump);
+      window.removeEventListener("pet-habitat-open", openPet);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -5887,8 +5892,7 @@ export default function Home() {
                       return;
                     }
                     if (item.action === "open-pet") {
-                      goToSection("generate");
-                      window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350);
+                      goToSection("pet");
                       return;
                     }
                     if (item.action === "help-us-decide") {
@@ -6405,27 +6409,23 @@ export default function Home() {
               userId={user?.id ?? null}
             />
           </div>
-          {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
-              (item 3) — on the Study Hub, next to the focus timer. */}
-          <MascotWidget
-            key={user?.id ?? "guest"}
-            userId={user?.id ?? null}
-            xp={activity.xp}
-            streak={activity.streak}
-            lastStudyDate={lastStudyDate}
-            todayKey={todayKey()}
-            egg={petEgg}
-            onEggChange={handlePetEggChange}
-            onChoosePet={() => { setAdoptRequested(true); setPetChoiceDismissed(false); }}
-            accuracyPct={(() => {
-              let answered = 0, correct = 0;
-              for (const d of Object.values(activity.state.days)) {
-                answered += d.questionsAnswered; correct += d.questionsCorrect;
-              }
-              return answered > 0 ? Math.round((correct / answered) * 100) : null;
-            })()}
-            displayStreak={protectedStreak.streak}
-          />
+          {/* Wave 71: pet moved to its own My Pet section — homepage
+              keeps one small link so it stays easy to find, not clutter. */}
+          <button type="button" onClick={() => goToSection("pet")}
+            className="card flex w-full items-center gap-3 p-4 text-left transition hover:ring-2 hover:ring-brand-200">
+            <span className="text-2xl" aria-hidden>🐾</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-extrabold text-ink-900">My Pet</span>
+              <span className="block text-xs font-medium text-ink-500">
+                {petEgg?.petSpeciesId
+                  ? `${petEgg.petName ?? "Your pet"} · ${protectedStreak.streak}-day streak — visit its home`
+                  : petEgg?.hatched
+                    ? "It hatched! Choose your pet"
+                    : "Your egg is waiting — study one day to hatch it"}
+              </span>
+            </span>
+            <span className="text-sm font-extrabold text-brand-600">Open →</span>
+          </button>
           <div id="syllabus-scanner">
             <SyllabusScanner
               onPlanFromDate={(d) => {
@@ -6439,12 +6439,9 @@ export default function Home() {
       {user && petEgg?.petSpeciesId && (
         <button
           type="button"
-          aria-label="Open your pet's habitat"
-          title="Your pet's habitat"
-          onClick={() => {
-            goToSection("generate");
-            window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 60);
-          }}
+          aria-label="Open My Pet"
+          title="My Pet"
+          onClick={() => goToSection("pet")}
           className="fixed bottom-5 left-5 z-40 flex h-14 items-center gap-2 rounded-full bg-white px-3 text-sm font-extrabold text-ink-900 shadow-lift ring-2 ring-brand-200 transition hover:scale-105 dark:bg-ink-800 dark:text-white"
         >
           <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} />
@@ -8392,6 +8389,31 @@ export default function Home() {
             statsReady={activity.ready}
           />
         </section>
+      )}
+
+      {/* Wave 71 — My Pet: its own section, next to AI Tutor +
+          Calculator in the Tools & friends nav cluster. */}
+      {section === "pet" && (
+        <PetSection
+          userId={user?.id ?? null}
+          egg={petEgg}
+          onEggChange={handlePetEggChange}
+          onChoosePet={() => { setAdoptRequested(true); setPetChoiceDismissed(false); }}
+          xp={activity.xp}
+          streak={activity.streak}
+          displayStreak={protectedStreak.streak}
+          lastStudyDate={lastStudyDate}
+          todayKey={todayKey()}
+          accuracyPct={(() => {
+            let answered = 0, correct = 0;
+            for (const d of Object.values(activity.state.days)) {
+              answered += d.questionsAnswered; correct += d.questionsCorrect;
+            }
+            return answered > 0 ? Math.round((correct / answered) * 100) : null;
+          })()}
+          onStudy={() => goToSection("generate")}
+          onSignUp={openSignIn}
+        />
       )}
 
       {/* Music Studio — note-by-note music coach: part breakdown,
