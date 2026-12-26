@@ -346,6 +346,13 @@ import WelcomeModal from "@/components/WelcomeModal";
 import { readWelcomeState, shouldAutoShowWelcome, writeWelcomeState } from "@/lib/welcomePrompt";
 import NewsletterPopup from "@/components/NewsletterPopup";
 import PersonalizationHost from "@/components/PersonalizationHost";
+import GuideFeedbackSection from "@/components/GuideFeedbackSection";
+import {
+  claimAutoPopup,
+  notePopupClosed,
+  registerPopupIntent,
+  setPopupAccountContext,
+} from "@/lib/popupCoordinator";
 import type { Personalization } from "@/lib/personalization";
 import MeetYourBots from "@/components/MeetYourBots";
 import StudyHubDirectory from "@/components/StudyHubDirectory";
@@ -746,7 +753,7 @@ export default function Home() {
         return;
       }
       if (decision !== "fire") return;
-      window.setTimeout(() => {
+      const fire = (retriesLeft: number) => {
         if (feedbackPromptRunRef.current !== run) return;
         // Re-check every gate at fire time, with the LIVE account
         // id: a prompt that fired for this account in the
@@ -776,17 +783,35 @@ export default function Home() {
         ) {
           return;
         }
+        // Wave 72: coordinator slot (5-min spacing from any
+        // other popup, signup grace, never over a dialog).
+        // Denied = queue and retry; nothing is stamped until
+        // the toast actually opens.
+        registerPopupIntent("feedback");
+        const claim = claimAutoPopup("feedback", {
+          suppressed: document.querySelector('[role="dialog"]') !== null,
+        });
+        if (!claim.granted) {
+          if (retriesLeft > 0) {
+            window.setTimeout(
+              () => fire(retriesLeft - 1),
+              Math.min(Math.max(claim.retryAfterMs, 5_000), 60_000),
+            );
+          }
+          return;
+        }
         if (guideKey) markGuidePrompted(guideKey, fireStorage);
         markPromptedToday(fireDayStorage, new Date(), accountId);
         setFeedbackToast(true);
         setFeedbackOpen(true);
-      }, FEEDBACK_PROMPT_DELAY_MS);
+      };
+      window.setTimeout(() => fire(20), FEEDBACK_PROMPT_DELAY_MS);
     };
     attempt(10);
   }
-  function promptFeedbackForGuide(guideKey: string) {
-    scheduleAutomaticFeedback(guideKey);
-  }
+  // Wave 72: guide feedback prompts live in GuideFeedbackSection
+  // (bottom of guide + 4-minute use timer); only the focus-session
+  // trigger still schedules from here.
   function promptFeedbackAfterFocusSession() {
     scheduleAutomaticFeedback(null);
   }
@@ -1336,6 +1361,67 @@ export default function Home() {
       seen: freeWelcomeSeenForGate(onboardingLocalStorage(), user?.id),
       dismissedThisSession: freeWelcomeDismissed,
     });
+  // Wave 72 — popup pacing: register account age for the
+  // coordinator's 5-minute signup grace (profile created_at; a
+  // just-created account counts from first sight this session).
+  const signupGraceStartRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!user?.id) {
+      setPopupAccountContext(null, null);
+      return;
+    }
+    const parsed = profile?.created_at
+      ? Date.parse(profile.created_at)
+      : NaN;
+    let createdMs: number | null = Number.isFinite(parsed) ? parsed : null;
+    if (createdMs === null && justCreatedAccount) {
+      if (signupGraceStartRef.current === null) {
+        signupGraceStartRef.current = Date.now();
+      }
+      createdMs = signupGraceStartRef.current;
+    }
+    setPopupAccountContext(user.id, createdMs);
+  }, [user?.id, profile?.created_at, justCreatedAccount]);
+
+  // Wave 72 — FreeWelcome is render-derived, so gate its opening
+  // on a coordinator claim: eligible != open until a slot grants
+  // (5-min spacing, signup grace). Denied retries; eligibility
+  // ending (dismissed/joined) resets the grant.
+  const [freeWelcomeGranted, setFreeWelcomeGranted] = useState(false);
+  useEffect(() => {
+    if (!showFreeWelcomePopup) {
+      setFreeWelcomeGranted(false);
+      return;
+    }
+    if (freeWelcomeGranted) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const attempt = () => {
+      if (cancelled) return;
+      registerPopupIntent("free-welcome");
+      const claim = claimAutoPopup("free-welcome", {
+        suppressed:
+          activeStudyMode !== null ||
+          document.querySelector('[role="dialog"]') !== null,
+      });
+      if (claim.granted) {
+        setFreeWelcomeGranted(true);
+        return;
+      }
+      timer = window.setTimeout(
+        attempt,
+        Math.min(Math.max(claim.retryAfterMs, 5_000), 60_000),
+      );
+    };
+    attempt();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showFreeWelcomePopup, freeWelcomeGranted]);
+  const freeWelcomeOpen = showFreeWelcomePopup && freeWelcomeGranted;
+
   // Wave 60 — welcome walkthrough auto-show: per-account state,
   // completed = never again, dismissed = re-offer after 30 days
   // (max 3 auto shows), current accounts who saw the old
@@ -1343,7 +1429,10 @@ export default function Home() {
   // stacked on another popup, never in a test/focus session.
   useEffect(() => {
     if (!authSettled || welcomeOpen) return;
-    const t = window.setTimeout(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    const attempt = (retriesLeft: number) => {
+      if (cancelled) return;
       let storage: Storage | null = null;
       try { storage = window.localStorage; } catch { storage = null; }
       const state = readWelcomeState(storage, user?.id ?? null);
@@ -1356,16 +1445,35 @@ export default function Home() {
         suppressed: activeStudyMode !== null,
         onHubLanding: section === "generate" && !result && !loading,
       });
-      if (show) {
-        writeWelcomeState(storage, user?.id ?? null, {
-          ...state,
-          showCount: state.showCount + 1,
-          lastShownAt: new Date().toISOString(),
-        });
-        setWelcomeOpen(true);
+      if (!show) return;
+      // Wave 72: coordinator slot (5-min spacing, signup grace).
+      // Denied queues the re-offer instead of dropping it; the
+      // show count is only stamped when it actually opens.
+      registerPopupIntent("welcome");
+      const claim = claimAutoPopup("welcome", {
+        suppressed: activeStudyMode !== null,
+      });
+      if (!claim.granted) {
+        if (retriesLeft > 0) {
+          timer = window.setTimeout(
+            () => attempt(retriesLeft - 1),
+            Math.min(Math.max(claim.retryAfterMs, 5_000), 60_000),
+          );
+        }
+        return;
       }
-    }, 1500);
-    return () => window.clearTimeout(t);
+      writeWelcomeState(storage, user?.id ?? null, {
+        ...state,
+        showCount: state.showCount + 1,
+        lastShownAt: new Date().toISOString(),
+      });
+      setWelcomeOpen(true);
+    };
+    timer = window.setTimeout(() => attempt(20), 1500);
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authSettled, user?.id, section]);
 
@@ -2475,7 +2583,7 @@ export default function Home() {
         window.dispatchEvent(new Event("studysmart:open-style-picker")),
     },
     { id: "open-tutor", label: "Open AI tutor", group: "Actions", run: () => setTutorOpen(true) },
-    { id: "show-welcome", label: "Show welcome — how StudySMART works", group: "Help", run: () => setWelcomeOpen(true) },
+    { id: "show-welcome", label: "Show welcome — how StudySMART works", group: "Help", run: () => { claimAutoPopup("welcome", { userInvoked: true }); setWelcomeOpen(true); } },
     { id: "give-feedback", label: "Give feedback", group: "Help", run: () => { setFeedbackToast(false); setFeedbackOpen(true); } },
   ];
 
@@ -4890,7 +4998,10 @@ export default function Home() {
       // lib/feedbackPrompt.ts; the prompt opens as a small corner
       // toast that never covers buttons, and dismissing it snoozes
       // automatic prompts until tomorrow.
-      promptFeedbackForGuide(guideKey);
+      // Wave 72: NO feedback prompt at generation time — it used
+      // to pop before the student could even look at the guide.
+      // GuideFeedbackSection (bottom of the guide) asks after
+      // 4 minutes of actually using the guide.
       return savedId;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
@@ -5959,6 +6070,7 @@ export default function Home() {
               type="button"
               onClick={() => {
                 setMenuOpen(false);
+                claimAutoPopup("welcome", { userInvoked: true });
                 setWelcomeOpen(true);
               }}
               className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-sm font-semibold text-ink-600 transition hover:bg-ink-100/70"
@@ -8023,6 +8135,18 @@ export default function Home() {
                 userId={user?.id ?? null}
               />
 
+              {/* Wave 72: Give feedback at the bottom of the guide
+                  (+ auto prompt after 4 minutes of using it). */}
+              <GuideFeedbackSection
+                guideKey={
+                  currentGuideId ??
+                  localGuideKey(result.guideTitle ?? "Study guide", result.studyGuide)
+                }
+                topic={result.guideTitle}
+                userId={user?.id ?? null}
+                suppressed={activeStudyMode !== null || loading}
+              />
+
               {/* Floating AI Edit button */}
               <button
                 type="button"
@@ -8562,6 +8686,7 @@ export default function Home() {
       <FeedbackModal
         open={feedbackOpen}
         onClose={() => {
+          if (feedbackToast) notePopupClosed("feedback");
           setFeedbackOpen(false);
           setFeedbackToast(false);
         }}
@@ -8580,7 +8705,10 @@ export default function Home() {
       <ReferralClaim userId={user?.id ?? null} />
       <WelcomeModal
         open={welcomeOpen}
-        onClose={() => setWelcomeOpen(false)}
+        onClose={() => {
+          setWelcomeOpen(false);
+          notePopupClosed("welcome");
+        }}
         onGo={goToSection}
         userId={user?.id ?? null}
       />
@@ -8629,9 +8757,12 @@ export default function Home() {
           for the just-verified role. */}
       <UpgradeScholarModal isScholarOrSchool={isScholar === true || matchedSchool !== null} />
       <FreeWelcomePopup
-        open={showFreeWelcomePopup}
+        open={freeWelcomeOpen}
         userId={user?.id ?? null}
-        onClose={() => setFreeWelcomeDismissed(true)}
+        onClose={() => {
+          setFreeWelcomeDismissed(true);
+          notePopupClosed("free-welcome");
+        }}
         onCodeJoined={(role, _schoolName, ownerBypass) => {
           // Wave 35 Job B — a teacher join lands PENDING: the
           // popup stays open showing the waiting message and the
@@ -8642,6 +8773,7 @@ export default function Home() {
             return;
           }
           setFreeWelcomeDismissed(true);
+          notePopupClosed("free-welcome");
           // Explicit join action (not a modal close): land in the
           // portal for the just-verified role.
           router.push(roleRoute(role));

@@ -17,6 +17,7 @@ import {
 } from "@/lib/scholarUpgrade";
 import { FAMILY_MONTHLY_USD } from "@/lib/familyUpgrade";
 import { getSupabase } from "@/lib/supabase";
+import { claimAutoPopup, notePopupClosed } from "@/lib/popupCoordinator";
 
 export default function UpgradeScholarModal({ isScholarOrSchool }: { isScholarOrSchool: boolean }) {
   const [open, setOpen] = useState(false);
@@ -32,6 +33,15 @@ export default function UpgradeScholarModal({ isScholarOrSchool }: { isScholarOr
       let dismissed = false;
       try { dismissed = sessionStorage.getItem(UPGRADE_DISMISS_KEY) === "1"; } catch {}
       if (!shouldShowUpgradeModal({ pathname: window.location.pathname, dismissedThisSession: dismissed && t !== "upgrade-badge", isScholarOrSchool })) return;
+      // Wave 72: badge tap is user-invoked (exempt, records its
+      // slot); limit-hit prompts are automatic and must claim a
+      // coordinator slot (5-min spacing, signup grace). The
+      // inline limit message still shows if denied.
+      const claim = claimAutoPopup("upgrade", {
+        userInvoked: t === "upgrade-badge",
+        suppressed: document.querySelector('[role="dialog"]') !== null,
+      });
+      if (!claim.granted) return;
       setTrigger(t);
       setOpen(true);
     };
@@ -42,6 +52,7 @@ export default function UpgradeScholarModal({ isScholarOrSchool }: { isScholarOr
   const close = useCallback(() => {
     try { sessionStorage.setItem(UPGRADE_DISMISS_KEY, "1"); } catch {}
     setOpen(false);
+    notePopupClosed("upgrade");
   }, []);
 
   useEffect(() => {

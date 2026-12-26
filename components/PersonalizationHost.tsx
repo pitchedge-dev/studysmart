@@ -15,6 +15,11 @@ import {
   recordPersonalizationDismissal,
   savePersonalization,
 } from "@/lib/personalizationStore";
+import {
+  claimAutoPopup,
+  notePopupClosed,
+  registerPopupIntent,
+} from "@/lib/popupCoordinator";
 
 /**
  * Wave 66 — mounts the personalization quiz exactly once in the
@@ -75,6 +80,11 @@ export default function PersonalizationHost({ userId, blocked, onPersonalization
         dismissals: personalizationDismissals(userId),
         blocked: blockedRef.current || otherModal !== null,
       })) {
+        // Wave 72: coordinator slot first (5-min spacing, signup
+        // grace — a brand-new account is not ambushed by the
+        // quiz seconds after signup). Denied = retry next tick.
+        registerPopupIntent("personalization-quiz");
+        if (!claimAutoPopup("personalization-quiz").granted) return;
         offeredThisSession.current = true;
         setOpen(true);
       }
@@ -82,9 +92,13 @@ export default function PersonalizationHost({ userId, blocked, onPersonalization
     return () => window.clearInterval(timer);
   }, [loadedFor, userId, answers, open ]);
 
-  // Redo from account quick links — always allowed, prefilled.
+  // Redo from account quick links — user-invoked, always allowed
+  // (records its slot so auto popups space after it).
   useEffect(() => {
-    const onOpen = () => setOpen(true);
+    const onOpen = () => {
+      claimAutoPopup("personalization-quiz", { userInvoked: true });
+      setOpen(true);
+    };
     window.addEventListener(PERSONALIZATION_OPEN_EVENT, onOpen);
     return () => window.removeEventListener(PERSONALIZATION_OPEN_EVENT, onOpen);
   }, []);
@@ -93,11 +107,13 @@ export default function PersonalizationHost({ userId, blocked, onPersonalization
     setAnswers(p);
     onPersonalization(p);
     setOpen(false);
+    notePopupClosed("personalization-quiz");
     void savePersonalization(userId, p);
   }, [userId, onPersonalization ]);
 
   const handleDismiss = useCallback(() => {
     setOpen(false);
+    notePopupClosed("personalization-quiz");
     // Only count dismissals of the auto-offer, not closing a redo.
     if (!answers) recordPersonalizationDismissal(userId);
   }, [answers, userId ]);

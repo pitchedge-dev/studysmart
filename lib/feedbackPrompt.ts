@@ -146,8 +146,12 @@ export function feedbackLastPromptDayKey(
   return id ? `${FEEDBACK_LAST_PROMPT_DAY_KEY}:${id}` : FEEDBACK_LAST_PROMPT_DAY_KEY;
 }
 
-/** How long after the trigger event the prompt appears. */
-export const FEEDBACK_PROMPT_DELAY_MS = 12000; // Wave 55: 1.5s popped over the fresh result; Wave 60: 20s -> 12s (Aarav: increase popup frequency) — the toast is a compact pill, never covering the result.
+/** How long after the focus-session trigger the prompt appears.
+ *  Wave 72: the guide trigger no longer uses this — guide
+ *  feedback asks after 4 minutes of using the guide
+ *  (lib/guideFeedback.ts + components/GuideFeedbackSection.tsx),
+ *  never seconds after generation. */
+export const FEEDBACK_PROMPT_DELAY_MS = 12000;
 
 /** Wave 60 frequency increase: at most TWO automatic prompts per
  *  day per account (was one), at least 4 hours apart, so a
