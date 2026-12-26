@@ -1,59 +1,54 @@
 import assert from "node:assert";
 import {
   autoImageUrl,
-  autoImagePrompt,
   cleanTopicForImage,
+  conceptForTopic,
   isAutoImageUrl,
+  isCurrentAutoImageUrl,
+  isRelevantArticle,
   isUserCover,
   needsAutoImage,
   resolveItemImage,
 } from "./autoImage";
 
-// Deterministic + dedupe by topic
+// v5: deterministic, dedupes by topic, versioned
 const a = autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "guide" });
-const b = autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "guide" });
-assert.equal(a, b, "same topic dedupes to same image");
-assert.ok(isAutoImageUrl(a));
-assert.ok(a.includes("width=384&height=256"), "small subtle size");
-const arena = autoImageUrl({ title: "The Water Cycle", kind: "arena" });
-assert.notEqual(a, arena, "arena variant differs");
+assert.equal(a, autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "guide" }));
+assert.ok(a.startsWith("/api/cover-image?") && a.includes("v=5"), "v5 cover API URL");
+assert.ok(isAutoImageUrl(a) && isCurrentAutoImageUrl(a));
+assert.notEqual(a, autoImageUrl({ title: "Photosynthesis", subject: "Science" }), "different topics differ");
+assert.ok(!a.includes("pollinations"), "no Pollinations in v5");
 
-// Prompt: relevant, subtle, no text
-const p = autoImagePrompt({ title: "Photosynthesis", subject: "Science" });
-assert.ok(p.includes("Photosynthesis") && p.includes("main subject") && p.includes("no text"));
-assert.ok(autoImagePrompt({ title: "Quadratic equations", subject: "Math" }).includes("parabola"), "math scene in prompt");
-assert.ok(autoImagePrompt({ title: "Photosynthesis", subject: "Science" }).includes("green leaves"), "photosynthesis scene in prompt");
-assert.notEqual(
-  autoImageUrl({ title: "Quadratic equations", subject: "Math" }),
-  autoImageUrl({ title: "Photosynthesis", subject: "Science" }),
-  "different topics get different prompt+seed"
-);
-
-// Cleaning strips quotes/URLs and caps length
+// Topic cleanup: suffixes/quotes/URLs stripped
+assert.equal(cleanTopicForImage("Quadratic Equations — Study Guide"), "Quadratic Equations");
 assert.equal(cleanTopicForImage('a "quoted" https://x.com/y topic'), "a quoted topic");
 assert.ok(cleanTopicForImage("x".repeat(200)).length <= 80);
 
-// needsAutoImage: missing/SVG yes, AI no
+// Concept map fixes literal searches that sampled badly (Dec 26)
+assert.equal(conceptForTopic("Quadratic Equations — Study Guide"), "Parabola");
+assert.equal(conceptForTopic("Spanish Verb Conjugation"), "Spanish language");
+assert.equal(conceptForTopic("Ancient Egypt"), "Giza pyramid complex");
+assert.equal(conceptForTopic("Newton's Laws of Motion"), "Newton's cradle");
+assert.equal(conceptForTopic("Jazz Music History"), "Louis Armstrong");
+assert.equal(conceptForTopic("The French Revolution"), "French Revolution");
+
+// Relevance gate
+assert.equal(isRelevantArticle("Photosynthesis", "Photosynthesis"), true);
+assert.equal(isRelevantArticle("Linear Functions", "Linear function"), true);
+assert.equal(isRelevantArticle("Photosynthesis", "Bee"), false);
+assert.equal(isRelevantArticle("Quadratic Equations", "Photosynthesis"), false);
+
+// Wholesale invalidation: every Pollinations version re-derives
+for (const v of ["", "&v=2", "&v=3", "&v=4"]) {
+  const stale = `https://image.pollinations.ai/prompt/old?seed=1&nologo=true${v}`;
+  assert.equal(needsAutoImage(stale), true, `stale ${v || "v1"} re-derives`);
+  assert.equal(isCurrentAutoImageUrl(stale), false);
+}
 assert.equal(needsAutoImage(null), true);
 assert.equal(needsAutoImage("data:image/svg+xml;utf8,%3Csvg"), true);
 assert.equal(needsAutoImage(a), false);
-assert.ok(a.includes("&v=4"), "v4 marker");
-assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true"), true, "stale v1 re-derives");
-assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true&v=2"), true, "stale v2 (no subject scene) re-derives");
-assert.equal(needsAutoImage("https://image.pollinations.ai/prompt/old?seed=1&nologo=true&v=3"), true, "stale v3 (seed collision) re-derives");
 
-// Regression (Dec 23 preview): math card showed photosynthesis bee.
-// Distinct topics must get distinct prompt AND distinct seed.
-const mathUrl = autoImageUrl({ title: "Linear and Exponential Functions", subject: "Math", kind: "guide" });
-const photoUrl = autoImageUrl({ title: "Photosynthesis", subject: "Science", kind: "guide" });
-assert.notEqual(mathUrl, photoUrl, "math vs photosynthesis URLs differ");
-const seedOf = (u: string) => new URL(u).searchParams.get("seed");
-assert.notEqual(seedOf(mathUrl), seedOf(photoUrl), "math vs photosynthesis seeds differ");
-assert.ok(decodeURIComponent(mathUrl).includes("exponential curve"), "math prompt has graph scene");
-assert.ok(decodeURIComponent(photoUrl).includes("green leaves"), "photosynthesis prompt has leaf scene");
-assert.ok(!decodeURIComponent(mathUrl).includes("leaves"), "math prompt has no photosynthesis scene");
-
-// User cover wins; stored AI next; lazy derivation for old rows
+// User cover wins; stale/wrong stored covers never shown
 assert.equal(isUserCover("data:image/jpeg;base64,abc"), true);
 assert.equal(isUserCover("data:image/svg+xml;utf8,x"), false);
 assert.equal(
@@ -61,14 +56,13 @@ assert.equal(
   "data:image/jpeg;base64,abc",
   "user-chosen cover wins"
 );
-assert.equal(resolveItemImage({ title: "The Water Cycle", subject: "Science", kind: "guide", storedCover: a }), a, "matching stored cover trusted");
-assert.notEqual(resolveItemImage({ title: "Linear and Exponential Functions", subject: "Math", storedCover: photoUrl }), photoUrl, "wrong-topic stored cover ignored");
-assert.notEqual(
-  resolveItemImage({ title: "Cells", subject: "Science", storedCover: "https://image.pollinations.ai/prompt/old?seed=1" }),
-  "https://image.pollinations.ai/prompt/old?seed=1",
-  "stale v1 stored cover not shown"
-);
-const lazy = resolveItemImage({ title: "Cells", subject: "Science", storedCover: "data:image/svg+xml;utf8,x" });
-assert.ok(isAutoImageUrl(lazy), "old SVG row lazily gets AI image");
+assert.equal(resolveItemImage({ title: "The Water Cycle", subject: "Science", kind: "guide", storedCover: a }), a);
+const staleShown = resolveItemImage({
+  title: "Linear and Exponential Functions",
+  subject: "Math",
+  storedCover: "https://image.pollinations.ai/prompt/photosynthesis?seed=1&v=4",
+});
+assert.ok(staleShown.startsWith("/api/cover-image?"), "stale v4 stored cover replaced by v5");
+assert.ok(decodeURIComponent(staleShown.replace(/\+/g, " ")).includes("Linear and Exponential Functions"));
 
 console.log("autoImage.test.ts PASS");
