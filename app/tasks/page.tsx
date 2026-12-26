@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getSupabase } from "@/lib/supabase";
-import { shouldShowTasksForUser } from "@/lib/studentPortal";
-import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
+import { shouldShowTeacherTasksForUser } from "@/lib/studentPortal";
+import PathTasks, { type PathTaskAction } from "@/components/PathTasks";
 import {
   askTeacher,
   listSchoolTasks,
@@ -40,15 +40,14 @@ import SchoolBranding from "@/components/SchoolBranding";
  * school, gets an honest message — never a silent blank page and
  * never invented tasks.
  *
- * Wave 8: the same lib/studentPortal.ts gate the Hub uses decides
- * what a signed-in user without a school match sees. An individual
- * learner (onboarding completed, no school) gets the honest
- * "Tasks is for school accounts" page with a link back to the Hub
- * and an Upgrade to Scholar button — Tasks is not theirs to use.
- * A student who onboarded with a school but whose email domain
- * does not match it yet gets a different honest message instead:
- * their school is connected, but assigned work cannot load until
- * the domain matches.
+ * Wave 75: Tasks is every signed-in account's Your Path
+ * improvement plan (components/PathTasks.tsx, derived from real
+ * progress). The "From Your Teachers" block renders ONLY for
+ * school-linked accounts (lib/studentPortal.ts gate, same as the
+ * Hub) — individual/family/free accounts never see teacher-task
+ * UI here. A student who onboarded with a school but whose email
+ * domain does not match it yet sees their path tasks plus the
+ * honest school-connected message.
  */
 export default function TasksPage() {
   const [state, setState] = useState<
@@ -82,6 +81,7 @@ export default function TasksPage() {
   // gate below. getMyProfile does not select them, so they are read
   // directly here; null when the select fails (migration not
   // applied live yet) — the gate then falls back to "no school".
+  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
   const [onboardingState, setOnboardingState] = useState<{
     completed: boolean | null;
     schoolId: string | null;
@@ -97,6 +97,7 @@ export default function TasksPage() {
       }
       const { data } = await sb.auth.getSession();
       const sessionUser = data.session?.user ?? null;
+      if (sessionUser?.id && !cancelled) setSessionUserId(sessionUser.id);
       if (!sessionUser?.email) {
         if (!cancelled) setState({ kind: "signed-out" });
         return;
@@ -190,17 +191,32 @@ export default function TasksPage() {
   const userId = state.kind === "ready" ? state.userId : null;
   const school = state.kind === "ready" ? state.school : null;
 
-  // Wave 8: in the no-school branch the detect result already said
+  // Wave 75: in the no-school branch the detect result already said
   // "no match", so schoolMatched / hasSchoolMembership are false by
   // construction — the shared gate turns on the onboarding school
   // id alone. True here means "a school student whose email domain
   // does not match yet", false means "an individual learner".
-  const showTasksNoSchool = shouldShowTasksForUser({
+  const teacherTasksNoSchool = shouldShowTeacherTasksForUser({
     onboardingCompleted: onboardingState?.completed ?? null,
     onboardingSchoolId: onboardingState?.schoolId ?? null,
     hasSchoolMembership: false,
     schoolMatched: false,
   });
+
+  // Personal task actions leave this standalone route for the Hub
+  // section that does the work (topic prefill via ?topic=, Wave 64).
+  const onPathTaskAction = (action: PathTaskAction) => {
+    if (action.kind === "review") window.location.href = "/?section=review";
+    else if (action.kind === "arena") window.location.href = "/?section=arena";
+    else if (action.kind === "open-guide" && action.guideId)
+      window.location.href = `/guide/${action.guideId}`;
+    else {
+      const topic = action.topic
+        ? `&topic=${encodeURIComponent(action.topic)}`
+        : "";
+      window.location.href = `/?section=generate${topic}`;
+    }
+  };
 
   return (
     <div className="mx-auto min-h-screen max-w-5xl px-4 pb-24 sm:px-6">
@@ -212,7 +228,8 @@ export default function TasksPage() {
           My Tasks
         </h1>
         <p className="mt-1 text-sm text-ink-500">
-          Work assigned by your teachers — open an assignment, answer it, and submit.
+          What to do next to improve Your Path — plus work from your
+          teachers, if your account is linked to a school.
         </p>
       </header>
 
@@ -228,39 +245,30 @@ export default function TasksPage() {
         {state.kind === "signed-out" && (
           <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
             <p className="text-sm text-ink-600 dark:text-ink-300">
-              Sign in to see tasks from your teachers. Your school tasks appear once you sign in
-              with your school email address.
+              Sign in to see your path tasks — they build themselves from
+              your real progress. Teacher tasks appear too, once your
+              account is linked to a school.
             </p>
             <Link href="/" className="mt-3 inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white">
               Go to Study Hub to sign in
             </Link>
           </div>
         )}
-        {state.kind === "no-school" && (
-          <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
-            {showTasksNoSchool ? (
-              <p className="text-sm text-ink-600 dark:text-ink-300">
-                Your school is connected, but your tasks haven&apos;t loaded
-                yet — your school email domain needs to match a registered
-                school for assigned work to appear here. Your own study
-                guides and practice are in the Study Hub.
-              </p>
-            ) : (
-              <>
-                <p className="text-sm text-ink-600 dark:text-ink-300">
-                  Tasks is for school accounts — your classes live here once
-                  your school connects StudySMART. Your own study guides and
-                  practice are in the Study Hub.
+        {state.kind === "no-school" && sessionUserId && (
+          <>
+            <PathTasks userId={sessionUserId} onAction={onPathTaskAction} />
+            {teacherTasksNoSchool && (
+              <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
+                <h2 className="font-bold text-ink-900 dark:text-white">From Your Teachers</h2>
+                <p className="mt-2 text-sm text-ink-600 dark:text-ink-300">
+                  Your school is connected, but your teacher tasks
+                  haven&apos;t loaded yet — your school email domain needs
+                  to match a registered school for assigned work to appear
+                  here.
                 </p>
-                <div className="mt-3 flex flex-wrap items-start gap-2">
-                  <Link href="/" className="inline-block rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white">
-                    Back to Study Hub
-                  </Link>
-                  <ScholarCheckoutButton label="Upgrade to Scholar" />
-                </div>
-              </>
+              </div>
             )}
-          </div>
+          </>
         )}
         {state.kind === "school-admin" && (
           <div className="rounded-2xl border border-ink-200 bg-white p-4 dark:border-ink-700 dark:bg-ink-800">
@@ -275,6 +283,9 @@ export default function TasksPage() {
         )}
         {state.kind === "ready" && school && (
           <>
+            {sessionUserId && (
+              <PathTasks userId={sessionUserId} onAction={onPathTaskAction} />
+            )}
             <SchoolBranding school={school} />
             <SchoolStudentPanel
               tasks={tasks}
@@ -282,6 +293,8 @@ export default function TasksPage() {
               progressByTask={progressByTask}
               feedbackByTask={feedbackByTask}
               squads={squads}
+              schoolId={school.id}
+              studentId={userId}
               onSetProgress={(taskId, status) => {
                 if (!userId) return;
                 void setTaskProgress(taskId, userId, status, false).then((ok) => {

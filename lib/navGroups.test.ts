@@ -199,7 +199,7 @@ check("My Tasks lives once, under Tasks", () => {
   assert.ok(you, "Tasks group missing");
   const tasksItems = you.items.filter((i) => i.section === "tasks" && i.anchor === undefined);
   assert.strictEqual(tasksItems.length, 1, "tasks plain item must appear exactly once in You");
-  assert.strictEqual(tasksItems[0].subheading, "Assignments & Pacts");
+  assert.strictEqual(tasksItems[0].subheading, "Your Path");
   // Wave 55: My Classroom is an anchored deep-link into the same section.
   assert.ok(you.items.some((i) => i.key === "my-classroom" && i.anchor === "classroom"));
   // No other group lists it — one home for the section.
