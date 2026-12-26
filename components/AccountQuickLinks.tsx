@@ -1,6 +1,5 @@
 "use client";
-import { Calculator, CreditCard, Heart, PawPrint, School, Sparkles, Ticket } from "lucide-react";
-import { Calculator, CreditCard, Gift, Heart, PawPrint, School, Ticket } from "lucide-react";
+import { Calculator, CreditCard, Gift, Heart, PawPrint, School, Sparkles, Ticket } from "lucide-react";
 
 /**
  * Wave 55 — account-area quick links. Aarav (Dec 25): fans page,
