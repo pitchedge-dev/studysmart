@@ -66,6 +66,7 @@ export default function FeedbackModal({
   const [text, setText] = useState("");
   const [submitState, setSubmitState] = useState<SubmitState>({ kind: "idle" });
   const [boardOpen, setBoardOpen] = useState(false);
+  const [toastExpanded, setToastExpanded] = useState(false);
   const toastRef = useRef<HTMLDivElement | null>(null);
 
   // Reset the form each time the modal is opened.
@@ -76,6 +77,7 @@ export default function FeedbackModal({
       setText("");
       setSubmitState({ kind: "idle" });
       setBoardOpen(false);
+      setToastExpanded(false);
     }
   }, [open ]);
 
@@ -326,11 +328,28 @@ export default function FeedbackModal({
           ref={toastRef}
           role="dialog"
           aria-label="Give feedback"
-          className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] max-w-sm"
+          className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] max-w-xs"
         >
-          <div className="card animate-pop max-h-[80dvh] w-full overflow-y-auto shadow-xl">
-            {cardBody}
-          </div>
+          {toastExpanded || submitted ? (
+            <div className="card max-h-[70dvh] w-full overflow-y-auto shadow-xl">
+              {cardBody}
+            </div>
+          ) : (
+            /* Wave 55: compact pill — never covers the result.
+               Tap to expand the full form; X dismisses for good
+               (the once-per-day cap is already stamped). */
+            <div className="flex items-center gap-2 rounded-full border border-ink-100 bg-white py-2 pl-4 pr-2 shadow-xl">
+              <button type="button" onClick={() => setToastExpanded(true)}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                <MessageSquareHeart className="h-4 w-4 shrink-0 text-brand-600" aria-hidden />
+                <span className="truncate text-sm font-bold text-ink-900">What could we improve?</span>
+              </button>
+              <button type="button" onClick={onClose} aria-label="Dismiss feedback prompt"
+                className="shrink-0 rounded-full p-2 text-ink-400 transition hover:bg-ink-100 hover:text-ink-700">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </div>
         <FeedbackBoard open={boardOpen} onClose={() => setBoardOpen(false)} />
       </>
