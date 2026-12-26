@@ -12,8 +12,8 @@ export const revalidate = 3600;
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = PUBLIC_PATHS.map((p) => ({
     url: `${SITE_URL}${p === "/" ? "" : p}`,
-    changeFrequency: p === "/" ? "daily" : "weekly",
-    priority: p === "/" ? 1 : 0.8,
+    changeFrequency: p === "/" || p === "/browse" || p === "/whats-new" ? "daily" : "weekly",
+    priority: p === "/" ? 1 : ["/browse", "/schools", "/demo"].includes(p) ? 0.9 : p.startsWith("/features/") ? 0.8 : 0.7,
   }));
   try {
     const rows = await loadPublicGuides(1000);

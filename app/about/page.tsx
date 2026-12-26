@@ -1,12 +1,9 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/seo";
 import Link from "next/link";
 import { SAME_AS } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Our Story: How an 8th Grader Built StudySMART to Fix AI in Schools | StudySMART",
-  description: "Aarav Khanna, an 8th-grade founder in Weston, Massachusetts, built StudySMART so AI helps students learn — active-recall guides, anti-cheat classroom tools, 3D Battle Arena, and Music Studio.",
-  alternates: { canonical: "/about" },
-};
+export const metadata: Metadata = pageMeta("Our Story: How an 8th Grader Built StudySMART to Fix AI in Schools | StudySMART", "Aarav Khanna, an 8th-grade founder in Weston, Massachusetts, built StudySMART so AI helps students learn — active-recall guides, anti-cheat classroom tools, 3D Battle Arena, and Music Studio.", "/about");
 
 export default function AboutPage() {
   return (

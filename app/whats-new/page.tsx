@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/seo";
 import Link from "next/link";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { sortedEntries, type ChangelogTag } from "@/lib/changelog";
@@ -9,12 +10,7 @@ import { sortedEntries, type ChangelogTag } from "@/lib/changelog";
  * feature, so this page only ever lists things that are really live.
  */
 
-export const metadata: Metadata = {
-  title: "What's New | StudySMART",
-  description:
-    "Every StudySMART launch, in plain English: new features, improvements, and fixes — with a link to try each one.",
-  alternates: { canonical: "/whats-new" },
-};
+export const metadata: Metadata = pageMeta("What's New | StudySMART", "Every StudySMART launch, in plain English: new features, improvements, and fixes — with a link to try each one.", "/whats-new");
 
 const TAG_STYLES: Record<ChangelogTag, string> = {
   "New feature": "bg-brand-600 text-white",

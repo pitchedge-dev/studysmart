@@ -1,10 +1,7 @@
 import type { Metadata } from "next";
+import { pageMeta } from "@/lib/seo";
 import FeaturePage from "@/components/FeaturePage";
-export const metadata: Metadata = {
-  title: "Memorize — Active Recall That Actually Sticks | StudySMART",
-  description: "Paste your notes and Memorize hides them in stages: heavy cloze, trap questions, then blank-page recall graded by what you remembered. Free to start.",
-  alternates: { canonical: "/features/memorize" },
-};
+export const metadata: Metadata = pageMeta("Memorize — Active Recall That Actually Sticks | StudySMART", "Paste your notes and Memorize hides them in stages: heavy cloze, trap questions, then blank-page recall graded by what you remembered. Free to start.", "/features/memorize");
 export default function Page() {
   return <FeaturePage h1="Memorize: Recall It or Lose It" intro="Reading notes over and over doesn't work. Memorize turns your own notes into three stages of active recall, ending with a blank page where you prove what stuck." bullets={["Stage 1: most words hidden — fill the gaps from memory",
     "Stage 2: trap questions catch the mistakes students actually make",
