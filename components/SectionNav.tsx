@@ -190,6 +190,10 @@ export default function SectionNav({
       window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350);
       return;
     }
+    if (item.action === "help-us-decide") {
+      window.dispatchEvent(new Event("help-us-decide-open"));
+      return;
+    }
     if (item.action === "open-calculator") {
       window.dispatchEvent(new Event("calculator-open"));
       return;
