@@ -4,9 +4,12 @@ import { Play, Square, Printer, Sparkles, Wrench, CalendarDays, Music2 } from "l
 import type { MusicInstrument } from "@/lib/musicStudio";
 import { noteNameToFrequency } from "@/lib/musicStudio";
 import {
-  INSTRUMENT_PROFILES, profileFor, exercisesFor, practicePlan,
-  noteToMidi, INSTRUMENT_STORAGE_KEY, type SheetExercise,
+  profileFor, exercisesFor, practicePlan,
+  noteToMidi, type SheetExercise,
 } from "@/lib/musicInstrumentCoach";
+import {
+  goalMeta, levelMeta, techniqueDepth, type MusicProfile,
+} from "@/lib/musicProfile";
 
 type Tab = "sheet" | "technique" | "plan";
 const TABS: { id: Tab; label: string; icon: typeof Music2; cls: string }[] = [
@@ -47,40 +50,41 @@ function Staff({ exercise, active }: { exercise: SheetExercise; active: number }
 }
 
 export default function MusicInstrumentHub({
-  instrument, onChoose,
+  instrument, musicProfile, onEditProfile,
 }: {
   instrument: MusicInstrument | "";
-  onChoose: (i: MusicInstrument) => void;
+  /** Wave 59 onboarding musicProfile — drives exercise level, technique
+   *  depth and plan defaults. Null until setup is done/skipped. */
+  musicProfile: MusicProfile | null;
+  onEditProfile: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("sheet");
-  const [level, setLevel] = useState<1 | 2 | 3>(1);
+  const [level, setLevel] = useState<1 | 2 | 3>(
+    musicProfile ? levelMeta(musicProfile.level).exerciseLevel : 1);
   const [exerciseId, setExerciseId] = useState("scale-major");
   const [activeNote, setActiveNote] = useState(-1);
   const [playing, setPlaying] = useState(false);
-  const [minutes, setMinutes] = useState(20);
+  const [minutes, setMinutes] = useState(musicProfile?.minutesPerDay ?? 20);
   const [openFix, setOpenFix] = useState<number | null>(0);
   const timers = useRef<number[]>([]);
 
-  // Persisted instrument: restore once, save on change.
+  // Wave 59: when the saved musicProfile changes (onboarding / settings),
+  // re-tune exercise level + plan minutes to match.
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(INSTRUMENT_STORAGE_KEY);
-      const match = INSTRUMENT_PROFILES.find((p) => p.instrument === saved);
-      if (match && !instrument) onChoose(match.instrument);
-    } catch { /* private mode */ }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  function choose(i: MusicInstrument) {
-    onChoose(i);
-    try { localStorage.setItem(INSTRUMENT_STORAGE_KEY, i); } catch { /* ignore */ }
-  }
+    if (musicProfile) {
+      setLevel(levelMeta(musicProfile.level).exerciseLevel);
+      setMinutes(musicProfile.minutesPerDay);
+    }
+  }, [musicProfile]);
 
   const profile = instrument ? profileFor(instrument) : null;
   const exercises = useMemo(
     () => (instrument ? exercisesFor(instrument, level) : []), [instrument, level]);
   const exercise = exercises.find((e) => e.id === exerciseId) ?? exercises[0];
   const plan = useMemo(
-    () => (instrument ? practicePlan(instrument, minutes) : []), [instrument, minutes]);
+    () => (instrument ? practicePlan(instrument, minutes, level) : []),
+    [instrument, minutes, level]);
+  const depth = techniqueDepth(musicProfile?.level ?? "beginner");
 
   function stop() {
     timers.current.forEach((t) => window.clearTimeout(t));
@@ -118,32 +122,30 @@ export default function MusicInstrumentHub({
   return (
     <section aria-label="Your instrument" className="mt-5 overflow-hidden rounded-3xl border-2 border-fuchsia-200 dark:border-fuchsia-900">
       <div className="bg-gradient-to-r from-fuchsia-500 via-violet-500 to-sky-500 p-4 text-white sm:p-5">
-        <h3 className="flex items-center gap-2 text-lg font-extrabold">
-          <Sparkles className="h-5 w-5" /> What instrument do you play?
-        </h3>
-        <p className="mt-1 text-sm text-white/90">
-          Pick yours — sheet music, technique advice, fixes and your practice
-          plan all tailor to it, and it fills in the studio below.
-        </p>
-        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
-          {INSTRUMENT_PROFILES.map((p) => (
-            <button key={p.instrument} type="button" onClick={() => choose(p.instrument)}
-              aria-pressed={instrument === p.instrument}
-              className={`rounded-2xl bg-gradient-to-br ${p.gradient} p-3 text-left shadow transition hover:scale-[1.03] ${
-                instrument === p.instrument ? "ring-4 ring-white" : "opacity-90"}`}>
-              <span className="text-2xl" aria-hidden>{p.emoji}</span>
-              <span className="mt-1 block text-xs font-extrabold leading-tight sm:text-sm">
-                {p.instrument}
-              </span>
-              <span className="block text-[11px] text-white/85">{p.family}</span>
-            </button>
-          ))}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-2 text-lg font-extrabold">
+              <Sparkles className="h-5 w-5" />
+              {musicProfile
+                ? `Your ${musicProfile.instrument} studio`
+                : "What instrument do you play?"}
+            </h3>
+            <p className="mt-1 max-w-xl text-sm text-white/90">
+              {musicProfile
+                ? `${levelMeta(musicProfile.level).label} · ${goalMeta(musicProfile.goal).label} · ${musicProfile.minutesPerDay} min a day. Sheet music, technique and your plan below are tuned to this — saved to your account.`
+                : "Set up your instrument, experience and goal once — everything here tunes itself to you."}
+            </p>
+          </div>
+          <button type="button" onClick={onEditProfile}
+            className="rounded-full bg-white px-4 py-2 text-sm font-extrabold text-violet-700 shadow transition hover:scale-[1.03]">
+            {musicProfile ? "Change instrument / level" : "Set up my studio"}
+          </button>
         </div>
       </div>
 
       {!profile ? (
         <p className="bg-fuchsia-50 p-4 text-sm font-semibold text-fuchsia-900 dark:bg-fuchsia-950 dark:text-fuchsia-100">
-          Choose an instrument above to unlock its sheet music, technique coach and practice plan.
+          Tap “Set up my studio” to unlock sheet music, technique coaching and a practice plan tuned to your instrument and level.
         </p>
       ) : (
         <div className="bg-gradient-to-b from-fuchsia-50 via-white to-sky-50 p-4 dark:from-ink-900 dark:via-ink-900 dark:to-ink-800 sm:p-5">
@@ -182,8 +184,9 @@ export default function MusicInstrumentHub({
                   </button>
                 ))}
                 <span className="text-xs text-ink-500">
-                  Generated exercises in your instrument&apos;s range — for published
-                  pieces, upload your sheet music in the studio below.
+                  Level {level} range, set from your experience — change it any
+                  time. Generated exercises in your instrument&apos;s range; for
+                  published pieces, upload sheet music in Learn a Piece.
                 </span>
               </div>
               <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -217,8 +220,9 @@ export default function MusicInstrumentHub({
 
           {tab === "technique" && (
             <div className="mt-4 space-y-4">
+              <p className="text-sm font-semibold text-ink-500">{depth.label}</p>
               <div className="grid gap-2 sm:grid-cols-2">
-                {profile.technique.map((t, i) => (
+                {profile.technique.slice(0, depth.cards).map((t, i) => (
                   <article key={t.title} className={`rounded-2xl p-3 text-white shadow bg-gradient-to-br ${
                     ["from-sky-500 to-blue-600","from-violet-500 to-purple-600","from-emerald-500 to-green-600","from-orange-500 to-rose-500"][i % 4]}`}>
                     <h4 className="font-extrabold">{t.title}</h4>
@@ -245,6 +249,7 @@ export default function MusicInstrumentHub({
                   </div>
                 ))}
               </div>
+              {depth.showPartAdvice && (<>
               <h4 className="font-extrabold">Playing your part</h4>
               <div className="grid gap-2 sm:grid-cols-3">
                 {profile.partAdvice.map((a) => (
@@ -254,6 +259,7 @@ export default function MusicInstrumentHub({
                   </article>
                 ))}
               </div>
+              </>)}
             </div>
           )}
 

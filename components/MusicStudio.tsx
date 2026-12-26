@@ -27,6 +27,12 @@ import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import MusicStudioExtras from "@/components/MusicStudioExtras";
 import MusicInstrumentHub from "@/components/MusicInstrumentHub";
+import MusicOnboarding from "@/components/MusicOnboarding";
+import type { MusicProfile } from "@/lib/musicProfile";
+import {
+  loadMusicProfileLocal, loadMusicProfileFromAccount,
+  newestMusicProfile, saveMusicProfile,
+} from "@/lib/musicProfileStore";
 import MusicCalibration from "@/components/MusicCalibration";
 import { useLookaheadMetronome } from "@/components/musicAudio";
 import {
@@ -357,6 +363,41 @@ export default function MusicStudio({
     note: string;
   } | null>(null);
   const [instrument, setInstrument] = useState<MusicInstrument | "">("");
+  // Wave 59: onboarding profile (instrument + experience + goal),
+  // saved to the account; studio organized into three tabs instead
+  // of one endless scroll.
+  const [musicProfile, setMusicProfile] = useState<MusicProfile | null>(null);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [studioTab, setStudioTab] = useState<"instrument" | "learn" | "tools">("instrument");
+  useEffect(() => {
+    let cancelled = false;
+    const local = loadMusicProfileLocal();
+    if (local) { setMusicProfile(local); setInstrument(local.instrument); }
+    void loadMusicProfileFromAccount(userId).then((account) => {
+      if (cancelled) return;
+      const best = newestMusicProfile(local, account);
+      if (best) {
+        setMusicProfile(best); setInstrument(best.instrument);
+        if (best === account && account) void saveMusicProfile(userId, account);
+      } else {
+        let skipped = false;
+        try { skipped = localStorage.getItem("studysmart-music-onboarding-skipped") === "1"; } catch { /* ignore */ }
+        if (!skipped) setShowOnboarding(true);
+      }
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
+  function handleOnboardingDone(profile: MusicProfile) {
+    setMusicProfile(profile);
+    setInstrument(profile.instrument);
+    setShowOnboarding(false);
+    void saveMusicProfile(userId, profile);
+  }
+  function handleOnboardingSkip() {
+    setShowOnboarding(false);
+    try { localStorage.setItem("studysmart-music-onboarding-skipped", "1"); } catch { /* ignore */ }
+  }
   const [part, setPart] = useState<MusicPart | "">("");
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -691,6 +732,8 @@ export default function MusicStudio({
             audioUrl: audioUrl.trim() || undefined,
             attachments: batch,
             ageTier,
+            experienceLevel: musicProfile?.level,
+            musicGoal: musicProfile?.goal,
           }),
         });
         // eslint-disable-next-line no-await-in-loop
@@ -1250,7 +1293,37 @@ export default function MusicStudio({
         )}
       </div>
 
-      <MusicInstrumentHub instrument={instrument} onChoose={setInstrument} />
+      {showOnboarding ? (
+        <div className="mt-5">
+          <MusicOnboarding initial={musicProfile}
+            onDone={handleOnboardingDone} onSkip={handleOnboardingSkip} />
+        </div>
+      ) : (
+      <>
+      <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Music Studio sections">
+        {([
+          ["instrument", "🎻 My Instrument"],
+          ["learn", "🎼 Learn a Piece"],
+          ["tools", "🛠 Practice Tools"],
+        ] as const).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={studioTab === id}
+            onClick={() => setStudioTab(id)}
+            className={`rounded-full px-4 py-2 text-sm font-extrabold shadow transition ${
+              studioTab === id
+                ? "bg-gradient-to-r from-violet-600 to-fuchsia-500 text-white scale-105"
+                : "bg-ink-100 text-ink-600 hover:bg-ink-200 dark:bg-ink-800 dark:text-ink-200"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {studioTab === "instrument" && (
+        <MusicInstrumentHub instrument={instrument} musicProfile={musicProfile}
+          onEditProfile={() => setShowOnboarding(true)} />
+      )}
+
+      {studioTab === "learn" && (
+      <>
 
       {/* Step indicator */}
       <ol className="mt-4 flex flex-wrap gap-2">
@@ -2161,11 +2234,18 @@ export default function MusicStudio({
           </div>
         </div>
       )}
-      {/* ------------------------------------- B4 extras: tuner, sight-reading, warmup, tricky loop, accompaniment */}
-      <div className="mt-6">
-        <h3 className="mb-3 text-base font-bold">Practice tools</h3>
-        <MusicStudioExtras notes={notes} tempoBpm={tempoBpm} instrument={instrument} part={part} />
-      </div>
+      </>
+      )}
+
+      {/* Practice tools tab: tuner, sight-reading, warmup, tricky loop, accompaniment */}
+      {studioTab === "tools" && (
+        <div className="mt-6">
+          <h3 className="mb-3 text-base font-bold">Practice tools</h3>
+          <MusicStudioExtras notes={notes} tempoBpm={tempoBpm} instrument={instrument} part={part} />
+        </div>
+      )}
+      </>
+      )}
     </div>
   );
 }
