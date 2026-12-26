@@ -21,6 +21,7 @@ import {
   Lightbulb,
   Loader2,
   Menu,
+  MoreHorizontal,
   Moon,
   Pencil,
   Plus,
@@ -349,6 +350,7 @@ import PersonalizationHost from "@/components/PersonalizationHost";
 import type { Personalization } from "@/lib/personalization";
 import MeetYourBots from "@/components/MeetYourBots";
 import StudyHubDirectory from "@/components/StudyHubDirectory";
+import FooterSitemap from "@/components/FooterSitemap";
 import GrandHero from "@/components/GrandHero";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import ReferralClaim from "@/components/ReferralClaim";
@@ -5839,9 +5841,7 @@ export default function Home() {
               >
                 {isDropdownGroup(group) && (
                   <p className="px-3 text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
-                    {group.id === "homework"
-                      ? labels.nav.homework
-                      : group.label}
+                    {group.label}
                   </p>
                 )}
                 {group.items.map((item, index) => {
@@ -6192,7 +6192,7 @@ export default function Home() {
       {/* Wave 54 — Your Path progress map: subject lanes of real
           mastered/weak/next concept nodes, tap → guide/review/test. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-10">
+        <div id="your-path" className="mt-10 scroll-mt-32">
           <YourPath
             userId={user?.id ?? null}
             onOpenGuide={openGuideDetail}
@@ -8487,27 +8487,34 @@ export default function Home() {
       )}
 
       </main>
+      {/* Wave 76 IA mobile bottom nav: the four most-used top
+          sections + More, which opens the full grouped sheet
+          (same seven sections as desktop). */}
       <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
-          ["generate","Study",BookOpen],["homework","Homework",NotebookPen],["arena","Arena",Swords],["music","Studios",Music],["tasks","Tasks",ClipboardList],
+          ["generate","Learn",BookOpen],["arena","Practice",Swords],["homework","Help",NotebookPen],["friends","Friends",Users],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-5 w-5"/>{label}
           </button>))}
+        <button type="button" onClick={()=>setMenuOpen(true)} aria-label="More sections" aria-expanded={menuOpen} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold text-ink-500">
+          <MoreHorizontal className="h-5 w-5"/>More
+        </button>
       </nav>
 
       {/* Main footer (Wave 38 Job B): the "Praise for StudySMART"
           band is the footer's top band — real curated reviews
           only, honest empty state until they exist — with the
           subtle Leave a Review link in its header. */}
-      <footer className="mx-auto max-w-5xl px-4 pb-24 pt-4 sm:px-6">
+      <footer className="mx-auto max-w-7xl px-4 pb-24 pt-4 sm:px-6">
         <PraiseForStudySMART />
         <p className="mt-4 text-center text-xs text-ink-400">
           StudySMART — learn anything, smarter. Reviews shown here are from
           real verified accounts; nobody is paid or prompted to write a
           positive one.
         </p>
-        <nav className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs underline">
+        <FooterSitemap onSection={goToSection} hiddenSections={navHiddenSections.length ? navHiddenSections : undefined} signedIn={user !== null} canSeeTeacherPortal={canSeeTeacherPortal} />
+        <nav className="mt-10 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs underline">
           <a href="/features/study-guides">AI Study Guides</a>
           <a href="/features/battle-arena">3D Battle Arena</a>
           <a href="/features/music-studio">Music Studio</a>

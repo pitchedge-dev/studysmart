@@ -58,57 +58,40 @@ import type { HomeworkToolId } from "@/components/HomeworkSubTools";
 import type { NavLabels } from "./ageLabels";
 
 /**
- * Nav bar (Dec 5 nav rework, Wave 5): the nav is data-driven —
- * NAV_GROUPS below is rendered by components/SectionNav.tsx
- * (desktop, lg+) and the hamburger menu in app/page.tsx (mobile).
- * Eight top-level groups, with subheadings inside the dropdowns:
+ * Nav bar — Wave 76 whole-site IA (Dec 26). Data-driven: NAV_GROUPS
+ * renders in components/SectionNav.tsx (desktop dropdowns), the
+ * mobile More sheet + bottom nav in app/page.tsx, and the footer
+ * sitemap (components/FooterSitemap.tsx). The feature catalogue
+ * (lib/hubDirectory.ts, /features) mirrors these seven sections.
  *
- *   Study Hub     → Study Hub + its on-hub tools (Study Buddy,
- *                    Focus Timer, Panic Mode, Syllabus Scanner,
- *                    Lab Simulator, Mega-Merge, Bookmarklet)
- *   Learn         → Guides (Your Study Guides, Browse),
- *                    Memory (Flashcards, Review),
- *                    Research (Video & Research Hub)
- *   Homework Help → Ask a question + the 12 Homework Help sub-tools,
- *                    grouped under Ask / Write / Understand /
- *                    Speak & create
- *   Play          → Battle Arena (plain + Co-Op Relay, 60-Second
- *                    Blitz, Multiplayer, Bounty Hunter, Boss Battle,
- *                    Tournament Bracket setups) and Make music &
- *                    video (Music Studio + its deep-link anchors,
- *                    Video Studio)
- *   Friends       → Friends (direct button; group chats live inside
- *                    the Friends section)
- *   Teacher       → Classroom (Teacher Dashboard + /school-admin
- *                    deep-links) and School (For Schools)
- *   You           → Progress (Progress, Achievements, My Tasks) and
- *                    Account (Account-modal sections + Pricing +
- *                    the permanent Give feedback / Sign out rows)
+ *   Learn    → Make (Study Hub, Memorization), My guides (Your
+ *              Study Guides, Browse Library), Explore (Video &
+ *              Research, Daily News, All Features), Study tools
+ *   Practice → Remember (Flashcards, Review, Worksheets, Brain
+ *              Dump, Panic Mode, Focus Timer), Battle Arena setups
+ *   Help     → Tutor, calculator & pet cluster first (AI Tutor,
+ *              Calculator, My Pet — Aarav: pet next to calculator
+ *              and AI tutor), then Homework sub-tools
+ *   Create   → Music Studio + anchors, Video Studio
+ *   Friends  → Friends, Study Buddy & Pacts, Quests, Invite
+ *   Tasks    → My Tasks / My Classroom (school accounts; hidden
+ *              for individuals via hiddenSections), Your Path,
+ *              Teacher Demo, For Schools, staff Classroom links
+ *   You      → Progress, Achievements, What's New, Account modal
+ *              sections, Pricing, Founder, feedback, sign out
  *
- * Every section id still exists exactly once as a PLAIN item (section
- * set, no payload) — that is the section's one home. Other items
- * carry a payload that opens the same section in a specific state:
- * `homeworkTool` preselects a Homework Help sub-tool, `arenaSetup`
- * preselects a Battle Arena setup, `anchor` scrolls to an element
- * after landing. `href` items are real routes (only "/school-admin",
- * "/schools", or "/school-admin?tab=<tab id>"); `accountSection`
- * items open the Account modal to that section. `action` items are
- * the two account actions that live in the You menu permanently
- * (Wave 19 Job C): "give-feedback" opens the full feedback modal,
- * "sign-out" signs out. Every item has exactly one target: section
- * XOR href XOR accountSection XOR action.
+ * Every section id exists exactly once as a PLAIN item — its one
+ * home. Other items carry a payload: homeworkTool / arenaSetup /
+ * anchor deep-links, href real routes, accountSection modal rows,
+ * action rows (pet, calculator, help-us-decide, feedback, sign
+ * out). Exactly one target per item. Section ids and routes are
+ * unchanged from before Wave 76 — only grouping/labels moved, so
+ * old ?section= links and routes keep working.
  *
- * Deliberately NOT in the nav: /schools-partner (unlisted by user
- * spec, noindex/nofollow — never link it), /admin/outreach
- * (founder-only, passcode-gated; lives in the Account modal only),
- * the demo video (not built), money prizes (cancelled), and the
- * deep-link-only routes /final-test/[id], /guide/[id], /share/[token].
- *
- * The grouping is presentation only: keyboard shortcuts (G then X)
- * and command-palette entries still address the sections directly.
- * Every section is reachable in ≤2 taps from the hub: one tap for a
- * top-level tab, two for an item inside a dropdown (open, tap).
- * See lib/navGroups.test.ts for the invariants this data must keep.
+ * Deliberately NOT in the nav: /schools-partner (unlisted, never
+ * link it), /admin/* (founder-only), deep-link-only routes
+ * /final-test/[id], /guide/[id], /share/[token].
+ * Every feature is reachable in ≤2 taps: dropdown open + item.
  */
 
 export type SectionId =
@@ -264,33 +247,53 @@ export function navItemDisplayLabel(item: NavItem, nav: NavLabels): string {
 
 export const NAV_GROUPS: NavGroup[] = [
   {
-    id: "study-hub",
-    label: "Study Hub",
-    icon: Wand2,
+    id: "learn",
+    label: "Learn",
+    icon: BookOpen,
     items: [
-      { key: "study-hub", label: "Study Hub", subheading: "Create", icon: Wand2, section: "generate" },
-      { key: "your-study-guides", label: "Your Study Guides", icon: Library, subheading: "My Class Binder", section: "my-guides" },
-      { key: "browse", label: "Browse", icon: Globe, subheading: "My Class Binder", section: "browse" },
-      { key: "flashcards", label: "Flashcards", icon: Layers, subheading: "Practice", section: "flashcards" },
-      { key: "review", label: "Review", icon: RotateCcw, subheading: "Practice", section: "review" },
-      { key: "practice-worksheet", label: "Practice Worksheets + Answer Keys", icon: ClipboardList, subheading: "Practice", section: "generate", anchor: "practice-worksheet" },
-      { key: "brain-dump", label: "60-Second Brain Dump", icon: Zap, subheading: "Practice", section: "generate", anchor: "brain-dump" },
-      { key: "hub-study-buddy", label: "Study Buddy", icon: Users, subheading: "On the hub", section: "generate", anchor: "study-buddy" },
-      { key: "hub-focus-timer", label: "Focus Timer", icon: Timer, subheading: "On the hub", section: "generate", anchor: "focus-timer" },
-      { key: "hub-panic-mode", label: "Panic Mode", icon: Siren, subheading: "On the hub", section: "generate", anchor: "panic-mode" },
-      { key: "hub-syllabus-scanner", label: "Syllabus Scanner", icon: CalendarDays, subheading: "On the hub", section: "generate", anchor: "syllabus-scanner" },
-      { key: "hub-lab-simulator", label: "Lab Simulator", icon: FlaskConical, subheading: "On the hub", section: "generate", anchor: "lab-simulator" },
-      { key: "hub-mega-merge", label: "Mega-Merge", icon: Layers, subheading: "On the hub", section: "generate", anchor: "mega-merge" },
-      { key: "hub-bookmarklet", label: "Bookmarklet", icon: Bookmark, subheading: "On the hub", section: "generate", anchor: "bookmarklet" },
+      { key: "study-hub", label: "Study Hub", subheading: "Make", icon: Wand2, section: "generate" },
+      { key: "memorization", label: "Memorization Mode", icon: Repeat, subheading: "Make", section: "generate", anchor: "memorize-guide" },
+      { key: "your-study-guides", label: "Your Study Guides", icon: Library, subheading: "My guides", section: "my-guides" },
+      { key: "browse", label: "Browse Library", icon: Globe, subheading: "My guides", section: "browse" },
+      { key: "video-hub", label: "Video & Research Hub", icon: Clapperboard, subheading: "Explore", section: "video-hub" },
+      { key: "daily-news", label: "Daily News +50 XP Hub", icon: Globe, subheading: "Explore", href: "/news" },
+      { key: "all-features", label: "All Features", icon: LayoutDashboard, subheading: "Explore", href: "/features" },
+      { key: "hub-syllabus-scanner", label: "Syllabus Scanner", icon: CalendarDays, subheading: "Study tools", section: "generate", anchor: "syllabus-scanner" },
+      { key: "hub-lab-simulator", label: "Lab Simulator", icon: FlaskConical, subheading: "Study tools", section: "generate", anchor: "lab-simulator" },
+      { key: "hub-mega-merge", label: "Mega-Merge", icon: Layers, subheading: "Study tools", section: "generate", anchor: "mega-merge" },
+      { key: "hub-bookmarklet", label: "Bookmarklet", icon: Bookmark, subheading: "Study tools", section: "generate", anchor: "bookmarklet" },
     ],
   },
   {
-    id: "homework",
-    label: "Homework Help",
+    id: "practice",
+    label: "Practice",
+    icon: Swords,
+    items: [
+      { key: "flashcards", label: "Flashcards", icon: Layers, subheading: "Remember", section: "flashcards" },
+      { key: "review", label: "Review", icon: RotateCcw, subheading: "Remember", section: "review" },
+      { key: "practice-worksheet", label: "Practice Worksheets + Answer Keys", icon: ClipboardList, subheading: "Remember", section: "generate", anchor: "practice-worksheet" },
+      { key: "brain-dump", label: "60-Second Brain Dump", icon: Zap, subheading: "Remember", section: "generate", anchor: "brain-dump" },
+      { key: "hub-panic-mode", label: "Panic Mode", icon: Siren, subheading: "Remember", section: "generate", anchor: "panic-mode" },
+      { key: "hub-focus-timer", label: "Focus Timer", icon: Timer, subheading: "Remember", section: "generate", anchor: "focus-timer" },
+      { key: "battle-arena", label: "Battle Arena", icon: Swords, subheading: "Battle Arena", section: "arena" },
+      { key: "arena-co-op-relay", label: "Co-Op Relay", icon: Handshake, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer", relay: true } },
+      { key: "arena-blitz", label: "60-Second Blitz", icon: Zap, subheading: "Battle Arena", section: "arena", arenaSetup: { blitz: true } },
+      { key: "arena-multiplayer", label: "Multiplayer", icon: Users, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer" } },
+      { key: "arena-bounty-hunter", label: "Bounty Hunter", icon: Crosshair, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer", bounty: true } },
+      { key: "arena-boss-battle", label: "Boss Battle", icon: Skull, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "1 Player", boss: true } },
+      { key: "arena-tournament", label: "Tournament Bracket", icon: Crown, subheading: "Battle Arena", section: "arena", arenaSetup: { tournament: true } },
+      { key: "infinite-practice", label: "Infinite Practice", icon: Repeat, subheading: "Battle Arena", section: "arena", anchor: "infinite-practice" },
+    ],
+  },
+  {
+    id: "help",
+    label: "Help",
     icon: NotebookPen,
     items: [
-      { key: "homework-ask", label: "Ask a question", icon: NotebookPen, subheading: "Ask", section: "homework" },
-      { key: "homework-calculator", label: "Graphing & Scientific Calculator", icon: Calculator, subheading: "Ask", section: "homework", homeworkTool: "calculator" },
+      { key: "homework-ask", label: "AI Tutor — Ask a question", icon: NotebookPen, subheading: "Tutor, calculator & pet", section: "homework" },
+      { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Tutor, calculator & pet", action: "open-calculator" },
+      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "Tutor, calculator & pet", action: "open-pet" },
+      { key: "homework-calculator", label: "Graphing Calculator (Homework)", icon: Calculator, subheading: "Ask", section: "homework", homeworkTool: "calculator" },
       { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Write", section: "homework", homeworkTool: "roast-essay" },
       { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Write", section: "homework", homeworkTool: "thesis" },
       { key: "homework-citation", label: "Citation Builder", icon: Quote, subheading: "Write", section: "homework", homeworkTool: "citation" },
@@ -305,24 +308,8 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: "battle-arena",
-    label: "Battle Arena",
-    icon: Swords,
-    items: [
-      { key: "battle-arena", label: "Battle Arena", icon: Swords, subheading: "Battle Arena", section: "arena" },
-      { key: "arena-co-op-relay", label: "Co-Op Relay", icon: Handshake, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer", relay: true } },
-      { key: "arena-blitz", label: "60-Second Blitz", icon: Zap, subheading: "Battle Arena", section: "arena", arenaSetup: { blitz: true } },
-      { key: "arena-multiplayer", label: "Multiplayer", icon: Users, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer" } },
-      { key: "arena-bounty-hunter", label: "Bounty Hunter", icon: Crosshair, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer", bounty: true } },
-      { key: "arena-boss-battle", label: "Boss Battle", icon: Skull, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "1 Player", boss: true } },
-      { key: "arena-tournament", label: "Tournament Bracket", icon: Crown, subheading: "Battle Arena", section: "arena", arenaSetup: { tournament: true } },
-      { key: "infinite-practice", label: "Infinite Practice", icon: Repeat, subheading: "Battle Arena", section: "arena", anchor: "infinite-practice" },
-      { key: "daily-news", label: "Daily News +50 XP Hub", icon: Globe, subheading: "Current Events", href: "/news" },
-    ],
-  },
-  {
-    id: "studios",
-    label: "Studios",
+    id: "create",
+    label: "Create",
     icon: Clapperboard,
     items: [
       { key: "music-studio", label: "Music Studio", icon: Music, subheading: "Music Studio", section: "music" },
@@ -331,8 +318,18 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "music-warmup", label: "Warmup & Scale Builder", icon: Activity, subheading: "Music Studio", section: "music", anchor: "music-warmup" },
       { key: "music-tricky-loop", label: "Tricky Measure Loop", icon: Repeat, subheading: "Music Studio", section: "music", anchor: "music-tricky-loop" },
       { key: "music-duet", label: "Duet Accompaniment", icon: Users, subheading: "Music Studio", section: "music", anchor: "music-duet" },
-      { key: "video-studio", label: "Video Studio", icon: Clapperboard, subheading: "Video Studio", section: "video-studio" },
-      { key: "video-hub", label: "Video & Research Hub", icon: Clapperboard, subheading: "Video Studio", section: "video-hub" },
+      { key: "video-studio", label: "Video Studio", icon: Clapperboard, subheading: "Video", section: "video-studio" },
+    ],
+  },
+  {
+    id: "friends",
+    label: "Friends",
+    icon: Users,
+    items: [
+      { key: "friends", label: "Friends", subheading: "People", icon: Users, section: "friends" },
+      { key: "hub-study-buddy", label: "Study Buddy & Pacts", icon: Handshake, subheading: "People", section: "generate", anchor: "study-buddy" },
+      { key: "friends-quests", label: "Quests & Challenges", icon: Trophy, subheading: "Together", section: "friends", anchor: "quests" },
+      { key: "friends-invite", label: "Invite a Friend", icon: Sparkles, subheading: "Together", section: "friends", anchor: "invite" },
     ],
   },
   {
@@ -340,28 +337,35 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Tasks",
     icon: ClipboardList,
     items: [
-      { key: "my-tasks", label: "Teacher Assignments & Study Pacts", icon: ClipboardList, subheading: "Assignments & Pacts", section: "tasks" },
-      { key: "friends", label: "Friends", subheading: "People", icon: Users, section: "friends" },
-      { key: "progress", label: "Progress", icon: TrendingUp, subheading: "Progress", section: "progress" },
-      { key: "achievements", label: "Achievements", icon: Trophy, subheading: "Progress", section: "achievements" },
+      { key: "my-tasks", label: "My Tasks", icon: ClipboardList, subheading: "Assignments & Pacts", section: "tasks" },
+      { key: "my-classroom", label: "My Classroom", icon: School, subheading: "Assignments & Pacts", section: "tasks", anchor: "classroom" },
+      { key: "your-path", label: "Your Path", icon: TrendingUp, subheading: "Your plan", section: "generate", anchor: "your-path" },
+      { key: "teacher-demo", label: "Teacher Demo (60 seconds)", icon: Eye, subheading: "School", href: "/demo" },
+      { key: "for-schools", label: "For Schools", icon: School, subheading: "School", href: "/schools" },
       { key: "teacher-dashboard", label: "Teacher Dashboard", icon: LayoutDashboard, subheading: "Classroom (staff)", href: "/school-admin" , staffOnly: true },
       { key: "teacher-assignment-builder", label: "Assignment Builder", icon: ClipboardList, subheading: "Classroom (staff)", href: "/school-admin?tab=assignment-builder" , staffOnly: true },
       { key: "teacher-student-tracker", label: "Student Tracker", icon: Users, subheading: "Classroom (staff)", href: "/school-admin?tab=tracker" , staffOnly: true },
       { key: "teacher-class-tools", label: "Class Tools", icon: Wrench, subheading: "Classroom (staff)", href: "/school-admin?tab=class-tools" , staffOnly: true },
       { key: "teacher-schedules", label: "Schedules & Rosters", icon: CalendarClock, subheading: "Classroom (staff)", href: "/school-admin?tab=schedule" , staffOnly: true },
       { key: "teacher-ai-material", label: "AI Material", icon: Sparkles, subheading: "Classroom (staff)", href: "/school-admin?tab=ai" , staffOnly: true },
-      { key: "for-schools", label: "For Schools", icon: School, subheading: "Classroom (staff)", href: "/schools" , staffOnly: true },
-      { key: "founder-story", label: "Founder's Story", subheading: "About", icon: Feather, href: "/founder" },
+    ],
+  },
+  {
+    id: "you",
+    label: "You",
+    icon: User,
+    items: [
+      { key: "progress", label: "Progress", icon: TrendingUp, subheading: "Progress", section: "progress" },
+      { key: "achievements", label: "Achievements", icon: Trophy, subheading: "Progress", section: "achievements" },
+      { key: "whats-new", label: "What's New", icon: Sparkles, subheading: "Progress", href: "/whats-new" },
       { key: "your-account", label: "Your Account", icon: User, subheading: "Account", accountSection: "account" },
       { key: "change-avatar", label: "Change avatar", icon: Smile, subheading: "Account", accountSection: "avatar" },
       { key: "plan-billing", label: "Plan & billing", icon: CreditCard, subheading: "Account", accountSection: "plan" },
       { key: "pricing", label: "Pricing", icon: Tag, subheading: "Account", section: "pricing" },
       { key: "ai-health", label: "AI services health", icon: Activity, subheading: "Account", accountSection: "ai-health" },
       { key: "grade-level", label: "Grade level", icon: GraduationCap, subheading: "Account", accountSection: "grade" },
-      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "Account", action: "open-pet" },
-      { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Account", action: "open-calculator" },
       { key: "talk-to-founder", label: "Talk to the Founder (Fans)", icon: Heart, subheading: "Account", href: "/founder" },
-      { key: "my-classroom", label: "My Classroom", icon: School, subheading: "Account", section: "tasks", anchor: "classroom" },
+      { key: "founder-story", label: "Founder's Story", subheading: "Account", icon: Feather, href: "/founder" },
       { key: "help-us-decide", label: "Help us decide", icon: Heart, subheading: "Account", action: "help-us-decide" },
       { key: "give-feedback", label: "Give feedback", icon: MessageSquareHeart, subheading: "Account", action: "give-feedback" },
       { key: "sign-out", label: "Sign out", icon: LogOut, subheading: "Account", action: "sign-out" },

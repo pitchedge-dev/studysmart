@@ -294,7 +294,7 @@ export default function SectionNav({
           // the only multi-item group whose heading is a section
           // label; every other group keeps its own label.
           const groupLabel =
-            group.id === "homework" ? labels.nav.homework : group.label;
+            group.label;
           const groupActive = group.items.some(
             (i) => i.section !== undefined && i.section === section,
           );
