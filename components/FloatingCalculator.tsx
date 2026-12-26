@@ -30,7 +30,10 @@ export default function FloatingCalculator({
   useEffect(() => {
     if (permission === "none") return;
     const h = (e: KeyboardEvent) => { if (!isTypingTarget(e.target) && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === "c") setOpen((v) => !v); };
-    window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
+    const openIt = () => setOpen(true);
+    window.addEventListener("keydown", h);
+    window.addEventListener("calculator-open", openIt);
+    return () => { window.removeEventListener("keydown", h); window.removeEventListener("calculator-open", openIt); };
   }, [permission]);
   if (permission === "none") return null;
 
