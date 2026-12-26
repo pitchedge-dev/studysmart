@@ -11,10 +11,14 @@ import {
   relatedPublicGuides,
 } from "@/lib/browseLibrary";
 import {
+  loadBrowseCounts,
   loadPublicGuideById,
   loadPublicGuides,
   type PublicGuideRow,
 } from "@/lib/browseServer";
+import { authorFirstName, formatBrowseCount } from "@/lib/browseFeed";
+import BrowseLikeButton from "@/components/BrowseLikeButton";
+import BrowseViewTracker from "@/components/BrowseViewTracker";
 
 /**
  * Wave 64 — one public guide/game in the SEO library.
@@ -129,7 +133,11 @@ export default async function BrowseGuidePage({
 
   const title = browseTitleOf(row);
   const topic = cleanTopicLabel(row);
-  const meta = browseMetaOf(row);
+  const countsById = await loadBrowseCounts([row.id]);
+  const meta = browseMetaOf(row, {
+    likeCount: countsById ? (countsById[row.id]?.likes ?? 0) : null,
+    viewCount: countsById ? (countsById[row.id]?.views ?? 0) : null,
+  });
   const guide = asRecord(row.guide) ?? {};
   const summary = asString(guide.summary);
   const objectives = asArray(guide.objectives).map(asString).filter(Boolean);
@@ -229,7 +237,7 @@ export default async function BrowseGuidePage({
 
       <p className="mt-6 text-sm font-medium text-ink-500">
         {isGame ? "⚔️ Battle Arena game" : "📚 Study guide"} · Created on
-        StudySMART{row.author_name ? ` by ${row.author_name}` : ""}
+        StudySMART{authorFirstName(row.author_name) ? ` by ${authorFirstName(row.author_name)}` : ""}
       </p>
       <h1 className="mt-2 text-4xl font-extrabold leading-[1.08] tracking-tight text-ink-900 dark:text-ink-50 sm:text-5xl">
         {title}
@@ -265,6 +273,14 @@ export default async function BrowseGuidePage({
           {summary}
         </p>
       )}
+
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <BrowseLikeButton guideId={row.id} initialLikes={meta.likeCount} />
+        {meta.viewCount !== null && (
+          <span className="text-sm font-bold text-ink-500">👁 {formatBrowseCount(meta.viewCount)} views</span>
+        )}
+      </div>
+      <BrowseViewTracker guideId={row.id} />
 
       <div className="mt-7 flex flex-wrap gap-3">
         <Link href={`/guide/${row.id}`} className="btn-primary px-6 py-3">

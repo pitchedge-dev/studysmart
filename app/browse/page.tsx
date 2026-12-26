@@ -15,7 +15,10 @@ import {
   publicGuideDescription,
   subjectShelves,
 } from "@/lib/browseLibrary";
-import { loadPublicGuides, type PublicGuideRow } from "@/lib/browseServer";
+import { loadBrowseCounts, loadPublicGuides, type PublicGuideRow } from "@/lib/browseServer";
+import { authorFirstName, feedPage, forYouScore, formatBrowseCount } from "@/lib/browseFeed";
+import BrowseLikeButton from "@/components/BrowseLikeButton";
+import BrowseForYou from "@/components/BrowseForYou";
 
 /**
  * Wave 64 — Browse is the public SEO guide library (Aarav Dec 26).
@@ -39,7 +42,7 @@ export const metadata: Metadata = {
 };
 export const revalidate = 60;
 
-type Params = { q?: string; subject?: string; level?: string; type?: string; sort?: string };
+type Params = { q?: string; subject?: string; level?: string; type?: string; sort?: string; show?: string };
 type Item = { row: PublicGuideRow; meta: BrowseItemMeta };
 
 function GuideCard({ row, meta }: Item) {
@@ -69,39 +72,68 @@ function GuideCard({ row, meta }: Item) {
           <span className="mt-2 line-clamp-2 block text-sm leading-relaxed text-ink-500">
             {publicGuideDescription(row)}
           </span>
-          {row.author_name && (
+          {authorFirstName(row.author_name) && (
             <span className="mt-2 block text-xs font-medium text-ink-400">
-              Published by {row.author_name}
+              by {authorFirstName(row.author_name)}
             </span>
           )}
         </span>
       </Link>
+      <div className="flex items-center gap-3 px-4 pb-4">
+        <BrowseLikeButton guideId={row.id} initialLikes={meta.likeCount} />
+        {meta.viewCount !== null && (
+          <span className="text-sm font-bold text-ink-500" aria-label={`${meta.viewCount} views`}>
+            👁 {formatBrowseCount(meta.viewCount)}
+          </span>
+        )}
+      </div>
     </li>
   );
 }
 
 export default async function BrowsePage({ searchParams }: { searchParams: Params }) {
   const rows = await loadPublicGuides(200);
+  const countsById = await loadBrowseCounts(rows.map((r) => r.id));
+  // Wave 78: two clear tabs — Study Guides | Battle Arena Games.
+  const tab: "guide" | "game" = searchParams.type === "game" ? "game" : "guide";
+  const sortParam = ["liked", "viewed", "questions", "title", "foryou"].includes(searchParams.sort ?? "")
+    ? searchParams.sort
+    : "recent";
   const criteria: BrowseCriteria = {
     ...DEFAULT_BROWSE_CRITERIA,
     query: searchParams.q ?? "",
     subject: (BROWSE_SUBJECTS.some((s) => s.id === searchParams.subject) ? searchParams.subject : "all") as BrowseCriteria["subject"],
     level: (BROWSE_LEVELS.some((l) => l.id === searchParams.level) ? searchParams.level : "all") as BrowseCriteria["level"],
-    contentType: searchParams.type === "game" || searchParams.type === "guide" ? searchParams.type : "all",
-    sort: searchParams.sort === "questions" || searchParams.sort === "title" ? searchParams.sort : "recent",
+    contentType: tab,
+    sort: sortParam === "foryou" ? "recent" : (sortParam as BrowseCriteria["sort"]),
   };
-  const withMeta: Item[] = rows.map((row) => ({ row, meta: browseMetaOf(row) }));
-  const visible = applyBrowseCriteria(withMeta, criteria);
+  const withMeta: Item[] = rows.map((row) => ({
+    row,
+    meta: browseMetaOf(row, {
+      likeCount: countsById ? (countsById[row.id]?.likes ?? 0) : null,
+      viewCount: countsById ? (countsById[row.id]?.views ?? 0) : null,
+    }),
+  }));
+  let visible = applyBrowseCriteria(withMeta, criteria);
+  if (sortParam === "foryou") {
+    const now = Date.now();
+    visible = [...visible].sort(
+      (a, b) =>
+        forYouScore({ likes: b.meta.likeCount, views: b.meta.viewCount, publishedMs: b.meta.publishedMs, subjectMatch: false, nowMs: now }) -
+        forYouScore({ likes: a.meta.likeCount, views: a.meta.viewCount, publishedMs: a.meta.publishedMs, subjectMatch: false, nowMs: now })
+    );
+  }
+  const pagesShown = Math.max(1, parseInt(searchParams.show ?? "1", 10) || 1);
+  const page = feedPage(visible, pagesShown);
   const counts: Record<string, number> = {};
-  for (const i of withMeta) if (i.meta.subject) counts[i.meta.subject] = (counts[i.meta.subject] ?? 0) + 1;
+  for (const i of withMeta) if (i.row.kind === tab && i.meta.subject) counts[i.meta.subject] = (counts[i.meta.subject] ?? 0) + 1;
   const guideCount = rows.filter((r) => r.kind !== "game").length;
   const gameCount = rows.length - guideCount;
   const filtering =
     criteria.query.trim() !== "" ||
     criteria.subject !== "all" ||
     criteria.level !== "all" ||
-    criteria.contentType !== "all" ||
-    criteria.sort !== "recent";
+    sortParam !== "recent";
   const byId = new Map(visible.map((i) => [i.row.id, i]));
   const shelves = subjectShelves(visible.map((i) => i.row)).map((shelf) => ({
     subject: shelf.subject,
@@ -167,6 +199,17 @@ export default async function BrowsePage({ searchParams }: { searchParams: Param
         {gameCount > 0 && <> · {gameCount} Battle Arena {gameCount === 1 ? "game" : "games"}</>}
       </p>
 
+      <nav aria-label="Browse tabs" className="mx-auto mt-8 flex max-w-md rounded-full bg-ink-100 p-1.5 dark:bg-ink-800">
+        <Link href={qs({ type: "guide", show: undefined })} aria-current={tab === "guide" ? "page" : undefined}
+          className={`flex-1 rounded-full px-4 py-2.5 text-center text-sm font-extrabold transition ${tab === "guide" ? "bg-white text-brand-700 shadow dark:bg-ink-900 dark:text-brand-300" : "text-ink-500 hover:text-ink-800 dark:hover:text-ink-100"}`}>
+          📚 Study Guides ({guideCount})
+        </Link>
+        <Link href={qs({ type: "game", show: undefined })} aria-current={tab === "game" ? "page" : undefined}
+          className={`flex-1 rounded-full px-4 py-2.5 text-center text-sm font-extrabold transition ${tab === "game" ? "bg-white text-brand-700 shadow dark:bg-ink-900 dark:text-brand-300" : "text-ink-500 hover:text-ink-800 dark:hover:text-ink-100"}`}>
+          ⚔️ Battle Arena Games ({gameCount})
+        </Link>
+      </nav>
+
       <form
         method="get"
         action="/browse"
@@ -180,6 +223,7 @@ export default async function BrowsePage({ searchParams }: { searchParams: Param
           placeholder="Search topics — photosynthesis, fractions, World War II…"
           className="min-w-0 flex-1 bg-transparent px-4 py-2 text-base outline-none placeholder:text-ink-400"
         />
+        <input type="hidden" name="type" value={tab} />
         {criteria.subject !== "all" && <input type="hidden" name="subject" value={criteria.subject} />}
         {criteria.level !== "all" && <input type="hidden" name="level" value={criteria.level} />}
         <button type="submit" className="btn-primary shrink-0 px-5 py-2.5">Search</button>
@@ -187,7 +231,7 @@ export default async function BrowsePage({ searchParams }: { searchParams: Param
 
       <div className="mt-6 flex flex-wrap justify-center gap-1.5" aria-label="Subject filters">
         <Link className={chip(criteria.subject === "all")} href={qs({ subject: "all" })}>
-          All subjects ({rows.length})
+          All subjects ({tab === "game" ? gameCount : guideCount})
         </Link>
         {BROWSE_SUBJECTS.filter((s) => counts[s.id]).map((s) => (
           <Link
@@ -205,28 +249,24 @@ export default async function BrowsePage({ searchParams }: { searchParams: Param
             {l.label}
           </Link>
         ))}
-        <Link className={chip(criteria.contentType === "guide")} href={qs({ type: criteria.contentType === "guide" ? "all" : "guide" })}>
-          Study guides
-        </Link>
-        <Link className={chip(criteria.contentType === "game")} href={qs({ type: criteria.contentType === "game" ? "all" : "game" })}>
-          Battle Arena games
-        </Link>
-        <Link className={chip(criteria.sort === "recent")} href={qs({ sort: "recent" })}>Most recent</Link>
-        <Link className={chip(criteria.sort === "questions")} href={qs({ sort: "questions" })}>Most questions</Link>
-        <Link className={chip(criteria.sort === "title")} href={qs({ sort: "title" })}>Title A–Z</Link>
+        <Link className={chip(sortParam === "foryou")} href={qs({ sort: "foryou", show: undefined })}>✨ For you</Link>
+        <Link className={chip(sortParam === "liked")} href={qs({ sort: "liked", show: undefined })}>❤️ Most liked</Link>
+        <Link className={chip(sortParam === "viewed")} href={qs({ sort: "viewed", show: undefined })}>👁 Most viewed</Link>
+        <Link className={chip(sortParam === "recent")} href={qs({ sort: "recent", show: undefined })}>Newest</Link>
+        <Link className={chip(sortParam === "questions")} href={qs({ sort: "questions", show: undefined })}>Most questions</Link>
         {filtering && (
           <Link className={chip(false)} href="/browse">✕ Clear all filters</Link>
         )}
       </div>
 
       <p className="mt-6 text-center text-xs font-medium text-ink-400">
-        Showing {visible.length} of {rows.length} published items
+        Showing {page.shown.length} of {visible.length} {tab === "game" ? "games" : "guides"}
       </p>
 
       {visible.length === 0 ? (
         <div className="mx-auto mt-10 max-w-xl rounded-3xl border border-ink-100 bg-white p-8 text-center shadow-sm dark:border-ink-800 dark:bg-ink-900">
           <p className="text-lg font-extrabold text-ink-900 dark:text-ink-50">
-            {rows.length === 0 ? "The library is just getting started." : "No public guides match that yet."}
+            {rows.length === 0 ? "The library is just getting started." : tab === "game" && gameCount === 0 ? "No public Battle Arena games yet." : "Nothing matches that yet."}
           </p>
           <p className="mt-2 text-sm leading-relaxed text-ink-500">
             {rows.length === 0
@@ -245,13 +285,43 @@ export default async function BrowsePage({ searchParams }: { searchParams: Param
           )}
         </div>
       ) : filtering ? (
-        <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {visible.map((item) => (
-            <GuideCard key={item.row.id} {...item} />
-          ))}
-        </ul>
+        <>
+          <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {page.shown.map((item) => (
+              <GuideCard key={item.row.id} {...item} />
+            ))}
+          </ul>
+          {page.hasMore ? (
+            <p className="mt-8 text-center">
+              <Link href={qs({ show: String(pagesShown + 1) })} className="btn-primary inline-block px-6 py-3">
+                Load more {tab === "game" ? "games" : "guides"}
+              </Link>
+            </p>
+          ) : (
+            visible.length > 12 && (
+              <p className="mt-8 text-center text-sm font-medium text-ink-400">
+                That's everything — nice scrolling. 🎉
+              </p>
+            )
+          )}
+        </>
       ) : (
-        shelves.map((shelf) => (
+        <>
+          <BrowseForYou
+            items={visible.map(({ row, meta }) => ({
+              id: row.id,
+              href: `/browse/${browseSlug(meta.title, row.id)}`,
+              title: meta.title,
+              cover: publicCoverPath(row),
+              kind: row.kind,
+              subjectLabel: meta.subjectLabel,
+              questionCount: meta.questionCount,
+              likes: meta.likeCount,
+              views: meta.viewCount,
+              publishedMs: meta.publishedMs,
+            }))}
+          />
+          {shelves.map((shelf) => (
           <section key={shelf.subject} aria-label={`${shelf.subject} guides`} className="mt-12">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="text-2xl font-extrabold tracking-tight text-ink-900 dark:text-ink-50">
@@ -267,7 +337,8 @@ export default async function BrowsePage({ searchParams }: { searchParams: Param
               ))}
             </ul>
           </section>
-        ))
+        ))}
+        </>
       )}
 
       <section className="mt-16 rounded-3xl bg-gradient-to-r from-brand-600 to-teal-500 p-8 text-center text-white shadow-lift sm:p-10">
