@@ -185,6 +185,15 @@ export default function SectionNav({
       onSignOut?.();
       return;
     }
+    if (item.action === "open-pet") {
+      goToSection("generate");
+      window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350);
+      return;
+    }
+    if (item.action === "open-calculator") {
+      window.dispatchEvent(new Event("calculator-open"));
+      return;
+    }
     if (item.accountSection !== undefined) {
       onOpenAccount?.(item.accountSection);
       return;

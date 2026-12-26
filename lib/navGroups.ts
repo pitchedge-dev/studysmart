@@ -28,6 +28,8 @@ import {
   MessageSquareHeart,
   Music,
   NotebookPen,
+  PawPrint,
+  Heart,
   PenLine,
   Quote,
   Repeat,
@@ -150,7 +152,7 @@ export type AccountSection = "account" | "avatar" | "plan" | "ai-health" | "grad
  *  gone, because neither row existed in this data at all: "Give
  *  feedback" lived only on the mobile menu's tail button and the
  *  command palette, and "Sign out" only inside the Account modal. */
-export type NavAction = "give-feedback" | "sign-out";
+export type NavAction = "give-feedback" | "sign-out" | "open-pet" | "open-calculator";
 
 export type NavItem = {
   key: string;                    // unique within the whole nav (React key)
@@ -356,6 +358,10 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "pricing", label: "Pricing", icon: Tag, subheading: "Account", section: "pricing" },
       { key: "ai-health", label: "AI services health", icon: Activity, subheading: "Account", accountSection: "ai-health" },
       { key: "grade-level", label: "Grade level", icon: GraduationCap, subheading: "Account", accountSection: "grade" },
+      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "Account", action: "open-pet" },
+      { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Account", action: "open-calculator" },
+      { key: "talk-to-founder", label: "Talk to the Founder (Fans)", icon: Heart, subheading: "Account", href: "/founder" },
+      { key: "my-classroom", label: "My Classroom", icon: School, subheading: "Account", section: "tasks", anchor: "classroom" },
       { key: "give-feedback", label: "Give feedback", icon: MessageSquareHeart, subheading: "Account", action: "give-feedback" },
       { key: "sign-out", label: "Sign out", icon: LogOut, subheading: "Account", action: "sign-out" },
     ],

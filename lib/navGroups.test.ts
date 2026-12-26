@@ -159,6 +159,8 @@ check("music anchors only on section music; hub anchors only on section generate
     if (i.anchor === undefined) continue;
     if (i.anchor.startsWith("music-")) {
       assert.strictEqual(i.section, "music", `${i.key}: music anchor on section ${i.section}`);
+    } else if (i.anchor === "classroom") {
+      assert.strictEqual(i.section, "tasks", `${i.key}: classroom anchor`);
     } else if (i.anchor === "infinite-practice") {
       assert.strictEqual(i.section, "arena", `${i.key}: arena anchor`);
     } else {
@@ -195,9 +197,11 @@ check("every section id has a non-empty nav label in every tier", () => {
 check("My Tasks lives once, under Tasks", () => {
   const you = NAV_GROUPS.find((g) => g.id === "tasks");
   assert.ok(you, "Tasks group missing");
-  const tasksItems = you.items.filter((i) => i.section === "tasks");
-  assert.strictEqual(tasksItems.length, 1, "tasks must appear exactly once in You");
+  const tasksItems = you.items.filter((i) => i.section === "tasks" && i.anchor === undefined);
+  assert.strictEqual(tasksItems.length, 1, "tasks plain item must appear exactly once in You");
   assert.strictEqual(tasksItems[0].subheading, "Assignments & Pacts");
+  // Wave 55: My Classroom is an anchored deep-link into the same section.
+  assert.ok(you.items.some((i) => i.key === "my-classroom" && i.anchor === "classroom"));
   // No other group lists it — one home for the section.
   for (const g of NAV_GROUPS) {
     if (g.id === "tasks") continue;
@@ -273,7 +277,7 @@ check("visibleNavGroups: hiding tasks drops only the My Tasks row", () => {
   assert.strictEqual(visible.length, NAV_GROUPS.length);
   assert.strictEqual(
     allKeys.length,
-    NAV_GROUPS.flatMap((g) => g.items).length - 1,
+    NAV_GROUPS.flatMap((g) => g.items).length - 2, // My Tasks + My Classroom (Wave 55)
   );
 });
 

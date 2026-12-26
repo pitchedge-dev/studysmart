@@ -147,7 +147,7 @@ export function feedbackLastPromptDayKey(
 }
 
 /** How long after the trigger event the prompt appears. */
-export const FEEDBACK_PROMPT_DELAY_MS = 1500;
+export const FEEDBACK_PROMPT_DELAY_MS = 20000; // Wave 55: was 1.5s — popped over the fresh result. 20s lets the student read first; the toast is a compact pill until tapped.
 
 /** The smallest storage surface the prompt rules need. */
 export type PromptStorage = {

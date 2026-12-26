@@ -32,6 +32,10 @@ export const HUB_GROUPS:HubGroup[]=[
 {id:"you",label:"You",blurb:"Progress and account",items:[
 {label:"Progress",desc:"XP, streaks & mastery",section:"progress",keywords:"progress xp streak stats"},
 {label:"Achievements",desc:"Badges you've earned",section:"achievements",keywords:"achievements badges trophies"},
+{label:"My Pet",desc:"Habitat, streak & outfits",section:"generate",anchor:"focus-timer",keywords:"pet mascot habitat animal egg"},
+{label:"Calculator",desc:"Graphing & scientific",section:"homework",keywords:"calculator graph math scientific"},
+{label:"Talk to the Founder",desc:"Fans, notes & feedback",href:"/founder",keywords:"fans founder aarav note feedback message"},
+{label:"My Classroom",desc:"Teacher tasks, messages & squads",section:"tasks",anchor:"classroom",keywords:"classroom teacher tasks squads school assignments"},
 {label:"Pricing",desc:"Free, Scholar, Family, School",section:"pricing",keywords:"pricing upgrade plan cost"}]},
 ];
 export function filterHub(q:string):HubGroup[]{const s=q.trim().toLowerCase();if(!s)return HUB_GROUPS;return HUB_GROUPS.map(g=>({...g,items:g.items.filter(i=>(i.label+" "+i.desc+" "+i.keywords+" "+g.label).toLowerCase().includes(s))})).filter(g=>g.items.length)}

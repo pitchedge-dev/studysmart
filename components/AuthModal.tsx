@@ -109,6 +109,7 @@ import {
   visibleVersionSwitchOptions,
 } from "@/lib/portalGuard";
 import ThemePicker from "@/components/ThemePicker";
+import AccountQuickLinks from "@/components/AccountQuickLinks";
 import AiHealthStatus from "@/components/AiHealthStatus";
 import BookmarkletPanel from "@/components/BookmarkletPanel";
 import ScholarCheckoutButton from "@/components/ScholarCheckoutButton";
@@ -2125,6 +2126,7 @@ export default function AuthModal({
               Your email is never shown to anyone. Other people only see your
               username and display name.
             </p>
+            <AccountQuickLinks onClose={onClose} hasClassroom={Boolean(schoolPlanName)} />
             {pendingTeacher && (
               <p
                 role="status"
@@ -2634,7 +2636,7 @@ export default function AuthModal({
             </div>
             {/* Wave 45: universal Redeem box in Profile Settings
                 (family / Scholar / school codes). */}
-            <RedeemCodeBox compact />
+            <div id="account-redeem"><RedeemCodeBox compact /></div>
             {/* Wave 45 Part 5 — student Share-a-Code (family children
                 only; renders nothing for anyone else). */}
             <ShareACodeButton userId={user?.id ?? null} />

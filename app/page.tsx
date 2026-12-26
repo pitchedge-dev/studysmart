@@ -344,6 +344,7 @@ import JoinClassButton from "@/components/JoinClassButton";
 import WelcomeModal, { hasSeenWelcome } from "@/components/WelcomeModal";
 import MeetYourBots from "@/components/MeetYourBots";
 import StudyHubDirectory from "@/components/StudyHubDirectory";
+import GrandHero from "@/components/GrandHero";
 import YourPath from "@/components/YourPath";
 import { isOpenableGuideKey } from "@/lib/yourPath";
 import {
@@ -372,7 +373,8 @@ import Browse from "@/components/Browse";
 import Friends, { type FriendEntry } from "@/components/Friends";
 import HomeworkHelp from "@/components/HomeworkHelp";
 import LiveTutor from "@/components/LiveTutor";
-import MemorizeTool, { MemorizeDuel } from "@/components/MemorizeTool";
+import MemorizeTool, { MemorizeDuel, type MemorizePreset } from "@/components/MemorizeTool";
+import { memorizeTitleFromInput } from "@/lib/memorize";
 import MusicStudio from "@/components/MusicStudio";
 import VirtualEnsemble from "@/components/VirtualEnsemble";
 import SectionErrorBoundary from "@/components/SectionErrorBoundary";
@@ -543,6 +545,11 @@ export default function Home() {
   const [extractionProgress, setExtractionProgress] =
     useState<ExtractionProgress | null>(null);
   const [imageIncludedNote, setImageIncludedNote] = useState<string | null>(null);
+  // Guide type toggle (Dec 23): Memorize merged into Make a Study
+  // Guide — no standalone Memorize section. Normal = full guide;
+  // Memorize = hardcore recall deck built from the same notes.
+  const [guideMode, setGuideMode] = useState<"normal" | "memorize">("normal");
+  const [memorizePreset, setMemorizePreset] = useState<MemorizePreset | null>(null);
   const [includeQuiz, setIncludeQuiz] = useState(true);
   const [extractConcepts, setExtractConcepts] = useState(true);
   const [educationLevel, setEducationLevel] = useState("");
@@ -3072,7 +3079,10 @@ export default function Home() {
     setFeedbackToast(false);
     setMenuOpen(false);
     setWorkspaceOpen(false);
-    setWelcomeOpen(false);
+    // Wave 55: do NOT close the welcome walkthrough here — it is
+    // device-level (localStorage seen flag), and this clear runs
+    // on every signed-out load, which silently killed the
+    // new-account popup before it could be read.
     // Session-only wizard / routing flags, so the next sign-in in
     // this tab starts clean (a stale dismissal would hide the
     // wizard from a different account).
@@ -5816,6 +5826,15 @@ export default function Home() {
                       void handleSignOut();
                       return;
                     }
+                    if (item.action === "open-pet") {
+                      goToSection("generate");
+                      window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350);
+                      return;
+                    }
+                    if (item.action === "open-calculator") {
+                      window.dispatchEvent(new Event("calculator-open"));
+                      return;
+                    }
                     if (item.accountSection !== undefined) {
                       openAccountTo(item.accountSection);
                     } else if (item.arenaSetup !== undefined) {
@@ -5953,9 +5972,12 @@ export default function Home() {
           "From Your Teachers" panel at the top of the Study Hub, only
           when the signed-in user's email domain matched a registered
           school. Standard users never see this. */}
+      {/* Wave 55: school banner / Message your teacher / From Your
+          Teachers / My Study Squads moved OFF the homepage into
+          My Classroom (Tasks section + account quick links).
+          Only live-classroom signals stay here. */}
       {section === "generate" && matchedSchool && (
         <div className="mt-6 space-y-4">
-          <SchoolBranding school={matchedSchool} />
           {/* Live Classroom Pulse exit ticket (Batch 4, B5) — a
               teacher's 60-second question appears here while it is
               live; answers go through /api/exit-tickets, which grades
@@ -5978,7 +6000,6 @@ export default function Home() {
               onSessionChange={setActiveStudyMode}
             />
           )}
-          {schoolStudentPanel}
         </div>
       )}
 
@@ -5992,7 +6013,7 @@ export default function Home() {
           state. The Join Class button sits above the task list so
           students can join a teacher's class from here. */}
       {section === "tasks" && showTasks && (
-        <div className="mt-6 space-y-4">
+        <div id="classroom" className="mt-6 scroll-mt-32 space-y-4">
           {matchedSchool ? (
             <>
               <SchoolBranding school={matchedSchool} />
@@ -6069,62 +6090,23 @@ export default function Home() {
           </div>
         )}
 
+      {/* Wave 55 grand public entry */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-6"><MemorizeTool onSendToArena={() => goToSection("arena")} /></div>
-      )}
-      {/* Hero */}
-      {section === "generate" && !result && !loading && (
-        <div className="hero-glow animate-fade-up -mx-4 px-4 pb-2 pt-10 text-center sm:-mx-6 sm:px-6 sm:pt-14">
-          <p className="chip mx-auto">
-            <Brain className="h-3.5 w-3.5" /> Your notes in · A full study kit out
-          </p>
-          <h1 className="mx-auto mt-4 max-w-3xl text-4xl font-extrabold leading-[1.08] tracking-tight text-ink-900 sm:text-5xl">
-            The All-in-One AI Study &amp; Classroom Platform{" "}
-            <span className="gradient-text">Built by an 8th-Grade Founder</span>
-          </h1>
-          <div className="hero-merge mt-5 flex flex-wrap items-center justify-center gap-2" aria-label="Five apps in one">
-            {["Study Guides","Battle Arena","Music Studio","Calculator","Classroom Tools"].map((x,i)=>(<span key={x} className="hero-merge-chip chip" style={{["--x" as any]:`${(i-2)*36}px`,["--y" as any]:"-18px",animationDelay:`${i*0.12}s`}}>{x}</span>))}
-          </div>
-          <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <button type="button" onClick={openSignUp} className="btn-primary px-6 py-3 text-base">Start Free</button>
-            <a href="/schools-partner" className="btn-secondary px-6 py-3 text-base">For Schools &amp; Families</a>
-            <button type="button" onClick={() => setInputText("Photosynthesis — how plants turn sunlight into energy")} className="btn-secondary px-6 py-3 text-base">Try a sample topic</button>
-          </div>
+        <>
+          <GrandHero
+            signedIn={user !== null}
+            displayName={profile?.display_name ?? null}
+            hasClassroom={matchedSchool !== null}
+            onTopic={(topic) => {
+              if (topic.trim()) setInputText(topic);
+              document.getElementById("make-guide")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              window.setTimeout(() => document.getElementById("study-input")?.focus(), 450);
+            }}
+            onSection={goToSection}
+            onSignUp={openSignUp}
+          />
           <ResumeBanner onResume={(r)=>{ if(r.kind==="Flashcards") goToSection("flashcards"); else if(r.href) window.location.href=r.href; }} />
-          <p className="mx-auto mt-3 max-w-xl text-base leading-relaxed text-ink-500 sm:text-lg">
-            Paste your notes, snap a photo, or just type a topic. StudySMART
-            builds your guide, practice, and game — fresh, every time.
-          </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-ink-500">
-            <span className="chip">
-              <BookOpen className="h-3.5 w-3.5" /> Study guide
-            </span>
-            <span className="chip">
-              <Lightbulb className="h-3.5 w-3.5" /> Practice quiz
-            </span>
-            <span className="chip">
-              <Swords className="h-3.5 w-3.5" /> Battle Arena
-            </span>
-            <span className="chip-amber">
-              <Bot className="h-3.5 w-3.5" /> AI tutor
-            </span>
-          </div>
-          {!user && (
-            <div className="mt-6">
-              <button
-                type="button"
-                onClick={openSignUp}
-                className="btn-primary px-6 py-3 text-base"
-              >
-                <UserPlus className="h-4 w-4" /> Make an account
-              </button>
-              <p className="mt-2 text-sm font-medium text-ink-400">
-                Free — save your guides, keep your streak, and play with
-                friends.
-              </p>
-            </div>
-          )}
-        </div>
+        </>
       )}
 
       {/* Wave 54 — Your Path progress map: subject lanes of real
@@ -6154,7 +6136,7 @@ export default function Home() {
       )}
 
       {section === "generate" && !result && !loading && (
-        <StudyHubDirectory onSection={goToSection} onAnchor={goToAnchor} />
+        <StudyHubDirectory onSection={goToSection} onAnchor={goToAnchor} hasClassroom={matchedSchool !== null} />
       )}
 
       {/* Meet your bots — the three AI helpers, introduced up front on
@@ -6399,7 +6381,7 @@ export default function Home() {
 
       {/* Create / Input view */}
       {section === "generate" && (
-      <section className="card animate-fade-up mt-6 overflow-hidden">
+      <section id="make-guide" className="card mt-6 scroll-mt-32 overflow-hidden">
         <div className="h-1.5 w-full bg-gradient-to-r from-brand-500 via-brand-400 to-accent-400" />
         <div className="p-5 sm:p-7">
           <label
@@ -6422,6 +6404,7 @@ export default function Home() {
 
           {/* Demo pills (Dec 3 order): one tap generates a REAL guide
               on demand for that topic — never premade content. */}
+          {guideMode === "normal" && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold text-ink-500">Try one:</span>
             {DEMO_PILLS.map((pill) => (
@@ -6436,6 +6419,31 @@ export default function Home() {
               </button>
             ))}
             <span className="text-xs text-ink-400">Each one builds a fresh guide from the topic.</span>
+          </div>
+          )}
+
+          {/* Guide type — one of the generation options (Dec 23).
+              Memorize lives here now, not as its own section. */}
+          <div className="mt-4">
+            <span className="text-sm font-bold tracking-tight text-ink-900">How do you want to make your study guide?</span>
+            <div className="mt-1.5 inline-flex rounded-full border border-ink-200 bg-ink-50 p-1" role="group" aria-label="Guide type">
+              {([["normal", "Normal"], ["memorize", "🧠 Memorization"]] as const).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={guideMode === mode}
+                  onClick={() => setGuideMode(mode)}
+                  className={`rounded-full px-4 py-2 text-sm font-bold transition ${guideMode === mode ? "bg-indigo-600 text-white shadow" : "text-ink-600 hover:text-ink-900"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-ink-400">
+              {guideMode === "memorize"
+                ? "Hardcore recall from your own notes: heavy cloze, mutation traps, then blank-page reconstruction. Paste at least a paragraph of notes."
+                : "The full guide: modules, practice questions, quiz, and games."}
+            </p>
           </div>
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -6562,6 +6570,7 @@ export default function Home() {
             <span className="text-xs font-medium text-ink-400">
               .pdf, .txt, .md, .csv, or images — 100+ photos welcome; text is read from your files and every photo is read and used
             </span>
+            {guideMode === "normal" && (<>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-ink-700 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50">
               <input
                 type="checkbox"
@@ -6580,15 +6589,31 @@ export default function Home() {
               />
               Extract Key Concepts
             </label>
+            </>)}
             <button
               type="button"
-              onClick={() => void generate()}
-              disabled={loading || (!combinedNotes && images.length === 0)}
+              onClick={() => {
+                if (guideMode === "memorize") {
+                  setMemorizePreset((prev) => ({
+                    title: memorizeTitleFromInput(combinedNotes),
+                    source: combinedNotes,
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
+                  window.setTimeout(() => document.getElementById("memorize-guide")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+                } else {
+                  void generate();
+                }
+              }}
+              disabled={loading || (guideMode === "memorize" ? !combinedNotes : (!combinedNotes && images.length === 0))}
               className="btn-primary ml-auto px-6 py-2.5"
             >
               {loading ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" /> Generating…
+                </>
+              ) : guideMode === "memorize" ? (
+                <>
+                  <Brain className="h-4 w-4" /> Generate my Memorize guide
                 </>
               ) : (
                 <>
@@ -6809,6 +6834,14 @@ export default function Home() {
           )}
         </div>
       </section>
+      )}
+
+      {/* Memorize guide — built from the form above when the Guide
+          type toggle is set to Memorize (Dec 23 merge). */}
+      {section === "generate" && guideMode === "memorize" && memorizePreset && (
+        <div id="memorize-guide" className="mt-6 scroll-mt-24">
+          <MemorizeTool preset={memorizePreset} onSendToArena={() => goToSection("arena")} />
+        </div>
       )}
 
       {/* Loading state */}
@@ -8117,7 +8150,7 @@ export default function Home() {
           {/* Wave 16 Job D(c): remounted per account, so the chat
               and sketchpad re-read fresh (cleared) state instead of
               showing the previous account's answered problems. */}
-          <div className="space-y-6 mb-6"><LiveTutor /><MemorizeTool onSendToArena={() => goToSection("arena")} /></div>
+          <div className="mb-6"><LiveTutor /></div>
           <HomeworkHelp
             key={user?.id ?? "signed-out"}
             studyGuide={
@@ -8453,6 +8486,7 @@ export default function Home() {
       <WelcomeModal
         open={welcomeOpen}
         onClose={() => setWelcomeOpen(false)}
+        onGo={goToSection}
       />
 
       {/* Free-plan welcome popup (Wave 30 Job B): Upgrade to
