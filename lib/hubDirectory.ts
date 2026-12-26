@@ -21,7 +21,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Battle Arena",desc:"Quiz battles & boss fights",section:"arena",keywords:"arena game battle quiz multiplayer"},
 {label:"Music Studio",desc:"Tuner, scales & duets",section:"music",keywords:"music tuner instrument"},
 {label:"Video Studio",desc:"Make explainer videos",section:"video-studio",keywords:"video create explainer"},
-{label:"Friends",desc:"Pacts, chats & challenges",section:"friends",keywords:"friends pact social"}]},
+{label:"Friends",desc:"Friends, squads, quests, chats & invites",section:"friends",keywords:"friends pact squad quest challenge invite social chats"}]},
 {id:"plan",label:"Plan",blurb:"Stay on track",items:[
 {label:"My Tasks",desc:"Assignments & study pacts",section:"tasks",keywords:"tasks assignments homework due"},
 {label:"Syllabus Scanner",desc:"Turn a syllabus into a plan",section:"generate",anchor:"syllabus-scanner",keywords:"syllabus plan dates"},

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { ArrowRight, BookOpen, Calculator, Heart, Music, NotebookPen, PawPrint, School, Swords, UserPlus } from "lucide-react";
+import { ArrowRight, BookOpen, Calculator, Music, NotebookPen, PawPrint, School, Swords, UserPlus, Users } from "lucide-react";
 import type { SectionId } from "@/lib/navGroups";
 import {
   orderHeroTiles, subjectShortLabel, type Personalization,
@@ -31,7 +31,7 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
     { label: "Music Studio", desc: "Tuner, scales, sheet music & duets", icon: Music, run: () => onSection("music") },
     { label: "Calculator", desc: "Graphing & scientific, opens anywhere", icon: Calculator, run: () => window.dispatchEvent(new Event("calculator-open")) },
     { label: "My Pet", desc: "Your study pet, its home & streak", icon: PawPrint, run: () => { onSection("generate"); window.setTimeout(() => { window.dispatchEvent(new Event("pet-habitat-open")); document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }); }, 350); } },
-    { label: "Talk to the Founder", desc: "Send Aarav a note — fans & feedback", icon: Heart, run: () => { window.location.href = "/founder"; } },
+    { label: "Friends", desc: "Squads, daily quests, chats & invites", icon: Users, run: () => onSection("friends") },
     hasClassroom
       ? { label: "My Classroom", desc: "Teacher tasks, messages & study squads", icon: School, run: () => onSection("tasks") }
       : { label: "For Schools & Families", desc: "Classrooms, pilots & family plans", icon: School, run: () => { window.location.href = "/schools"; } },
