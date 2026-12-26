@@ -118,7 +118,7 @@ export default async function BrowsePage({ searchParams }: { searchParams: Param
     return s ? `/browse?${s}` : "/browse";
   };
   const chip = (active: boolean) =>
-    `rounded-full px-3 py-1 text-xs font-bold ring-1 ring-inset ${active ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300 dark:bg-ink-900 dark:text-ink-200 dark:ring-ink-700"}`;
+    `inline-flex min-h-10 items-center rounded-full px-3.5 py-2 text-xs font-bold ring-1 ring-inset ${active ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300 dark:bg-ink-900 dark:text-ink-200 dark:ring-ink-700"}`;
 
   const jsonLd = {
     "@context": "https://schema.org",

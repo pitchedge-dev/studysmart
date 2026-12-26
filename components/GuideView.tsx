@@ -1227,7 +1227,7 @@ export default function GuideView({
     >      {celebration && (
         <>
           <Confetti onDone={() => setCelebration(null)} />
-          <div className="fixed bottom-5 left-1/2 z-[75] -translate-x-1/2 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-lift">
+          <div className="fixed bottom-24 left-1/2 z-[75] md:bottom-5 -translate-x-1/2 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-lift">
             🎉 {celebration}!
           </div>
         </>

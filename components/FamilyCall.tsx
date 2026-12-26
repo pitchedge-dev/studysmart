@@ -530,7 +530,7 @@ export function CallParentButton({
       {(busy || engine.quickReply || engine.message) && (
         <div
           role="status"
-          className="fixed bottom-4 left-1/2 z-[80] w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border border-ink-100 bg-white p-4 shadow-lift"
+          className="fixed bottom-24 left-1/2 z-[80] md:bottom-4 w-[min(92vw,420px)] -translate-x-1/2 rounded-2xl border border-ink-100 bg-white p-4 shadow-lift"
         >
           {engine.quickReply ? (
             <p className="text-center text-lg font-extrabold">

@@ -5559,7 +5559,7 @@ export default function Home() {
               activity.dismissMilestone();
             }}
           />
-          <div className="fixed bottom-5 left-1/2 z-[75] -translate-x-1/2 whitespace-nowrap rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-lift">
+          <div className="fixed bottom-24 left-1/2 z-[75] -translate-x-1/2 whitespace-nowrap md:bottom-5 rounded-full bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-lift">
             🎉 {celebration}
           </div>
         </>
@@ -6445,7 +6445,7 @@ export default function Home() {
             goToSection("generate");
             window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 60);
           }}
-          className="fixed bottom-5 left-5 z-40 flex h-14 items-center gap-2 rounded-full bg-white px-3 text-sm font-extrabold text-ink-900 shadow-lift ring-2 ring-brand-200 transition hover:scale-105 dark:bg-ink-800 dark:text-white"
+          className="fixed bottom-24 left-5 z-40 flex h-14 md:bottom-5 items-center gap-2 rounded-full bg-white px-3 text-sm font-extrabold text-ink-900 shadow-lift ring-2 ring-brand-200 transition hover:scale-105 dark:bg-ink-800 dark:text-white"
         >
           <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} />
           <span className="hidden sm:inline">{petEgg.petName ?? "My pet"}</span>
@@ -8507,7 +8507,7 @@ export default function Home() {
           real verified accounts; nobody is paid or prompted to write a
           positive one.
         </p>
-        <nav className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs underline">
+        <nav className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-0 text-xs underline [&>a]:inline-flex [&>a]:min-h-10 [&>a]:items-center [&>a]:px-1 [&>button]:inline-flex [&>button]:min-h-10 [&>button]:items-center [&>button]:px-1">
           <a href="/features/study-guides">AI Study Guides</a>
           <a href="/features/battle-arena">3D Battle Arena</a>
           <a href="/features/music-studio">Music Studio</a>
@@ -8539,7 +8539,7 @@ export default function Home() {
           setTutorOpen(true);
         }}
         aria-label="Open AI Study Assistant"
-        className="fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow transition hover:scale-105 active:scale-95"
+        className="fixed bottom-24 right-5 z-40 flex h-14 w-14 md:bottom-5 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow transition hover:scale-105 active:scale-95"
       >
         <Bot className="h-6 w-6" />
       </button>
@@ -8942,7 +8942,7 @@ export default function Home() {
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          className="fixed bottom-5 left-5 z-40 inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white px-4 py-2.5 text-sm font-bold text-ink-700 shadow-lift transition hover:border-brand-300 hover:text-brand-700"
+          className="fixed bottom-24 left-5 z-40 inline-flex md:bottom-5 items-center gap-1.5 rounded-full border border-ink-200 bg-white px-4 py-2.5 text-sm font-bold text-ink-700 shadow-lift transition hover:border-brand-300 hover:text-brand-700"
         >
           <ChevronUp className="h-4 w-4" /> Back to top
         </button>

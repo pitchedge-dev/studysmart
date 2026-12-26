@@ -328,7 +328,7 @@ export default function FeedbackModal({
           ref={toastRef}
           role="dialog"
           aria-label="Give feedback"
-          className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] max-w-xs"
+          className="fixed bottom-24 right-4 z-50 md:bottom-4 w-[calc(100vw-2rem)] max-w-xs"
         >
           {toastExpanded || submitted ? (
             <div className="card max-h-[70dvh] w-full overflow-y-auto shadow-xl">

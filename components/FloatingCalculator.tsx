@@ -79,7 +79,7 @@ export default function FloatingCalculator({
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? "Close calculator" : "Open calculator"}
         aria-expanded={open}
-        className="fixed bottom-5 right-[92px] z-40 flex h-14 items-center gap-2 rounded-full bg-ink-900 px-4 text-sm font-bold text-white shadow-lift transition hover:bg-ink-700"
+        className="fixed bottom-24 right-[92px] md:bottom-5 z-40 flex h-14 items-center gap-2 rounded-full bg-ink-900 px-4 text-sm font-bold text-white shadow-lift transition hover:bg-ink-700"
         title="Calculator"
       >
         <CalculatorIcon className="h-5 w-5" />
