@@ -104,7 +104,7 @@ export type BrowseContentType = "guide" | "game";
 
 export type BrowseDurationId = "quick" | "medium" | "deep";
 
-export type BrowseSortId = "popular" | "recent" | "questions" | "title";
+export type BrowseSortId = "popular" | "recent" | "questions" | "title" | "liked" | "viewed";
 
 export type BrowseCriteria = {
   query: string;
@@ -184,6 +184,10 @@ export type BrowseItemMeta = {
   durationLabel: string | null;
   /** Real favorite count from the server, or null when unavailable. */
   favoriteCount: number | null;
+  /** Wave 78: real like count (browse_likes), null pre-migration. */
+  likeCount: number | null;
+  /** Wave 78: real deduped view count (browse_views), null pre-migration. */
+  viewCount: number | null;
   creator: BrowseCreatorMeta | null;
   /** Prebuilt lowercase search text (built once per item). */
   searchText: string;
@@ -563,6 +567,8 @@ export function browseMetaOf(
   extras?: {
     creator?: BrowseCreatorMeta | null;
     favoriteCount?: number | null;
+    likeCount?: number | null;
+    viewCount?: number | null;
   }
 ): BrowseItemMeta {
   const guide = asRecord(row.guide);
@@ -596,6 +602,8 @@ export function browseMetaOf(
     durationMinutes: duration.minutes,
     durationLabel: duration.label,
     favoriteCount: extras?.favoriteCount ?? null,
+    likeCount: extras?.likeCount ?? null,
+    viewCount: extras?.viewCount ?? null,
     creator: extras?.creator ?? null,
     searchText: browseSearchTextOf(row, title, subjectLabel),
     publishedMs,
@@ -654,6 +662,16 @@ export function applyBrowseCriteria<T extends { meta: BrowseItemMeta }>(
       break;
     case "title":
       filtered.sort((a, b) => a.meta.title.localeCompare(b.meta.title) || byRecent(a, b));
+      break;
+    case "liked":
+      filtered.sort(
+        (a, b) => (b.meta.likeCount ?? -1) - (a.meta.likeCount ?? -1) || byRecent(a, b)
+      );
+      break;
+    case "viewed":
+      filtered.sort(
+        (a, b) => (b.meta.viewCount ?? -1) - (a.meta.viewCount ?? -1) || byRecent(a, b)
+      );
       break;
     case "popular":
       filtered.sort(
