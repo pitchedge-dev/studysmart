@@ -9,6 +9,11 @@ import {
   writeNewsletterState,
 } from "@/lib/newsletter";
 import { getSupabase } from "@/lib/supabase";
+import {
+  claimAutoPopup,
+  notePopupClosed,
+  registerPopupIntent,
+} from "@/lib/popupCoordinator";
 
 /**
  * Newsletter signup popup (Wave 60, Aarav Dec 26).
@@ -112,6 +117,11 @@ export default function NewsletterPopup({
         suppressed: suppressedRef.current,
       });
       if (show) {
+        // Wave 72: claim a coordinator slot (5-min spacing from
+        // any other popup, signup grace). Denied = wait for a
+        // later tick; the 7-day dismissal cadence is untouched.
+        registerPopupIntent("newsletter");
+        if (!claimAutoPopup("newsletter", { suppressed: suppressedRef.current }).granted) return;
         writeNewsletterState(storage, userIdRef.current, {
           ...state,
           showCount: state.showCount + 1,
@@ -150,6 +160,7 @@ export default function NewsletterPopup({
       });
     }
     setOpen(false);
+    notePopupClosed("newsletter");
   }
 
   async function join(e: React.FormEvent) {
@@ -248,7 +259,7 @@ export default function NewsletterPopup({
                 Weekly updates, milestone specials, and new features the moment
                 they go public. Unsubscribe any time from the email footer.
               </p>
-              <button type="button" onClick={() => setOpen(false)} className="btn-primary mt-5 px-6 py-2.5">
+              <button type="button" onClick={() => { setOpen(false); notePopupClosed("newsletter"); }} className="btn-primary mt-5 px-6 py-2.5">
                 Back to studying
               </button>
             </div>

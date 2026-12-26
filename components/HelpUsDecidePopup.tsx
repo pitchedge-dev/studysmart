@@ -15,6 +15,11 @@ import {
   writeTimestamp,
 } from "@/lib/helpUsDecide";
 import { saveFeedbackLocal, submitFeedback } from "@/lib/feedback";
+import {
+  claimAutoPopup,
+  notePopupClosed,
+  registerPopupIntent,
+} from "@/lib/popupCoordinator";
 
 /**
  * Wave 63 (#10, scoped down by Aarav) — "Help us decide" popup.
@@ -46,7 +51,10 @@ export default function HelpUsDecidePopup({
   const [done, setDone] = useState<"sent" | "saved-local" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const openPopup = useCallback(() => {
+  const openPopup = useCallback((userInvoked = true) => {
+    // Wave 72: manual opens are exempt but record their slot;
+    // the auto-invite claims below before calling this.
+    if (userInvoked) claimAutoPopup("help-us-decide", { userInvoked: true });
     setDone(null);
     setError(null);
     setOpen(true);
@@ -61,7 +69,13 @@ export default function HelpUsDecidePopup({
 
   useEffect(() => {
     if (!allowAuto) return;
-    const timer = window.setTimeout(() => {
+    // Wave 72: retry on an interval so a coordinator denial
+    // (5-min spacing / signup grace) queues the invite instead
+    // of dropping it; its own 30/90-day cadence is unchanged.
+    let waited = 0;
+    const timer = window.setInterval(() => {
+      waited += 15_000;
+      if (waited < AUTO_INVITE_DELAY_MS) return;
       if (
         shouldAutoInvite({
           now: Date.now(),
@@ -70,16 +84,26 @@ export default function HelpUsDecidePopup({
           allowAuto: true,
         })
       ) {
-        openPopup();
+        registerPopupIntent("help-us-decide");
+        if (
+          claimAutoPopup("help-us-decide", {
+            suppressed: document.querySelector('[role="dialog"]') !== null,
+          }).granted
+        ) {
+          window.clearInterval(timer);
+          openPopup(false);
+        }
+      } else {
+        window.clearInterval(timer);
       }
-    }, AUTO_INVITE_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    }, 15_000);
+    return () => window.clearInterval(timer);
   }, [allowAuto, openPopup]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") { setOpen(false); notePopupClosed("help-us-decide"); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -116,7 +140,7 @@ export default function HelpUsDecidePopup({
       role="dialog"
       aria-modal="true"
       aria-label="Help us decide what to build next"
-      onClick={() => setOpen(false)}
+      onClick={() => { setOpen(false); notePopupClosed("help-us-decide"); }}
     >
       <div
         className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white shadow-2xl dark:bg-ink-900"
@@ -136,7 +160,7 @@ export default function HelpUsDecidePopup({
             <button
               type="button"
               aria-label="Close"
-              onClick={() => setOpen(false)}
+              onClick={() => { setOpen(false); notePopupClosed("help-us-decide"); }}
               className="rounded-full bg-white/20 p-2 transition hover:bg-white/35"
             >
               <X className="h-4 w-4" />
@@ -158,7 +182,7 @@ export default function HelpUsDecidePopup({
                   ? "Your choice is with us and helps our decision making. We can't build everything at once, but this genuinely shapes what comes next."
                   : "We couldn't reach the server just now, so your choice is saved on this device. It helps our decision making once it reaches us — try Give feedback later if it matters a lot to you."}
               </p>
-              <button type="button" className="btn-primary mt-4" onClick={() => setOpen(false)}>
+              <button type="button" className="btn-primary mt-4" onClick={() => { setOpen(false); notePopupClosed("help-us-decide"); }}>
                 Done
               </button>
             </div>
