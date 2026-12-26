@@ -370,7 +370,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "teacher-schedules", label: "Schedules & Rosters", icon: CalendarClock, subheading: "Classroom (staff)", href: "/school-admin?tab=schedule" , staffOnly: true },
       { key: "teacher-ai-material", label: "AI Material", icon: Sparkles, subheading: "Classroom (staff)", href: "/school-admin?tab=ai" , staffOnly: true },
       { key: "for-schools", label: "For Schools", icon: School, subheading: "Classroom (staff)", href: "/schools" , staffOnly: true },
-      { key: "founder-story", label: "Founder's Story", subheading: "About", icon: Feather, href: "/founder" },
+      { key: "founder-story", label: "About the Founder", subheading: "About", icon: Feather, href: "/founder" },
       { key: "your-account", label: "Your Account", icon: User, subheading: "Account", accountSection: "account" },
       { key: "change-avatar", label: "Change avatar", icon: Smile, subheading: "Account", accountSection: "avatar" },
       { key: "plan-billing", label: "Plan & billing", icon: CreditCard, subheading: "Account", accountSection: "plan" },

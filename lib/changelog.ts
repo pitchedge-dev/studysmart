@@ -42,6 +42,15 @@ export type ChangelogEntry = {
  */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: "2026-12-26-founder-page",
+    date: "2026-12-26",
+    tag: "Community",
+    title: "Meet the founder — and talk to him",
+    body: "StudySMART is built by Aarav Khanna, an 8th grader at The Rivers School. His story now has a proper home that's easy to find — from the homepage, the footer, and your account — with a note box that goes straight to the feedback queue he reviews himself.",
+    href: "/founder",
+    linkLabel: "About the Founder",
+  },
+  {
     id: "2026-12-26-music-onboarding",
     date: "2026-12-26",
     tag: "New feature",

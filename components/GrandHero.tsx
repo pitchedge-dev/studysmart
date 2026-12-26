@@ -116,6 +116,16 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
           ))}
         </div>
       </div>
+      <div className="mx-auto mt-6 flex max-w-4xl flex-col items-center justify-between gap-3 rounded-2xl border border-amber-200/70 bg-amber-50/70 px-5 py-4 text-center dark:border-amber-900/50 dark:bg-amber-950/20 sm:flex-row sm:text-left">
+        <p className="text-sm leading-relaxed text-ink-600 dark:text-ink-300">
+          <span className="font-extrabold text-ink-900 dark:text-ink-100">Built by Aarav Khanna, an 8th grader</span>{" "}
+          at The Rivers School — for students who want to study properly,
+          without the test stress.
+        </p>
+        <a href="/founder" className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-bold text-brand-700 shadow-sm transition hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 dark:bg-ink-900">
+          <Heart className="h-4 w-4" aria-hidden /> Read his story
+        </a>
+      </div>
     </section>
   );
 }

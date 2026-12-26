@@ -9,6 +9,7 @@ import { SITE_URL, SITE_TITLE, SITE_DESCRIPTION, SITE_KEYWORDS, jsonLdGraph } fr
 import { ogImageUrl } from "@/lib/og";
 import SpotlightTour from "@/components/SpotlightTour";
 import AnnouncementBar from "@/components/AnnouncementBar";
+import SiteFooter from "@/components/SiteFooter";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -53,6 +54,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdGraph()) }} />
         <AnnouncementBar />
         <FounderPreviewProvider>{children}</FounderPreviewProvider>
+        <SiteFooter />
         <GlobalUx /><SpotlightTour /><FounderPreviewBar />
         <Analytics />
         <SpeedInsights />
