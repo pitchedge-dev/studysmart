@@ -700,14 +700,19 @@ export default function Friends({
                     key={entry.userId}
                     className="flex flex-wrap items-center gap-3 rounded-2xl border border-ink-100 bg-white p-3 shadow-sm"
                   >
-                    <Avatar
-                      displayName={p.display_name}
-                      avatarChoice={p.avatar_choice ?? null}
-                      size={36}
-                    />
+                    <a href={`/profile/${p.username}`} aria-label={`View ${p.display_name}'s profile`}
+                      className="shrink-0 transition-transform duration-300 hover:scale-105">
+                      <Avatar
+                        displayName={p.display_name}
+                        avatarChoice={p.avatar_choice ?? null}
+                        size={36}
+                      />
+                    </a>
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-bold text-ink-900">
-                        {p.display_name}{" "}
+                        <a href={`/profile/${p.username}`} className="hover:text-brand-700 hover:underline">
+                          {p.display_name}
+                        </a>{" "}
                         <span className="font-medium text-ink-400">
                           (@{p.username})
                         </span>
