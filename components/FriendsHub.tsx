@@ -24,6 +24,7 @@ import {
 import Friends, { type FriendEntry } from "@/components/Friends";
 import { StudyPactCard } from "@/components/StudyPact";
 import ReferralPanel from "@/components/ReferralPanel";
+import ClassLeaderboardPanel from "@/components/ClassLeaderboardPanel";
 import { FRIENDS_PANELS, type FriendsPanelId } from "@/lib/friendsHub";
 import type { AppUser } from "@/lib/supabase";
 import type { StudySquad } from "@/lib/schoolSupabase";
@@ -191,6 +192,10 @@ export default function FriendsHub({
             </button>
           </div>
         </div>
+      </section>
+
+      <section id="friends-leaderboard" aria-label="Class leaderboard" className="mt-8 scroll-mt-20">
+        <ClassLeaderboardPanel key={user.id} userId={user.id} />
       </section>
 
       <section id="friends-invite" aria-label="Invite a friend" className="mt-8 scroll-mt-20">
