@@ -7,6 +7,8 @@ import ReactMarkdown from "react-markdown";
 import {
   Bell,
   BookOpen,
+  Calculator,
+  PawPrint,
   ClipboardList,
   Music,
   NotebookPen,
@@ -357,6 +359,8 @@ import {
 import type { Personalization } from "@/lib/personalization";
 import MeetYourBots from "@/components/MeetYourBots";
 import FooterSitemap from "@/components/FooterSitemap";
+import LearnPracticeTabs from "@/components/LearnPracticeTabs";
+import PracticeLanding from "@/components/PracticeLanding";
 import GrandHero from "@/components/GrandHero";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import ReferralClaim from "@/components/ReferralClaim";
@@ -649,6 +653,7 @@ export default function Home() {
   const landingPendingCodeRef = useRef(false);
   const [resultView, setResultView] = useState<ResultView>("guide");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [helpSheetOpen, setHelpSheetOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   // Whether the open feedback prompt is the automatic one: it
@@ -1170,6 +1175,17 @@ export default function Home() {
     setSection(linked);
     // Wave 68: /features deep-links carry ?section=…&anchor=… so a
     // directory tap lands on the exact tool, not just the section.
+    // Wave 91: /features + footer deep links carry ?tool= (homework
+    // sub-tool) and ?action=open-calculator so a directory tap lands
+    // on the exact tool, not the section top.
+    const toolParam = params.get("tool");
+    const validTools = ["mnemonics","citation","scratchpad","roast-essay","thesis","word-problem","bug-hunter","roleplay","lab-graph","source-decode","unit-conversion","calculator"];
+    if (toolParam && validTools.includes(toolParam)) {
+      setHomeworkToolRequest({ tool: toolParam as HomeworkToolId, nonce: 1 });
+    }
+    if (params.get("action") === "open-calculator") {
+      window.setTimeout(() => window.dispatchEvent(new Event("calculator-open")), 600);
+    }
     const anchorParam = params.get("anchor");
     if (anchorParam) {
       setPendingAnchor((prev) => ({
@@ -2538,8 +2554,8 @@ export default function Home() {
         window.dispatchEvent(new Event("studysmart:open-style-picker")),
     },
     { id: "open-tutor", label: "Open AI tutor", group: "Actions", run: () => setTutorOpen(true) },
-    { id: "show-welcome", label: "Take the tour — how StudySMART works", group: "Help", run: () => { claimAutoPopup("welcome", { userInvoked: true }); window.dispatchEvent(new Event(GUIDED_TOUR_OPEN_EVENT)); } },
-    { id: "give-feedback", label: "Give feedback", group: "Help", run: () => { setFeedbackToast(false); setFeedbackOpen(true); } },
+    { id: "show-welcome", label: "Take the tour — how StudySMART works", group: "Support", run: () => { claimAutoPopup("welcome", { userInvoked: true }); window.dispatchEvent(new Event(GUIDED_TOUR_OPEN_EVENT)); } },
+    { id: "give-feedback", label: "Give feedback", group: "Support", run: () => { setFeedbackToast(false); setFeedbackOpen(true); } },
   ];
 
   // AI Edit
@@ -5708,14 +5724,14 @@ export default function Home() {
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <NextTestPill /><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{dueCount>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{dueCount}</span>}</button><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
+            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{dueCount>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{dueCount}</span>}</button><span className="hidden sm:inline-flex"><ClassroomMute /></span><CallParentButton userId={user?.id ?? null} />
             <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}
                 userId={user?.id ?? null}
               />
             </span>
-            <div className="shrink-0">
+            <div className="hidden shrink-0 sm:block">
               <ThemePicker
                 style={style}
                 onStyleChange={setStyle}
@@ -5750,7 +5766,7 @@ export default function Home() {
               ) : (
                 <User className="h-3.5 w-3.5" />
               )}
-              <span className="max-w-20 truncate" title={user ? (profile?.display_name ?? "Account") : "Sign in"}>
+              <span className="max-w-20 truncate max-[430px]:hidden" title={user ? (profile?.display_name ?? "Account") : "Sign in"}>
                 {user ? (profile?.display_name ?? "Account") : "Sign in"}
               </span>
               {/* Site version (Wave 6): once the switcher is unlocked,
@@ -6104,6 +6120,7 @@ export default function Home() {
           Friends incoming friend-request alert, at the top of every
           section. Renders nothing when there is nothing to show. */}
       {user && <StudyPactTopBanner key={user.id} userId={user.id} />}
+      <LearnPracticeTabs section={section} onSection={goToSection} onAnchor={goToAnchor} />
 
       {/* Wave 35 Job B — pending teacher waiting state, in flow at
           the top of home (never a fixed overlay covering content):
@@ -8177,6 +8194,10 @@ export default function Home() {
         </section>
       )}
 
+      {section === "practice" && (
+        <PracticeLanding onSection={goToSection} onAnchor={goToAnchor} />
+      )}
+
       {/* Battle Arena — standalone, no guide needed */}
       {section === "arena" && (
         <section className="mt-4 animate-fade-up">
@@ -8659,13 +8680,33 @@ export default function Home() {
       {/* Wave 76 IA mobile bottom nav: the four most-used top
           sections + More, which opens the full grouped sheet
           (same seven sections as desktop). */}
+      {helpSheetOpen && (
+        <div className="fixed inset-x-0 bottom-0 z-[60] md:hidden" role="dialog" aria-label="Study Tools">
+          <button type="button" aria-label="Close Help" onClick={()=>setHelpSheetOpen(false)} className="fixed inset-0 bg-black/30" />
+          <div className="relative mx-3 mb-[calc(env(safe-area-inset-bottom)+4.5rem)] rounded-3xl border border-ink-100 bg-white p-3 shadow-lift">
+            <p className="px-2 pb-2 text-[11px] font-extrabold uppercase tracking-wider text-ink-400">Everyday helpers</p>
+            <div className="grid grid-cols-3 gap-2">
+              <button type="button" onClick={()=>{setHelpSheetOpen(false);goToSection("homework");}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><NotebookPen className="h-6 w-6 text-brand-600"/>AI Tutor</button>
+              <button type="button" onClick={()=>{setHelpSheetOpen(false);window.dispatchEvent(new Event("calculator-open"));}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><Calculator className="h-6 w-6 text-brand-600"/>Calculator</button>
+              <button type="button" onClick={()=>{setHelpSheetOpen(false);goToSection("pet");}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><PawPrint className="h-6 w-6 text-brand-600"/>My Pet</button>
+            </div>
+            <button type="button" onClick={()=>{setHelpSheetOpen(false);setMenuOpen(true);}} className="mt-2 w-full rounded-2xl px-3 py-2.5 text-sm font-bold text-brand-700">All Study Tools →</button>
+          </div>
+        </div>
+      )}
       <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
-          ["generate","Learn",BookOpen],["arena","Practice",Swords],["homework","Help",NotebookPen],["friends","Friends",Users],
+          ["generate","Learn",BookOpen],["practice","Practice",Swords],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-5 w-5"/>{label}
           </button>))}
+        <button type="button" onClick={()=>setHelpSheetOpen((v)=>!v)} aria-expanded={helpSheetOpen} aria-current={section==="homework"||section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"||section==="pet"?"text-brand-700":"text-ink-500"}`}>
+          <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Study Tools</span>
+        </button>
+        <button type="button" onClick={()=>goToSection("friends")} aria-current={section==="friends"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="friends"?"text-brand-700":"text-ink-500"}`}>
+          <Users className="h-5 w-5"/>Friends
+        </button>
         <button type="button" onClick={()=>setMenuOpen(true)} aria-label="More sections" aria-expanded={menuOpen} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold text-ink-500">
           <MoreHorizontal className="h-5 w-5"/>More
         </button>

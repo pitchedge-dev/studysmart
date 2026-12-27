@@ -35,10 +35,10 @@ function check(name: string, fn: () => void) {
 const ALL_SECTIONS: SectionId[] = [
   // Nav order (first appearance in NAV_GROUPS), NOT the SectionId
   // declaration order — ALL_NAV_SECTIONS derives from nav order.
-  "generate", "my-guides", "browse", "video-hub",
-  "flashcards", "review", "arena",
-  "homework", "music", "video-studio",
-  "friends", "tasks", "progress", "achievements", "pricing",
+  "generate", "my-guides", "browse", "flashcards", "review",
+  "video-hub", "practice", "arena", "friends",
+  "homework", "pet", "music", "video-studio",
+  "tasks", "progress", "achievements", "pricing",
 ];
 
 const ALL_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
@@ -133,7 +133,7 @@ check("href values are only /school-admin, /schools, /founder, or /school-admin?
   ]);
   for (const i of ALL_ITEMS) {
     if (i.href === undefined) continue;
-    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || ["/news","/features","/demo","/whats-new"].includes(i.href)) continue;
+    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || ["/news","/features","/demo","/whats-new","/founder#note"].includes(i.href)) continue;
     const m = /^\/school-admin\?tab=([a-z-]+)$/.exec(i.href);
     assert.ok(m, `${i.key}: invalid href ${i.href}`);
     assert.ok(validTabs.has(m[1]), `${i.key}: unknown school-admin tab ${m[1]}`);
@@ -165,7 +165,7 @@ check("music anchors only on section music; hub anchors only on section generate
       assert.strictEqual(i.section, "tasks", `${i.key}: classroom anchor`);
     } else if (i.anchor === "infinite-practice") {
       assert.strictEqual(i.section, "arena", `${i.key}: arena anchor`);
-    } else if (i.anchor === "quests" || i.anchor === "invite") {
+    } else if (i.anchor === "friends-quests" || i.anchor === "friends-invite") {
       assert.strictEqual(i.section, "friends", `${i.key}: friends anchor`);
     } else {
       assert.strictEqual(i.section, "generate", `${i.key}: hub anchor on section ${i.section}`);
@@ -247,8 +247,8 @@ check("action items keep their own name in every tier; plain home items take the
   // Spot checks on the exact rows the live test caught.
   const middle = AGE_LABELS["middle"].nav;
   const studyHub = NAV_GROUPS.find((g) => g.id === "learn")!;
-  assert.strictEqual(navItemDisplayLabel(studyHub.items.find(i=>i.key==="hub-study-buddy")!, middle), "Study Buddy");
-  assert.strictEqual(navItemDisplayLabel(studyHub.items.find(i=>i.key==="hub-focus-timer")!, middle), "Focus Timer");
+  assert.strictEqual(navItemDisplayLabel(NAV_GROUPS.find((g) => g.id === "friends")!.items.find(i=>i.key==="hub-study-buddy")!, middle), "Study Buddy & Pacts");
+  assert.strictEqual(navItemDisplayLabel(NAV_GROUPS.find((g) => g.id === "practice")!.items.find(i=>i.key==="hub-focus-timer")!, middle), "Focus Timer");
   const play = NAV_GROUPS.find((g) => g.id === "practice")!;
   assert.strictEqual(navItemDisplayLabel(play.items.find(i=>i.key==="arena-co-op-relay")!, middle), "Co-Op Relay");
   const studios = NAV_GROUPS.find((g) => g.id === "create")!;
@@ -357,7 +357,7 @@ check("visibleNavGroups: hiding a section never drops href/account items", () =>
   const visible = visibleNavGroups([
     "generate", "flashcards", "my-guides", "browse", "arena",
     "homework", "review", "music", "video-hub", "video-studio",
-    "progress", "friends", "achievements", "pricing", "tasks",
+    "progress", "friends", "achievements", "pricing", "tasks", "pet", "practice",
   ]);
   for (const group of visible) {
     for (const item of group.items) {

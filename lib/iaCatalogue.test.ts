@@ -44,3 +44,21 @@ const staff = visibleNavGroups(undefined, true, { canSeeTeacherPortal: true });
 assert.ok(staff.flatMap((g) => g.items).some((i) => i.key === "teacher-dashboard"));
 
 console.log("iaCatalogue PASS", labels.length, "features in", HUB_GROUPS.length, "sections");
+
+// Wave 91: same names, same group — every non-staff, non-account
+// nav item appears in the catalogue under the same group label
+// (account-modal rows and feedback/sign-out live in You menu only).
+for (const g of NAV_GROUPS) {
+  const cat = HUB_GROUPS.find((c) => c.id === g.id)!;
+  const catLabels = new Set(cat.items.map((i) => i.label));
+  for (const i of g.items) {
+    if (i.staffOnly || i.accountSection || i.action === "give-feedback" || i.action === "sign-out" || i.action === "help-us-decide") continue;
+    assert.ok(catLabels.has(i.label), `${g.label}: nav "${i.label}" missing/misnamed in catalogue`);
+  }
+}
+// No duplicate destinations with different names in nav (founder dup).
+const navHrefs = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href).filter(Boolean));
+assert.strictEqual(new Set(navHrefs).size, navHrefs.length, "duplicate nav href");
+// Pet catalogue destination is the pet section, not an anchor elsewhere.
+assert.strictEqual(helpCat.items[2].section, "pet");
+console.log("iaCatalogue wave91 consistency PASS");
