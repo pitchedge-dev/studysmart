@@ -343,6 +343,7 @@ import {
   shouldShowTeacherTasksForUser,
 } from "@/lib/studentPortal";
 import PathTasks, { type PathTaskAction } from "@/components/PathTasks";
+import ExamCountdown from "@/components/ExamCountdown";
 import JoinClassButton from "@/components/JoinClassButton";
 import { GUIDED_TOUR_OPEN_EVENT } from "@/lib/guidedTour";
 import NewsletterPopup from "@/components/NewsletterPopup";
@@ -2672,7 +2673,8 @@ export default function Home() {
     } else if (action.kind === "open-guide" && action.guideId) {
       openGuideDetail(action.guideId);
     } else {
-      // make-guide / memorize: prefill the topic, set the toggle.
+      // make-guide / memorize / test (mock): prefill topic, set toggle;
+      // the guide's final test is the mock run.
       if (action.topic) setInputText(action.topic);
       setGuideMode(action.kind === "memorize" ? "memorize" : "normal");
       goToSection("generate");
@@ -6172,6 +6174,7 @@ export default function Home() {
                 : "What to do next to improve Your Path."}
             </p>
           </div>
+          <ExamCountdown userId={user?.id ?? null} onAction={onPathTaskAction} />
           {user ? (
             <PathTasks userId={user.id} onAction={onPathTaskAction} />
           ) : (
@@ -6320,6 +6323,12 @@ export default function Home() {
           are genuinely done. */}
       {section === "generate" && !result && !loading && (
         <div className="mt-6 space-y-4">
+          <ExamCountdown
+            userId={user?.id ?? null}
+            onAction={onPathTaskAction}
+            variant="compact"
+            onOpenTasks={() => goToSection("tasks")}
+          />
           {activity.state.lastGuide?.guideId && (
             <div className="card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
               <div className="min-w-0">
