@@ -24,7 +24,6 @@ import {
   Loader2,
   Menu,
   MoreHorizontal,
-  PawPrint,
   Calculator as CalculatorIcon,
   Moon,
   Pencil,
