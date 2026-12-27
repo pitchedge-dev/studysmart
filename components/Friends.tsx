@@ -46,6 +46,7 @@ export default function Friends({
   onFriendsChanged,
   staffOnlyIds,
   roster,
+  showGroupChats = true,
 }: {
   user: AppUser;
   onFriendsChanged: (friends: FriendEntry[]) => void;
@@ -66,6 +67,9 @@ export default function Friends({
    * Add button, never an invented name.
    */
   roster?: StaffRosterEntry[] | null;
+  /** Wave 95: Friends hub gives group chats their own Messages
+      screen, so the people screen hides the embedded copy. */
+  showGroupChats?: boolean;
 }) {
   const [rows, setRows] = useState<FriendshipRow[]>([]);
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
@@ -900,17 +904,19 @@ export default function Friends({
         </div>
       </div>
 
-      <div id="friends-chats" className="mt-6 scroll-mt-20 border-t border-ink-100 pt-5">
-        <GroupChats
-          dmRequest={dmRequest}
-          user={user}
-          friends={acceptedEntries}
-          schoolOnly={
-            staffOnlyIds != null ||
-            (schoolScope.loaded && schoolScope.sameSchoolIds !== null)
-          }
-        />
-      </div>
+      {showGroupChats && (
+        <div className="mt-6 border-t border-ink-100 pt-5">
+          <GroupChats
+            dmRequest={dmRequest}
+            user={user}
+            friends={acceptedEntries}
+            schoolOnly={
+              staffOnlyIds != null ||
+              (schoolScope.loaded && schoolScope.sameSchoolIds !== null)
+            }
+          />
+        </div>
+      )}
 
       {/* Wave 30 Job A — LARGE, BOLD confirmation popup when a friend
           request is sent: a centered modal over a dimmed backdrop with

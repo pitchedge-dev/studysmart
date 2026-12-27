@@ -401,6 +401,7 @@ import type { PanicFact } from "@/lib/panic";
 import YourGuides from "@/components/YourGuides";
 import Browse from "@/components/Browse";
 import FriendsHub from "@/components/FriendsHub";
+import { friendsPanelFromAnchor, hashForFriendsPanel } from "@/lib/friendsHub";
 import { type FriendEntry } from "@/components/Friends";
 import HomeworkStudio from "@/components/HomeworkStudio";
 import MemorizeTool, { MemorizeDuel, type MemorizePreset } from "@/components/MemorizeTool";
@@ -2626,7 +2627,15 @@ export default function Home() {
       if (typeof current?.section !== "string") {
         window.history.replaceState({ section }, "");
       }
-      window.history.pushState({ section: next }, "");
+      // Wave 95: leaving Friends drops the #friends/<tab> hash so
+      // it never lingers on another section's URL.
+      window.history.pushState(
+        { section: next },
+        "",
+        next === "friends"
+          ? undefined
+          : window.location.pathname + window.location.search,
+      );
     }
     setSection(next);
     setMenuOpen(false);
@@ -2743,6 +2752,17 @@ export default function Home() {
     nonce: number;
   } | null>(null);
   function goToAnchor(section: SectionId, anchor: string) {
+    // Wave 95: Friends options are separate screens routed by
+    // hash — switch screens, never anchor-scroll down a long page.
+    const friendsPanel =
+      section === "friends" ? friendsPanelFromAnchor(anchor) : null;
+    if (friendsPanel) {
+      if (window.location.hash !== hashForFriendsPanel(friendsPanel)) {
+        window.location.hash = hashForFriendsPanel(friendsPanel);
+      }
+      goToSection("friends");
+      return;
+    }
     setPendingAnchor((prev) => ({
       anchor,
       nonce: (prev?.nonce ?? 0) + 1,
@@ -8319,6 +8339,7 @@ export default function Home() {
         <section className="mt-8 animate-fade-up">
           <FriendsHub
             user={user}
+            friends={friends}
             onFriendsChanged={setFriends}
             squads={schoolSquads}
             onSection={goToSection}
