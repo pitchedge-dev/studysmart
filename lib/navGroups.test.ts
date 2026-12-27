@@ -133,7 +133,7 @@ check("href values are only /school-admin, /schools, /founder, or /school-admin?
   ]);
   for (const i of ALL_ITEMS) {
     if (i.href === undefined) continue;
-    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || ["/news","/features","/demo","/whats-new","/profile/me","/founder#note","/help-center"].includes(i.href)) continue;
+    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || ["/news","/features","/demo","/whats-new","/profile/me","/founder#note","/help-center","/music-teacher"].includes(i.href)) continue;
     const m = /^\/school-admin\?tab=([a-z-]+)$/.exec(i.href);
     assert.ok(m, `${i.key}: invalid href ${i.href}`);
     assert.ok(validTabs.has(m[1]), `${i.key}: unknown school-admin tab ${m[1]}`);
