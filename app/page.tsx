@@ -8856,7 +8856,7 @@ window.scrollTo({ top: 0 });
           tutorOpen ||
           menuOpen
         }
-        suppressed={activeStudyMode !== null || resultView === "quiz" || loading}
+        suppressed={activeStudyMode !== null || resultView === "quiz" || loading || result !== null}
       />
 
       {/* Wave 66 personalization quiz: after the welcome

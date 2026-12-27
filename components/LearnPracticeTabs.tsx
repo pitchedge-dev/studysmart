@@ -48,7 +48,7 @@ export default function LearnPracticeTabs({
   return (
     <nav
       aria-label={inLearn ? "Learn sections" : "Practice sections"}
-      className="sticky top-[7.5rem] z-40 mx-auto mt-4 flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-3xl border border-ink-100 bg-white/95 p-2 shadow-sm backdrop-blur lg:top-[8.5rem]"
+      className="sticky top-[8.25rem] z-40 mx-auto mt-4 flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-3xl border border-ink-100 bg-white/95 p-2 shadow-sm backdrop-blur lg:top-[8.75rem]"
     >
       <span className="shrink-0 text-[11px] font-extrabold uppercase tracking-[0.16em] text-ink-400">
         {inLearn ? "Study Guides" : "Practice"}

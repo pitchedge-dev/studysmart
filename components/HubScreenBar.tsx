@@ -30,7 +30,7 @@ export default function HubScreenBar({
         : "bg-white text-ink-600 ring-1 ring-inset ring-ink-200 hover:text-brand-700 hover:ring-brand-300"
     }`;
   return (
-    <div className="hub-screen-bar sticky top-[7.5rem] z-40 -mx-1 mt-3 lg:top-[8.5rem]">
+    <div className="hub-screen-bar sticky top-[8.25rem] z-40 -mx-1 mt-3 lg:top-[8.75rem]">
       <nav
         aria-label="Screens in this section"
         className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-3xl border border-ink-100 bg-white/95 p-2 shadow-sm backdrop-blur"
