@@ -116,9 +116,9 @@ export default function CommandPalette({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="Open command palette (Ctrl+K)"
+        aria-label="Search StudySMART (Ctrl+K)"
         title="Search & commands (Ctrl+K)"
-        className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
       >
         <Search className="h-3.5 w-3.5" />
         <span className="hidden sm:inline">Search</span>
@@ -144,7 +144,7 @@ export default function CommandPalette({
                 ref={inputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search guides, flashcards, tasks, arena, music, browse…"
+                placeholder="Search features, your guides, Arena, music, help…"
                 aria-label="Search commands"
                 className="w-full bg-transparent text-base outline-none sm:text-sm placeholder:text-ink-400"
               />

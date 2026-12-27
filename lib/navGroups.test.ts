@@ -369,4 +369,21 @@ check("visibleNavGroups: hiding a section never drops href/account items", () =>
   }
 });
 
+check("Wave 99: section names are descriptive, no vague one-word groups", () => {
+  const labels = NAV_GROUPS.map((g) => g.label);
+  assert.deepEqual(labels, [
+    "Study Guides & Notes", "Tests & Battle Arena", "Study Tools",
+    "Make Music & Videos", "Friends & Messages", "My Plan & Tasks",
+    "My Profile & Account",
+  ]);
+  for (const g of NAV_GROUPS) {
+    assert.ok(g.navLabel.length > 2 && g.shortLabel.length > 2 && g.tagline.length > 10, g.id);
+  }
+  // Battle Arena lives in Tests & Battle Arena, guides in Guides & Notes.
+  const arena = NAV_GROUPS.find((g) => g.items.some((i) => i.key === "battle-arena"))!;
+  assert.equal(arena.label, "Tests & Battle Arena");
+  const guides = NAV_GROUPS.find((g) => g.items.some((i) => i.key === "your-study-guides"))!;
+  assert.equal(guides.label, "Study Guides & Notes");
+});
+
 console.log(`\n${passed} checks passed`);

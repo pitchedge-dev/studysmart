@@ -165,6 +165,7 @@ import { ClassroomMute, ResumeBanner } from "@/components/GlobalUx";
 import PracticeWorksheet from "@/components/PracticeWorksheet";
 import { TryItLive, DemoTours, EmergencySubPlan, NextTestPill } from "@/components/Wave51Extras";
 import SectionNav from "@/components/SectionNav";
+import { filterHub } from "@/lib/hubDirectory";
 import NewsTicker from "@/components/NewsTicker";
 import ReviewQueue, { BrainSaverDrip } from "@/components/ReviewQueue";
 import FocusTimer, { FOCUS_TIMER_STORAGE_KEY } from "@/components/FocusTimer";
@@ -2511,20 +2512,25 @@ export default function Home() {
       }
       for (const g of pub as any[]) if (match(g.topic || "")) out.push({ id: `b-${g.id}`, label: g.topic, group: "Public Browse", run: () => openGuideDetail(g.id) });
     } catch {}
-    const sections: Array<[string,string,Section]> = [["Assignments & Tasks","tasks","tasks"],["Music Studio pieces","music","music"],["Battle Arena","arena","arena"]];
-    for (const [label,,sec] of sections) if (label.toLowerCase().includes(q.toLowerCase())) out.push({ id:`s-${sec}`, label, group:"Sections", run:()=>goToSection(sec) });
+    // Features + sections from the one catalogue (descriptive
+    // group names), so header search finds tools, not just guides.
+    for (const g of filterHub(q)) for (const i of g.items) {
+      out.push({ id: `feat-${g.id}-${i.label}`, label: i.label, group: g.label, hint: i.desc,
+        run: () => { if (i.href) window.location.href = i.href; else if (i.section && i.anchor) goToAnchor(i.section, i.anchor); else if (i.section) goToSection(i.section); } });
+    }
+    if ("help support bug contact founder".includes(q.toLowerCase())) out.push({ id: "help-center", label: "Help & contact the founder", group: "My Profile & Account", run: () => { window.location.href = "/founder#note"; } });
     return out.slice(0, 30);
   };
   const paletteActions: PaletteAction[] = [
-    { id: "go-generate", label: "Go to Generate", group: "Navigate", hint: "G D", run: () => goToSection("generate") },
+    { id: "go-generate", label: "Make a Study Guide", group: "Navigate", hint: "G D", run: () => goToSection("generate") },
     { id: "go-flashcards", label: "Open Flashcards", group: "Navigate", hint: "G L", run: () => goToSection("flashcards") },
     { id: "go-guides", label: "Go to Your Study Guides", group: "Navigate", hint: "G G", run: () => goToSection("my-guides") },
     { id: "go-browse", label: "Go to Browse", group: "Navigate", hint: "G B", run: () => goToSection("browse") },
     { id: "go-arena", label: "Start Battle Arena", group: "Navigate", hint: "G A", run: () => goToSection("arena") },
-    { id: "go-homework", label: "Get Homework Help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
+    { id: "go-homework", label: "AI Tutor — homework help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
     { id: "go-review", label: "Open Review queue", group: "Navigate", hint: "G R", run: () => goToSection("review") },
     { id: "go-tasks", label: "Open My Tasks — Your Path plan", group: "Navigate", hint: "G T", run: () => goToSection("tasks") },
-    { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
+    { id: "go-friends", label: "Friends & Messages", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
     { id: "go-mascot-room", label: "Open Silent Mascot Study Room", group: "Navigate", run: () => goToAnchor("generate", "mascot-study-room") },
     { id: "go-video-hub", label: "Open Video & Research Hub", group: "Navigate", hint: "G V", run: () => goToSection("video-hub") },
@@ -5717,9 +5723,7 @@ export default function Home() {
                 tablet and desktop. On phones they are hidden to keep the
                 header fitting — the palette is keyboard-first, and the
                 style picker also lives in the Account modal. */}
-            <div className="hidden md:block">
-              <CommandPalette actions={paletteActions} shortcuts={SHORTCUTS} onSearch={globalSearch} />
-            </div>
+            <CommandPalette actions={paletteActions} shortcuts={SHORTCUTS} onSearch={globalSearch} />
             {/* Pomodoro pill (Dec 3 restructure): live timer readout in
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
@@ -8488,10 +8492,10 @@ export default function Home() {
       {section === "generate" && !result && !loading && (
         <div className="mt-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink-100 bg-white p-5 shadow-sm">
           <div>
-            <p className="text-base font-extrabold tracking-tight text-ink-900">Looking for something specific?</p>
-            <p className="mt-0.5 text-sm text-ink-500">Flashcards, timers, worksheets, your pet — every feature, searchable, in one place.</p>
+            <p className="text-base font-extrabold tracking-tight text-ink-900">Everything in StudySMART, organized by what you want to do</p>
+            <p className="mt-0.5 text-sm text-ink-500">Guides &amp; Notes · Tests &amp; Battle Arena · Study Tools · Music &amp; Videos · Friends &amp; Messages</p>
           </div>
-          <a href="/features" className="btn-primary shrink-0">Search all features</a>
+          <a href="/features" className="shrink-0 rounded-full border border-ink-200 bg-white px-4 py-2 text-sm font-bold text-brand-700 shadow-sm transition hover:border-brand-300">Browse all features</a>
         </div>
       )}
 
@@ -8696,13 +8700,13 @@ export default function Home() {
       )}
       <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
-          ["generate","Learn",BookOpen],["practice","Practice",Swords],
+          ["generate","Guides",BookOpen],["practice","Arena",Swords],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-5 w-5"/>{label}
           </button>))}
         <button type="button" onClick={()=>setHelpSheetOpen((v)=>!v)} aria-expanded={helpSheetOpen} aria-current={section==="homework"||section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"||section==="pet"?"text-brand-700":"text-ink-500"}`}>
-          <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Study Tools</span>
+          <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Tools</span>
         </button>
         <button type="button" onClick={()=>goToSection("friends")} aria-current={section==="friends"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="friends"?"text-brand-700":"text-ink-500"}`}>
           <Users className="h-5 w-5"/>Friends
