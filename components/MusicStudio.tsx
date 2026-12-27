@@ -379,7 +379,7 @@ export default function MusicStudio({
   }, []);
   useEffect(() => {
     let cancelled = false;
-    const local = loadMusicProfileLocal();
+    const local = loadMusicProfileLocal(userId);
     if (local) { setMusicProfile(local); setInstrument(local.instrument); }
     void loadMusicProfileFromAccount(userId).then((account) => {
       if (cancelled) return;

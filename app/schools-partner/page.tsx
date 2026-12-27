@@ -137,6 +137,7 @@ export default async function SchoolsPartnerPage() {
           </h2>
           <video
             src={VIDEO_URL}
+            poster="/walkthrough-poster.jpg"
             controls
             preload="metadata"
             style={{ width: "100%", borderRadius: 12, marginBottom: 12 }}

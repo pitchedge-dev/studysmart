@@ -53,7 +53,7 @@ export default function PetSection({
           hatches after one study day, and never dies.
         </p>
         <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand-50 px-3.5 py-1.5 text-sm font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
-          <Egg className="h-4 w-4" /> {petStatusLine(stage, name, displayStreak)}
+          {stage === "pet" ? <PawPrint className="h-4 w-4" /> : <Egg className="h-4 w-4" />} {petStatusLine(stage, name, displayStreak)}
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={onStudy} className="btn-primary">

@@ -59,7 +59,7 @@ export default function BrowseForYou({ items }: { items: ForYouItem[] }) {
     <section aria-label="For you" className="mt-10">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-2xl font-extrabold tracking-tight text-ink-900 dark:text-ink-50">
-          ✨ For you
+          {"✨ For you"}
         </h2>
         <span className="text-xs font-medium text-ink-400">
           {subjects.length ? "Your subjects first, then most liked" : "Most liked & viewed"}

@@ -98,8 +98,8 @@ export default function AiHealthStatus() {
         {data.retryQueued > 0 ? ` ${data.retryQueued} failed request(s) queued for retry.` : ""}
         {data.memoryEntries !== null ? ` Memory cache: ${data.memoryEntries} entries on this server instance.` : ""}
       </p>
-      <div style={{ overflowX: "auto" }}>
-      <table style={{ width: "100%", minWidth: 420, fontSize: 12, borderCollapse: "collapse" }}>
+      <div style={{ overflowX: "auto", maxWidth: "100%", minWidth: 0 }}>
+      <table style={{ width: "100%", minWidth: 340, fontSize: 11.5, borderCollapse: "collapse" }}>
         <thead>
           <tr>
             <th style={{ textAlign: "left", padding: "4px 6px" }}>Service</th>

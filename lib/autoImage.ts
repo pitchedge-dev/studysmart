@@ -61,6 +61,7 @@ const CONCEPT_MAP: Array<[RegExp, string]> = [
   [/trigonometry|sine|cosine/i, "Trigonometry"],
   [/calculus|derivative|integral/i, "Calculus"],
   [/probability/i, "Probability"],
+  [/\bdensity\b|buoyancy/i, "Density"],
   [/photosynthesis/i, "Photosynthesis"],
   [/cellular respiration/i, "Cellular respiration"],
   [/water cycle/i, "Water cycle"],

@@ -249,7 +249,7 @@ export default async function BrowsePage({ searchParams }: { searchParams: Param
             {l.label}
           </Link>
         ))}
-        <Link className={chip(sortParam === "foryou")} href={qs({ sort: "foryou", show: undefined })}>✨ For you</Link>
+        <Link className={chip(sortParam === "foryou")} href={qs({ sort: "foryou", show: undefined })}>{"✨ For you"}</Link>
         <Link className={chip(sortParam === "liked")} href={qs({ sort: "liked", show: undefined })}>❤️ Most liked</Link>
         <Link className={chip(sortParam === "viewed")} href={qs({ sort: "viewed", show: undefined })}>👁 Most viewed</Link>
         <Link className={chip(sortParam === "recent")} href={qs({ sort: "recent", show: undefined })}>Newest</Link>

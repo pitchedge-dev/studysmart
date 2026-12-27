@@ -28,6 +28,16 @@ async function fetchJson(url: string): Promise<unknown> {
 async function resolveCover(title: string): Promise<string | null> {
   const concept = conceptForTopic(title);
   const curated = concept !== cleanTopicForImage(title);
+  // Exact article first (Wave 110): search ranked "Probability density"
+  // above "Density" for a Density guide — wrong cover. The concept
+  // article itself is the intended visual when it has a lead image.
+  try {
+    const summary = (await fetchJson(
+      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(concept.replace(/ /g, "_"))}`
+    )) as { thumbnail?: { source?: string; width?: number }; type?: string };
+    const thumb = summary.thumbnail?.source?.split("?")[0];
+    if (thumb && summary.type !== "disambiguation" && (summary.thumbnail?.width ?? 0) >= 200) return thumb;
+  } catch { /* fall through to search */ }
   // Search first (handles plurals/synonyms), then take the lead image.
   const search = (await fetchJson(
     "https://en.wikipedia.org/w/api.php?" +

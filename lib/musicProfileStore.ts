@@ -13,17 +13,25 @@ import { INSTRUMENT_STORAGE_KEY } from "./musicInstrumentCoach";
  *  Supabase calls are best-effort: a missing column must never
  *  break the studio (same pattern as petEggStore). */
 
-export function loadMusicProfileLocal(): MusicProfile | null {
+/** Local key scoped per account (Wave 110): a brand-new account on a
+ *  shared device must not inherit the previous user's instrument/level
+ *  (audit: fresh account preset Violin/Intermediate). Signed-out keeps
+ *  the legacy key; signed-in reads only its own key. */
+export function musicProfileLocalKey(userId: string | null): string {
+  return userId ? `${MUSIC_PROFILE_STORAGE_KEY}:${userId}` : MUSIC_PROFILE_STORAGE_KEY;
+}
+
+export function loadMusicProfileLocal(userId: string | null = null): MusicProfile | null {
   try {
-    const raw = localStorage.getItem(MUSIC_PROFILE_STORAGE_KEY);
+    const raw = localStorage.getItem(musicProfileLocalKey(userId));
     if (raw) return parseMusicProfile(JSON.parse(raw));
   } catch { /* private mode / corrupt JSON */ }
   return null;
 }
 
-export function saveMusicProfileLocal(profile: MusicProfile): void {
+export function saveMusicProfileLocal(profile: MusicProfile, userId: string | null = null): void {
   try {
-    localStorage.setItem(MUSIC_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    localStorage.setItem(musicProfileLocalKey(userId), JSON.stringify(profile));
     // Keep the Dec 23 instrument key in sync for any older surface.
     localStorage.setItem(INSTRUMENT_STORAGE_KEY, profile.instrument);
   } catch { /* ignore */ }
@@ -55,7 +63,7 @@ export async function loadMusicProfileFromAccount(
 export async function saveMusicProfile(
   userId: string | null, profile: MusicProfile
 ): Promise<boolean> {
-  saveMusicProfileLocal(profile);
+  saveMusicProfileLocal(profile, userId);
   if (!userId) return false;
   const sb = getSupabase();
   if (!sb) return false;

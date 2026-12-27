@@ -283,8 +283,24 @@ export default function InviteFriendPopup({
         return;
       }
       pendingRef.current = null;
-      saveState(recordInviteAutoShown(loadState(), pending.key, Date.now()));
-      window.setTimeout(() => { void show(pending.kind, true); }, 2500);
+      // Wave 110: re-check at open time — if the user started
+      // navigating/interacting during the delay, defer instead of
+      // ambushing them mid-nav (audit: invite blocked navigation).
+      const claimedAt = Date.now();
+      let interacted = false;
+      const onInteract = () => { interacted = true; };
+      window.addEventListener("pointerdown", onInteract, { once: true });
+      window.setTimeout(() => {
+        window.removeEventListener("pointerdown", onInteract);
+        if (interacted || suppressedRef.current || blockedRef.current || document.hidden) {
+          pendingRef.current = pending;
+          timer = window.setTimeout(attempt, 60_000);
+          return;
+        }
+        void claimedAt;
+        saveState(recordInviteAutoShown(loadState(), pending.key, Date.now()));
+        void show(pending.kind, true);
+      }, 2500);
     };
     const onMilestone = (e: Event) => {
       const detail = (e as CustomEvent<{ kind: InviteMilestone; key: string }>).detail;

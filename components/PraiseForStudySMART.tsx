@@ -135,10 +135,13 @@ export default function PraiseForStudySMART({
         {state.kind === "ready" && state.average && (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-white/70 px-3 py-1 text-sm font-extrabold text-ink-900 shadow-[0_0_14px_rgba(251,191,36,0.35)] backdrop-blur dark:border-amber-400/30 dark:bg-white/10 dark:text-white">
             <Star className="h-4 w-4 fill-amber-400 text-amber-400" aria-hidden />
-            {state.average.average.toFixed(1)} / 5
+            {state.average.average.toFixed(1)} / 5{" "}
             <span className="font-semibold text-ink-500 dark:text-ink-300">
               from {state.average.count} verified review
               {state.average.count === 1 ? "" : "s"}
+              {state.featured.length < state.average.count
+                ? ` · showing ${state.featured.length} with comments`
+                : ""}
             </span>
           </span>
         )}

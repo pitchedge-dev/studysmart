@@ -217,7 +217,7 @@ export default function HelpCenter() {
 
   const dot =
     status.state === "up"
-      ? "bg-teal-500"
+      ? "bg-emerald-500"
       : status.state === "degraded"
         ? "bg-amber-500"
         : status.state === "down"
@@ -268,7 +268,7 @@ export default function HelpCenter() {
           />
         </div>
         <p className="mt-3 flex items-center justify-center gap-2 text-sm font-medium text-ink-500" role="status">
-          <span className={`h-2.5 w-2.5 rounded-full ${dot}`} aria-hidden />
+          <span data-ai-state={status.state} className={`h-2.5 w-2.5 shrink-0 rounded-full ${dot}`} aria-hidden />
           {status.label}
         </p>
           </div>

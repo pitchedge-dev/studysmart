@@ -72,7 +72,7 @@ export default function MemorizeTool({ onSendToArena, preset }: { onSendToArena?
     </section>
   );
 }
-export function MemorizeDuel() {
+export function MemorizeDuel({ onAnswer }: { onAnswer?: (correct: boolean) => void } = {}) {
   const [deck, setDeck] = useState<MemorizeDeck | null>(null); const [idx, setIdx] = useState(0);
   const [boss, setBoss] = useState(100); const [hp, setHp] = useState(100); const [streak, setStreak] = useState(0);
   const [typed, setTyped] = useState(""); const [log, setLog] = useState(""); const [left, setLeft] = useState(12);
@@ -84,6 +84,7 @@ export function MemorizeDuel() {
     const st = stateRef.current;
     if (st.boss <= 0 || st.hp <= 0) return;
     const d = duelDamage(correct, st.left * 1000, st.streak);
+    onAnswer?.(correct); // Wave 110: duel answers earn XP/daily-goal like Arena
     if (correct) { st.boss = Math.max(0, st.boss - d.damage); st.streak += 1; setLog(`💥 ${d.crit ? "CRITICAL " : ""}${d.damage} damage! Streak x${st.streak}`); }
     else { st.hp = Math.max(0, st.hp - d.counter); st.streak = 0; setLog(`🐲 Boss counterattacks for ${d.counter}!`); }
     st.idx += 1; st.left = 12;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Egg, Moon, Shield, Sparkles } from "lucide-react";
+import { Egg, Moon, PawPrint, Shield, Sparkles } from "lucide-react";
 import {
   isMascotSleepy,
   mascotDisplay,
@@ -289,6 +289,8 @@ export default function MascotWidget({
         >
           {egg?.petSpeciesId ? (
             <Avatar displayName={displayName} avatarChoice={egg.petSpeciesId} size={72} />
+          ) : egg?.hatched ? (
+            <PawPrint className="h-10 w-10 text-brand-600" aria-hidden />
           ) : (
             <Egg className="h-10 w-10 text-amber-500" aria-hidden />
           )}

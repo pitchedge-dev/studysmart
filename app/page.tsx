@@ -8239,7 +8239,7 @@ window.scrollTo({ top: 0 });
             }}
           />
           </SectionErrorBoundary>
-          <div className="mt-6"><MemorizeDuel /></div>
+          <div className="mt-6"><MemorizeDuel onAnswer={activity.recordQuestion} /></div>
         </section>
       )}
 

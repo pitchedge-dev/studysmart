@@ -2536,7 +2536,7 @@ export default function AuthModal({
             <details
               id="account-ai-health"
               ref={aiHealthRef}
-              className="rounded-xl border border-ink-200 p-3"
+              className="min-w-0 overflow-hidden rounded-xl border border-ink-200 p-3"
             >
               <summary className="cursor-pointer text-sm font-bold">
                 AI services health

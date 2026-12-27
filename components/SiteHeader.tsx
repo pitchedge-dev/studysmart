@@ -21,8 +21,7 @@ const NAV: Array<{ label: string; href: string }> = [
   { label: "Homework", href: "/?section=homework" },
   { label: "Studios", href: "/?section=music" },
   { label: "Friends", href: "/?section=friends" },
-  { label: "My Pet", href: "/?section=pet" },
-  { label: "My Plan", href: "/?section=tasks" },
+  { label: "Me", href: "/?section=pet" },
 ];
 
 export default function SiteHeader({ current }: { current?: string }) {

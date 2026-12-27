@@ -766,9 +766,9 @@ body {
 }
 
 /* ===== Wave 51 flagship design + UX + animations ===== */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+/* Fonts load via <link> in app/layout.tsx (mid-file @import is invalid CSS and never loaded). */
 body{font-family:Inter,ui-sans-serif,system-ui,sans-serif}
-h1,h2,h3,.font-display{font-family:"Plus Jakarta Sans",Inter,sans-serif;letter-spacing:-.02em;text-wrap:balance}
+h1,h2,h3,.font-display{font-family:"Plus Jakarta Sans",Inter,sans-serif;letter-spacing:-.01em;word-spacing:.04em;text-wrap:balance}
 .tabular-nums,time,[data-timer],[data-score],[data-xp]{font-variant-numeric:tabular-nums}
 .card{border-radius:1rem;border-width:1px;box-shadow:0 1px 2px rgba(15,23,42,.04);transition:transform 180ms ease-out,box-shadow 180ms ease-out,border-color 180ms ease-out}
 .card-hover:hover{transform:translateY(-1px);box-shadow:0 4px 16px -8px rgba(15,23,42,.14)}
@@ -916,8 +916,9 @@ header,.glass-strip,.frosted{backdrop-filter:blur(20px);-webkit-backdrop-filter:
 .zen-mode{background:#0b1120!important;color:#e2e8f0}.zen-mode .card{background:#111827;border-color:#1f2937;color:#e2e8f0}
 
 /* Sticky header never covers anchored headings */
-html{scroll-padding-top:9.5rem}
-h1,h2,h3,[id]{scroll-margin-top:9.5rem}
+html{scroll-padding-top:15rem}
+h1,h2,h3,[id]{scroll-margin-top:15rem}
+@media (min-width:1024px){html{scroll-padding-top:16.5rem}h1,h2,h3,[id]{scroll-margin-top:16.5rem}}
 
 /* polish-pass */
 :focus-visible{outline:2px solid #6366f1;outline-offset:2px}

@@ -33,7 +33,7 @@ export default function HubScreenBar({
     <div className="hub-screen-bar sticky top-[8.25rem] z-40 -mx-1 mt-3 lg:top-[8.75rem]">
       <nav
         aria-label="Screens in this section"
-        className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-3xl border border-ink-100 bg-white/95 p-2 shadow-sm backdrop-blur"
+        className="mx-auto flex max-h-[7.5rem] max-w-3xl flex-wrap items-center justify-center gap-1.5 overflow-y-auto rounded-3xl border border-ink-100 bg-white p-2 shadow-md backdrop-blur dark:bg-ink-900"
       >
         {screen && (
           <button type="button" onClick={onMain} className={tab(false)} aria-label={`Back to ${hub.mainLabel}`}>
