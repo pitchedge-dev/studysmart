@@ -1308,7 +1308,7 @@ export default function MusicStudio({
         </div>
       ) : (
       <>
-      <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Music Studio sections">
+      <div className="chip-rail mt-5" role="tablist" aria-label="Music Studio sections">
         {([
           ["instrument", "🎻 My Instrument"],
           ["learn", "🎼 Learn a Piece"],

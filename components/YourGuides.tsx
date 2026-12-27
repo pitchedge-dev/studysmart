@@ -729,7 +729,7 @@ export default function YourGuides({
             <Loader2 className="h-4 w-4 animate-spin" /> Loading your guides…
           </p>
         )}
-        <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter by subject">
+        <div className="chip-rail mt-4" role="tablist" aria-label="Filter by subject">
           {BINDER_TABS.map(t=><button key={t} role="tab" aria-selected={binderTab===t} onClick={()=>setBinderTab(t)} className={`rounded-full px-3 py-1.5 text-xs font-bold ${binderTab===t?"bg-brand-600 text-white":"bg-ink-100 text-ink-600"}`}>{t}</button>)}
         </div>
         <AutoOrganizePanel

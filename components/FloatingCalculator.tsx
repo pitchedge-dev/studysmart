@@ -88,13 +88,13 @@ export default function FloatingCalculator({
         title="Calculator"
       >
         <CalculatorIcon className="h-5 w-5" />
-        Calculator <span className="keycap">C</span>
+        <span className="hidden md:inline">Calculator</span> <span className="keycap hidden md:inline">C</span>
       </button>
       )}
       {open && (
         <div
           className="spring-modal frosted fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-lift dark:border-ink-700 dark:bg-ink-800"
-          style={{ right: pos.x, bottom: pos.y, width: size.w, maxWidth: "calc(100vw - 16px)", height: size.h, maxHeight: "calc(100vh - 16px)" }}
+          style={{ right: pos.x, bottom: pos.y, width: size.w, maxWidth: "calc(100vw - 16px)", height: size.h, maxHeight: "calc(100dvh - 16px)" }}
           role="dialog"
           aria-label="Calculator"
         >

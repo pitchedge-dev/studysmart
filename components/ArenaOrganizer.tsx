@@ -159,7 +159,7 @@ export default function ArenaOrganizer({
       </div>
 
       {/* Tabs — one page, no endless scroll. */}
-      <div role="tablist" aria-label="Battle Arena sections" className="mt-4 flex gap-1.5 overflow-x-auto pb-1">
+      <div role="tablist" aria-label="Battle Arena sections" className="chip-rail mt-4">
         {TABS.map((t) => (
           <button
             key={t.id}

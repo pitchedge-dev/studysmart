@@ -37,12 +37,12 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
   ];
   const tiles = orderHeroTiles(allTiles, personalization ?? null);
   return (
-    <section aria-label="Welcome to StudySMART" className="relative -mx-4 overflow-hidden px-4 pb-10 pt-12 sm:-mx-6 sm:px-6 sm:pt-16">
+    <section aria-label="Welcome to StudySMART" className="relative -mx-4 overflow-hidden px-4 pb-6 pt-6 sm:-mx-6 sm:px-6 sm:pb-10 sm:pt-16">
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60rem_28rem_at_50%_-10%,rgba(79,70,229,0.16),transparent_65%),radial-gradient(40rem_20rem_at_90%_10%,rgba(20,184,166,0.12),transparent_60%)]" />
       <p className="text-center text-[11px] font-extrabold uppercase tracking-[0.22em] text-brand-600">
         {signedIn && displayName ? `Welcome back, ${displayName}` : "Your notes in · A full study kit out"}
       </p>
-      <h1 className="mx-auto mt-4 max-w-3xl text-center text-5xl font-extrabold leading-[1.04] tracking-tight text-ink-900 sm:text-6xl">
+      <h1 className="mx-auto mt-3 max-w-3xl text-center text-4xl font-extrabold leading-[1.04] tracking-tight text-ink-900 sm:mt-4 sm:text-6xl">
         Learn anything.<br /><span className="gradient-text">Properly.</span>
       </h1>
       <p className="mx-auto mt-5 max-w-xl text-center text-base leading-relaxed text-ink-500 sm:text-lg">
@@ -86,14 +86,14 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
           to save guides and keep your streak.
         </p>
       )}
-      <div className="mx-auto mt-10 grid max-w-4xl grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="mx-auto mt-6 grid max-w-4xl grid-cols-2 gap-2.5 sm:mt-10 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
         {tiles.map((t) => (
           <button key={t.label} type="button" onClick={t.run}
             data-tour={`tile-${t.label.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "")}`}
             className="rounded-2xl border border-ink-100 bg-white/90 p-4 text-left shadow-sm transition hover:border-brand-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
             <t.icon className="h-5 w-5 text-brand-600" aria-hidden />
             <span className="mt-2 block text-sm font-extrabold tracking-tight text-ink-900">{t.label}</span>
-            <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">{t.desc}</span>
+            <span className="mt-0.5 hidden text-xs leading-relaxed text-ink-500 min-[420px]:block">{t.desc}</span>
           </button>
         ))}
       </div>

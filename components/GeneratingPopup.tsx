@@ -221,7 +221,7 @@ export default function GeneratingPopup({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="h-1.5 w-full bg-gradient-to-r from-brand-500 via-brand-400 to-accent-400" />
-        <div className="max-h-[85vh] overflow-y-auto p-6">
+        <div className="max-h-[85dvh] overflow-y-auto p-6">
           <div className="flex items-start justify-between gap-3">
             <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow">
               <Loader2 className="h-5 w-5 animate-spin" />

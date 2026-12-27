@@ -179,6 +179,7 @@ import { recordStudyPactActivity } from "@/lib/studyPactClient";
 import GuideExtras from "@/components/GuideExtras";
 import FloatingCalculator from "@/components/FloatingCalculator";
 import CornerDock from "@/components/CornerDock";
+import { CollapsibleBlock } from "@/components/Responsive";
 import WorksheetSection from "@/components/WorksheetSection";
 import FinalTestCard from "@/components/FinalTestCard";
 import Flashcards from "@/components/Flashcards";
@@ -6037,7 +6038,7 @@ export default function Home() {
 
       {!activeStudyMode && <NewsTicker />}
       <main
-        className="mx-auto max-w-5xl px-4 pb-24 sm:px-6 md:pb-0"
+        className="shell-xl mx-auto w-full max-w-5xl px-4 pb-28 sm:px-6 md:pb-10"
         // Study Mode (Batch 4, B6): when the teacher blocked copy /
         // paste & right-click, the main content blocks them (browser
         // events only — a student can still screenshot or retype, and
@@ -8456,9 +8457,13 @@ export default function Home() {
       {/* Meet your bots — the three AI helpers, introduced up front on
           the Generate landing page, not buried in menus. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-16 space-y-10">
+        <div className="mt-16">
+        <CollapsibleBlock title="More ways to study" hint="AI helpers, worksheets, live demos">
+        <div className="hub-grid">
           <MeetYourBots />
           <div id="brain-dump" /><PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
+        </div>
+        </CollapsibleBlock>
         </div>
       )}
 
@@ -8466,7 +8471,9 @@ export default function Home() {
           pet study room, Panic Mode, Study Pact, mascot, syllabus
           scanner — same anchors, no longer above the generator. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-16 space-y-8">
+        <div className="mt-10">
+        <CollapsibleBlock title="Focus, pet & study tools" hint="Timer, Panic Mode, Study Pact, syllabus scanner">
+        <div className="hub-grid">
           <div id="focus-timer">
             {/* Wave 16 Job D(c): remounted per account, so the
                 timer re-reads fresh state on the next sign-in
@@ -8561,13 +8568,17 @@ export default function Home() {
             />
           </div>
         </div>
+        </CollapsibleBlock>
+        </div>
       )}
 
       {/* Study Tools (Batch 3): Lab Simulator (item 21), Mega-Merge
           (item 20) and the Send-to-StudySMART bookmarklet (item 14) —
           on the Study Hub, available before a guide exists. */}
       {section === "generate" && !result && !loading && (
-        <div className="mt-6 space-y-5">
+        <div className="mt-6">
+        <CollapsibleBlock title="Labs & extra tools" hint="Reviews due, lab simulator, mega-merge">
+        <div className="hub-grid">
           {/* Brain-Saver drip (Dec 5, job 5): the real in-app
               due-review queue — opted-in students see today's due
               reviews here on the Hub daily. No push notification;
@@ -8582,6 +8593,8 @@ export default function Home() {
           <div id="bookmarklet">
             <BookmarkletPanel />
           </div>
+        </div>
+        </CollapsibleBlock>
         </div>
       )}
 
