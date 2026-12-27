@@ -46,10 +46,11 @@ export default function PetSection({
           {stage === "pet" ? `${name}'s home` : "Your study pet"}
         </h2>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-500 sm:text-base">
-          A small friend that grows while you study. It starts as an egg — the egg
-          <em> is</em> your pet, just young — hatches after one study day, and gets
-          bigger, better dressed and better housed the more you learn. It never
-          dies; a break only makes it sleepy.
+          Your little buddy, living its own life in its home below — walking,
+          reading in its library, eating, napping and playing, all by itself.
+          There are no controls: studying is how you help it. XP makes its home
+          bigger, its library fuller and its clothes better. It starts as an egg,
+          hatches after one study day, and never dies.
         </p>
         <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand-50 px-3.5 py-1.5 text-sm font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
           <Egg className="h-4 w-4" /> {petStatusLine(stage, name, displayStreak)}
@@ -150,7 +151,7 @@ export default function PetSection({
           ))}
         </ol>
         <p className="mt-4 text-sm font-medium text-ink-500">
-          Studying comes first — your pet is the reward, not homework. Earn coins in Battle Arena, then spend them in the store above on its clothes, home and egg things.
+          You never control your pet — it lives its life, and your studying improves it. Earn XP and coins, then spend them above on its home, clothes and egg things.
         </p>
       </div>
     </section>
