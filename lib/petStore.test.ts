@@ -19,9 +19,9 @@ for (const cat of ["clothing", "accessory", "habitat", "egg"]) {
 for (const i of PET_STORE_ITEMS) assert.ok(i.coinPrice > 0 && i.coinPrice <= 300, i.id);
 
 // SQL catalog mirrors TS ids/prices exactly (server decides price).
-const sql = readFileSync("supabase/migrations/0103_coin_wallet_pet_store.sql", "utf8");
+const sql = readFileSync("supabase/migrations/0105_coin_wallet_pet_store.sql", "utf8");
 for (const i of PET_STORE_ITEMS) {
-  assert.ok(sql.includes(`('${i.id}', ${i.coinPrice})`), `0103 price for ${i.id}`);
+  assert.ok(sql.includes(`('${i.id}', ${i.coinPrice})`), `0105 price for ${i.id}`);
 }
 
 // Banking: once per game, capped, never negative.

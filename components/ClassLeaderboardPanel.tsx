@@ -7,7 +7,7 @@
  * last initial, real study_activity numbers for this week (resets
  * Monday). Turning it off removes you instantly — locally first,
  * and the RPC stops returning you to classmates right away.
- * All data comes from migration 0103 RPCs; pre-migration the panel
+ * All data comes from migration 0104 RPCs; pre-migration the panel
  * says so honestly instead of faking a board.
  */
 import { useCallback, useEffect, useState } from "react";
@@ -24,7 +24,7 @@ import {
 
 type LoadState =
   | { kind: "loading" }
-  | { kind: "unavailable" } // migration 0103 not applied yet / no client
+  | { kind: "unavailable" } // migration 0104 not applied yet / no client
   | { kind: "ready"; optedIn: boolean; scopes: LeaderboardScope[] };
 
 export default function ClassLeaderboardPanel({ userId }: { userId: string }) {

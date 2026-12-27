@@ -2,10 +2,10 @@
  * Wave 83 — account coin wallet persistence.
  *
  * One balance per account: Arena Coins banked at game end, spent in
- * the egg/pet store (lib/petStore.ts). Server first: migration 0103
+ * the egg/pet store (lib/petStore.ts). Server first: migration 0105
  * RPCs (get_coin_wallet / bank_arena_coins / buy_pet_store_item /
  * toggle_pet_store_equip) are authoritative and price-checked
- * server-side. Until 0103 is applied (or offline), a per-account
+ * server-side. Until 0105 is applied (or offline), a per-account
  * localStorage ledger keeps the store working on this device and
  * the UI says so honestly ("saved on this device"). Local state is
  * never silently presented as server-verified.
@@ -71,7 +71,7 @@ function fromServer(data: unknown): CoinWalletState | null {
 
 export type WalletSource = "server" | "device";
 
-/** Load the wallet: server when 0103 is live, else this device. */
+/** Load the wallet: server when 0105 is live, else this device. */
 export async function loadWallet(
   userId: string
 ): Promise<{ state: CoinWalletState; source: WalletSource }> {
@@ -131,7 +131,7 @@ export type BuyOutcome =
   | { ok: true; state: CoinWalletState; source: WalletSource }
   | { ok: false; reason: "unknown-item" | "already-owned" | "insufficient"; shortBy?: number };
 
-/** Buy an item: server decides the price when 0103 is live. */
+/** Buy an item: server decides the price when 0105 is live. */
 export async function buyWithCoins(
   userId: string,
   current: CoinWalletState,

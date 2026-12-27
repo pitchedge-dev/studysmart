@@ -11,11 +11,11 @@
  * Arena coins.
  *
  * Now: Arena Coins left over at game end bank into the account coin
- * wallet (lib/coinWallet.ts, server RPCs in migration 0103), and
+ * wallet (lib/coinWallet.ts, server RPCs in migration 0105), and
  * this single catalog is what they buy — clothing, accessories,
  * habitat decor and egg items for the SAME egg/pet. Prices are in
  * coins (a 10-question Arena game banks roughly 80–250). Earned
- * coins only, never real money. The SQL catalog in 0103 mirrors
+ * coins only, never real money. The SQL catalog in 0105 mirrors
  * these ids/prices exactly so the server, not the client, decides
  * what a purchase costs.
  */

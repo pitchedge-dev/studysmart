@@ -1,7 +1,7 @@
 /**
  * Wave 82 — opt-in class leaderboard (idea 5, approved Dec 27).
  *
- * Privacy rules, enforced server-side in migration 0103 and mirrored
+ * Privacy rules, enforced server-side in migration 0104 and mirrored
  * here for display:
  *  - Opt-in only. Nobody appears until they turn it on themselves,
  *    and turning it off removes them instantly.
