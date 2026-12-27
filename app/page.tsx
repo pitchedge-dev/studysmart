@@ -8723,6 +8723,7 @@ export default function Home() {
           <a href="/browse">Browse Guides</a>
           <a href="/demo">Teacher Demo</a>
           <a href="/whats-new">What&apos;s New</a>
+          <a href="/help-center">Help Center</a>
           <a href="/upgrade-pricing">Pricing</a>
           <a href="/about">Our Story</a>
           <a href="/founder">About the Founder</a>

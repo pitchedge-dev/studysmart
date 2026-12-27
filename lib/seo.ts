@@ -26,6 +26,7 @@ export const PUBLIC_PATHS = [
   "/browse",
   "/demo",
   "/whats-new",
+  "/help-center",
   "/features",
   "/features/study-guides",
   "/features/battle-arena",

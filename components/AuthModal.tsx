@@ -2608,6 +2608,16 @@ export default function AuthModal({
                 Leave a Review
               </button>
             </p>
+            {/* Wave 98 — Help Center entry from Settings. */}
+            <p className="text-sm text-ink-500">
+              Need help with something?{" "}
+              <a
+                href="/help-center"
+                className="font-semibold text-ink-600 underline decoration-brand-400 decoration-2 underline-offset-4 transition hover:text-ink-900"
+              >
+                Open the Help Center
+              </a>
+            </p>
             <LeaveReviewModal
               open={leaveReviewOpen}
               onClose={() => setLeaveReviewOpen(false)}
