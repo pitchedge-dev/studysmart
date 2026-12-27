@@ -179,12 +179,11 @@ export default function PetHabitat({
             <button
               key={a.id}
               type="button"
-              disabled={owned || !a.unlocked || xpBalance < a.costXp}
-              onClick={() => onBuyAccessory?.(a.id, a.costXp)}
-              title={!a.unlocked ? `Unlocks at ${a.minStage} stage + habitat level ${a.minHabitatTier + 1}` : a.name}
+              disabled
+              title={owned ? `${a.name} — equipped from the store below` : `${a.name} — buy it with Arena Coins in the store below`}
               className="shrink-0 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-ink-700 shadow-sm ring-1 ring-ink-100 disabled:opacity-45 dark:bg-ink-800 dark:text-ink-100"
             >
-              {a.emoji} {a.name} · {owned ? "Equipped ✓" : a.unlocked ? `${a.costXp} XP` : `🔒 ${a.minStage}`}
+              {a.emoji} {a.name} · {owned ? "Equipped ✓" : "in the store ↓"}
             </button>
           );
         })}

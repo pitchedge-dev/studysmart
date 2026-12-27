@@ -921,6 +921,35 @@ function buildPet(
       lens.position.set(x, 0.12, 0.5); head.add(lens);
     });
   }
+  // Wave 83 store wearables beyond cap/crown/glasses.
+  if (accessoryIds.includes("bow") || accessoryIds.includes("antenna-bow")) {
+    [-0.16, 0.16].forEach((x) => {
+      const wing = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.3, 8), mat(0xec4899));
+      wing.position.set(x, 0.52, 0.18); wing.rotation.z = x < 0 ? 1.2 : -1.2; head.add(wing);
+    });
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), mat(0xdb2777));
+    knot.position.set(0, 0.52, 0.22); head.add(knot);
+  }
+  if (accessoryIds.includes("bell-collar")) {
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 20), mat(0xef4444, 0.4));
+    collar.rotation.x = Math.PI / 2 - 0.25; collar.position.set(0, -0.5, 0.02); head.add(collar);
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), mat(0xfbbf24, 0.25));
+    bell.position.set(0, -0.72, 0.38); head.add(bell);
+  }
+  if (accessoryIds.includes("bandana-plus")) {
+    const bandana = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.36, 12), mat(0x7c3aed));
+    bandana.position.set(0, 0.42, -0.04); head.add(bandana);
+  }
+  if (accessoryIds.includes("winter-scarf")) {
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.1, 12, 24), mat(0xdc2626, 0.9));
+    scarf.rotation.x = Math.PI / 2 - 0.2; scarf.position.set(0, -0.52, 0.03); head.add(scarf);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.55, 0.06), mat(0xb91c1c, 0.9));
+    tail.position.set(-0.3, -0.82, 0.36); tail.rotation.z = -0.15; head.add(tail);
+  }
+  if (accessoryIds.includes("cape")) {
+    const cape = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.15, 14, 1, true), mat(0x4f46e5, 0.7));
+    cape.position.set(0, -0.55, -0.34); cape.rotation.x = 0.22; head.add(cape);
+  }
   // Clothing unlocked by age stage (natural growth only).
   if (stageId === "baby") {
     const bandana = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.34, 12), mat(0xef4444));

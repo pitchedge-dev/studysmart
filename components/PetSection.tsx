@@ -2,6 +2,8 @@
 
 import { BookOpen, Egg, PawPrint } from "lucide-react";
 import MascotWidget from "@/components/MascotWidget";
+import PetStore from "@/components/PetStore";
+import { petStoreItem } from "@/lib/petStore";
 import type { PetEggState } from "@/lib/petEgg";
 import { companionName, petStage, petStatusLine, PET_LIFECYCLE } from "@/lib/petSection";
 
@@ -87,6 +89,21 @@ export default function PetSection({
         </div>
       )}
 
+      {userId && egg && (
+        <PetStore
+          key={userId}
+          userId={userId}
+          petName={name}
+          onEquippedWearables={(ids) => {
+            const keep = egg.accessoryIds.filter((id) => !petStoreItem(id));
+            const next = [...keep, ...ids];
+            if (next.join(",") !== egg.accessoryIds.join(",")) {
+              onEggChange({ ...egg, accessoryIds: next });
+            }
+          }}
+        />
+      )}
+
       <div className="card p-5 sm:p-7">
         <h3 className="text-base font-extrabold tracking-tight text-ink-900">How your pet works</h3>
         <ol className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -98,8 +115,7 @@ export default function PetSection({
           ))}
         </ol>
         <p className="mt-4 text-sm font-medium text-ink-500">
-          Studying comes first — your pet is the reward, not homework. Earn XP from
-          guides, tests and Arena games, then spend it here on its home and accessories.
+          Studying comes first — your pet is the reward, not homework. Earn coins in Battle Arena, then spend them in the store above on its clothes, home and egg things.
         </p>
       </div>
     </section>
