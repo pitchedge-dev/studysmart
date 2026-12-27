@@ -47,8 +47,11 @@ export const HUB_GROUPS:HubGroup[]=[
 {id:"friends",label:"Friends",blurb:"Study together, not alone",items:[
 {label:"Friends",desc:"Your friends, squads, group chats and challenges",section:"friends",keywords:"friends pact social squads chat"},
 {label:"Study Buddy & Pacts",desc:"A daily goal you keep with a friend",section:"generate",anchor:"study-buddy",keywords:"buddy pact accountability daily goal"},
-{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"quests",keywords:"quests challenges compete friends"},
-{label:"Invite a Friend",desc:"You both get a free Scholar week",section:"friends",anchor:"invite",keywords:"invite referral friend scholar week"}]},
+{label:"Squads & Pact",desc:"Study squads and your daily pact with a friend",section:"friends",anchor:"friends-squads",keywords:"squads pact accountability daily goal"},
+{label:"Messages",desc:"Group chats with your accepted friends",section:"friends",anchor:"friends-messages",keywords:"messages chat group friends"},
+{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"},
+{label:"Class Leaderboard",desc:"Opt-in leaderboard for your class",section:"friends",anchor:"friends-leaderboard",keywords:"leaderboard class ranking opt in"},
+{label:"Invite a Friend",desc:"You both get a free Scholar week",section:"friends",anchor:"friends-invite",keywords:"invite referral friend scholar week"}]},
 {id:"tasks",label:"Tasks",blurb:"What to do next, and school",items:[
 {label:"My Tasks",desc:"Assignments from your teachers and your study pacts",section:"tasks",keywords:"tasks assignments homework due teacher"},
 {label:"Your Path",desc:"Map of what you have mastered and what to fix next",section:"generate",anchor:"your-path",keywords:"path progress mastered weak topics map"},

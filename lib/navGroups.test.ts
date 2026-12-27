@@ -165,7 +165,8 @@ check("music anchors only on section music; hub anchors only on section generate
       assert.strictEqual(i.section, "tasks", `${i.key}: classroom anchor`);
     } else if (i.anchor === "infinite-practice") {
       assert.strictEqual(i.section, "arena", `${i.key}: arena anchor`);
-    } else if (i.anchor === "quests" || i.anchor === "invite") {
+    } else if (i.anchor.startsWith("friends-")) {
+      // Wave 95: Friends screen deep-links (separate screens, hash-routed).
       assert.strictEqual(i.section, "friends", `${i.key}: friends anchor`);
     } else {
       assert.strictEqual(i.section, "generate", `${i.key}: hub anchor on section ${i.section}`);
