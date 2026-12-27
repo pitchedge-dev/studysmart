@@ -44,3 +44,7 @@ const dupA={slug:"squishies-are-at-the-top-of-kids-christmas-lists-but-poison-co
 const dupB={slug:"squishies-are-at-the-top-of-kids-christmas-lists-but-poison-control-logged-21-00",title:"Same Story Title Here",sourceUrl:"https://example.com/story"};
 const other={slug:"another-story",title:"Another Story Title",sourceUrl:"https://example.com/other"};
 assert.deepEqual(dedupeStories([dupA,dupB,other]).map(s=>s.slug),[dupA.slug,other.slug]);
+
+// Dec 27: adult medical screening story must never reach the K-12 ticker
+assert.equal(isK12Safe({title:"No colonoscopy needed? New stool test detects 90% of colorectal cancer cases",summary:"Scientists have discovered that subtle differences in gut bacteria can reveal the presence of colorectal cancer with remarkable accuracy using simple stool samples."}),false);
+assert.ok(SEED_STORIES.every(s=>isK12Safe(s)),"seeds still safe after medical blocklist");
