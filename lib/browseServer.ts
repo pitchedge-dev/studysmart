@@ -16,6 +16,7 @@
 import { getSupabase, getSupabaseServiceRole } from "./supabase";
 import type { PublicRowLike } from "./browseLibrary";
 import type { BrowseCounts } from "./browseFeed";
+import { isTestProfile } from "./testAccounts";
 
 export const PUBLIC_GUIDE_COLS =
   "id,user_id,topic,education_level,course,guide,quiz,kind,game,published_at,author_name,created_at,subject_tag,subtopic,cover_image_url,is_public";
@@ -53,7 +54,31 @@ export async function loadPublicGuides(limit = 200): Promise<PublicGuideRow[]> {
       .order("created_at", { ascending: false })
       .limit(limit)
   );
-  return (data as PublicGuideRow[] | null) ?? [];
+  const rows = (data as PublicGuideRow[] | null) ?? [];
+  // Wave 101: test accounts' published items never appear in the
+  // public Browse library real students see.
+  return excludeTestAuthors(rows);
+}
+
+/** Drop rows whose author is a test account (flag or username pattern). */
+async function excludeTestAuthors(
+  rows: PublicGuideRow[]
+): Promise<PublicGuideRow[]> {
+  const authorIds = [...new Set(rows.map((r) => r.user_id).filter(Boolean))];
+  if (authorIds.length === 0) return rows;
+  const sb = getSupabaseServiceRole() ?? getSupabase();
+  if (!sb) return rows;
+  const { data, error } = await sb
+    .from("profiles")
+    .select("user_id, username")
+    .in("user_id", authorIds);
+  if (error || !data) return rows;
+  const testIds = new Set(
+    (data as Array<{ user_id: string; username?: string | null }>)
+      .filter((r) => isTestProfile(r))
+      .map((r) => r.user_id)
+  );
+  return rows.filter((r) => !testIds.has(r.user_id));
 }
 
 /** One public item by id, or null (private/missing both null). */

@@ -357,6 +357,10 @@ export type Profile = {
   /** Built-in avatar choice (migration 0034). Null = no choice yet,
    *  the app shows display-name initials instead. */
   avatar_choice?: string | null;
+  /** Wave 101 (migration 0111): test accounts are hidden from real
+   *  accounts everywhere. Absent pre-migration — username patterns
+   *  in lib/testAccounts.ts are the fallback. */
+  is_test_account?: boolean | null;
   /** Google profile photo URL, from the provider's user_metadata
    *  (migration 0047, Wave 15 Job 1). Null = no photo supplied.
    *  Shown only when no built-in avatar_choice is picked. */
