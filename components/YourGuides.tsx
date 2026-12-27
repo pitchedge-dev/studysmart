@@ -22,6 +22,8 @@ import {
   Users,
   UserPlus,
   Wrench,
+  Download,
+  Check,
 } from "lucide-react";
 import {
   addKnownCourse,
@@ -79,6 +81,8 @@ import { listBinderItems, overrideBinderItem, type BinderItem } from "@/lib/bind
 import { setGuideSubject, backfillGuideAutoImages } from "@/lib/supabase";
 import { autoImageUrl, resolveItemImage } from "@/lib/autoImage";
 import AutoCover from "@/components/AutoCover";
+import { OfflineLibrary } from "@/components/OfflineGuides";
+import { listOfflineGuides, saveOfflineGuide } from "@/lib/offlineGuides";
 
 type Friend = FriendEntry;
 
@@ -182,6 +186,38 @@ export default function YourGuides({
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const [coverRow, setCoverRow] = useState<StudyGuideRow | null>(null);
   const [coverBusyId, setCoverBusyId] = useState<string | null>(null);
+  /** Wave 84 offline: ids cached on this device + in-flight save. */
+  const [offlineIds, setOfflineIds] = useState<Set<string>>(new Set());
+  const [offlineBusyId, setOfflineBusyId] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      listOfflineGuides()
+        .then((entries) => { if (alive) setOfflineIds(new Set(entries.map((e) => e.id))); })
+        .catch(() => undefined);
+    void load();
+    window.addEventListener("studysmart-offline-changed", load);
+    return () => { alive = false; window.removeEventListener("studysmart-offline-changed", load); };
+  }, []);
+  async function cacheOffline(row: StudyGuideRow, source: "explicit" | "recent") {
+    if (row.kind === "game") return;
+    await saveOfflineGuide({
+      id: row.id, title: titleOf(row), topic: row.topic,
+      subject: subjectOf(row).tag, guide: row.guide ?? {}, quiz: row.quiz ?? null, source,
+    });
+    window.dispatchEvent(new Event("studysmart-offline-changed"));
+  }
+  async function saveOffline(row: StudyGuideRow) {
+    if (offlineBusyId) return;
+    setOfflineBusyId(row.id);
+    try {
+      await cacheOffline(row, "explicit");
+      setNotice(`Saved offline — "${titleOf(row)}" now opens with no connection (guide, flashcards, quiz).`);
+    } catch {
+      setNotice("Couldn't save offline — this browser blocked local storage.");
+    }
+    setOfflineBusyId(null);
+  }
 
   /** Save a cover image on a guide (or remove it with null). The
    *  image is stored on the guide JSON so Browse can show it. */
@@ -461,6 +497,8 @@ export default function YourGuides({
   }
 
   function openGuide(row: StudyGuideRow) {
+    // Wave 84: recently opened guides are auto-cached for offline.
+    void cacheOffline(row, "recent").catch(() => undefined);
     if (row.kind === "game" && row.game) {
       onOpenGame(row.game as unknown as GameData, row.topic);
       return;
@@ -666,6 +704,9 @@ export default function YourGuides({
           e.target.value = "";
         }}
       />
+      <div className="card p-5 sm:p-6">
+        <OfflineLibrary compact />
+      </div>
       <div className="card p-5 sm:p-6">
         <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
           <BookOpen className="h-5 w-5 text-brand-600" /> Your Study Guides
@@ -981,6 +1022,18 @@ export default function YourGuides({
                 >
                   <Eye className="h-4 w-4" /> Open
                 </button>
+                {row.kind !== "game" && (
+                  <button
+                    type="button"
+                    onClick={() => void saveOffline(row)}
+                    disabled={offlineBusyId === row.id}
+                    className="btn-secondary px-3 py-2 text-sm"
+                    title="Keep this guide on this device so it opens with no connection"
+                  >
+                    {offlineIds.has(row.id) ? <Check className="h-4 w-4 text-emerald-600" /> : <Download className="h-4 w-4" />}
+                    {offlineBusyId === row.id ? "Saving…" : offlineIds.has(row.id) ? "Saved offline" : "Save offline"}
+                  </button>
+                )}
                 {row.kind !== "game" && (
                   <Link
                     href={`/guide/${row.id}?bot=1`}
