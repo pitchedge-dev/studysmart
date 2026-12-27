@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Gift, Loader2, Share2 } from "lucide-react";
 import { getSupabase } from "@/lib/supabase";
 import { referralStatusLabel } from "@/lib/referrals";
+import { toast } from "@/lib/toast";
 
 type Invite = {
   status: string;
@@ -167,6 +168,7 @@ export default function ReferralPanel({ compact = false }: { compact?: boolean }
     } catch {
       try {
         await navigator.clipboard.writeText(data.link);
+        toast("Invite link copied");
         setCopied(true);
         window.setTimeout(() => setCopied(false), 2000);
       } catch {

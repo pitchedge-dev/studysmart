@@ -8,6 +8,7 @@ import { authedFetch } from "@/lib/authedFetch";
 import MotionPlayer from "@/components/MotionPlayer";
 import {humanizeNarration} from "@/lib/videoExplainer";
 import {playNaturalVoice} from "@/lib/naturalVoice";
+import {relativeTime,exactTimeTitle} from "@/lib/relativeTime";
 const TABS=[["read","Read",BookOpen],["watch","Watch",Video],["images","Images",Images],["play","Play",Gamepad2],["quiz","Quiz +50 XP",HelpCircle]] as const;
 export default function NewsHub({story,others}:{story:NewsStory;others:NewsStory[]}){
  const [tab,setTab]=useState<string>("read");const [tier,setTier]=useState<AgeTierId>("middle");
@@ -18,7 +19,7 @@ export default function NewsHub({story,others}:{story:NewsStory;others:NewsStory
  async function assign(){setAssignMsg("Creating bell-ringer…");try{const r=await authedFetch("/api/bell-ringer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lessonSummary:`${story.title}. ${story.summary}`,className:"Current Events",ageTier:tier})});const d=await r.json();setAssignMsg(d.questions?`Bell-ringer ready: ${d.questions.map((q:any)=>q.question).join(" · ")}`:(d.error||"Could not create bell-ringer."))}catch{setAssignMsg("Could not reach server.")}}
  return <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
   <Link href="/" className="text-sm font-bold text-brand-700">← Back to StudySMART</Link>
-  <p className="mt-4 text-xs font-extrabold uppercase tracking-wider text-brand-600">[{story.category}] · {story.source} · {new Date(story.publishedAt).toLocaleDateString()}</p>
+  <p className="mt-4 text-xs font-extrabold uppercase tracking-wider text-brand-600">[{story.category}] · {story.source} · <time dateTime={story.publishedAt} title={exactTimeTitle(story.publishedAt)}>{relativeTime(story.publishedAt)}</time></p>
   <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">{cleanNewsText(story.title)}</h1>
   <p className="mt-3 text-ink-500">{cleanNewsText(story.summary)}</p>
   <div className="mt-4 flex flex-wrap gap-2">
