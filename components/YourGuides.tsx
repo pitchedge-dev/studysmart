@@ -79,6 +79,8 @@ import { listBinderItems, overrideBinderItem, type BinderItem } from "@/lib/bind
 import { setGuideSubject, backfillGuideAutoImages } from "@/lib/supabase";
 import { autoImageUrl, resolveItemImage } from "@/lib/autoImage";
 import AutoCover from "@/components/AutoCover";
+import AutoOrganizePanel from "@/components/AutoOrganizePanel";
+import { recordCorrection } from "@/lib/categoryStore";
 
 type Friend = FriendEntry;
 
@@ -689,14 +691,20 @@ export default function YourGuides({
         <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter by subject">
           {BINDER_TABS.map(t=><button key={t} role="tab" aria-selected={binderTab===t} onClick={()=>setBinderTab(t)} className={`rounded-full px-3 py-1.5 text-xs font-bold ${binderTab===t?"bg-brand-600 text-white":"bg-ink-100 text-ink-600"}`}>{t}</button>)}
         </div>
-        {binderItems.filter(i=>binderTab==="All"||binderTabFor(i.subject_tag)===binderTab).length>0 && (
+        <AutoOrganizePanel
+          guides={[...guides, ...favorites.filter((f) => !guides.some((g) => g.id === f.id))]}
+          binderItems={binderItems}
+          onGuideFiled={(row, subject) => setGuides((gs) => gs.map((g) => g.id === row.id ? { ...g, subject_tag: subject } : g))}
+          onBinderChanged={() => setBinderItems(listBinderItems())}
+        />
+        {binderItems.filter(i=>binderTab==="All"||(i.subject_tag&&binderTabFor(i.subject_tag)===binderTab)).length>0 && (
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {binderItems.filter(i=>binderTab==="All"||binderTabFor(i.subject_tag)===binderTab).map(i=>(
+            {binderItems.filter(i=>binderTab==="All"||(i.subject_tag&&binderTabFor(i.subject_tag)===binderTab)).map(i=>(
               <article key={i.id} className="flex items-start gap-3 overflow-hidden rounded-2xl border border-ink-100 bg-white p-3 shadow-sm">
-                <AutoCover src={i.cover_image_url} fallbackSrc={generateItemCover({title:i.title,subject:i.subject_tag,subtopic:i.subtopic,kind:i.kind})} />
+                <AutoCover src={i.cover_image_url} fallbackSrc={generateItemCover({title:i.title,subject:i.subject_tag??i.category_suggestion??"Science",subtopic:i.subtopic,kind:i.kind})} />
                 <div className="min-w-0 flex-1"><p className="truncate font-bold">{i.title}</p>
-                <p className="text-xs text-ink-400">{i.kind} · {i.subject_tag} • {i.subtopic}</p>
-                <select aria-label="Change subject" className="input mt-2 w-auto py-1 text-xs" value={i.subject_tag} onChange={e=>{overrideBinderItem(i.id,e.target.value as SubjectTag);setBinderItems(listBinderItems());}}>
+                <p className="text-xs text-ink-400">{i.kind} · {i.subject_tag ? `${i.subject_tag} • ${i.subtopic}` : "Needs sorting — confirm above"}</p>
+                <select aria-label="Change subject" className="input mt-2 w-auto py-1 text-xs" value={i.subject_tag ?? ""} onChange={e=>{overrideBinderItem(i.id,e.target.value as SubjectTag);setBinderItems(listBinderItems());}}>
                   {SUBJECT_TAGS.map(t=><option key={t} value={t}>{t}</option>)}
                 </select></div>
               </article>))}
@@ -942,7 +950,7 @@ export default function YourGuides({
               <div className="min-w-0 flex-1">
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">{subjectOf(row).tag} • {subjectOf(row).sub}</span>
-                <select aria-label="Change subject" className="input w-auto py-1 text-xs" value={subjectOf(row).tag} onChange={async e=>{const v=e.target.value as SubjectTag; await setGuideSubject(row,v); setGuides(gs=>gs.map(g=>g.id===row.id?{...g,subject_tag:v,cover_image_url:autoImageUrl({title:titleOf(g),subject:v,kind:g.kind==="game"?"arena":"guide"})}:g));}}>
+                <select aria-label="Change subject" className="input w-auto py-1 text-xs" value={subjectOf(row).tag} onChange={async e=>{const v=e.target.value as SubjectTag; recordCorrection(`guide:${row.id}`, titleOf(row), v, subjectOf(row).sub, row.kind==="game"?"arena":"guide"); await setGuideSubject(row,v); setGuides(gs=>gs.map(g=>g.id===row.id?{...g,subject_tag:v,cover_image_url:autoImageUrl({title:titleOf(g),subject:v,kind:g.kind==="game"?"arena":"guide"})}:g));}}>
                   {SUBJECT_TAGS.map(t=><option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
