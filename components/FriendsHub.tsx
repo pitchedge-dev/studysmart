@@ -25,6 +25,7 @@ import Friends, { type FriendEntry } from "@/components/Friends";
 import { StudyPactCard } from "@/components/StudyPact";
 import ReferralPanel from "@/components/ReferralPanel";
 import ClassLeaderboardPanel from "@/components/ClassLeaderboardPanel";
+import { openInvitePopup } from "@/lib/invitePopup";
 import { FRIENDS_PANELS, type FriendsPanelId } from "@/lib/friendsHub";
 import type { AppUser } from "@/lib/supabase";
 import type { StudySquad } from "@/lib/schoolSupabase";
@@ -199,9 +200,18 @@ export default function FriendsHub({
       </section>
 
       <section id="friends-invite" aria-label="Invite a friend" className="mt-8 scroll-mt-20">
-        <h3 className="sr-only">
-          <Gift className="h-4 w-4" aria-hidden /> Invite
-        </h3>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h3 className="flex items-center gap-2 text-base font-extrabold text-ink-900">
+            <Gift className="h-5 w-5 text-violet-600" aria-hidden /> Invite a friend
+          </h3>
+          <button
+            type="button"
+            onClick={openInvitePopup}
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-500 px-4 py-2.5 text-sm font-extrabold text-white shadow transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+          >
+            <Gift className="h-4 w-4" aria-hidden /> Invite
+          </button>
+        </div>
         <ReferralPanel />
       </section>
     </div>

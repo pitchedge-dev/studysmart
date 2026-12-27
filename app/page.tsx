@@ -370,6 +370,8 @@ import GrandHero from "@/components/GrandHero";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import ReferralClaim from "@/components/ReferralClaim";
 import ReferralPanel from "@/components/ReferralPanel";
+import InviteFriendPopup from "@/components/InviteFriendPopup";
+import { fireInviteMilestone } from "@/lib/invitePopup";
 import StreakRescueCard from "@/components/StreakRescueCard";
 import YourPath from "@/components/YourPath";
 import { isOpenableGuideKey } from "@/lib/yourPath";
@@ -1965,6 +1967,7 @@ export default function Home() {
   useEffect(() => {
     if (activity.milestone !== null) {
       setCelebration(`🔥 ${activity.milestone}-day streak!`);
+      fireInviteMilestone("streak", `streak:${activity.milestone}`);
     }
   }, [activity.milestone]);
 
@@ -4881,6 +4884,8 @@ export default function Home() {
       setSection("generate");
       setResultView("guide");
       setWorkspaceOpen(false);
+      // Wave 93 milestone: guide finished (pacing-gated invite).
+      fireInviteMilestone("guide-finished", guideKey);
       // Finishing sections (objectives, cheat sheet, FAQ, final
       // review) now arrive in the background via /api/enrich — the
       // core guide above is already showing and saved, so a slow
@@ -8732,6 +8737,13 @@ export default function Home() {
       />
 
       <ReferralClaim userId={user?.id ?? null} />
+      {/* Wave 93 invite popup: Friends Invite button + milestone
+          moments, coordinator-paced, never test/generating. */}
+      <InviteFriendPopup
+        userId={user?.id ?? null}
+        suppressed={activeStudyMode !== null || resultView === "quiz" || loading}
+        blocked={welcomeOpen || authOpen || feedbackOpen || showFreeWelcomePopup || showOnboardingWizard || menuOpen}
+      />
       {/* Wave 60 newsletter signup popup — new accounts, current
           accounts, and signed-out visitors alike. Blocked while
           any other popup/modal is open (one at a time, queued),

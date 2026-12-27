@@ -58,6 +58,7 @@ export type AutoPopupId =
   | "newsletter"
   | "feedback"
   | "help-us-decide"
+  | "invite-friend"
   | "upgrade";
 
 /** Higher wins when several popups become eligible at once.
@@ -70,6 +71,7 @@ export const POPUP_PRIORITIES: Record<AutoPopupId, number> = {
   newsletter: 50,
   feedback: 40,
   "help-us-decide": 30,
+  "invite-friend": 35,
   upgrade: 20,
 };
 

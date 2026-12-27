@@ -78,6 +78,7 @@ const ArenaWorld3D = dynamic(() => import("./ArenaWorld3D"), {
 });
 import FeedbackModal from "./FeedbackModal";
 import ShareResultCard from "./ShareResultCard";
+import { fireInviteMilestone } from "@/lib/invitePopup";
 import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
@@ -2739,6 +2740,11 @@ export default function BattleArena({
     if (!game) return;
     setScores(finalScores);
     setFinished(true);
+    // Wave 93 milestone: arena win (solo score, or Player 1 tops
+    // the table) — pacing-gated invite popup.
+    if ((finalScores[0] ?? 0) > 0 && finalScores.every((s2, i) => i === 0 || (finalScores[0] ?? 0) >= s2)) {
+      fireInviteMilestone("arena-win", `arena:${game.title}:${Date.now()}`);
+    }
     // Bounty Hunter (4+ players): the top scorer holds the bounty.
     // Beating the previous holder's score steals it for DOUBLE bonus
     // points (+100 instead of the usual +50 steal bonus). The new
