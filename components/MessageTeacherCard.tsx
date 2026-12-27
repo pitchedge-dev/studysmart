@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { MessageSquareText, Send } from "lucide-react";
+import { listMyTeacherQuestions, type SchoolQuestion } from "@/lib/schoolSupabase";
 import {
   listStudentTeachers,
   sendMessageToTeacher,
@@ -41,6 +42,15 @@ export default function MessageTeacherCard({
     groupId?: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [myQuestions, setMyQuestions] = useState<SchoolQuestion[]>([]);
+  useEffect(() => {
+    if (!studentId) return;
+    let cancelled = false;
+    const load = () => void listMyTeacherQuestions(studentId).then((q) => { if (!cancelled) setMyQuestions(q); });
+    load();
+    const t = setInterval(load, 20000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [studentId, sent]);
 
   useEffect(() => {
     if (!schoolId || !studentId) return;
@@ -175,6 +185,21 @@ export default function MessageTeacherCard({
             <p role="alert" className="mt-2 text-sm font-semibold text-red-600">
               {error}
             </p>
+          )}
+          {myQuestions.length > 0 && (
+            <div className="mt-3 space-y-2" aria-label="Your teacher messages">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">Your messages &amp; replies</p>
+              {myQuestions.slice(0, 5).map((q) => (
+                <div key={q.id} className="rounded-lg bg-white/70 p-2.5 text-sm dark:bg-ink-900/60">
+                  <p className="font-semibold text-ink-900 dark:text-white">You: {q.question}</p>
+                  {q.answer ? (
+                    <p className="mt-1 text-ink-700 dark:text-ink-200">Teacher: {q.answer}</p>
+                  ) : (
+                    <p className="mt-1 text-xs text-ink-400">Waiting for a reply…</p>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
           {teachers.length === 1 && selected && (
             <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">

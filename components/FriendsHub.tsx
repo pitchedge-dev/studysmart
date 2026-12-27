@@ -128,7 +128,13 @@ export default function FriendsHub({
                   key={squad.id}
                   className="rounded-2xl border border-ink-100 bg-white px-4 py-3 text-sm font-bold text-ink-800 shadow-sm"
                 >
-                  {squad.name}
+                  <span className="flex flex-wrap items-center justify-between gap-2">
+                    {squad.name}
+                    <button type="button" onClick={() => jump("friends-people")}
+                      className="btn-primary px-3 py-1.5 text-xs">
+                      Squad chat
+                    </button>
+                  </span>
                 </li>
               ))}
             </ul>

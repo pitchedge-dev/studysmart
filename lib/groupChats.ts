@@ -60,6 +60,7 @@ export type GroupChatMessageRow = {
   content: string;
   guide_id?: string | null;
   guide_snapshot?: Record<string, unknown> | null;
+  reply_to_id?: string | null;
   created_at: string;
 };
 
@@ -544,11 +545,13 @@ export async function createGroup(args: {
     .insert(rows);
   if (memberError2) {
     console.error("[groupChats] add members failed:", memberError2.message);
+    // Wave 94: clean up the orphan — a group whose member rows
+    // failed is invisible to everyone (member-only RLS), including
+    // its creator, so leaving it strands a dead group forever.
+    await sb.from("group_chats").delete().eq("id", group.id);
     return {
       ok: false,
-      message:
-        "The group was created but some friends could not be added. Open it and add them again.",
-      groupId: group.id,
+      message: "Could not create the group. Try again.",
     };
   }
   return { ok: true, groupId: group.id };
@@ -657,6 +660,7 @@ export async function sendGroupMessage(args: {
   groupId: string;
   senderId: string;
   content: string;
+  replyToId?: string | null;
 }): Promise<GroupWriteResult> {
   const sb = getSupabase();
   if (!sb) return { ok: false, message: "Accounts are not set up yet." };
@@ -669,6 +673,7 @@ export async function sendGroupMessage(args: {
       sender_id: args.senderId,
       message_type: "text",
       content: args.content.trim(),
+      ...(args.replyToId ? { reply_to_id: args.replyToId } : {}),
     })
     .select("id")
     .single();
@@ -975,4 +980,43 @@ export async function saveGroupSharedGuideToMine(args: {
   });
   if (!saved) return { ok: false, message: "Could not save that guide. Try again." };
   return { ok: true };
+}
+
+/**
+ * Wave 94 addendum — voice note / photo attach, school-safe:
+ * the media rides in the message snapshot (members-only RLS, same
+ * as shared guides), hard size cap, image/audio only. No public
+ * bucket, no stranger access. kind: "photo" | "voice".
+ */
+export const MAX_CHAT_MEDIA_CHARS = 450_000; // ~330KB binary as base64
+export function validateChatMedia(kind: string, dataUrl: string): string | null {
+  if (kind === "photo" && !dataUrl.startsWith("data:image/"))
+    return "That file is not a photo.";
+  if (kind === "voice" && !dataUrl.startsWith("data:audio/"))
+    return "That recording could not be read.";
+  if (kind !== "photo" && kind !== "voice") return "Unsupported attachment.";
+  if (dataUrl.length > MAX_CHAT_MEDIA_CHARS)
+    return kind === "photo"
+      ? "That photo is too big — try a smaller one."
+      : "That voice note is too long — keep it under 30 seconds.";
+  return null;
+}
+export async function shareMediaToGroup(args: {
+  groupId: string; senderId: string; kind: "photo" | "voice"; dataUrl: string;
+}): Promise<GroupWriteResult> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, message: "Accounts are not set up yet." };
+  const err = validateChatMedia(args.kind, args.dataUrl);
+  if (err) return { ok: false, message: err };
+  const { data, error } = await sb.from("group_chat_messages").insert({
+    group_id: args.groupId, sender_id: args.senderId,
+    message_type: "guide", content: "", guide_id: null,
+    guide_snapshot: { kind: args.kind, dataUrl: args.dataUrl },
+  }).select("id").single();
+  if (error) {
+    console.error("[groupChats] share media failed:", error.message);
+    return { ok: false, message: "Could not send that attachment. Try again." };
+  }
+  void notifyMessageSent({ groupId: args.groupId, messageId: data.id });
+  return { ok: true, messageId: data.id };
 }
