@@ -6,6 +6,9 @@ import { avatarChoiceById } from "@/lib/avatar";
 import { evolutionStageForStreak, habitatTierInfo, homeKindForSpecies } from "@/lib/petHabitat";
 import { buildPetModel, canvasTexture, type PetMat as Mat } from "@/lib/petModel";
 import { nextPetActivity, petActivityLine, type PetActivity } from "@/lib/petLife";
+import { riggedPetFor, riggedScale, gaitStride, advancePhase } from "@/lib/riggedPet";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 /**
  * 3D pet habitat (Dec 23 2026): a small natural enclosure that grows
@@ -16,6 +19,11 @@ import { nextPetActivity, petActivityLine, type PetActivity } from "@/lib/petLif
  * its home, reads in the library, eats, naps, plays and explores.
  * You just watch; studying (XP) improves its life. Camera drifts
  * slowly on its own. Smooth motion only — zero camera shake.
+ * Wave 105: species with a rigged Blender-quality model (dog, cat, lion, tiger,
+ * bear, deer, hamster — see lib/riggedPet.ts) load their GLB and
+ * walk with a phase-locked gait (clip phase = distance ÷ stride,
+ * feet planted, no sliding). The procedural pet is only the
+ * loading placeholder / fallback for species with no rigged model.
  * Detailed but light: shared geometries/materials, capped DPR,
  * one rAF loop, full cleanup on unmount.
  */
@@ -370,8 +378,10 @@ export default function PetHabitat3D({
     // ---- The pet ----
     const pet = buildPetModel(choice?.ears ?? "pointy", choice?.extra ?? "none", face, ear, muzzle, mat, accessoryIds, stage.id);
     pet.scale.setScalar(stage.scale);
-    pet.position.set(1.6, 0, 1.4);
-    world.add(pet);
+    const petGroup = new THREE.Group();
+    petGroup.position.set(1.6, 0, 1.4);
+    petGroup.add(pet);
+    world.add(petGroup);
     const bookProp = new THREE.Group();
     {
       const cover = mat(0x7c3aed, 0.6), pages = mat(0xfff7ed, 0.9);
@@ -385,7 +395,7 @@ export default function PetHabitat3D({
     bookProp.position.set(0, 0.32, 0.95);
     bookProp.rotation.x = -0.5;
     bookProp.visible = false;
-    pet.add(bookProp);
+    petGroup.add(bookProp);
     const tail = pet.getObjectByName("tail");
     const head = pet.getObjectByName("head");
     const earL = pet.getObjectByName("earL"), earR = pet.getObjectByName("earR");
@@ -393,6 +403,62 @@ export default function PetHabitat3D({
     const browL = pet.getObjectByName("browL"), browR = pet.getObjectByName("browR");
     const mouth = pet.getObjectByName("mouth");
     const moodSpeed = mood === "sleepy" ? 0.35 : mood === "proud" ? 1.25 : 1;
+
+    // Wave 105: rigged Blender-quality model for species that have
+    // one. Loads on demand; procedural pet shows until it arrives,
+    // then swaps out. Load failure keeps the procedural pet (honest
+    // fallback, never a broken scene).
+    const riggedSpec = riggedPetFor(speciesId);
+    let rigged: {
+      mixer: THREE.AnimationMixer;
+      actions: Record<string, THREE.AnimationAction>;
+      durations: Record<string, number>;
+      weights: Record<string, number>;
+      scale: number;
+    } | null = null;
+    let disposed = false;
+    if (riggedSpec) {
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      loader.load(riggedSpec.url, (gltf) => {
+        if (disposed) return;
+        const model = gltf.scene;
+        const scale = riggedScale(riggedSpec, stage.scale);
+        model.scale.setScalar(scale);
+        model.traverse((o) => {
+          if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = false; }
+        });
+        // Collar on the neck bone when the store/stage gives one.
+        if (accessoryIds.length > 0 || stage.id === "adult" || stage.id === "legend") {
+          let neck: THREE.Object3D | null = null;
+          model.traverse((o) => { if (!neck && /neck/i.test(o.name)) neck = o; });
+          if (neck) {
+            const collar = new THREE.Mesh(
+              new THREE.TorusGeometry(0.095, 0.02, 10, 24),
+              mat(stage.id === "legend" ? 0xf59e0b : 0x3b82f6, 0.4)
+            );
+            collar.rotation.x = Math.PI / 2.4;
+            (neck as THREE.Object3D).add(collar);
+          }
+        }
+        petGroup.add(model);
+        pet.visible = false; // rigged model replaces the procedural draft
+        const mixer = new THREE.AnimationMixer(model);
+        const actions: Record<string, THREE.AnimationAction> = {};
+        const durations: Record<string, number> = {};
+        const weights: Record<string, number> = {};
+        for (const clip of gltf.animations) {
+          const act = mixer.clipAction(clip);
+          act.enabled = true;
+          act.setEffectiveWeight(0.0001);
+          act.play();
+          actions[clip.name] = act;
+          durations[clip.name] = clip.duration;
+          weights[clip.name] = 0;
+        }
+        rigged = { mixer, actions, durations, weights, scale };
+      }, undefined, () => { /* keep procedural pet */ });
+    }
 
     // Wave 104: autonomous life. NO controls — no buttons, no
     // tap-to-walk, no WASD, no drag camera. The pet chooses what to
@@ -439,6 +505,14 @@ export default function PetHabitat3D({
 
     const clock = new THREE.Clock();
     let raf = 0;
+    // Wave 105 gait state: body speed eases in/out, heading turns at
+    // a limited rate, and clip phase is driven by distance travelled
+    // (phase-locked — planted feet do not slide).
+    let bodySpeed = 0;
+    let walkPhase = 0;
+    let runPhase = 0;
+    let clipClock = 0; // seconds in current doing-activity, for sit/eat segments
+    let lastActivityId: string | null = null;
     const animate = () => {
       raf = requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
@@ -453,34 +527,76 @@ export default function PetHabitat3D({
 
       // Autonomous routine: walk to the chosen place, do the thing
       // for a while, choose the next thing. Nobody steers.
-      const toTarget = goal.clone().sub(pet.position); toTarget.y = 0;
+      // Wave 105 movement: speed eases in/out (accel/decel), heading
+      // turns at a limited rate and slows in sharp turns, arrival
+      // slows down — and the walk clip phase advances by distance
+      // travelled, so feet stay planted (no sliding).
+      const cruise = rigged && riggedSpec
+        ? Math.min(1.6, Math.max(0.55, riggedSpec.nativeWalkSpeed * rigged.scale)) * (mood === "sleepy" ? 0.6 : 1)
+        : 1.25 * moodSpeed;
+      const playCircling = phase === "doing" && activity.id === "play" && !!rigged;
+      const moveGoal = playCircling
+        ? new THREE.Vector3(
+            goal.x + Math.cos(t * 0.9) * 1.5, 0,
+            goal.z + Math.sin(t * 0.9) * 1.5)
+        : goal;
+      const toTarget = moveGoal.clone().sub(petGroup.position); toTarget.y = 0;
       const dist = toTarget.length();
       let walking = false;
-      if (phase === "walking") {
-        if (dist > 0.3) {
+      let wantSpeed = 0;
+      if (phase === "walking" || playCircling) {
+        if (playCircling || dist > 0.32) {
           walking = true;
-          const dir = toTarget.normalize();
-          pet.position.addScaledVector(dir, dt * 1.25 * moodSpeed);
+          wantSpeed = playCircling
+            ? cruise * 2.1
+            : Math.min(cruise, Math.max(0.3, dist * 1.1)); // arrive slowdown
+          const dir = toTarget.clone().normalize();
           const targetRot = Math.atan2(dir.x, dir.z);
-          let diff = targetRot - pet.rotation.y;
+          let diff = targetRot - petGroup.rotation.y;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          pet.rotation.y += diff * Math.min(1, dt * 5);
-        } else {
+          const maxTurn = 2.6 * dt * (bodySpeed < 0.4 ? 1.35 : 1);
+          petGroup.rotation.y += Math.max(-maxTurn, Math.min(maxTurn, diff));
+          // Slow for sharp turns so feet stay planted through the turn.
+          wantSpeed *= Math.max(0.18, Math.cos(Math.min(Math.abs(diff), Math.PI / 2)));
+        } else if (bodySpeed < 0.4) {
           phase = "doing";
           phaseLeft = activity.seconds * (mood === "sleepy" && activity.id === "nap" ? 1.6 : 1);
+          clipClock = 0;
           if (activity.id === "play" || activity.id === "read") burstHearts();
           report();
         }
-      } else {
+      }
+      const accel = wantSpeed > bodySpeed ? 2.6 : 3.4;
+      bodySpeed += Math.max(-accel * dt, Math.min(accel * dt, wantSpeed - bodySpeed));
+      if (bodySpeed > 0.001) {
+        const step = bodySpeed * dt;
+        petGroup.position.x += Math.sin(petGroup.rotation.y) * step;
+        petGroup.position.z += Math.cos(petGroup.rotation.y) * step;
+        if (rigged && riggedSpec) {
+          const walkDur = rigged.durations[riggedSpec.clips.walk.find((n) => rigged!.durations[n]) ?? "walk"] ?? 0.667;
+          const runDur = rigged.durations[riggedSpec.clips.run.find((n) => rigged!.durations[n]) ?? "run"] ?? 0.375;
+          walkPhase = advancePhase(walkPhase, step,
+            gaitStride(riggedSpec.nativeWalkSpeed, rigged.scale, walkDur));
+          runPhase = advancePhase(runPhase, step,
+            gaitStride(riggedSpec.nativeRunSpeed, rigged.scale, runDur));
+        }
+        walking = walking || bodySpeed > 0.06;
+      }
+      if (phase === "doing" && !playCircling) {
         phaseLeft -= dt;
+        clipClock += dt;
         // Face the interesting thing: bookshelf, bowls, house.
         const faceYaw = activity.id === "read" ? 2.5 : activity.id === "home" ? -2.6
-          : activity.id === "eat" || activity.id === "drink" ? 1.35 : pet.rotation.y;
-        let diff = faceYaw - pet.rotation.y;
+          : activity.id === "eat" || activity.id === "drink" ? 1.35 : petGroup.rotation.y;
+        let diff = faceYaw - petGroup.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        pet.rotation.y += diff * Math.min(1, dt * 3);
+        const maxTurn = 2.2 * dt;
+        petGroup.rotation.y += Math.max(-maxTurn, Math.min(maxTurn, diff));
+      }
+      if (phase === "doing") {
+        if (playCircling) phaseLeft -= dt;
         if (phaseLeft <= 0) {
           activity = nextPetActivity(activity.id);
           phase = "walking";
@@ -488,16 +604,77 @@ export default function PetHabitat3D({
           report();
         }
       }
+      if (activity.id !== lastActivityId) { lastActivityId = activity.id; clipClock = 0; }
       const doing = phase === "doing";
       bookProp.visible = doing && activity.id === "read";
       if (bookProp.visible) bookProp.rotation.z = Math.sin(t * 1.4) * 0.05; // page turns
+      // Wave 105: rigged clip blending. Walk/run phase is locked to
+      // distance travelled; doing clips run on their own clocks with
+      // ~0.3s crossfades. Sit uses its segmented timeline (sit down
+      // 1–2s, hold, stand near the end of the activity).
+      if (rigged && riggedSpec) {
+        const pick = (names: string[]) => names.find((n) => rigged!.actions[n]);
+        const roleClip: Record<string, number> = ((): Record<string, number> => {
+          if (bodySpeed > 0.06) {
+            const runBlend = Math.max(0, Math.min(1,
+              (bodySpeed - cruise * 1.3) / Math.max(0.01, cruise * 1.6)));
+            return { walk: 1 - runBlend, run: runBlend };
+          }
+          if (!doing) return { idle: 1 };
+          switch (activity.id) {
+            case "eat": case "drink": return { eat: 1 };
+            case "read": case "home": case "nap": return { rest: 1 };
+            case "garden": case "explore": return { sniff: 1 };
+            case "play": return { play: 1 };
+            default: return { idle: 1 };
+          }
+        })();
+        const target: Record<string, number> = {};
+        for (const [role, w] of Object.entries(roleClip)) {
+          const name = pick(riggedSpec.clips[role as keyof typeof riggedSpec.clips]);
+          if (name) target[name] = (target[name] ?? 0) + w;
+        }
+        if (Object.keys(target).length === 0) {
+          const idle = pick(riggedSpec.clips.idle);
+          if (idle) target[idle] = 1;
+        }
+        const k = 1 - Math.exp(-dt / 0.13);
+        let sum = 0;
+        for (const name of Object.keys(rigged.weights)) {
+          rigged.weights[name] += ((target[name] ?? 0) - rigged.weights[name]) * k;
+          sum += rigged.weights[name];
+        }
+        for (const [name, act] of Object.entries(rigged.actions)) {
+          const dur = rigged.durations[name] ?? 1;
+          act.setEffectiveWeight(Math.max(0.0001, (rigged.weights[name] ?? 0) / Math.max(sum, 0.0001)));
+          if (name === pick(riggedSpec.clips.walk)) act.time = (walkPhase % 1) * dur;
+          else if (name === pick(riggedSpec.clips.run)) act.time = (runPhase % 1) * dur;
+          else if (name === "sit") {
+            // Segmented sit: down 1–2s, hold (gentle), up before leaving.
+            const remain = phase === "doing" ? phaseLeft : 0;
+            act.time = remain < 1.1 && phase === "doing"
+              ? Math.min(dur - 0.05, 5.55 + (1.1 - remain) * 1.25)
+              : Math.min(2.15 + Math.sin(clipClock * 0.45) * 0.3, 1 + clipClock);
+          } else if (name === "idle") {
+            // Idle clips don't loop cleanly — ping-pong the middle.
+            const lo = Math.min(1.35, dur * 0.45), hi = Math.max(lo + 0.1, dur - 0.1);
+            const span = hi - lo, cyc = (t * 0.55) % (span * 2);
+            act.time = lo + (cyc < span ? cyc : span * 2 - cyc);
+          } else {
+            act.time = clipClock % dur;
+          }
+        }
+        rigged.mixer.update(0);
+      }
       const playHop = doing && activity.pose === "hop" ? Math.abs(Math.sin(t * 5.2)) * 0.5 : 0;
       const bob = walking ? Math.abs(Math.sin(t * 9)) * 0.09 : Math.sin(t * 2.2) * 0.03;
       const sitDrop = doing && activity.pose === "sit" ? 0.22 * stage.scale : 0;
       const lieDrop = doing && activity.pose === "lie" ? 0.34 * stage.scale : 0;
-      pet.position.y = playHop + bob - sitDrop - lieDrop + (doing && activity.id === "nap" ? 0.18 : 0);
-      pet.rotation.x = doing && activity.pose === "sit" ? -0.18
-        : doing && activity.pose === "lie" ? 0.12 : 0;
+      if (!rigged) {
+        pet.position.y = playHop + bob - sitDrop - lieDrop + (doing && activity.id === "nap" ? 0.18 : 0);
+        pet.rotation.x = doing && activity.pose === "sit" ? -0.18
+          : doing && activity.pose === "lie" ? 0.12 : 0;
+      }
       if (tail) tail.rotation.y = Math.sin(t * (walking ? 10 : 5) * moodSpeed) * (mood === "sleepy" ? 0.18 : 0.55);
       if (head) {
         head.rotation.z = Math.sin(t * 1.6 * moodSpeed) * 0.05;
@@ -532,9 +709,9 @@ export default function PetHabitat3D({
         if (heartT > 1.4) { h.visible = false; return; }
         const a = (i / hearts.length) * Math.PI * 2;
         h.position.set(
-          pet.position.x + Math.cos(a) * (0.4 + heartT * 0.5),
+          petGroup.position.x + Math.cos(a) * (0.4 + heartT * 0.5),
           1.5 * stage.scale + heartT * 1.5,
-          pet.position.z + Math.sin(a) * (0.4 + heartT * 0.5)
+          petGroup.position.z + Math.sin(a) * (0.4 + heartT * 0.5)
         );
         h.scale.setScalar(Math.max(0.01, 1 - heartT / 1.4));
         h.rotation.y = t * 3 + i;
@@ -565,6 +742,7 @@ export default function PetHabitat3D({
     animate();
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
       scene.traverse((obj) => {
