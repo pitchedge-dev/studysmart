@@ -44,6 +44,7 @@ const ACTION_ICON: Record<PathTaskActionKind, typeof BookOpen> = {
   memorize: Brain,
   arena: Swords,
   "open-guide": BookOpen,
+  test: ClipboardList,
 };
 
 function ProgressRing({ progress, label }: { progress: number; label: string }) {

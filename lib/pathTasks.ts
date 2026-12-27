@@ -29,7 +29,8 @@ export type PathTaskActionKind =
   | "make-guide"
   | "memorize"
   | "arena"
-  | "open-guide";
+  | "open-guide"
+  | "test";
 
 export type PathTask = {
   id: string;

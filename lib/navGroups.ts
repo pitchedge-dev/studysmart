@@ -341,6 +341,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "my-tasks", label: "My Tasks", icon: ClipboardList, subheading: "Assignments & Pacts", section: "tasks" },
       { key: "my-classroom", label: "My Classroom", icon: School, subheading: "Assignments & Pacts", section: "tasks", anchor: "classroom" },
       { key: "your-path", label: "Your Path", icon: TrendingUp, subheading: "Your plan", section: "generate", anchor: "your-path" },
+      { key: "exam-countdown", label: "Exam Countdown", icon: CalendarClock, subheading: "Your plan", section: "generate", anchor: "exam-countdown" },
       { key: "teacher-demo", label: "Teacher Demo (60 seconds)", icon: Eye, subheading: "School", href: "/demo" },
       { key: "for-schools", label: "For Schools", icon: School, subheading: "School", href: "/schools" },
       { key: "teacher-dashboard", label: "Teacher Dashboard", icon: LayoutDashboard, subheading: "Classroom (staff)", href: "/school-admin" , staffOnly: true },
