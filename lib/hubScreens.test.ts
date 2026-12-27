@@ -1,12 +1,17 @@
 import assert from "node:assert";
 import { HUBS, hashForScreen, isHubScreen, parseScreenHash, screenIsolationCss } from "./hubScreens";
 
-// Every nav anchor tool is a screen in exactly its hub.
-for (const a of ["syllabus-scanner","lab-simulator","mega-merge","bookmarklet","practice-worksheet","brain-dump","panic-mode","focus-timer","study-buddy","your-path","exam-countdown"])
+// Wave 111: every tool is owned by its proper section.
+for (const a of ["lab-simulator","mega-merge","bookmarklet","memorize-guide"])
   assert.ok(isHubScreen("generate", a), a);
+for (const a of ["practice-worksheet","brain-dump","panic-mode","focus-timer","infinite-practice"])
+  assert.ok(isHubScreen("practice", a), a);
+for (const a of ["mascot-study-room","study-buddy"])
+  assert.ok(isHubScreen("friends", a), a);
+for (const a of ["syllabus-scanner","your-path","exam-countdown","classroom"])
+  assert.ok(isHubScreen("tasks", a), a);
 for (const a of ["music-tuner","music-sight-reading","music-warmup","music-tricky-loop","music-duet"])
   assert.ok(isHubScreen("music", a), a);
-assert.ok(isHubScreen("arena", "infinite-practice"));
 assert.ok(isHubScreen("tasks", "classroom"));
 // No duplicate anchors within a hub.
 for (const h of HUBS) assert.equal(new Set(h.screens.map(s=>s.anchor)).size, h.screens.length, h.section);

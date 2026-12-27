@@ -130,7 +130,7 @@ export default function FriendsHub({
         ref={tabBarRef}
         aria-label="Friends screens"
         role="tablist"
-        className="sticky top-[7.5rem] z-40 mx-auto mt-4 flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-3xl border border-ink-100 bg-white/95 p-2 shadow-sm backdrop-blur lg:top-[8.5rem]"
+        className="sticky top-[4.25rem] z-40 mx-auto mt-3 flex h-11 w-fit max-w-full flex-nowrap items-center justify-center gap-0.5 rounded-full border border-ink-100 bg-white p-1 shadow-sm dark:border-ink-800 dark:bg-ink-900 lg:top-[7.25rem]"
       >
         {FRIENDS_PANELS.map((p) => (
           <button
@@ -139,13 +139,14 @@ export default function FriendsHub({
             role="tab"
             aria-selected={active === p.id}
             onClick={() => select(p.id)}
-            className={`min-h-11 shrink-0 rounded-xl px-3.5 py-2 text-sm font-extrabold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
+            className={`h-9 shrink-0 whitespace-nowrap rounded-full px-2.5 text-[13px] font-bold transition sm:px-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
               active === p.id
                 ? "bg-brand-600 text-white shadow-sm"
                 : "text-ink-600 hover:bg-brand-50 hover:text-brand-700"
             }`}
           >
-            {p.label}
+            <span className="sm:hidden">{{ "friends-people": "Friends", "friends-squads": "Squads", "friends-quests": "Quests", "friends-leaderboard": "Ranks", "friends-invite": "Invite", "friends-messages": "Chats" }[p.id]}</span>
+            <span className="hidden sm:inline">{p.label}</span>
           </button>
         ))}
       </nav>

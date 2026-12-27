@@ -130,27 +130,11 @@ export default function SectionNav({
   const allGroups = visibleNavGroups(hiddenSections, signedIn, {
     canSeeTeacherPortal,
   });
-  // Wave 103 (Duolingo/Khan/Notion pattern): max 6 top destinations,
-  // all visible at once, no swipe/scroll through nav. My Pet, My
-  // Plan and Profile live inside one "Me" destination; everything
-  // else lives inside its section screen or global search.
-  const meGroups = allGroups.filter((g) => ["pet", "tasks", "you"].includes(g.id));
-  const visibleGroups = [
-    ...allGroups.filter((g) => !["pet", "tasks", "you"].includes(g.id)),
-    ...(meGroups.length
-      ? [{
-          id: "me",
-          label: "Me",
-          navLabel: "Me",
-          shortLabel: "Me",
-          tagline: "My Pet, My Plan & Profile",
-          icon: meGroups[meGroups.length - 1].icon,
-          items: meGroups.flatMap((g) =>
-            g.items.map((i) => ({ ...i, subheading: g.label })),
-          ),
-        }]
-      : []),
-  ];
+  // Wave 111 (Aarav Dec 27): every top section is its own
+  // destination on ONE line — Study Guides, Battle Arena,
+  // Homework, Studios, Friends, My Pet, My Plan, Profile.
+  // My Pet is never buried inside "Me" or Homework.
+  const visibleGroups = allGroups;
   // Open state is the lib/navDropdown.ts machine: it remembers HOW
   // the menu was opened (hover / click / keyboard), so a click can
   // never close the menu that hover just opened.

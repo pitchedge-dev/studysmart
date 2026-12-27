@@ -34,11 +34,10 @@ assert.ok(NAV_GROUPS.some((g) => g.id === "friends"));
 assert.ok(NAV_GROUPS.some((g) => g.id === "tasks"));
 
 // Account-type awareness: staff items hidden by default; hiding
-// tasks (individual learners) still leaves Tasks group with the
-// public school links, and never removes Friends.
+// tasks (individual learners) never removes Friends or My Pet.
 const pub = visibleNavGroups(["tasks"], false);
 assert.ok(!pub.flatMap((g) => g.items).some((i) => i.staffOnly));
-assert.ok(pub.some((g) => g.id === "tasks" && g.items.some((i) => i.href === "/schools")));
+assert.ok(pub.some((g) => g.id === "pet"));
 assert.ok(pub.some((g) => g.id === "friends"));
 const staff = visibleNavGroups(undefined, true, { canSeeTeacherPortal: true });
 assert.ok(staff.flatMap((g) => g.items).some((i) => i.key === "teacher-dashboard"));

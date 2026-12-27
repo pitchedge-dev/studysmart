@@ -17,12 +17,12 @@ import type { SectionId } from "@/lib/navGroups";
  * worksheets tool and Quests on the quests panel. The bar shows
  * only inside its own area so other sections stay clean.
  */
-const LEARN_TABS: Array<{ label: string; icon: typeof BookOpen; section: SectionId }> = [
-  { label: "Study Guides", icon: BookOpen, section: "generate" },
-  { label: "My Guides", icon: Library, section: "my-guides" },
-  { label: "Flashcards", icon: Layers, section: "flashcards" },
-  { label: "Review", icon: RotateCcw, section: "review" },
-  { label: "Browse Library", icon: Globe, section: "browse" },
+const LEARN_TABS: Array<{ label: string; short: string; icon: typeof BookOpen; section: SectionId }> = [
+  { label: "Study Guides", short: "Guides", icon: BookOpen, section: "generate" },
+  { label: "My Guides", short: "Mine", icon: Library, section: "my-guides" },
+  { label: "Flashcards", short: "Cards", icon: Layers, section: "flashcards" },
+  { label: "Review", short: "Review", icon: RotateCcw, section: "review" },
+  { label: "Browse Library", short: "Browse", icon: Globe, section: "browse" },
 ];
 
 export default function LearnPracticeTabs({
@@ -39,7 +39,7 @@ export default function LearnPracticeTabs({
   if (!inLearn && !inPractice) return null;
 
   const tabClass = (active: boolean) =>
-    `inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-sm font-extrabold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
+    `inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${
       active
         ? "bg-brand-600 text-white shadow-sm"
         : "bg-white text-ink-600 ring-1 ring-inset ring-ink-200 hover:text-brand-700 hover:ring-brand-300"
@@ -48,11 +48,8 @@ export default function LearnPracticeTabs({
   return (
     <nav
       aria-label={inLearn ? "Learn sections" : "Practice sections"}
-      className="sticky top-[8.25rem] z-40 mx-auto mt-4 flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-3xl border border-ink-100 bg-white/95 p-2 shadow-sm backdrop-blur lg:top-[8.75rem]"
+      className="sticky top-[4.25rem] z-40 mx-auto mt-3 flex h-11 w-fit max-w-full flex-nowrap items-center justify-center gap-0.5 rounded-full border border-ink-100 bg-white p-1 shadow-sm dark:border-ink-800 dark:bg-ink-900 lg:top-[7.25rem]"
     >
-      <span className="shrink-0 text-[11px] font-extrabold uppercase tracking-[0.16em] text-ink-400">
-        {inLearn ? "Study Guides" : "Practice"}
-      </span>
       {inLearn &&
         LEARN_TABS.map((t) => (
           <button
@@ -62,30 +59,30 @@ export default function LearnPracticeTabs({
             aria-current={section === t.section ? "page" : undefined}
             className={tabClass(section === t.section)}
           >
-            <t.icon className="h-4 w-4" aria-hidden /> {t.label}
+            <t.icon className="hidden h-4 w-4 sm:block" aria-hidden /><span className="sm:hidden">{t.short}</span><span className="hidden sm:inline">{t.label}</span>
           </button>
         ))}
       {inPractice && (
         <>
           <button type="button" onClick={() => onSection("practice")} aria-current={section === "practice" ? "page" : undefined} className={tabClass(section === "practice")}>
-            <Swords className="h-4 w-4" aria-hidden /> Choose
+            <Swords className="hidden h-4 w-4 sm:block" aria-hidden /> Choose
           </button>
           <button type="button" onClick={() => onSection("arena")} aria-current={section === "arena" ? "page" : undefined} className={tabClass(section === "arena")}>
-            <Swords className="h-4 w-4" aria-hidden /> Battle Arena
+            <Swords className="hidden h-4 w-4 sm:block" aria-hidden /><span className="sm:hidden">Arena</span><span className="hidden sm:inline">Battle Arena</span>
           </button>
           <button
             type="button"
-            onClick={() => onAnchor("generate", "practice-worksheet")}
+            onClick={() => onAnchor("practice", "practice-worksheet")}
             className={tabClass(false)}
           >
-            <ClipboardList className="h-4 w-4" aria-hidden /> Tests &amp; Worksheets
+            <ClipboardList className="hidden h-4 w-4 sm:block" aria-hidden /> Worksheets
           </button>
           <button
             type="button"
             onClick={() => onAnchor("friends", "friends-quests")}
             className={tabClass(false)}
           >
-            <Trophy className="h-4 w-4" aria-hidden /> Quests
+            <Trophy className="hidden h-4 w-4 sm:block" aria-hidden /> Quests
           </button>
         </>
       )}

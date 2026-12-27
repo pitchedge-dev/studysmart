@@ -373,7 +373,7 @@ import MeetYourBots from "@/components/MeetYourBots";
 import FooterSitemap from "@/components/FooterSitemap";
 import LearnPracticeTabs from "@/components/LearnPracticeTabs";
 import HubScreenBar from "@/components/HubScreenBar";
-import { hashForScreen, isHubScreen, parseScreenHash, screenIsolationCss } from "@/lib/hubScreens";
+import { hashForScreen, hostSectionForAnchor, hubForAnchor, isHubScreen, parseScreenHash, screenIsolationCss } from "@/lib/hubScreens";
 import PracticeLanding from "@/components/PracticeLanding";
 import GrandHero from "@/components/GrandHero";
 import WhatsNewCard from "@/components/WhatsNewCard";
@@ -1202,6 +1202,8 @@ export default function Home() {
     const anchorParam = params.get("anchor");
     if (anchorParam && linked && isHubScreen(linked, anchorParam)) {
       setHubScreen(anchorParam);
+      const host = hostSectionForAnchor(anchorParam);
+      if (host && host !== linked) setSection(host as SectionId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2790,16 +2792,20 @@ window.scrollTo({ top: 0 });
     // URL hash, and push history so Back returns here.
     if (isHubScreen(section, anchor) || anchor === "make-guide") {
       const screen = anchor === "make-guide" ? null : anchor;
+      // Wave 111: owner = taxonomy home (URL + tab bar), host =
+      // section that physically renders the tool element.
+      const owner = screen ? (hubForAnchor(screen)?.section ?? section) : section;
+      const host = (screen ? hostSectionForAnchor(screen) : null) ?? section;
       if (typeof window !== "undefined") {
         window.history.pushState(
-          { section, screen },
+          { section: host, screen },
           "",
-          screen ? hashForScreen(section, screen) : window.location.pathname + window.location.search,
+          screen ? hashForScreen(owner, screen) : window.location.pathname + window.location.search,
         );
       }
       setHubScreen(screen);
-      if (section === "music" && screen) window.dispatchEvent(new Event("studysmart:music-tools"));
-      goToSection(section, true);
+      if (host === "music" && screen) window.dispatchEvent(new Event("studysmart:music-tools"));
+      goToSection(host as SectionId, true);
       window.scrollTo({ top: 0 });
       return;
     }
@@ -6121,7 +6127,7 @@ window.scrollTo({ top: 0 });
       {user && <StudyPactTopBanner key={user.id} userId={user.id} />}
       <LearnPracticeTabs section={section} onSection={goToSection} onAnchor={goToAnchor} />
       {hubScreen && <style>{screenIsolationCss(hubScreen)}</style>}
-      <HubScreenBar section={section} screen={hubScreen} onMain={() => goToAnchor(section, "make-guide")} onScreen={(a) => goToAnchor(section, a)} />
+      <HubScreenBar section={section} screen={hubScreen} onMain={() => { const owner = hubScreen ? hubForAnchor(hubScreen)?.section : undefined; if (owner && owner !== section) { setHubScreen(null); goToSection(owner as SectionId); } else goToAnchor(section, "make-guide"); }} onScreen={(a) => goToAnchor(section, a)} />
 
       {/* Wave 35 Job B — pending teacher waiting state, in flow at
           the top of home (never a fixed overlay covering content):
@@ -8698,38 +8704,40 @@ window.scrollTo({ top: 0 });
           <button type="button" aria-label="Close Help" onClick={()=>setHelpSheetOpen(false)} className="fixed inset-0 bg-black/30" />
           <div className="relative mx-3 mb-[calc(env(safe-area-inset-bottom)+4.5rem)] rounded-3xl border border-ink-100 bg-white p-3 shadow-lift">
             <p className="px-2 pb-2 text-[11px] font-extrabold uppercase tracking-wider text-ink-400">Everyday helpers</p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={()=>{setHelpSheetOpen(false);goToSection("homework");}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><NotebookPen className="h-6 w-6 text-brand-600"/>AI Tutor</button>
               <button type="button" onClick={()=>{setHelpSheetOpen(false);window.dispatchEvent(new Event("calculator-open"));}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><Calculator className="h-6 w-6 text-brand-600"/>Calculator</button>
-              <button type="button" onClick={()=>{setHelpSheetOpen(false);goToSection("pet");}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><PawPrint className="h-6 w-6 text-brand-600"/>My Pet</button>
             </div>
             <button type="button" onClick={()=>{setHelpSheetOpen(false);setMenuOpen(true);}} className="mt-2 w-full rounded-2xl px-3 py-2.5 text-sm font-bold text-brand-700">All Homework →</button>
           </div>
         </div>
       )}
-      <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-6 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
           ["generate","Guides",BookOpen],["practice","Arena",Swords],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-6 w-6"/>{label}
           </button>))}
-        <button type="button" onClick={()=>setHelpSheetOpen((v)=>!v)} aria-expanded={helpSheetOpen} aria-current={section==="homework"||section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"||section==="pet"?"text-brand-700":"text-ink-500"}`}>
+        <button type="button" onClick={()=>setHelpSheetOpen((v)=>!v)} aria-expanded={helpSheetOpen} aria-current={section==="homework"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"?"text-brand-700":"text-ink-500"}`}>
           <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Homework</span>
         </button>
         <button type="button" onClick={()=>goToSection("friends")} aria-current={section==="friends"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="friends"?"text-brand-700":"text-ink-500"}`}>
           <Users className="h-5 w-5"/>Friends
+        </button>
+        <button type="button" onClick={()=>goToSection("pet")} aria-current={section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="pet"?"text-brand-700":"text-ink-500"}`}>
+          <PawPrint className="h-5 w-5"/>My Pet
         </button>
         <button type="button" onClick={()=>setMenuOpen(true)} aria-label="More sections" aria-expanded={menuOpen} className="flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-extrabold text-ink-500">
           <MoreHorizontal className="h-5 w-5"/>More
         </button>
       </nav>
       {helpSheetOpen && (
-        <div className="fixed inset-0 z-[60] md:hidden" role="dialog" aria-modal="true" aria-label="Help: AI Tutor, Calculator and My Pet">
+        <div className="fixed inset-0 z-[60] md:hidden" role="dialog" aria-modal="true" aria-label="Homework: AI Assistant, AI Tutor and Calculator">
           <button type="button" aria-label="Close help" onClick={()=>setHelpSheetOpen(false)} className="absolute inset-0 bg-ink-900/40" />
           <div className="absolute inset-x-0 bottom-0 rounded-t-3xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-lift">
             <p className="text-center text-[11px] font-extrabold uppercase tracking-[0.18em] text-ink-400">Help</p>
-            <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="mt-3 grid grid-cols-3 gap-3">
               <button type="button" onClick={()=>{setHelpSheetOpen(false); setTutorTitle("AI Study Assistant"); setTutorContext(undefined); setTutorOpen(true);}} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 p-4 text-white shadow-glow">
                 <Bot className="h-7 w-7" aria-hidden /><span className="text-sm font-extrabold">AI Assistant</span><span className="text-[11px] opacity-90">Ask anything</span>
               </button>
@@ -8738,9 +8746,6 @@ window.scrollTo({ top: 0 });
               </button>
               <button type="button" onClick={()=>{setHelpSheetOpen(false); window.dispatchEvent(new Event("calculator-open"));}} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-ink-900 p-4 text-white">
                 <CalculatorIcon className="h-7 w-7" aria-hidden /><span className="text-sm font-extrabold">Calculator</span><span className="text-[11px] opacity-90">Graphing + scientific</span>
-              </button>
-              <button type="button" onClick={()=>{setHelpSheetOpen(false); goToSection("pet");}} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border border-brand-100 bg-brand-50 p-4 text-ink-900">
-                <PawPrint className="h-7 w-7 text-brand-600" aria-hidden /><span className="text-sm font-extrabold">My Pet</span><span className="text-[11px] text-ink-500">Your study pet</span>
               </button>
             </div>
             <button type="button" onClick={()=>setHelpSheetOpen(false)} className="mt-3 w-full rounded-full border border-ink-200 py-3 text-sm font-bold text-ink-600">Close</button>

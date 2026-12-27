@@ -23,7 +23,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Video & Research Hub",desc:"Learn from videos and sources, then turn them into guides",section:"video-hub",keywords:"video research watch sources"},
 {label:"Daily News",desc:"Today's news with a quiz for +50 XP",href:"/news",keywords:"news current events daily"},
 {label:"All Features",desc:"Search everything StudySMART can do",href:"/features",keywords:"all features directory search everything sitemap"},
-{label:"Syllabus Scanner",desc:"Turn a syllabus into a dated study plan",section:"generate",anchor:"syllabus-scanner",keywords:"syllabus plan dates schedule"},
+
 {label:"Lab Simulator",desc:"Virtual science labs you can run in the browser",section:"generate",anchor:"lab-simulator",keywords:"lab science simulation experiment"},
 {label:"Mega-Merge",desc:"Combine several guides into one master guide",section:"generate",anchor:"mega-merge",keywords:"merge combine guides"},
 {label:"Bookmarklet",desc:"Save any web page straight into StudySMART",section:"generate",anchor:"bookmarklet",keywords:"bookmarklet import save page"}]},
@@ -37,10 +37,10 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Boss Battle",desc:"Take down a boss with correct answers",section:"arena",keywords:"arena boss battle fight"},
 {label:"Tournament Bracket",desc:"Bracket-style Battle Arena tournament",section:"arena",keywords:"arena tournament bracket"},
 {label:"Infinite Practice",desc:"Endless questions on one topic until it sticks",section:"arena",anchor:"infinite-practice",keywords:"infinite endless practice questions"},
-{label:"Practice Worksheets",desc:"Printable worksheets with answer keys",section:"generate",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
-{label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"generate",anchor:"brain-dump",keywords:"brain dump recall timer"},
-{label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"generate",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
-{label:"Focus Timer",desc:"Pomodoro focus sessions with your pet nearby",section:"generate",anchor:"focus-timer",keywords:"timer pomodoro focus"}]},
+{label:"Practice Worksheets",desc:"Printable worksheets with answer keys",section:"practice",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
+{label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"practice",anchor:"brain-dump",keywords:"brain dump recall timer"},
+{label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"practice",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
+{label:"Focus Timer",desc:"Pomodoro focus sessions with your pet nearby",section:"practice",anchor:"focus-timer",keywords:"timer pomodoro focus"}]},
 {id:"help",label:"Homework",blurb:"AI Tutor, Calculator & homework helpers",items:[
 {label:"AI Tutor",desc:"Talk it through on AI Video or type in AI Text — hints first, never just the answer",section:"homework",keywords:"homework tutor ai video text help ask question assistant"},
 {label:"Calculator",desc:"Graphing and scientific calculator, opens anywhere",href:"/?action=open-calculator",keywords:"calculator graph math scientific desmos"},
@@ -65,7 +65,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Video Studio",desc:"Make your own explainer videos",section:"video-studio",keywords:"video create explainer make"}]},
 {id:"friends",label:"Friends",blurb:"Friends, chats & squads",items:[
 {label:"My Friends",desc:"Your friends, squads, group chats and challenges",section:"friends",keywords:"friends pact social squads chat"},
-{label:"Study Buddy & Pacts",desc:"A daily goal you keep with a friend",section:"generate",anchor:"study-buddy",keywords:"buddy pact accountability daily goal"},
+{label:"Study Buddy & Pacts",desc:"A daily goal you keep with a friend",section:"friends",anchor:"study-buddy",keywords:"buddy pact accountability daily goal"},
 {label:"Squads & Pact",desc:"Study squads and your daily pact with a friend",section:"friends",anchor:"friends-squads",keywords:"squads pact accountability daily goal"},
 {label:"Messages",desc:"Group chats with your accepted friends",section:"friends",anchor:"friends-messages",keywords:"messages chat group friends"},
 {label:"Class Leaderboard",desc:"Opt-in leaderboard for your class",section:"friends",anchor:"friends-leaderboard",keywords:"leaderboard class ranking opt in"},
@@ -76,10 +76,9 @@ export const HUB_GROUPS:HubGroup[]=[
 {id:"tasks",label:"My Plan",blurb:"Your plan & tasks",items:[
 {label:"My Tasks",desc:"Your Path plan, plus teacher work for school accounts",section:"tasks",keywords:"tasks assignments homework due teacher path"},
 {label:"My Classroom",desc:"Teacher tasks, messages and study squads",section:"tasks",anchor:"classroom",keywords:"classroom teacher tasks squads school assignments"},
-{label:"Exam Countdown",desc:"Day-by-day plan to your test date",section:"generate",anchor:"exam-countdown",keywords:"exam countdown test date plan"},
-{label:"Your Path",desc:"Map of what you have mastered and what to fix next",section:"generate",anchor:"your-path",keywords:"path progress mastered weak topics map"},
-{label:"Teacher Demo (60 seconds)",desc:"60-second tour for teachers, no sign-up",href:"/demo",keywords:"teacher demo tour school try"},
-{label:"For Schools — school plans & pilot",desc:"StudySMART for whole schools and districts",href:"/schools",keywords:"schools pricing pilot district teachers"}]},
+{label:"Exam Countdown",desc:"Day-by-day plan to your test date",section:"tasks",anchor:"exam-countdown",keywords:"exam countdown test date plan"},
+{label:"Syllabus Scanner",desc:"Turn a syllabus into a dated study plan",section:"tasks",anchor:"syllabus-scanner",keywords:"syllabus plan dates schedule"},
+{label:"Your Path",desc:"Map of what you have mastered and what to fix next",section:"tasks",anchor:"your-path",keywords:"path progress mastered weak topics map"}]},
 {id:"you",label:"Profile",blurb:"Progress, badges & settings",items:[
 {label:"My Profile",desc:"Your public profile, followers and badges",href:"/profile/me",keywords:"profile followers badges public"},
 {label:"Help Center",desc:"Answers, common issues and contact the founder",href:"/help-center",keywords:"help support contact bug issue"},
@@ -87,6 +86,8 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Achievements",desc:"Badges you have earned so far",section:"achievements",keywords:"achievements badges trophies"},
 {label:"What's New",desc:"New features the moment they go live",href:"/whats-new",keywords:"whats new changelog updates features newsletter"},
 {label:"Pricing — Free vs Scholar",desc:"Free, Scholar, Family and School plans compared",section:"pricing",keywords:"pricing upgrade plan cost scholar family"},
+{label:"Teacher Demo (60 seconds)",desc:"60-second tour for teachers, no sign-up",href:"/demo",keywords:"teacher demo tour school try"},
+{label:"For Schools — school plans & pilot",desc:"StudySMART for whole schools and districts",href:"/schools",keywords:"schools pricing pilot district teachers"},
 {label:"About the Founder",desc:"Meet Aarav, the 8th grader who built StudySMART",href:"/founder",keywords:"founder aarav about story built"},
 {label:"Talk to the Founder",desc:"Notes and feedback straight to Aarav",href:"/founder#note",keywords:"fans founder aarav note feedback message"}]},
 ];
