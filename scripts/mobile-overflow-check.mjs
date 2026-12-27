@@ -39,19 +39,27 @@ if (!CHROME) {
   process.exit(2);
 }
 
+// Wave 92: every main surface x phone/tablet/desktop.
 const ROUTES = [
   ["home", "/"],
   ["browse", "/browse"],
+  ["features", "/features"],
   ["demo", "/demo"],
   ["whats-new", "/whats-new"],
   ["schools", "/schools"],
   ["founder", "/founder"],
+  ["tasks", "/tasks"],
+  ["friends", "/friends"],
+  ["news", "/news"],
+  ["scholar", "/scholar"],
 ];
-const VIEWPORTS = [
-  [390, 844], // iPhone 14/15
-  [360, 740], // common Android
-  [844, 390], // landscape spot check
-];
+const VIEWPORTS = process.env.DESKTOP
+  ? [[768, 1024], [1280, 800]]
+  : [
+      [390, 844], // iPhone 14/15
+      [360, 740], // common Android
+      [844, 390], // landscape spot check
+    ];
 
 const chrome = spawn(CHROME, [
   "--headless=new", "--disable-gpu", "--no-sandbox",
@@ -127,19 +135,30 @@ const SCAN = `(() => {
       small.push({ tag: el.tagName.toLowerCase(), h: Math.round(r.height), w: Math.round(r.width),
         text: (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 40) });
   }
-  return { innerWidth, innerHeight, clientWidth: cw, scrollWidth: de.scrollWidth,
+  return { innerWidth, innerHeight, clientWidth: cw, scrollWidth: de.scrollWidth, scrollHeight: de.scrollHeight, screens: Math.round(de.scrollHeight / innerHeight * 10) / 10,
     overflowX: de.scrollWidth > cw + 1, offenders: uniq.slice(0, 20),
     offenderCount: offenders.length, smallTargets: small.slice(0, 15) };
 })()`;
 
 let failures = 0;
 const results = [];
+const ROUTE_FILTER = process.env.ROUTES?.split(",").map((x) => x.trim()).filter(Boolean);
+const ACTIVE_ROUTES = ROUTE_FILTER ? ROUTES.filter(([n]) => ROUTE_FILTER.includes(n)) : ROUTES;
 for (const [w, h] of VIEWPORTS) {
   await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  for (const [name, path] of ROUTES) {
+  for (const [name, path] of ACTIVE_ROUTES) {
     await send("Page.navigate", { url: BASE + path });
     await sleep(process.env.WAIT ? +process.env.WAIT : 4000);
+    // Wave 92: dev compile can leave a 1-screen shell; wait until
+    // scrollHeight is stable (or 20s) before measuring.
+    let lastH = -1;
+    for (let i = 0; i < 20; i++) {
+      const hNow = await evalJs("document.documentElement.scrollHeight");
+      if (hNow === lastH && hNow > h) break;
+      lastH = hNow;
+      await sleep(1000);
+    }
     const scan = await evalJs(SCAN);
     const shot = await send("Page.captureScreenshot", { format: "png" });
     if (shot.result?.data)
@@ -147,7 +166,7 @@ for (const [w, h] of VIEWPORTS) {
     const bad = scan.overflowX || scan.innerWidth !== w || scan.offenderCount > 0;
     if (bad) failures++;
     results.push({ name, path, w, h, ...scan });
-    console.log(`${bad ? "FAIL" : "ok  "} ${name} ${w}x${h}: inner=${scan.innerWidth} scrollW=${scan.scrollWidth} clientW=${scan.clientWidth} offenders=${scan.offenderCount} smallTargets=${scan.smallTargets?.length}`);
+    console.log(`${bad ? "FAIL" : "ok  "} ${name} ${w}x${h}: inner=${scan.innerWidth} scrollW=${scan.scrollWidth} clientW=${scan.clientWidth} scrollH=${scan.scrollHeight} (${scan.screens} screens) offenders=${scan.offenderCount} smallTargets=${scan.smallTargets?.length}`);
     for (const o of scan.offenders || [])
       console.log(`     OFF <${o.tag} class="${o.cls}"> ${o.left}..${o.right} "${o.text}"`);
     for (const s of scan.smallTargets || [])

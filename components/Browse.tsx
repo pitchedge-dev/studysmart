@@ -460,7 +460,7 @@ export default function Browse({
 
       {/* Published guides vs My School's Vault (Job Q) — a tab
           inside Browse, not a new top-level section. */}
-      <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Browse views">
+      <div className="chip-rail mt-4" role="tablist" aria-label="Browse views">
         <button
           type="button"
           role="tab"
@@ -526,7 +526,7 @@ export default function Browse({
 
 
       {/* Quick subject chips with real counts (Kahoot/TPT pattern). */}
-      <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Quick subject filters">
+      <div className="chip-rail mt-3" aria-label="Quick subject filters">
         <button type="button" onClick={() => updateCriteria({ subject: "all" })}
           className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ring-inset transition ${criteria.subject === "all" ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300"}`}>
           All ({items.length})

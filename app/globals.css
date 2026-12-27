@@ -908,3 +908,59 @@ h1,h2,h3,[id]{scroll-margin-top:9.5rem}
 /* polish-pass */
 :focus-visible{outline:2px solid #6366f1;outline-offset:2px}
 body{font-variant-numeric:tabular-nums;text-rendering:optimizeLegibility}
+
+/* ============================================================
+   Wave 92 — responsive re-organization primitives.
+   Phone and computer carry the SAME features, organized
+   differently: phone = compact stack, snap rails, accordions,
+   sticky primary action above the bottom nav; desktop =
+   multi-column grids. Nothing may crop horizontally.
+   ============================================================ */
+/* No-crop guards: media, long words, code, tables */
+img,video,canvas,iframe{max-width:100%}
+video,canvas{height:auto}
+p,li,td,th,dd,dt,figcaption,blockquote{overflow-wrap:break-word}
+pre{max-width:100%;overflow-x:auto}
+.table-scroll{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.table-scroll>table{min-width:32rem}
+input,select,textarea{max-width:100%}
+.flex>*{min-width:0}
+/* Shell widths: phone edge-to-edge w/ gutter, desktop roomier */
+.shell{width:100%;max-width:72rem;margin-inline:auto;padding-inline:1rem}
+@media(min-width:640px){.shell{padding-inline:1.5rem}}
+.shell-wide{max-width:90rem}
+/* Snap rail: horizontal carousel on phone, grid on desktop */
+.rail{display:flex;gap:.75rem;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:.5rem;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.rail::-webkit-scrollbar{display:none}
+.rail>*{scroll-snap-align:start;flex:0 0 min(82vw,20rem)}
+@media(min-width:768px){
+  .rail{display:grid;grid-template-columns:repeat(auto-fill,minmax(15rem,1fr));overflow:visible;padding-bottom:0}
+  .rail>*{flex:none}
+}
+/* Chip rail: filters scroll sideways on phone, wrap on desktop */
+.chip-rail{display:flex;gap:.5rem;overflow-x:auto;padding-bottom:.375rem;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.chip-rail::-webkit-scrollbar{display:none}
+.chip-rail>*{flex-shrink:0}
+@media(min-width:768px){.chip-rail{flex-wrap:wrap;overflow:visible;padding-bottom:0}}
+/* Sticky primary action: pinned above phone bottom nav, inline desktop */
+.sticky-action{position:sticky;bottom:calc(4.5rem + env(safe-area-inset-bottom));z-index:30}
+@media(min-width:768px){.sticky-action{position:static}}
+/* Modal panel: never taller/wider than the phone screen */
+.modal-panel{width:min(100vw - 2rem,36rem);max-height:calc(100dvh - 2rem);overflow-y:auto;overscroll-behavior:contain}
+/* Phone compaction: tighter rhythm so primary actions sit higher */
+@media(max-width:767px){
+  main .mt-16{margin-top:2rem}
+  main .mt-10{margin-top:1.5rem}
+  main .space-y-10>*+*{margin-top:1.5rem}
+  main .space-y-8>*+*{margin-top:1.25rem}
+  main .p-8{padding:1.25rem}
+  main .p-6{padding:1rem}
+  h1{overflow-wrap:break-word}
+}
+/* Desktop: use the width — wider main column, two-col hub blocks */
+@media(min-width:1280px){
+  main.shell-xl{max-width:80rem}
+}
+/* Hub blocks: single column phone, two columns desktop */
+.hub-grid{display:flex;flex-direction:column;gap:1.25rem}
+@media(min-width:1024px){.hub-grid{display:grid;grid-template-columns:1fr 1fr;align-items:start}.hub-grid>*{min-width:0}}

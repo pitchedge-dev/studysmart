@@ -734,7 +734,7 @@ function StudyPactSetupModal({
       onClick={onClose}
     >
       <div
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border-2 border-brand-500 bg-white p-6 shadow-2xl"
+        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border-2 border-brand-500 bg-white p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <button

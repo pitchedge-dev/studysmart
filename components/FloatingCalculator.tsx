@@ -79,16 +79,16 @@ export default function FloatingCalculator({
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? "Close calculator" : "Open calculator"}
         aria-expanded={open}
-        className="fixed bottom-24 right-[92px] md:bottom-5 z-40 flex h-14 items-center gap-2 rounded-full bg-ink-900 px-4 text-sm font-bold text-white shadow-lift transition hover:bg-ink-700"
+        className="fixed bottom-24 right-[84px] z-40 flex h-12 w-12 items-center justify-center gap-2 rounded-full bg-ink-900 px-0 text-sm font-bold text-white shadow-lift transition hover:bg-ink-700 md:bottom-5 md:right-[92px] md:h-14 md:w-auto md:px-4"
         title="Calculator"
       >
         <CalculatorIcon className="h-5 w-5" />
-        Calculator <span className="keycap">C</span>
+        <span className="hidden md:inline">Calculator</span> <span className="keycap hidden md:inline">C</span>
       </button>
       {open && (
         <div
           className="spring-modal frosted fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-lift dark:border-ink-700 dark:bg-ink-800"
-          style={{ right: pos.x, bottom: pos.y, width: size.w, maxWidth: "calc(100vw - 16px)", height: size.h, maxHeight: "calc(100vh - 16px)" }}
+          style={{ right: pos.x, bottom: pos.y, width: size.w, maxWidth: "calc(100vw - 16px)", height: size.h, maxHeight: "calc(100dvh - 16px)" }}
           role="dialog"
           aria-label="Calculator"
         >
