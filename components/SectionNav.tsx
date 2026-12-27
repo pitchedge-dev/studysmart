@@ -291,8 +291,7 @@ export default function SectionNav({
           // Dropdown heading label, tier-adapted: Homework Help is
           // the only multi-item group whose heading is a section
           // label; every other group keeps its own label.
-          const groupLabel =
-            group.label;
+          const groupLabel = group.navLabel;
           const groupActive = group.items.some(
             (i) => i.section !== undefined && i.section === section,
           );
@@ -359,6 +358,10 @@ export default function SectionNav({
                     aria-label={groupLabel}
                     className="max-h-[calc(100dvh-9rem)] overflow-y-auto overscroll-contain rounded-2xl border border-ink-100 bg-white py-1.5 shadow-lg"
                   >
+                    <div className="border-b border-ink-100 px-3.5 pb-2 pt-1.5">
+                      <p className="text-sm font-extrabold tracking-tight text-ink-900">{group.label}</p>
+                      <p className="text-xs text-ink-500">{group.tagline}</p>
+                    </div>
                     {group.items.map((item, index) => {
                       const Icon = item.icon;
                       const label = navItemDisplayLabel(item, labels.nav);

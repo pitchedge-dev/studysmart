@@ -7,6 +7,8 @@ import ReactMarkdown from "react-markdown";
 import {
   Bell,
   BookOpen,
+  Calculator,
+  PawPrint,
   ClipboardList,
   Music,
   NotebookPen,
@@ -171,6 +173,7 @@ import { ClassroomMute, ResumeBanner } from "@/components/GlobalUx";
 import PracticeWorksheet from "@/components/PracticeWorksheet";
 import { TryItLive, DemoTours, EmergencySubPlan, NextTestPill } from "@/components/Wave51Extras";
 import SectionNav from "@/components/SectionNav";
+import { filterHub } from "@/lib/hubDirectory";
 import NewsTicker from "@/components/NewsTicker";
 import ReviewQueue, { BrainSaverDrip } from "@/components/ReviewQueue";
 import FocusTimer, { FOCUS_TIMER_STORAGE_KEY } from "@/components/FocusTimer";
@@ -368,6 +371,8 @@ import {
 import type { Personalization } from "@/lib/personalization";
 import MeetYourBots from "@/components/MeetYourBots";
 import FooterSitemap from "@/components/FooterSitemap";
+import LearnPracticeTabs from "@/components/LearnPracticeTabs";
+import PracticeLanding from "@/components/PracticeLanding";
 import GrandHero from "@/components/GrandHero";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import ReferralClaim from "@/components/ReferralClaim";
@@ -1180,6 +1185,17 @@ export default function Home() {
     setSection(linked);
     // Wave 68: /features deep-links carry ?section=…&anchor=… so a
     // directory tap lands on the exact tool, not just the section.
+    // Wave 91: /features + footer deep links carry ?tool= (homework
+    // sub-tool) and ?action=open-calculator so a directory tap lands
+    // on the exact tool, not the section top.
+    const toolParam = params.get("tool");
+    const validTools = ["mnemonics","citation","scratchpad","roast-essay","thesis","word-problem","bug-hunter","roleplay","lab-graph","source-decode","unit-conversion","calculator"];
+    if (toolParam && validTools.includes(toolParam)) {
+      setHomeworkToolRequest({ tool: toolParam as HomeworkToolId, nonce: 1 });
+    }
+    if (params.get("action") === "open-calculator") {
+      window.setTimeout(() => window.dispatchEvent(new Event("calculator-open")), 600);
+    }
     const anchorParam = params.get("anchor");
     if (anchorParam) {
       setPendingAnchor((prev) => ({
@@ -2547,20 +2563,25 @@ export default function Home() {
       }
       for (const g of pub as any[]) if (match(g.topic || "")) out.push({ id: `b-${g.id}`, label: g.topic, group: "Public Browse", run: () => openGuideDetail(g.id) });
     } catch {}
-    const sections: Array<[string,string,Section]> = [["Assignments & Tasks","tasks","tasks"],["Music Studio pieces","music","music"],["Battle Arena","arena","arena"]];
-    for (const [label,,sec] of sections) if (label.toLowerCase().includes(q.toLowerCase())) out.push({ id:`s-${sec}`, label, group:"Sections", run:()=>goToSection(sec) });
+    // Features + sections from the one catalogue (descriptive
+    // group names), so header search finds tools, not just guides.
+    for (const g of filterHub(q)) for (const i of g.items) {
+      out.push({ id: `feat-${g.id}-${i.label}`, label: i.label, group: g.label, hint: i.desc,
+        run: () => { if (i.href) window.location.href = i.href; else if (i.section && i.anchor) goToAnchor(i.section, i.anchor); else if (i.section) goToSection(i.section); } });
+    }
+    if ("help support bug contact founder".includes(q.toLowerCase())) out.push({ id: "help-center", label: "Help & contact the founder", group: "My Profile & Account", run: () => { window.location.href = "/founder#note"; } });
     return out.slice(0, 30);
   };
   const paletteActions: PaletteAction[] = [
-    { id: "go-generate", label: "Go to Generate", group: "Navigate", hint: "G D", run: () => goToSection("generate") },
+    { id: "go-generate", label: "Make a Study Guide", group: "Navigate", hint: "G D", run: () => goToSection("generate") },
     { id: "go-flashcards", label: "Open Flashcards", group: "Navigate", hint: "G L", run: () => goToSection("flashcards") },
     { id: "go-guides", label: "Go to Your Study Guides", group: "Navigate", hint: "G G", run: () => goToSection("my-guides") },
     { id: "go-browse", label: "Go to Browse", group: "Navigate", hint: "G B", run: () => goToSection("browse") },
     { id: "go-arena", label: "Start Battle Arena", group: "Navigate", hint: "G A", run: () => goToSection("arena") },
-    { id: "go-homework", label: "Get Homework Help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
+    { id: "go-homework", label: "AI Tutor — homework help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
     { id: "go-review", label: "Open Review queue", group: "Navigate", hint: "G R", run: () => goToSection("review") },
     { id: "go-tasks", label: "Open My Tasks — Your Path plan", group: "Navigate", hint: "G T", run: () => goToSection("tasks") },
-    { id: "go-friends", label: "Go to Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
+    { id: "go-friends", label: "Friends & Messages", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
     { id: "go-mascot-room", label: "Open Silent Mascot Study Room", group: "Navigate", run: () => goToAnchor("generate", "mascot-study-room") },
     { id: "go-video-hub", label: "Open Video & Research Hub", group: "Navigate", hint: "G V", run: () => goToSection("video-hub") },
@@ -2590,8 +2611,8 @@ export default function Home() {
         window.dispatchEvent(new Event("studysmart:open-style-picker")),
     },
     { id: "open-tutor", label: "Open AI tutor", group: "Actions", run: () => setTutorOpen(true) },
-    { id: "show-welcome", label: "Take the tour — how StudySMART works", group: "Help", run: () => { claimAutoPopup("welcome", { userInvoked: true }); window.dispatchEvent(new Event(GUIDED_TOUR_OPEN_EVENT)); } },
-    { id: "give-feedback", label: "Give feedback", group: "Help", run: () => { setFeedbackToast(false); setFeedbackOpen(true); } },
+    { id: "show-welcome", label: "Take the tour — how StudySMART works", group: "Support", run: () => { claimAutoPopup("welcome", { userInvoked: true }); window.dispatchEvent(new Event(GUIDED_TOUR_OPEN_EVENT)); } },
+    { id: "give-feedback", label: "Give feedback", group: "Support", run: () => { setFeedbackToast(false); setFeedbackOpen(true); } },
   ];
 
   // AI Edit
@@ -5708,21 +5729,19 @@ export default function Home() {
                 tablet and desktop. On phones they are hidden to keep the
                 header fitting — the palette is keyboard-first, and the
                 style picker also lives in the Account modal. */}
-            <div className="hidden md:block">
-              <CommandPalette actions={paletteActions} shortcuts={SHORTCUTS} onSearch={globalSearch} />
-            </div>
+            <CommandPalette actions={paletteActions} shortcuts={SHORTCUTS} onSearch={globalSearch} />
             {/* Pomodoro pill (Dec 3 restructure): live timer readout in
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{(unreadChats+dueCount)>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadChats+dueCount}</span>}</button><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
+            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{(unreadChats+dueCount)>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadChats+dueCount}</span>}</button><span className="hidden sm:inline-flex"><ClassroomMute /></span><CallParentButton userId={user?.id ?? null} />
             <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}
                 userId={user?.id ?? null}
               />
             </span>
-            <div className="shrink-0">
+            <div className="hidden shrink-0 sm:block">
               <ThemePicker
                 style={style}
                 onStyleChange={setStyle}
@@ -5757,7 +5776,7 @@ export default function Home() {
               ) : (
                 <User className="h-3.5 w-3.5" />
               )}
-              <span className="max-w-14 truncate min-[400px]:max-w-20" title={user ? (profile?.display_name ?? "Account") : "Sign in"}>
+              <span className="max-w-20 truncate max-[430px]:hidden" title={user ? (profile?.display_name ?? "Account") : "Sign in"}>
                 {user ? (profile?.display_name ?? "Account") : "Sign in"}
               </span>
               {/* Site version (Wave 6): once the switcher is unlocked,
@@ -6111,6 +6130,7 @@ export default function Home() {
           Friends incoming friend-request alert, at the top of every
           section. Renders nothing when there is nothing to show. */}
       {user && <StudyPactTopBanner key={user.id} userId={user.id} />}
+      <LearnPracticeTabs section={section} onSection={goToSection} onAnchor={goToAnchor} />
 
       {/* Wave 35 Job B — pending teacher waiting state, in flow at
           the top of home (never a fixed overlay covering content):
@@ -8177,6 +8197,10 @@ export default function Home() {
         </section>
       )}
 
+      {section === "practice" && (
+        <PracticeLanding onSection={goToSection} onAnchor={goToAnchor} />
+      )}
+
       {/* Battle Arena — standalone, no guide needed */}
       {section === "arena" && (
         <section className="mt-4 animate-fade-up">
@@ -8468,10 +8492,10 @@ export default function Home() {
       {section === "generate" && !result && !loading && (
         <div className="mt-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink-100 bg-white p-5 shadow-sm">
           <div>
-            <p className="text-base font-extrabold tracking-tight text-ink-900">Looking for something specific?</p>
-            <p className="mt-0.5 text-sm text-ink-500">Flashcards, timers, worksheets, your pet — every feature, searchable, in one place.</p>
+            <p className="text-base font-extrabold tracking-tight text-ink-900">Everything in StudySMART, organized by what you want to do</p>
+            <p className="mt-0.5 text-sm text-ink-500">Guides &amp; Notes · Tests &amp; Battle Arena · Study Tools · Music &amp; Videos · Friends &amp; Messages</p>
           </div>
-          <a href="/features" className="btn-primary shrink-0">Search all features</a>
+          <a href="/features" className="shrink-0 rounded-full border border-ink-200 bg-white px-4 py-2 text-sm font-bold text-brand-700 shadow-sm transition hover:border-brand-300">Browse all features</a>
         </div>
       )}
 
@@ -8657,15 +8681,29 @@ export default function Home() {
       {/* Wave 76 IA mobile bottom nav: the four most-used top
           sections + More, which opens the full grouped sheet
           (same seven sections as desktop). */}
+      {helpSheetOpen && (
+        <div className="fixed inset-x-0 bottom-0 z-[60] md:hidden" role="dialog" aria-label="Study Tools">
+          <button type="button" aria-label="Close Help" onClick={()=>setHelpSheetOpen(false)} className="fixed inset-0 bg-black/30" />
+          <div className="relative mx-3 mb-[calc(env(safe-area-inset-bottom)+4.5rem)] rounded-3xl border border-ink-100 bg-white p-3 shadow-lift">
+            <p className="px-2 pb-2 text-[11px] font-extrabold uppercase tracking-wider text-ink-400">Everyday helpers</p>
+            <div className="grid grid-cols-3 gap-2">
+              <button type="button" onClick={()=>{setHelpSheetOpen(false);goToSection("homework");}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><NotebookPen className="h-6 w-6 text-brand-600"/>AI Tutor</button>
+              <button type="button" onClick={()=>{setHelpSheetOpen(false);window.dispatchEvent(new Event("calculator-open"));}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><Calculator className="h-6 w-6 text-brand-600"/>Calculator</button>
+              <button type="button" onClick={()=>{setHelpSheetOpen(false);goToSection("pet");}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><PawPrint className="h-6 w-6 text-brand-600"/>My Pet</button>
+            </div>
+            <button type="button" onClick={()=>{setHelpSheetOpen(false);setMenuOpen(true);}} className="mt-2 w-full rounded-2xl px-3 py-2.5 text-sm font-bold text-brand-700">All Study Tools →</button>
+          </div>
+        </div>
+      )}
       <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
-          ["generate","Learn",BookOpen],["arena","Practice",Swords],
+          ["generate","Guides",BookOpen],["practice","Arena",Swords],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-5 w-5"/>{label}
           </button>))}
-        <button type="button" onClick={()=>setHelpSheetOpen(true)} aria-haspopup="dialog" aria-expanded={helpSheetOpen} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"||section==="pet"?"text-brand-700":"text-ink-500"}`}>
-          <NotebookPen className="h-5 w-5"/>Help
+        <button type="button" onClick={()=>setHelpSheetOpen((v)=>!v)} aria-expanded={helpSheetOpen} aria-current={section==="homework"||section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"||section==="pet"?"text-brand-700":"text-ink-500"}`}>
+          <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Tools</span>
         </button>
         <button type="button" onClick={()=>goToSection("friends")} aria-current={section==="friends"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="friends"?"text-brand-700":"text-ink-500"}`}>
           <Users className="h-5 w-5"/>Friends

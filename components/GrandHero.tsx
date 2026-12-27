@@ -56,7 +56,7 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
       >
         <label className="sr-only" htmlFor="grand-hero-topic">What do you want to learn?</label>
         <input id="grand-hero-topic" value={topic} onChange={(e) => setTopic(e.target.value)}
-          placeholder="What do you want to learn today?"
+          placeholder="Type a topic — we'll make your study guide"
           className="min-w-0 flex-1 bg-transparent px-4 py-2 text-base outline-none placeholder:text-ink-400" />
         <button type="submit" className="btn-primary shrink-0 px-5 py-2.5">
           Make my guide <ArrowRight className="h-4 w-4" />
@@ -83,7 +83,8 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
           <button type="button" onClick={onSignUp} className="inline-flex items-center gap-1 font-bold text-brand-700 hover:underline">
             <UserPlus className="h-3.5 w-3.5" /> Make an account
           </button>{" "}
-          to save guides and keep your streak.
+          to save guides and keep your streak.{" "}
+          <a href="/upgrade-pricing" className="font-bold text-brand-700 hover:underline">Free vs Scholar pricing</a>
         </p>
       )}
       <div className="mx-auto mt-6 grid max-w-4xl grid-cols-2 gap-2.5 sm:mt-10 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
@@ -117,12 +118,12 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
         </div>
         <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-bold">
           <a href="/features" className="inline-flex items-center gap-1.5 rounded-full bg-brand-600 px-4 py-2 text-white shadow-sm transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
-            <LayoutGrid className="h-4 w-4" aria-hidden /> Explore all features
+            <LayoutGrid className="h-4 w-4" aria-hidden /> Browse all features
           </a>
           {hasClassroom ? (
             <button type="button" onClick={() => onSection("tasks")} className="text-brand-700 hover:underline">My Classroom</button>
           ) : (
-            <a href="/schools" className="text-brand-700 hover:underline">For Schools &amp; Families</a>
+            <a href="/schools" className="text-brand-700 hover:underline">For Schools — plans &amp; pilot</a>
           )}
           <a href="/founder" className="text-brand-700 hover:underline">Talk to the Founder</a>
         </div>

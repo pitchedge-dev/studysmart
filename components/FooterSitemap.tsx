@@ -22,7 +22,7 @@ export default function FooterSitemap({
   const groups = visibleNavGroups(hiddenSections, signedIn, { canSeeTeacherPortal })
     .map((g) => ({
       ...g,
-      items: g.items.filter((i) => i.section !== undefined || i.href !== undefined),
+      items: g.items.filter((i) => i.section !== undefined || i.href !== undefined || i.action === "open-calculator"),
     }))
     .filter((g) => g.items.length > 0);
   return (
@@ -33,8 +33,8 @@ export default function FooterSitemap({
           <ul className="mt-3 space-y-2">
             {g.items.map((i) => (
               <li key={i.key}>
-                {i.href !== undefined ? (
-                  <a href={i.href} className="text-sm font-medium text-ink-500 transition hover:text-brand-700">{i.label}</a>
+                {i.href !== undefined || i.action === "open-calculator" || i.anchor !== undefined || i.homeworkTool !== undefined ? (
+                  <a href={i.href ?? (i.action === "open-calculator" ? "/?action=open-calculator" : i.homeworkTool ? `/?section=homework&tool=${i.homeworkTool}` : `/?section=${i.section}&anchor=${i.anchor}`)} className="text-sm font-medium text-ink-500 transition hover:text-brand-700">{i.label}</a>
                 ) : (
                   <button
                     type="button"

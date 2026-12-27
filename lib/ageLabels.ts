@@ -38,6 +38,7 @@ export type NavLabels = {
   pricing: string;
   tasks: string;
   pet: string;
+  practice: string;
 };
 
 export type GuideLabels = {
@@ -63,13 +64,13 @@ export type AgeLabels = {
 const BASE_NAV: NavLabels = {
   generate: "Study Hub",
   flashcards: "Flashcards",
-  homework: "Homework Help",
+  homework: "AI Tutor",
   arena: "Battle Arena",
   music: "Music Studio",
   "video-studio": "Video Studio",
   more: "More",
   "my-guides": "Your Study Guides",
-  browse: "Browse",
+  browse: "Browse Library",
   review: "Review",
   "video-hub": "Video & Research Hub",
   friends: "Friends",
@@ -78,6 +79,7 @@ const BASE_NAV: NavLabels = {
   pricing: "Pricing",
   tasks: "My Tasks",
   pet: "My Pet",
+  practice: "Practice",
 };
 
 const BASE_GUIDE: GuideLabels = {

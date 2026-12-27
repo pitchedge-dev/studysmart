@@ -11,7 +11,7 @@ import { filterHub, type HubItem } from "@/lib/hubDirectory";
  */
 function destination(i: HubItem): string {
   if (i.href) return i.href;
-  if (i.section) return `/?section=${i.section}${i.anchor ? `#${i.anchor}` : ""}`;
+  if (i.section) return `/?section=${i.section}${i.anchor ? `&anchor=${i.anchor}` : ""}`;
   return "/";
 }
 
