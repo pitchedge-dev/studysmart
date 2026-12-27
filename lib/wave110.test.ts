@@ -6,8 +6,8 @@ import { summarizeAiHealth } from "./helpCenter";
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
 // Density cover maps to the Density article, not probability density.
-assert.equal(conceptForTopic("Density"), "Density");
-assert.equal(conceptForTopic("Density and buoyancy"), "Density");
+assert.equal(conceptForTopic("Density"), "Buoyancy");
+assert.equal(conceptForTopic("Density and buoyancy"), "Buoyancy");
 const cover = read("app/api/cover-image/route.ts");
 assert(cover.includes("Exact article first"), "cover exact-first");
 

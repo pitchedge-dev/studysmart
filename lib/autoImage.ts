@@ -31,7 +31,7 @@
 
 export type AutoImageKind = "guide" | "arena" | "homework" | "worksheet" | "music" | "graph" | string;
 
-export const AUTO_IMAGE_VERSION = 6; // Wave 110: bust CDN-cached wrong covers (Density)
+export const AUTO_IMAGE_VERSION = 7; // Wave 110: bust CDN-cached wrong covers (Density)
 
 /** Clean a topic: short, no quotes/URLs, no guide/test suffixes. */
 export function cleanTopicForImage(title: string): string {
@@ -61,7 +61,7 @@ const CONCEPT_MAP: Array<[RegExp, string]> = [
   [/trigonometry|sine|cosine/i, "Trigonometry"],
   [/calculus|derivative|integral/i, "Calculus"],
   [/probability/i, "Probability"],
-  [/\bdensity\b|buoyancy/i, "Density"],
+  [/\bdensity\b|buoyancy/i, "Buoyancy"], // Density article has no lead image; search fell to probability-density boxplot
   [/photosynthesis/i, "Photosynthesis"],
   [/cellular respiration/i, "Cellular respiration"],
   [/water cycle/i, "Water cycle"],

@@ -14,7 +14,7 @@ import {
 // v5: deterministic, dedupes by topic, versioned
 const a = autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "guide" });
 assert.equal(a, autoImageUrl({ title: "The Water Cycle", subject: "Science", kind: "guide" }));
-assert.ok(a.startsWith("/api/cover-image?") && a.includes("v=6"), "v5 cover API URL");
+assert.ok(a.startsWith("/api/cover-image?") && a.includes("v=7"), "v5 cover API URL");
 assert.ok(isAutoImageUrl(a) && isCurrentAutoImageUrl(a));
 assert.notEqual(a, autoImageUrl({ title: "Photosynthesis", subject: "Science" }), "different topics differ");
 assert.ok(!a.includes("pollinations"), "no Pollinations in v5");
