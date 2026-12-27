@@ -359,6 +359,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "progress", label: "Progress", icon: TrendingUp, subheading: "Progress", section: "progress" },
       { key: "achievements", label: "Achievements", icon: Trophy, subheading: "Progress", section: "achievements" },
       { key: "whats-new", label: "What's New", icon: Sparkles, subheading: "Progress", href: "/whats-new" },
+      { key: "my-profile", label: "My Profile", icon: User, subheading: "Account", href: "/profile/me" },
       { key: "your-account", label: "Your Account", icon: User, subheading: "Account", accountSection: "account" },
       { key: "change-avatar", label: "Change avatar", icon: Smile, subheading: "Account", accountSection: "avatar" },
       { key: "plan-billing", label: "Plan & billing", icon: CreditCard, subheading: "Account", accountSection: "plan" },
