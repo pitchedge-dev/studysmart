@@ -83,6 +83,7 @@ export default function Friends({
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [dmRequest, setDmRequest] = useState<{ friendId: string; friendName: string; nonce: number } | null>(null);
   /** Wave 30 Job A — the sent request gets a LARGE, BOLD popup, not a
    *  small notice: the recipient's profile (avatar + name) so the
    *  modal can say who the request went to. null = no popup showing. */
@@ -870,6 +871,18 @@ export default function Friends({
                     ""
                   )}
                 </p>
+                {p && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDmRequest({ friendId: p.user_id, friendName: p.display_name ?? "Friend", nonce: Date.now() });
+                      document.getElementById("friends-chats")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                    className="btn-primary px-3 py-2 text-sm"
+                  >
+                    Message
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={async () => {
@@ -887,8 +900,9 @@ export default function Friends({
         </div>
       </div>
 
-      <div className="mt-6 border-t border-ink-100 pt-5">
+      <div id="friends-chats" className="mt-6 scroll-mt-20 border-t border-ink-100 pt-5">
         <GroupChats
+          dmRequest={dmRequest}
           user={user}
           friends={acceptedEntries}
           schoolOnly={

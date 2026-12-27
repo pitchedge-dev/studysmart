@@ -99,6 +99,8 @@ import { isEducationLevel } from "@/lib/videoHub";
 import { computeAchievementStats, useAchievements } from "@/lib/achievements";
 import Achievements from "@/components/Achievements";
 import { clearGuestBrainSaverOptIn, dueCount as dueCountOf, loadAllErrors } from "@/lib/review";
+import { listMyGroups } from "@/lib/groupChats";
+import { loadReads, totalUnreadGroups } from "@/lib/messaging";
 import {
   ALL_NAV_SECTIONS,
   isDropdownGroup,
@@ -1919,6 +1921,21 @@ export default function Home() {
   const [darkMode, setDarkMode] = useState(false);
   const [celebration, setCelebration] = useState<string | null>(null);
   const [dueCount, setDueCount] = useState(0);
+  // Wave 94: real unread-message count for the bell. Before this
+  // the bell badge showed review-due cards and new messages had
+  // no badge anywhere.
+  const [unreadChats, setUnreadChats] = useState(0);
+  useEffect(() => {
+    if (!user?.id) { setUnreadChats(0); return; }
+    let cancelled = false;
+    const load = async () => {
+      const [groups, reads] = await Promise.all([listMyGroups(user.id), loadReads(user.id)]);
+      if (!cancelled) setUnreadChats(totalUnreadGroups(groups, reads, user.id));
+    };
+    void load();
+    const t = setInterval(() => void load(), 20000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [user?.id, section]);
   const [tutorPrefill, setTutorPrefill] = useState<{
     message: string;
     key: number;
@@ -5674,7 +5691,7 @@ export default function Home() {
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{dueCount>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{dueCount}</span>}</button><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
+            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{(unreadChats+dueCount)>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadChats+dueCount}</span>}</button><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
             <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}

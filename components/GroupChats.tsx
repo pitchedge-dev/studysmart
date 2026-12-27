@@ -52,6 +52,14 @@ import {
   type GroupChatSummary,
 } from "@/lib/groupChats";
 import Avatar from "@/components/Avatar";
+import { getSupabase } from "@/lib/supabase";
+import {
+  REACTION_EMOJIS, filterBlockedMessages, loadBlockedIds, loadGroupReads,
+  loadReactions, loadReads, markGroupRead, reportMessage, setBlocked,
+  summaryHasUnread, tickState, toggleReaction,
+  type LastReadMap, type ReactionRow,
+} from "@/lib/messaging";
+import { shareMediaToGroup } from "@/lib/groupChats";
 import type { FriendEntry } from "./Friends";
 
 const POLL_MS = 5000;
@@ -73,12 +81,16 @@ export default function GroupChats({
   user,
   friends,
   schoolOnly = false,
+  dmRequest = null,
 }: {
   user: AppUser;
   friends: FriendEntry[];
   /** True when the caller is a school account: only same-school
    *  friends may be picked. */
   schoolOnly?: boolean;
+  /** Wave 94: "Message" tapped on a friend row — open (or create)
+   *  the 2-person DM with them. nonce makes repeat taps re-fire. */
+  dmRequest?: { friendId: string; friendName: string; nonce: number } | null;
 }) {
   const [summaries, setSummaries] = useState<GroupChatSummary[]>([]);
   const [senderProfiles, setSenderProfiles] = useState<Record<string, Profile>>({});
@@ -90,6 +102,16 @@ export default function GroupChats({
   // account that has groups. The empty state renders only after a
   // load completes with zero groups (groupChatsListState below).
   const [loading, setLoading] = useState(true);
+  const [reads, setReads] = useState<LastReadMap>({});
+  const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set());
+  const openSeqRef = useRef(0);
+  const [reactions, setReactions] = useState<ReactionRow[]>([]);
+  const [othersReads, setOthersReads] = useState<LastReadMap>({});
+  const [replyTo, setReplyTo] = useState<GroupChatMessageRow | null>(null);
+  const [typingName, setTypingName] = useState<string | null>(null);
+  const typingChannelRef = useRef<ReturnType<NonNullable<ReturnType<typeof getSupabase>>["channel"]> | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const [recording, setRecording] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   // Create-group form.
@@ -136,8 +158,12 @@ export default function GroupChats({
   async function refreshList() {
     setLoading(true);
     try {
-      const list = await listMyGroups(user.id);
+      const [list, loadedReads, loadedBlocked] = await Promise.all([
+        listMyGroups(user.id), loadReads(user.id), loadBlockedIds(user.id),
+      ]);
       setSummaries(list);
+      setReads(loadedReads);
+      setBlockedIds(loadedBlocked);
       const senderIds = [
         ...new Set(
           list
@@ -163,8 +189,53 @@ export default function GroupChats({
 
   useEffect(() => {
     refreshList();
+    // Wave 94: the list used to load once — new messages were
+    // invisible until Friends was reopened. Poll the list and
+    // subscribe to realtime inserts (polling is the fallback when
+    // realtime is unavailable / migration 0108 not applied).
+    const t = setInterval(() => { if (!openId) void refreshList(); }, 15000);
+    const sb = getSupabase();
+    const channel = sb
+      ? sb.channel(`group-messages:${user.id}`)
+          .on("postgres_changes",
+            { event: "INSERT", schema: "public", table: "group_chat_messages" },
+            () => { void refreshList(); void pollMessages(); })
+          .subscribe()
+      : null;
+    return () => {
+      clearInterval(t);
+      if (sb && channel) void sb.removeChannel(channel);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user.id]);
+
+  // Wave 94: DM request from a friend row.
+  useEffect(() => {
+    if (!dmRequest) return;
+    void (async () => {
+      if (blockedIds.has(dmRequest.friendId)) {
+        setNotice("You blocked this person. Unblock them to message again.");
+        return;
+      }
+      const list = await listMyGroups(user.id);
+      setSummaries(list);
+      const existing = list.find(
+        (x) => x.memberIds.length === 2 && x.memberIds.includes(dmRequest.friendId)
+      );
+      if (existing) { void openChat(existing); return; }
+      const res = await createGroup({
+        creatorId: user.id, name: dmRequest.friendName,
+        memberIds: [dmRequest.friendId],
+      });
+      if (!res.ok || !res.groupId) {
+        setNotice(res.message ?? "Could not open that chat. Try again.");
+        return;
+      }
+      const created = (await listMyGroups(user.id)).find((x) => x.group.id === res.groupId);
+      if (created) void openChat(created);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dmRequest?.nonce]);
 
   function profileOf(userId: string): Profile | null {
     return (
@@ -180,6 +251,7 @@ export default function GroupChats({
   }
 
   async function openChat(summary: GroupChatSummary) {
+    const seq = ++openSeqRef.current;
     setOpenId(summary.group.id);
     setMessages([]);
     setMembers([]);
@@ -195,10 +267,15 @@ export default function GroupChats({
       getGroupMembers(summary.group.id),
       listGroupMessages(summary.group.id),
     ]);
+    if (openSeqRef.current !== seq) return; // switched chats mid-load
     setMembers(mem);
     setMemberIds(mem.map((m) => m.user_id));
     setMessages(msgs);
     setChatLoading(false);
+    const last = msgs[msgs.length - 1];
+    if (last) setReads(await markGroupRead(user.id, summary.group.id, last.created_at));
+    setReactions(await loadReactions(msgs.map((m) => m.id)));
+    setOthersReads(await loadGroupReads(summary.group.id, user.id));
   }
 
   function closeChat() {
@@ -219,7 +296,11 @@ export default function GroupChats({
       openId,
       last ? last.created_at : undefined
     );
-    if (incoming.length > 0) setMessages((prev) => mergeMessages(prev, incoming));
+    if (incoming.length > 0) {
+      setMessages((prev) => mergeMessages(prev, incoming));
+      const last = incoming[incoming.length - 1];
+      if (last) setReads(await markGroupRead(user.id, openId, last.created_at));
+    }
   }
 
   useEffect(() => {
@@ -228,6 +309,23 @@ export default function GroupChats({
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, messages.length]);
+
+  // Typing indicator via realtime broadcast (no DB rows).
+  useEffect(() => {
+    if (!openId) return;
+    const sb = getSupabase();
+    if (!sb) return;
+    const ch = sb.channel(`typing:${openId}`, { config: { broadcast: { self: false } } });
+    ch.on("broadcast", { event: "typing" }, ({ payload }) => {
+      const name = (payload as { name?: string })?.name;
+      if (name) {
+        setTypingName(name);
+        window.setTimeout(() => setTypingName(null), 3000);
+      }
+    }).subscribe();
+    typingChannelRef.current = ch;
+    return () => { typingChannelRef.current = null; void sb.removeChannel(ch); };
+  }, [openId]);
 
   async function refreshChat() {
     if (!openId) return;
@@ -320,6 +418,7 @@ export default function GroupChats({
       groupId: openId,
       senderId: user.id,
       content: draft,
+      replyToId: replyTo?.id ?? null,
     });
     setSending(false);
     if (!res.ok) {
@@ -327,6 +426,7 @@ export default function GroupChats({
       return;
     }
     setDraft("");
+    setReplyTo(null);
     await pollMessages();
   }
 
@@ -730,7 +830,7 @@ export default function GroupChats({
               No messages yet — say hi to your group.
             </p>
           ) : (
-            messages.map((m) => {
+            filterBlockedMessages(messages, blockedIds, user.id).map((m) => {
               const mine = m.sender_id === user.id;
               const snap = m.guide_snapshot ?? {};
               const isGame = snap.kind === "game";
@@ -741,16 +841,52 @@ export default function GroupChats({
               return (
                 <div
                   key={m.id}
-                  className={`max-w-[85%] rounded-2xl border p-3 shadow-sm ${
+                  className={`max-w-[85%] rounded-3xl p-3 shadow-sm ${
                     mine
-                      ? "self-end border-brand-100 bg-brand-50"
-                      : "self-start border-ink-100 bg-white"
+                      ? "self-end rounded-br-md bg-brand-600 text-white"
+                      : "self-start rounded-bl-md border border-ink-100 bg-white"
                   }`}
                 >
-                  <p className="text-xs font-semibold text-ink-400">
+                  <p className={`text-xs font-semibold ${mine ? "text-white/80" : "text-ink-400"}`}>
                     {displayNameOf(m.sender_id)} · {messageTime(m.created_at)}
+                    {mine && (
+                      <span aria-label={tickState(m, othersReads, user.id) === "read" ? "Read" : "Sent"}
+                        className={tickState(m, othersReads, user.id) === "read" ? "font-extrabold text-accent-200" : "text-white/70"}>
+                        {" "}{tickState(m, othersReads, user.id) === "read" ? "✓✓" : "✓"}
+                      </span>
+                    )}
+                    {!mine && (
+                      <>
+                        {" · "}
+                        <button type="button" className="underline hover:text-rose-600"
+                          onClick={async () => {
+                            const r = await reportMessage({ reporterId: user.id, messageId: m.id, groupId: m.group_id, reportedUserId: m.sender_id, reason: "Reported from chat" });
+                            setNotice(r.ok ? "Reported — thank you. A grown-up can review it." : (r.message ?? "Could not report."));
+                          }}>Report</button>
+                        {" · "}
+                        <button type="button" className="underline hover:text-rose-600"
+                          onClick={async () => {
+                            const r = await setBlocked(user.id, m.sender_id, true);
+                            if (r.ok) { setBlockedIds((prev) => new Set(prev).add(m.sender_id)); setNotice(`Blocked ${displayNameOf(m.sender_id)} — their messages are hidden for you.`); }
+                            else setNotice(r.message ?? "Could not block.");
+                          }}>Block</button>
+                      </>
+                    )}
                   </p>
-                  {m.message_type === "guide" ? (
+                  {m.reply_to_id && (() => {
+                    const quoted = messages.find((x) => x.id === m.reply_to_id);
+                    return quoted ? (
+                      <p className={`mt-1 rounded-lg px-2 py-1 text-xs ${mine ? "bg-white/20 text-white/90" : "bg-brand-50 text-ink-600"}`}>
+                        ↩ {displayNameOf(quoted.sender_id)}: {quoted.message_type === "guide" ? "Shared item" : quoted.content.slice(0, 80)}
+                      </p>
+                    ) : null;
+                  })()}
+                  {snap.kind === "photo" && typeof snap.dataUrl === "string" ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={snap.dataUrl} alt="Shared photo" className="mt-1 max-h-64 rounded-2xl" />
+                  ) : snap.kind === "voice" && typeof snap.dataUrl === "string" ? (
+                    <audio controls src={snap.dataUrl} className="mt-1 max-w-full" aria-label="Voice note" />
+                  ) : m.message_type === "guide" ? (
                     <div className="mt-1">
                       <p className="flex items-center gap-1.5 text-sm font-bold text-ink-900">
                         <BookOpen className="h-4 w-4 text-brand-600" />
@@ -794,10 +930,30 @@ export default function GroupChats({
                       </div>
                     </div>
                   ) : (
-                    <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-900">
+                    <p className={`mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed ${mine ? "text-white" : "text-ink-900"}`}>
                       {m.content}
                     </p>
                   )}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                    {REACTION_EMOJIS.map((emoji) => {
+                      const rows = reactions.filter((r) => r.message_id === m.id && r.emoji === emoji);
+                      const active = rows.some((r) => r.user_id === user.id);
+                      return (
+                        <button key={emoji} type="button" aria-label={`React ${emoji}`}
+                          onClick={async () => {
+                            if (await toggleReaction({ messageId: m.id, userId: user.id, emoji, active }))
+                              setReactions(await loadReactions(messages.map((x) => x.id)));
+                          }}
+                          className={`rounded-full px-1.5 py-0.5 text-xs ${active ? "bg-accent-100 ring-1 ring-accent-400" : mine ? "bg-white/20" : "bg-ink-50"} ${rows.length === 0 ? "opacity-60 hover:opacity-100" : "font-bold"}`}>
+                          {emoji}{rows.length > 0 ? ` ${rows.length}` : ""}
+                        </button>
+                      );
+                    })}
+                    <button type="button" onClick={() => setReplyTo(m)}
+                      className={`rounded-full px-2 py-0.5 text-xs font-bold ${mine ? "bg-white/20 text-white" : "bg-brand-50 text-brand-700"}`}>
+                      Reply
+                    </button>
+                  </div>
                 </div>
               );
             })
@@ -862,6 +1018,17 @@ export default function GroupChats({
           )}
         </div>
 
+        {typingName && (
+          <p className="mt-2 text-xs font-semibold text-ink-400" aria-live="polite">
+            {typingName} is typing…
+          </p>
+        )}
+        {replyTo && (
+          <p className="mt-2 flex items-center justify-between rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800">
+            Replying to {displayNameOf(replyTo.sender_id)}: {replyTo.content.slice(0, 60) || "shared item"}
+            <button type="button" aria-label="Cancel reply" onClick={() => setReplyTo(null)} className="font-extrabold">✕</button>
+          </p>
+        )}
         <form
           className="mt-3 flex gap-2"
           onSubmit={(e) => {
@@ -871,12 +1038,73 @@ export default function GroupChats({
         >
           <input
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              void typingChannelRef.current?.send({
+                type: "broadcast", event: "typing",
+                payload: { name: displayNameOf(user.id) === "You" ? "Someone" : displayNameOf(user.id) },
+              });
+            }}
             maxLength={1000}
             placeholder="Message your group…"
             aria-label="Message your group"
             className="input flex-1"
           />
+          <label className="btn-ghost cursor-pointer px-3" aria-label="Attach a photo">
+            📷
+            <input type="file" accept="image/*" className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file || !openId) return;
+                const url = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = async () => {
+                  const scale = Math.min(1, 900 / Math.max(img.width, img.height));
+                  const canvas = document.createElement("canvas");
+                  canvas.width = Math.round(img.width * scale);
+                  canvas.height = Math.round(img.height * scale);
+                  canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+                  URL.revokeObjectURL(url);
+                  const res = await shareMediaToGroup({ groupId: openId, senderId: user.id, kind: "photo", dataUrl: canvas.toDataURL("image/jpeg", 0.72) });
+                  if (!res.ok) setNotice(res.message ?? "Could not send that photo.");
+                  else await pollMessages();
+                };
+                img.src = url;
+              }} />
+          </label>
+          <button type="button" aria-label={recording ? "Stop voice note" : "Record voice note"}
+            className={`btn-ghost px-3 ${recording ? "bg-rose-100 text-rose-700" : ""}`}
+            onClick={async () => {
+              if (recording) { recorderRef.current?.stop(); return; }
+              if (!openId) return;
+              try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                const rec = new MediaRecorder(stream);
+                const chunks: Blob[] = [];
+                rec.ondataavailable = (ev) => chunks.push(ev.data);
+                rec.onstop = async () => {
+                  setRecording(false);
+                  stream.getTracks().forEach((t) => t.stop());
+                  const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+                  const reader = new FileReader();
+                  reader.onload = async () => {
+                    const res = await shareMediaToGroup({ groupId: openId, senderId: user.id, kind: "voice", dataUrl: String(reader.result) });
+                    if (!res.ok) setNotice(res.message ?? "Could not send that voice note.");
+                    else await pollMessages();
+                  };
+                  reader.readAsDataURL(blob);
+                };
+                recorderRef.current = rec;
+                rec.start();
+                setRecording(true);
+                window.setTimeout(() => { if (rec.state === "recording") rec.stop(); }, 30000);
+              } catch {
+                setNotice("Microphone blocked — allow it in your browser to send a voice note.");
+              }
+            }}>
+            {recording ? "⏹" : "🎙️"}
+          </button>
           <button
             type="submit"
             disabled={sending || !draft.trim()}
@@ -946,7 +1174,9 @@ export default function GroupChats({
                 aria-hidden
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-extrabold text-brand-700"
               >
-                <Users className="h-4 w-4" />
+                {s.memberCount === 2
+                  ? (displayNameOf(s.memberIds.find((id) => id !== user.id) ?? "").slice(0, 1) || "?")
+                  : <Users className="h-4 w-4" />}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-bold text-ink-900">
@@ -963,6 +1193,11 @@ export default function GroupChats({
                   )}
                 </span>
               </span>
+              {summaryHasUnread(s, reads, user.id) && (
+                <span aria-label="Unread messages" className="shrink-0 rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                  New
+                </span>
+              )}
               {s.lastMessage && (
                 <span className="shrink-0 text-xs font-medium text-ink-400">
                   {messageTime(s.lastMessage.created_at)}

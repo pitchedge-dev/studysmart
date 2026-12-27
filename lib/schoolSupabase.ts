@@ -643,6 +643,24 @@ export function unansweredSchoolQuestions(
   return questions.filter((q) => !q.answer);
 }
 
+/** Wave 94: the student's own questions + teacher answers.
+ *  Before this, answers were written in the Teacher Portal but no
+ *  student surface ever read them back — replies vanished. */
+export async function listMyTeacherQuestions(
+  studentId: string
+): Promise<SchoolQuestion[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  const { data, error } = await sb
+    .from("school_questions")
+    .select("*")
+    .eq("student_id", studentId)
+    .order("created_at", { ascending: false })
+    .limit(20);
+  if (error || !data) return [];
+  return data as SchoolQuestion[];
+}
+
 export async function answerQuestion(
   questionId: string,
   teacherId: string,
