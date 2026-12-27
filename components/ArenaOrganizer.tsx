@@ -87,7 +87,7 @@ const GROUPS: Array<{ level: string; title: string; cards: ModeCard[] }> = [
     level: "Multiplayer",
     title: "Friends & class — play together",
     cards: [
-      { id: "two-player", name: "2 Player Local", how: "Two players, one device, alternating turns on the same questions.", depth: "Freeze power-ups and a final-round wager", gradient: "from-blue-500 to-indigo-600", icon: <Users className="h-5 w-5" /> },
+      { id: "two-player", name: "2 Players — Pass & Play", how: "Two players, ONE device: Player 1 answers, pass it to Player 2, alternate every question. Highest score wins.", depth: "Freeze power-ups, final-round wager, sudden-death tiebreak", gradient: "from-blue-500 to-indigo-600", icon: <Users className="h-5 w-5" /> },
       { id: "multiplayer", name: "Live Room", how: "Host a room, share the battle code or QR — everyone joins and plays the same game live.", depth: "Same questions, same answer choices, same order on every screen", gradient: "from-cyan-500 to-blue-700", icon: <Users className="h-5 w-5" /> },
       { id: "bounty", name: "Bounty Hunter", how: "The top scorer holds a bounty — beat them next round to steal it.", depth: "Double bonus points for taking the bounty down", gradient: "from-yellow-500 to-amber-700", icon: <Coins className="h-5 w-5" /> },
       { id: "relay", name: "Co-Op Relay", how: "One team, one shared score — pass the device to whoever's turn it is.", depth: "Team streaks; nobody can carry alone", gradient: "from-green-500 to-teal-700", icon: <Users className="h-5 w-5" /> },

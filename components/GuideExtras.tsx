@@ -315,10 +315,8 @@ export default function GuideExtras({
     return () => window.removeEventListener("studysmart:brain-dump-saved", reload);
   }, [storagePrefix]);
 
-  /* --- ELI5 ↔ Honors/AP slider --- */
-  const level = "honors" as const;
-  const [leveledText, setLeveledText] = useState<string | null>(null);
-  const relevel = useExtra();
+  /* Wave 85: ELI5 ↔ Professor slider lives at the guide top
+     (components/RelevelSlider.tsx) — one implementation only. */
 
   /* --- Highlighting + sticky notes --- */
   const HIGHLIGHT_COLORS = ["#fde68a", "#bfdbfe", "#bbf7d0", "#fecaca", "#e9d5ff"];
@@ -481,34 +479,6 @@ export default function GuideExtras({
             </ol>
           </div>
         </div>
-      )}
-
-      {/* ELI5 ↔ Honors/AP slider — hidden while Study Mode blocks reading simplifiers. */}
-      {studyModeLocks?.blockRelevel ? (
-        <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800">
-          Reading-level simplifiers are blocked during Study Mode.
-        </p>
-      ) : (
-      <Section title={labels.readingLevel} icon={<Sparkles className="h-4 w-4" />} defaultOpen={false}>
-        <p className="text-ink-600">Permanent 1.2× above-test depth — no simplified or watered-down version.</p>
-        <button
-          type="button"
-          className="btn-primary btn-sm mt-3"
-          disabled={relevel.loading}
-          onClick={async () => {
-            const data = await relevel.run<{ text: string }>("relevel", { text: result.studyGuide, level, ageTier: tier });
-            if (data) setLeveledText(data.text);
-          }}
-        >
-          {relevel.loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Re-levelling…</> : "Deepen to 1.2× above-test"}
-        </button>
-        {relevel.error && <p className="mt-2 font-medium text-red-600">{relevel.error}</p>}
-        {leveledText && (
-          <div className="mt-3 max-h-96 overflow-y-auto whitespace-pre-wrap rounded-xl bg-ink-50 p-3 text-sm leading-relaxed dark:bg-ink-800">
-            {leveledText}
-          </div>
-        )}
-      </Section>
       )}
 
       {/* Highlighting + sticky notes + key-term blur */}

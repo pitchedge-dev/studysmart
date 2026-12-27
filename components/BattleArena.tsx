@@ -80,6 +80,7 @@ import ShareResultCard from "./ShareResultCard";
 import { TournamentBracket, WeekendCup } from "./ArenaExtras";
 import { findSchoolByEmail } from "@/lib/schoolSupabase";
 import { playArenaSound } from "@/lib/arenaSound";
+import { isPassAndPlay, livesApply, passPrompt } from "@/lib/passAndPlay";
 import { resolveBlitzPlayMode } from "@/lib/blitz";
 import type { ArenaSetup } from "@/lib/navGroups";
 import { authedFetch } from "@/lib/authedFetch";
@@ -2995,7 +2996,7 @@ export default function BattleArena({
     setPlayerStats((prev) =>
       prev.map((s, i) => (i === turn ? { ...s, answered: s.answered + 1 } : s))
     );
-    setLives((prev) => Math.max(0, prev - 1));
+    if (livesApply(mode)) setLives((prev) => Math.max(0, prev - 1)); // Wave 85: shared lives never cut a pass-and-play game short
     playArenaSound("wrong", muted);
     // A time-out is a wrong answer for the wager (the final answer
     // was not correct) and for the boss (the boss hits the player).
@@ -3150,7 +3151,7 @@ export default function BattleArena({
           i === turn ? { ...s, answered: s.answered + 1 } : s
         )
       );
-      setLives((prev) => Math.max(0, prev - 1));
+      if (livesApply(mode)) setLives((prev) => Math.max(0, prev - 1)); // Wave 85: shared lives never cut a pass-and-play game short
       playArenaSound("wrong", muted);
     }
   }
@@ -3434,7 +3435,7 @@ export default function BattleArena({
           i === turn ? { ...s, answered: s.answered + 1 } : s
         )
       );
-      setLives((prev) => Math.max(0, prev - 1));
+      if (livesApply(mode)) setLives((prev) => Math.max(0, prev - 1)); // Wave 85: shared lives never cut a pass-and-play game short
       playArenaSound("wrong", muted);
     }
   }
@@ -4091,9 +4092,14 @@ export default function BattleArena({
                       : "bg-ink-100 text-ink-700 hover:bg-ink-200"
                   }`}
                 >
-                  <Users className="h-4 w-4" /> {m}
+                  <Users className="h-4 w-4" /> {m === "2 Player Local" ? "2 Players · Pass & Play" : m}
                 </button>
               )
+            )}
+            {isPassAndPlay(mode) && (
+              <p className="w-full rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900 dark:bg-blue-950/40 dark:text-blue-100">
+                👥 Pass &amp; Play: Player 1 answers first, then pass this device to Player 2 — you alternate every question on the same game. Both of you get every round; highest score wins (tie = sudden death).
+              </p>
             )}
             {/* Choose your game mode (Wave 15, Job 2) — the PRIMARY
                 path and step 2 of the 3-step flow: the AI dreams up
@@ -5615,7 +5621,9 @@ export default function BattleArena({
                           : "See Results"
                         : relayActive && relayNextName
                           ? `Next — ${relayNextName}'s turn`
-                          : "Next Question"}
+                          : playerCount > 1
+                            ? passPrompt(turn, playerCount)
+                            : "Next Question"}
                     </button>
                     {selected !== "__timeout__" && !sameAnswer(selected, question.correctAnswer) && (
                       <button
