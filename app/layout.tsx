@@ -10,6 +10,7 @@ import { ogImageUrl } from "@/lib/og";
 import SpotlightTour from "@/components/SpotlightTour";
 import AnnouncementBar from "@/components/AnnouncementBar";
 import SiteFooter from "@/components/SiteFooter";
+import { OfflineHost } from "@/components/OfflineGuides";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -55,7 +56,7 @@ export default function RootLayout({
         <AnnouncementBar />
         <FounderPreviewProvider>{children}</FounderPreviewProvider>
         <SiteFooter />
-        <GlobalUx /><SpotlightTour /><FounderPreviewBar />
+        <OfflineHost /><GlobalUx /><SpotlightTour /><FounderPreviewBar />
         <Analytics />
         <SpeedInsights />
       </body>
