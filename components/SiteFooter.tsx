@@ -19,6 +19,7 @@ const COLUMNS: { heading: string; links: { label: string; href: string }[] }[] =
       { label: "Talk to the Founder", href: "/founder#note" },
       { label: "Our Story", href: "/about" },
       { label: "What's New", href: "/whats-new" },
+      { label: "Help Center", href: "/help-center" },
     ],
   },
   {
