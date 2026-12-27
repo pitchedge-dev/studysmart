@@ -94,6 +94,7 @@ import GivenResources from "./GivenResources";
 import GuideSources from "./GuideSources";
 import GuideFeedbackSection from "./GuideFeedbackSection";
 import GuideExtras from "./GuideExtras";
+import RelevelSlider from "./RelevelSlider";
 import { weakConcepts } from "@/lib/errorTracking";
 import type { ResolvedGuideVideos } from "@/lib/guideSources";
 import type { GivenResource } from "@/lib/guideSchema";
@@ -1479,6 +1480,9 @@ export default function GuideView({
           progress={scrollProgress}
           onNavigate={scrollToId}
         />
+      </div>
+      <div className="mt-4">
+        <RelevelSlider studyGuide={result.studyGuide} ageTier={ageTier} blocked={studyModeLocks?.blockRelevel} />
       </div>
 
       {/* Send to a friend — one tap per friend (owner only, saved guide). */}

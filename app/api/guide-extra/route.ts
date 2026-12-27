@@ -1,4 +1,5 @@
 import { INTENSITY_PROMPT } from "@/lib/intensity";
+import { normalizeRelevelLevel, relevelPrompt } from "@/lib/relevel";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -91,7 +92,9 @@ function systemFor(kind: string, body: Record<string, unknown>, tier: AgeTierId)
   const base = `${tierNote}\n\nYou help a student learn. Never invent facts beyond the supplied material. `;
   switch (kind) {
     case "relevel": {
-      const level = "1.2x above-test Honors/AP depth (precise academic language, edge cases, causal mechanisms) — never simplified or watered down";
+      // Wave 85: slider level arrives in the body (eli5|grade|
+      // professor); unknown/absent keeps the old professor deepen.
+      const level = relevelPrompt(normalizeRelevelLevel(body.level));
       // BUG FIX (Batch 4, chunk 8): the source text never reached the
       // model — GuideExtras sends it as `text`, but this case read
       // only `guideText` (empty for relevel calls), so the model was
