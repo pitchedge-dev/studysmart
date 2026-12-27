@@ -8,6 +8,11 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabase, type Profile } from "@/lib/supabase";
+import {
+  filterVisibleToViewer,
+  isTestProfile,
+  isTestUsername,
+} from "@/lib/testAccounts";
 
 const SAFE_PROFILE_COLUMNS =
   "user_id, username, display_name, avatar_choice, created_at";
@@ -15,6 +20,28 @@ const SAFE_PROFILE_COLUMNS =
 /** Escape LIKE wildcards so a search term is matched literally. */
 function escapeLike(value: string): string {
   return value.replace(/[%_\\]/g, (ch) => `\\${ch}`);
+}
+
+/** Wave 101: is the signed-in viewer a test account? Username
+ *  pattern fallback works pre-migration 0111. Signed-out = real. */
+async function viewerIsTestAccount(
+  sb: NonNullable<ReturnType<typeof getSupabase>>
+): Promise<boolean> {
+  try {
+    const { data } = await sb.auth.getUser();
+    const uid = data.user?.id;
+    if (!uid) return false;
+    const { data: row } = await sb
+      .from("profiles")
+      .select("username")
+      .eq("user_id", uid)
+      .maybeSingle();
+    return isTestUsername(
+      (row as { username?: string } | null)?.username
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -74,17 +101,24 @@ export async function searchProfilesByUsername(
         return [];
       }
       const excluded = new Set(excludeIds);
-      return ((retry.data as Profile[]) ?? [])
-        .filter((p) => !excluded.has(p.user_id))
-        .slice(0, limit);
+      return filterVisibleToViewer(
+        ((retry.data as Profile[]) ?? []).filter(
+          (p) => !excluded.has(p.user_id)
+        ),
+        await viewerIsTestAccount(sb)
+      ).slice(0, limit);
     }
     console.error("[friends] username search failed:", error.message);
     return [];
   }
   const excluded = new Set(excludeIds);
-  return ((data as Profile[]) ?? [])
-    .filter((p) => !excluded.has(p.user_id))
-    .slice(0, limit);
+  // Wave 101: test accounts are invisible across the boundary —
+  // a real student searching "test" never sees test101, and a test
+  // account searching never sees real students.
+  return filterVisibleToViewer(
+    ((data as Profile[]) ?? []).filter((p) => !excluded.has(p.user_id)),
+    await viewerIsTestAccount(sb)
+  ).slice(0, limit);
 }
 
 // ---------------------------------------------------------------------------
@@ -303,10 +337,24 @@ export async function checkFriendshipAllowed(
   addresseeId: string,
   client: SupabaseClient
 ): Promise<{ allowed: boolean }> {
-  const [requesterSchools, addresseeSchools] = await Promise.all([
+  const [requesterSchools, addresseeSchools, flags] = await Promise.all([
     listApprovedSchoolIdsForUser(requesterId, client),
     listApprovedSchoolIdsForUser(addresseeId, client),
+    client
+      .from("profiles")
+      .select("user_id, username")
+      .in("user_id", [requesterId, addresseeId]),
   ]);
+  // Wave 101: real <-> test friend requests are blocked server-side
+  // (send + accept both come through here); test <-> test still works.
+  const rows = (flags.data ?? []) as Array<{
+    user_id: string;
+    username?: string | null;
+  }>;
+  const byId = new Map(rows.map((r) => [r.user_id, r]));
+  const requesterIsTest = isTestProfile(byId.get(requesterId));
+  const addresseeIsTest = isTestProfile(byId.get(addresseeId));
+  if (requesterIsTest !== addresseeIsTest) return { allowed: false };
   return { allowed: canFriend(requesterSchools, addresseeSchools) };
 }
 
