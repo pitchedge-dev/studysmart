@@ -13,6 +13,7 @@ export type FriendsPanelId =
   | "friends-people"
   | "friends-squads"
   | "friends-quests"
+  | "friends-leaderboard"
   | "friends-invite";
 
 export type FriendsPanel = {
@@ -36,6 +37,11 @@ export const FRIENDS_PANELS: FriendsPanel[] = [
     id: "friends-quests",
     label: "Quests & challenges",
     blurb: "Daily quests with friends and multiplayer Arena challenges.",
+  },
+  {
+    id: "friends-leaderboard",
+    label: "Leaderboard",
+    blurb: "Opt-in class leaderboard — this week's XP, resets Monday.",
   },
   {
     id: "friends-invite",
