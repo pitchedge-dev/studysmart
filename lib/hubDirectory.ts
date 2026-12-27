@@ -13,7 +13,7 @@ export type HubGroup={id:string;label:string;blurb:string;items:HubItem[]};
  * lib/iaCatalogue.test.ts pins catalogue ↔ nav completeness.
  */
 export const HUB_GROUPS:HubGroup[]=[
-{id:"learn",label:"Study Guides & Notes",blurb:"Make guides from your notes, flashcards & review",items:[
+{id:"learn",label:"Study Guides",blurb:"Guides, flashcards & review",items:[
 {label:"Make a Study Guide",desc:"Notes or a topic become a full study guide with a final test",section:"generate",anchor:"study-input",keywords:"create generate guide notes topic study hub"},
 {label:"Memorization Mode",desc:"Guide built for actually remembering it, recall-first",section:"generate",anchor:"memorize-guide",keywords:"memorize memorization remember recall"},
 {label:"Your Study Guides",desc:"Saved guides and your Class Binder, all in one place",section:"my-guides",keywords:"saved binder library my guides"},
@@ -27,7 +27,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Lab Simulator",desc:"Virtual science labs you can run in the browser",section:"generate",anchor:"lab-simulator",keywords:"lab science simulation experiment"},
 {label:"Mega-Merge",desc:"Combine several guides into one master guide",section:"generate",anchor:"mega-merge",keywords:"merge combine guides"},
 {label:"Bookmarklet",desc:"Save any web page straight into StudySMART",section:"generate",anchor:"bookmarklet",keywords:"bookmarklet import save page"}]},
-{id:"practice",label:"Tests & Battle Arena",blurb:"Practice tests, worksheets & quiz battles",items:[
+{id:"practice",label:"Battle Arena",blurb:"Quiz battles, tests & worksheets",items:[
 {label:"Tests or Battle Arena — start here",desc:"Choose a practice test or a Battle Arena game",section:"practice",keywords:"practice choose study guides battle arena start"},
 {label:"Battle Arena",desc:"Quiz battles, boss fights, coins and a shop",section:"arena",keywords:"arena game battle quiz multiplayer coins gimkit"},
 {label:"Co-Op Relay",desc:"Team relay battles in Battle Arena",section:"arena",keywords:"arena coop relay team multiplayer"},
@@ -40,12 +40,10 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Practice Worksheets",desc:"Printable worksheets with answer keys",section:"generate",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
 {label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"generate",anchor:"brain-dump",keywords:"brain dump recall timer"},
 {label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"generate",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
-{label:"Focus Timer",desc:"Pomodoro focus sessions with your pet nearby",section:"generate",anchor:"focus-timer",keywords:"timer pomodoro focus"},
-{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"}]},
-{id:"help",label:"Study Tools",blurb:"AI Tutor, Calculator, My Pet & homework helpers",items:[
+{label:"Focus Timer",desc:"Pomodoro focus sessions with your pet nearby",section:"generate",anchor:"focus-timer",keywords:"timer pomodoro focus"}]},
+{id:"help",label:"Homework",blurb:"AI Tutor, Calculator & homework helpers",items:[
 {label:"AI Tutor",desc:"Talk it through on AI Video or type in AI Text — hints first, never just the answer",section:"homework",keywords:"homework tutor ai video text help ask question assistant"},
 {label:"Calculator",desc:"Graphing and scientific calculator, opens anywhere",href:"/?action=open-calculator",keywords:"calculator graph math scientific desmos"},
-{label:"My Pet",desc:"Your study pet — egg, 3D habitat, streaks and outfits; it never dies",section:"pet",keywords:"pet mascot habitat animal egg streak 3d"},
 {label:"Roast My Essay",desc:"Honest, funny feedback on your draft",href:"/?section=homework&tool=roast-essay",keywords:"essay roast writing feedback"},
 {label:"Thesis Outliner",desc:"Turn a rough idea into a thesis and outline",href:"/?section=homework&tool=thesis",keywords:"thesis outline essay structure"},
 {label:"Citation Builder",desc:"Correct citations without the headache",href:"/?section=homework&tool=citation",keywords:"citation bibliography mla apa"},
@@ -57,7 +55,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Unit Converter",desc:"Convert units without the arithmetic slips",href:"/?section=homework&tool=unit-conversion",keywords:"unit converter convert measurement"},
 {label:"Roleplay Café",desc:"Practise a language by chatting in character",href:"/?section=homework&tool=roleplay",keywords:"language roleplay spanish french speaking"},
 {label:"Lab Graph Builder",desc:"Graph lab results properly for science reports",href:"/?section=homework&tool=lab-graph",keywords:"lab graph science report chart"}]},
-{id:"create",label:"Make Music & Videos",blurb:"Music Studio practice & your own explainer videos",items:[
+{id:"create",label:"Studios",blurb:"Music & video studios",items:[
 {label:"Music Studio",desc:"Practice for your instrument and level — tuner, scales, duets",section:"music",keywords:"music tuner instrument practice violin piano flute"},
 {label:"Smart Tuner",desc:"Tune your instrument with your microphone",section:"music",anchor:"music-tuner",keywords:"tuner tune pitch microphone"},
 {label:"Sight-Reading Challenge",desc:"Read new music against the clock",section:"music",anchor:"music-sight-reading",keywords:"sight reading sheet music challenge"},
@@ -65,21 +63,26 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Tricky Measure Loop",desc:"Loop the hard bars until they are easy",section:"music",anchor:"music-tricky-loop",keywords:"tricky measure loop practice music"},
 {label:"Duet Accompaniment",desc:"Play along with an accompaniment track",section:"music",anchor:"music-duet",keywords:"duet accompaniment play along music"},
 {label:"Video Studio",desc:"Make your own explainer videos",section:"video-studio",keywords:"video create explainer make"}]},
-{id:"friends",label:"Friends & Messages",blurb:"Friends, squads, chats, quests & invites",items:[
-{label:"Friends & Messages",desc:"Your friends, squads, group chats and challenges",section:"friends",keywords:"friends pact social squads chat"},
+{id:"friends",label:"Friends",blurb:"Friends, chats & squads",items:[
+{label:"My Friends",desc:"Your friends, squads, group chats and challenges",section:"friends",keywords:"friends pact social squads chat"},
 {label:"Study Buddy & Pacts",desc:"A daily goal you keep with a friend",section:"generate",anchor:"study-buddy",keywords:"buddy pact accountability daily goal"},
 {label:"Squads & Pact",desc:"Study squads and your daily pact with a friend",section:"friends",anchor:"friends-squads",keywords:"squads pact accountability daily goal"},
 {label:"Messages",desc:"Group chats with your accepted friends",section:"friends",anchor:"friends-messages",keywords:"messages chat group friends"},
-{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"},
 {label:"Class Leaderboard",desc:"Opt-in leaderboard for your class",section:"friends",anchor:"friends-leaderboard",keywords:"leaderboard class ranking opt in"},
+{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"},
 {label:"Invite a Friend",desc:"You both get a free Scholar week",section:"friends",anchor:"friends-invite",keywords:"invite referral friend scholar week"}]},
-{id:"tasks",label:"My Plan & Tasks",blurb:"Your Path plan, teacher tasks & school",items:[
+{id:"pet",label:"My Pet",blurb:"Your pet, its home & store",items:[
+{label:"My Pet",desc:"Your study pet — egg, 3D habitat, streaks and outfits; it never dies",section:"pet",keywords:"pet mascot habitat animal egg streak 3d"}]},
+{id:"tasks",label:"My Plan",blurb:"Your plan & tasks",items:[
 {label:"My Tasks",desc:"Your Path plan, plus teacher work for school accounts",section:"tasks",keywords:"tasks assignments homework due teacher path"},
 {label:"My Classroom",desc:"Teacher tasks, messages and study squads",section:"tasks",anchor:"classroom",keywords:"classroom teacher tasks squads school assignments"},
+{label:"Exam Countdown",desc:"Day-by-day plan to your test date",section:"generate",anchor:"exam-countdown",keywords:"exam countdown test date plan"},
 {label:"Your Path",desc:"Map of what you have mastered and what to fix next",section:"generate",anchor:"your-path",keywords:"path progress mastered weak topics map"},
 {label:"Teacher Demo (60 seconds)",desc:"60-second tour for teachers, no sign-up",href:"/demo",keywords:"teacher demo tour school try"},
 {label:"For Schools — school plans & pilot",desc:"StudySMART for whole schools and districts",href:"/schools",keywords:"schools pricing pilot district teachers"}]},
-{id:"you",label:"My Profile & Account",blurb:"Progress, achievements, plan & settings",items:[
+{id:"you",label:"Profile",blurb:"Progress, badges & settings",items:[
+{label:"My Profile",desc:"Your public profile, followers and badges",href:"/profile/me",keywords:"profile followers badges public"},
+{label:"Help Center",desc:"Answers, common issues and contact the founder",href:"/help-center",keywords:"help support contact bug issue"},
 {label:"Progress",desc:"XP, streaks and mastery across subjects",section:"progress",keywords:"progress xp streak stats mastery"},
 {label:"Achievements",desc:"Badges you have earned so far",section:"achievements",keywords:"achievements badges trophies"},
 {label:"What's New",desc:"New features the moment they go live",href:"/whats-new",keywords:"whats new changelog updates features newsletter"},

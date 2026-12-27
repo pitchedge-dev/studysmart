@@ -1,6 +1,6 @@
 /**
  * Logic tests for lib/navGroups.ts — the Dec 5 nav rework (Wave 5):
- * seven top-level groups with subheadings, every new feature from
+ * eight top-level groups with subheadings, every new feature from
  * the day integrated (Study Hub tools, Co-Op Relay / Blitz /
  * Multiplayer / Bounty / Boss / Tournament arena setups, Music
  * Studio deep-links, Teacher /school-admin deep-links, Account
@@ -36,8 +36,8 @@ const ALL_SECTIONS: SectionId[] = [
   // Nav order (first appearance in NAV_GROUPS), NOT the SectionId
   // declaration order — ALL_NAV_SECTIONS derives from nav order.
   "generate", "my-guides", "browse", "flashcards", "review",
-  "video-hub", "practice", "arena", "friends",
-  "homework", "pet", "music", "video-studio",
+  "video-hub", "practice", "arena",
+  "homework", "music", "video-studio", "friends", "pet",
   "tasks", "progress", "achievements", "pricing",
 ];
 
@@ -51,10 +51,10 @@ const isPlain = (i: (typeof ALL_ITEMS)[number]) =>
   i.accountSection === undefined &&
   i.action === undefined;
 
-check("seven top-level groups in the Wave 76 IA order", () => {
+check("eight top-level groups in the Wave 76 IA order", () => {
   assert.deepStrictEqual(
     NAV_GROUPS.map((g) => g.id),
-    ["learn", "practice", "help", "create", "friends", "tasks", "you"],
+    ["learn", "practice", "help", "create", "friends", "pet", "tasks", "you"],
   );
 });
 
@@ -133,7 +133,7 @@ check("href values are only /school-admin, /schools, /founder, or /school-admin?
   ]);
   for (const i of ALL_ITEMS) {
     if (i.href === undefined) continue;
-    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || ["/news","/features","/demo","/whats-new","/profile/me","/founder#note"].includes(i.href)) continue;
+    if (i.href === "/school-admin" || i.href === "/schools" || i.href === "/founder" || ["/news","/features","/demo","/whats-new","/profile/me","/founder#note","/help-center"].includes(i.href)) continue;
     const m = /^\/school-admin\?tab=([a-z-]+)$/.exec(i.href);
     assert.ok(m, `${i.key}: invalid href ${i.href}`);
     assert.ok(validTabs.has(m[1]), `${i.key}: unknown school-admin tab ${m[1]}`);
@@ -319,8 +319,8 @@ check("You menu ends with Give feedback + Sign out, in that order", () => {
     );
   }
   const help = NAV_GROUPS.find((g) => g.id === "help")!;
-  assert.deepStrictEqual(help.items.slice(0, 3).map((i) => i.key),
-    ["homework-ask", "calculator", "my-pet"]);
+  assert.deepStrictEqual(help.items.slice(0, 2).map((i) => i.key),
+    ["homework-ask", "calculator"]);
 });
 
 check("visibleNavGroups: signed in keeps Give feedback + Sign out", () => {
@@ -370,21 +370,20 @@ check("visibleNavGroups: hiding a section never drops href/account items", () =>
   }
 });
 
-check("Wave 99: section names are descriptive, no vague one-word groups", () => {
+check("Final names: short, built off the old names", () => {
   const labels = NAV_GROUPS.map((g) => g.label);
   assert.deepEqual(labels, [
-    "Study Guides & Notes", "Tests & Battle Arena", "Study Tools",
-    "Make Music & Videos", "Friends & Messages", "My Plan & Tasks",
-    "My Profile & Account",
+    "Study Guides", "Battle Arena", "Homework", "Studios",
+    "Friends", "My Pet", "My Plan", "Profile",
   ]);
   for (const g of NAV_GROUPS) {
     assert.ok(g.navLabel.length > 2 && g.shortLabel.length > 2 && g.tagline.length > 10, g.id);
   }
   // Battle Arena lives in Tests & Battle Arena, guides in Guides & Notes.
   const arena = NAV_GROUPS.find((g) => g.items.some((i) => i.key === "battle-arena"))!;
-  assert.equal(arena.label, "Tests & Battle Arena");
+  assert.equal(arena.label, "Battle Arena");
   const guides = NAV_GROUPS.find((g) => g.items.some((i) => i.key === "your-study-guides"))!;
-  assert.equal(guides.label, "Study Guides & Notes");
+  assert.equal(guides.label, "Study Guides");
 });
 
 console.log(`\n${passed} checks passed`);

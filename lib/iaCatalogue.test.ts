@@ -25,9 +25,9 @@ for (const s of catSections) assert.ok(navSections.has(s), `catalogue section ${
 
 // Pet clustered with AI Tutor + Calculator at top of Help.
 const help = NAV_GROUPS.find((g) => g.id === "help")!;
-assert.deepStrictEqual(help.items.slice(0, 3).map((i) => i.key), ["homework-ask", "calculator", "my-pet"]);
+assert.deepStrictEqual(help.items.slice(0, 2).map((i) => i.key), ["homework-ask", "calculator"]);
 const helpCat = HUB_GROUPS.find((g) => g.id === "help")!;
-assert.deepStrictEqual(helpCat.items.slice(0, 3).map((i) => i.label), ["AI Tutor", "Calculator", "My Pet"]);
+assert.deepStrictEqual(helpCat.items.slice(0, 2).map((i) => i.label), ["AI Tutor", "Calculator"]);
 
 // Friends + Tasks are top-level, not buried in another menu.
 assert.ok(NAV_GROUPS.some((g) => g.id === "friends"));
@@ -60,5 +60,5 @@ for (const g of NAV_GROUPS) {
 const navHrefs = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href).filter(Boolean));
 assert.strictEqual(new Set(navHrefs).size, navHrefs.length, "duplicate nav href");
 // Pet catalogue destination is the pet section, not an anchor elsewhere.
-assert.strictEqual(helpCat.items[2].section, "pet");
+assert.strictEqual(HUB_GROUPS.find((c) => c.id === "pet")!.items[0].section, "pet");
 console.log("iaCatalogue wave91 consistency PASS");

@@ -2568,7 +2568,7 @@ export default function Home() {
       out.push({ id: `feat-${g.id}-${i.label}`, label: i.label, group: g.label, hint: i.desc,
         run: () => { if (i.href) window.location.href = i.href; else if (i.section && i.anchor) goToAnchor(i.section, i.anchor); else if (i.section) goToSection(i.section); } });
     }
-    if ("help support bug contact founder".includes(q.toLowerCase())) out.push({ id: "help-center", label: "Help & contact the founder", group: "My Profile & Account", run: () => { window.location.href = "/founder#note"; } });
+    if ("help support bug contact founder".includes(q.toLowerCase())) out.push({ id: "help-center", label: "Help & contact the founder", group: "Profile", run: () => { window.location.href = "/founder#note"; } });
     return out.slice(0, 30);
   };
   const paletteActions: PaletteAction[] = [
@@ -2580,7 +2580,7 @@ export default function Home() {
     { id: "go-homework", label: "AI Tutor — homework help", group: "Navigate", hint: "G H", run: () => goToSection("homework") },
     { id: "go-review", label: "Open Review queue", group: "Navigate", hint: "G R", run: () => goToSection("review") },
     { id: "go-tasks", label: "Open My Tasks — Your Path plan", group: "Navigate", hint: "G T", run: () => goToSection("tasks") },
-    { id: "go-friends", label: "Friends & Messages", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
+    { id: "go-friends", label: "Friends", group: "Navigate", hint: "G F", run: () => goToSection("friends") },
     { id: "go-music", label: "Open Music Studio", group: "Navigate", hint: "G M", run: () => goToSection("music") },
     { id: "go-mascot-room", label: "Open Silent Mascot Study Room", group: "Navigate", run: () => goToAnchor("generate", "mascot-study-room") },
     { id: "go-video-hub", label: "Open Video & Research Hub", group: "Navigate", hint: "G V", run: () => goToSection("video-hub") },
@@ -8492,7 +8492,7 @@ export default function Home() {
         <div className="mt-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink-100 bg-white p-5 shadow-sm">
           <div>
             <p className="text-base font-extrabold tracking-tight text-ink-900">Everything in StudySMART, organized by what you want to do</p>
-            <p className="mt-0.5 text-sm text-ink-500">Guides &amp; Notes · Tests &amp; Battle Arena · Study Tools · Music &amp; Videos · Friends &amp; Messages</p>
+            <p className="mt-0.5 text-sm text-ink-500">Study Guides · Battle Arena · Homework · Studios · Friends · My Pet</p>
           </div>
           <a href="/features" className="shrink-0 rounded-full border border-ink-200 bg-white px-4 py-2 text-sm font-bold text-brand-700 shadow-sm transition hover:border-brand-300">Browse all features</a>
         </div>
@@ -8681,7 +8681,7 @@ export default function Home() {
           sections + More, which opens the full grouped sheet
           (same seven sections as desktop). */}
       {helpSheetOpen && (
-        <div className="fixed inset-x-0 bottom-0 z-[60] md:hidden" role="dialog" aria-label="Study Tools">
+        <div className="fixed inset-x-0 bottom-0 z-[60] md:hidden" role="dialog" aria-label="Homework">
           <button type="button" aria-label="Close Help" onClick={()=>setHelpSheetOpen(false)} className="fixed inset-0 bg-black/30" />
           <div className="relative mx-3 mb-[calc(env(safe-area-inset-bottom)+4.5rem)] rounded-3xl border border-ink-100 bg-white p-3 shadow-lift">
             <p className="px-2 pb-2 text-[11px] font-extrabold uppercase tracking-wider text-ink-400">Everyday helpers</p>
@@ -8690,7 +8690,7 @@ export default function Home() {
               <button type="button" onClick={()=>{setHelpSheetOpen(false);window.dispatchEvent(new Event("calculator-open"));}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><Calculator className="h-6 w-6 text-brand-600"/>Calculator</button>
               <button type="button" onClick={()=>{setHelpSheetOpen(false);goToSection("pet");}} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl bg-brand-50 px-2 text-sm font-extrabold text-ink-900"><PawPrint className="h-6 w-6 text-brand-600"/>My Pet</button>
             </div>
-            <button type="button" onClick={()=>{setHelpSheetOpen(false);setMenuOpen(true);}} className="mt-2 w-full rounded-2xl px-3 py-2.5 text-sm font-bold text-brand-700">All Study Tools →</button>
+            <button type="button" onClick={()=>{setHelpSheetOpen(false);setMenuOpen(true);}} className="mt-2 w-full rounded-2xl px-3 py-2.5 text-sm font-bold text-brand-700">All Homework →</button>
           </div>
         </div>
       )}
@@ -8702,7 +8702,7 @@ export default function Home() {
             <Icon className="h-5 w-5"/>{label}
           </button>))}
         <button type="button" onClick={()=>setHelpSheetOpen((v)=>!v)} aria-expanded={helpSheetOpen} aria-current={section==="homework"||section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"||section==="pet"?"text-brand-700":"text-ink-500"}`}>
-          <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Tools</span>
+          <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Homework</span>
         </button>
         <button type="button" onClick={()=>goToSection("friends")} aria-current={section==="friends"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="friends"?"text-brand-700":"text-ink-500"}`}>
           <Users className="h-5 w-5"/>Friends

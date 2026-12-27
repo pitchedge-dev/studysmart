@@ -264,10 +264,10 @@ export function navItemDisplayLabel(item: NavItem, nav: NavLabels): string {
 export const NAV_GROUPS: NavGroup[] = [
   {
     id: "learn",
-    label: "Study Guides & Notes",
-    navLabel: "Guides & Notes",
+    label: "Study Guides",
+    navLabel: "Study Guides",
     shortLabel: "Guides",
-    tagline: "Make guides from your notes, flashcards & review",
+    tagline: "Guides, flashcards & review",
     icon: BookOpen,
     items: [
       { key: "study-hub", label: "Make a Study Guide", subheading: "Make", icon: Wand2, section: "generate" },
@@ -287,10 +287,10 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: "practice",
-    label: "Tests & Battle Arena",
-    navLabel: "Tests & Arena",
+    label: "Battle Arena",
+    navLabel: "Battle Arena",
     shortLabel: "Arena",
-    tagline: "Practice tests, worksheets & quiz battles",
+    tagline: "Quiz battles, tests & worksheets",
     icon: Swords,
     items: [
       { key: "practice-home", label: "Tests or Battle Arena — start here", icon: Swords, subheading: "Start", section: "practice" },
@@ -306,20 +306,18 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "brain-dump", label: "60-Second Brain Dump", icon: Zap, subheading: "Tests", section: "generate", anchor: "brain-dump" },
       { key: "hub-panic-mode", label: "Panic Mode", icon: Siren, subheading: "Tests", section: "generate", anchor: "panic-mode" },
       { key: "hub-focus-timer", label: "Focus Timer", icon: Timer, subheading: "Tests", section: "generate", anchor: "focus-timer" },
-      { key: "friends-quests", label: "Quests & Challenges", icon: Trophy, subheading: "Quests", section: "friends", anchor: "friends-quests" },
     ],
   },
   {
     id: "help",
-    label: "Study Tools",
-    navLabel: "Study Tools",
-    shortLabel: "Tools",
-    tagline: "AI Tutor, Calculator, My Pet & homework helpers",
+    label: "Homework",
+    navLabel: "Homework",
+    shortLabel: "Homework",
+    tagline: "AI Tutor, Calculator & homework helpers",
     icon: NotebookPen,
     items: [
       { key: "homework-ask", label: "AI Tutor", icon: NotebookPen, subheading: "Everyday helpers", section: "homework" },
       { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Everyday helpers", action: "open-calculator" },
-      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "Everyday helpers", section: "pet" },
       { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Write", section: "homework", homeworkTool: "roast-essay" },
       { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Write", section: "homework", homeworkTool: "thesis" },
       { key: "homework-citation", label: "Citation Builder", icon: Quote, subheading: "Write", section: "homework", homeworkTool: "citation" },
@@ -335,10 +333,10 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: "create",
-    label: "Make Music & Videos",
-    navLabel: "Music & Videos",
-    shortLabel: "Music",
-    tagline: "Music Studio practice & your own explainer videos",
+    label: "Studios",
+    navLabel: "Studios",
+    shortLabel: "Studios",
+    tagline: "Music & video studios",
     icon: Clapperboard,
     items: [
       { key: "music-studio", label: "Music Studio", icon: Music, subheading: "Music Studio", section: "music" },
@@ -352,13 +350,13 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: "friends",
-    label: "Friends & Messages",
+    label: "Friends",
     navLabel: "Friends",
     shortLabel: "Friends",
-    tagline: "Friends, squads, chats, quests & invites",
+    tagline: "Friends, chats & squads",
     icon: Users,
     items: [
-      { key: "friends", label: "Friends & Messages", subheading: "People", icon: Users, section: "friends" },
+      { key: "friends", label: "My Friends", subheading: "People", icon: Users, section: "friends" },
       { key: "friends-people", label: "My Friends", icon: Users, subheading: "People", section: "friends", anchor: "friends-people" },
       { key: "friends-squads", label: "Squads & Pact", icon: Handshake, subheading: "People", section: "friends", anchor: "friends-squads" },
       { key: "friends-messages", label: "Messages", icon: MessageCircle, subheading: "People", section: "friends", anchor: "friends-messages" },
@@ -369,11 +367,22 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: "pet",
+    label: "My Pet",
+    navLabel: "My Pet",
+    shortLabel: "My Pet",
+    tagline: "Your pet, its home & store",
+    icon: PawPrint,
+    items: [
+      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "My Pet", section: "pet" },
+    ],
+  },
+  {
     id: "tasks",
-    label: "My Plan & Tasks",
+    label: "My Plan",
     navLabel: "My Plan",
     shortLabel: "Plan",
-    tagline: "Your Path plan, teacher tasks & school",
+    tagline: "Your plan & tasks",
     icon: ClipboardList,
     items: [
       { key: "my-tasks", label: "My Tasks", icon: ClipboardList, subheading: "Assignments & Pacts", section: "tasks" },
@@ -392,10 +401,10 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: "you",
-    label: "My Profile & Account",
-    navLabel: "My Profile",
+    label: "Profile",
+    navLabel: "Profile",
     shortLabel: "Profile",
-    tagline: "Progress, achievements, plan & settings",
+    tagline: "Progress, badges & settings",
     icon: User,
     items: [
       { key: "progress", label: "Progress", icon: TrendingUp, subheading: "Progress", section: "progress" },
