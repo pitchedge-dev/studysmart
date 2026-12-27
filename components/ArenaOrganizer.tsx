@@ -131,6 +131,27 @@ export default function ArenaOrganizer({
   const chosenType = arenaGameType(gameType);
   return (
     <div className="mt-4 space-y-4">
+      {/* Tabs — one page, no endless scroll. */}
+      <div role="tablist" aria-label="Battle Arena sections" className="chip-rail mt-4">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            type="button"
+            onClick={() => onTab(t.id)}
+            className={`shrink-0 rounded-full px-4 py-2 text-sm font-extrabold transition ${
+              tab === t.id
+                ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
+                : "bg-ink-100 text-ink-700 hover:bg-ink-200"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "generate" && (<>
       {/* Wave 97 (Aarav Dec 27): JOIN first and prominent, then
           scroll to Generate with every game type as a card. */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-cyan-600 via-blue-600 to-indigo-700 p-5 text-white shadow-glow sm:p-6">
@@ -234,26 +255,7 @@ export default function ArenaOrganizer({
         </div>
       </section>
 
-      {/* Tabs — one page, no endless scroll. */}
-      <div role="tablist" aria-label="Battle Arena sections" className="chip-rail mt-4">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            type="button"
-            onClick={() => onTab(t.id)}
-            className={`shrink-0 rounded-full px-4 py-2 text-sm font-extrabold transition ${
-              tab === t.id
-                ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
-                : "bg-ink-100 text-ink-700 hover:bg-ink-200"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
+      </>)}
       {tab === "modes" && (
         <div className="mt-3 space-y-5">
           {GROUPS.map((g) => (

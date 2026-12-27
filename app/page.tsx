@@ -8822,11 +8822,11 @@ window.scrollTo({ top: 0 });
         userId={user?.id ?? null}
       />
 
-      {/* Wave 63 (#10 popup-only): auto-invite only on the calm
-          home surface — never during a guide/test/arena. */}
+      {/* Wave 63 (#10 popup-only): explicit opens only (nav /
+          account / footer) — never auto-open and block the page. */}
       <HelpUsDecidePopup
         userId={user?.id ?? null}
-        allowAuto={section === "generate" && !result && !loading}
+        allowAuto={false}
       />
 
       <ReferralClaim userId={user?.id ?? null} />
