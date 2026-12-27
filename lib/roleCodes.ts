@@ -48,12 +48,13 @@ import {
 } from "./accessCodes";
 import { isPilotActive, PILOT_DAYS } from "./school";
 
-/** The four sign-up/onboarding roles. "administration" is the
+/** The five sign-up/onboarding roles. "administration" is the
  *  onboarding name for the membership role "school_admin"; see
  *  onboardingRoleToMembershipRole. */
 export type OnboardingRole =
   | "student"
   | "teacher"
+  | "music_teacher"
   | "administration"
   | "tech_department";
 
@@ -64,7 +65,7 @@ export function isOnboardingRole(value: unknown): value is OnboardingRole {
   return (
     typeof value === "string" &&
     (
-      ["student", "teacher", "administration", "tech_department"] as string[]
+      ["student", "teacher", "music_teacher", "administration", "tech_department"] as string[]
     ).includes(value)
   );
 }
@@ -76,6 +77,7 @@ export type RoleCodeKind = "shared" | "permanent" | "freetrial";
 export const ROLE_CODE_WORDS: Record<OnboardingRole, string> = {
   student: "STUDENT",
   teacher: "TEACHER",
+  music_teacher: "MUSIC",
   administration: "ADMIN",
   tech_department: "TECH",
 };
@@ -83,6 +85,7 @@ export const ROLE_CODE_WORDS: Record<OnboardingRole, string> = {
 const ROLE_WORD_TO_ROLE: Record<string, OnboardingRole> = {
   STUDENT: "student",
   TEACHER: "teacher",
+  MUSIC: "music_teacher",
   ADMIN: "administration",
   TECH: "tech_department",
   // Wave 30 Job B — Principal: a principal is the school's
@@ -105,6 +108,7 @@ export const PRINCIPAL_CODE_WORD = "PRINCIPAL";
 export const ROLE_CODE_LABELS: Record<OnboardingRole, string> = {
   student: "School Student Code",
   teacher: "School Teacher Code",
+  music_teacher: "School Music Teacher Code",
   administration: "School Administration Code",
   tech_department: "School Tech Department Code",
 };
@@ -118,6 +122,7 @@ export const ROLE_CODE_LABELS: Record<OnboardingRole, string> = {
 export const ROLE_LABELS: Record<OnboardingRole, string> = {
   student: "Student",
   teacher: "Teacher",
+  music_teacher: "Music Teacher",
   administration: "Administration",
   tech_department: "Tech Department",
 };
@@ -132,6 +137,7 @@ export const ROLE_LABELS: Record<OnboardingRole, string> = {
 export const ROLE_CODE_EXAMPLES: Record<OnboardingRole, string> = {
   student: "MENLO-STUDENT-7392",
   teacher: "MENLO-TEACHER-4821",
+  music_teacher: "MENLO-MUSIC-4821",
   administration: "MENLO-ADMIN-1234",
   tech_department: "MENLO-TECH-1234",
 };
@@ -145,7 +151,7 @@ export const ROLE_CODE_EXAMPLES: Record<OnboardingRole, string> = {
  *  parses to role "administration" — there is no separate
  *  Principal role. */
 const SHARED_CODE_RE =
-  /^([A-Z0-9]{2,12})-(STUDENT|TEACHER|ADMIN|TECH|PRINCIPAL)-(\d{4})$/;
+  /^([A-Z0-9]{2,12})-(STUDENT|TEACHER|MUSIC|ADMIN|TECH|PRINCIPAL)-(\d{4})$/;
 const PERMANENT_TEACHER_CODE_RE = /^([A-Z0-9]{2,12})-TEACHER-(\d{3})$/;
 const FREETRIAL_CODE_RE = /^FREETRIAL-([A-Z0-9]{2,12})-(\d{3})$/;
 
@@ -220,7 +226,7 @@ export function principalCodeForSchool(prefix: string): string {
 }
 
 /**
- * All four shared codes for one school. Distinct by construction —
+ * All five shared codes for one school. Distinct by construction —
  * the ROLE word differs per code — but the set is checked anyway so
  * a caller never receives two identical codes.
  */
@@ -230,6 +236,7 @@ export function generateRoleCodesForSchool(
   const roles: OnboardingRole[] = [
     "student",
     "teacher",
+    "music_teacher",
     "administration",
     "tech_department",
   ];
@@ -359,12 +366,14 @@ export function roleCodeMatchesRole(
 /** Where a signed-in user lands after onboarding, per role. */
 export function roleRoute(
   role: OnboardingRole,
-): "/" | "/school-admin" | "/school-admin/executive" | "/school-admin/tech" {
+): "/" | "/music-teacher" | "/school-admin" | "/school-admin/executive" | "/school-admin/tech" {
   switch (role) {
     case "student":
       return "/";
     case "teacher":
       return "/school-admin";
+    case "music_teacher":
+      return "/music-teacher";
     case "administration":
       return "/school-admin/executive";
     case "tech_department":
@@ -391,6 +400,7 @@ export function isOwnerMasterCode(input: string): boolean {
 const ROLE_ALIAS_PREFIXES: Record<string, OnboardingRole> = {
   STU: "student",
   TCH: "teacher",
+  MUS: "music_teacher",
   ADM: "administration",
   TECH: "tech_department",
   PRINCIPAL: "administration",
@@ -399,7 +409,7 @@ const ROLE_ALIAS_PREFIXES: Record<string, OnboardingRole> = {
 export function roleForAliasCode(input: string): OnboardingRole | null {
   const code = (input ?? "").trim().toUpperCase().replace(/\s+/g, "");
   const alias = code.match(
-    /^(STU|TCH|ADM|TECH|PRINCIPAL)-([A-Z0-9][A-Z0-9-]{2,})$/,
+    /^(STU|TCH|MUS|ADM|TECH|PRINCIPAL)-([A-Z0-9][A-Z0-9-]{2,})$/,
   );
   return alias ? ROLE_ALIAS_PREFIXES[alias[1]] : null;
 }
@@ -412,12 +422,14 @@ export function roleForAliasCode(input: string): OnboardingRole | null {
  */
 export function onboardingRoleToMembershipRole(
   role: OnboardingRole,
-): "school_admin" | "teacher" | "student" | "tech_department" {
+): "school_admin" | "teacher" | "music_teacher" | "student" | "tech_department" {
   switch (role) {
     case "administration":
       return "school_admin";
     case "teacher":
       return "teacher";
+    case "music_teacher":
+      return "music_teacher";
     case "student":
       return "student";
     case "tech_department":
@@ -548,7 +560,7 @@ export function roleCodeExpiryReason(
 // none is built: the link is `/?role=<role>`.
 // ---------------------------------------------------------------------------
 
-/** The four per-role trial buttons on /schools-partner, in the
+/** The five per-role trial buttons on /schools-partner, in the
  *  order the page shows them. Labels are the user's exact wording. */
 export const TRIAL_ROLE_BUTTONS: {
   role: OnboardingRole;
@@ -556,6 +568,10 @@ export const TRIAL_ROLE_BUTTONS: {
 }[] = [
   { role: "student", label: "Students — activate your 30-day free trial" },
   { role: "teacher", label: "Teachers — activate your 30-day free trial" },
+  {
+    role: "music_teacher",
+    label: "Music Teachers — activate your 30-day free trial",
+  },
   {
     role: "administration",
     label: "Administration — activate your 30-day free trial",
@@ -588,6 +604,7 @@ export function roleFromQueryParam(
   if (
     v === "student" ||
     v === "teacher" ||
+    v === "music_teacher" ||
     v === "administration" ||
     v === "tech_department"
   ) {
@@ -605,7 +622,8 @@ export function roleFromQueryParam(
  */
 export const EMAILED_CODES_NOTICE =
   `Your school was emailed one school code — entering it on our ` +
-  `schools page shows the four codes, one for each role ` +
+  `schools page shows the five codes, one for each role ` +
   `(${ROLE_CODE_LABELS.student}, ${ROLE_CODE_LABELS.teacher}, ` +
+  `${ROLE_CODE_LABELS.music_teacher}, ` +
   `${ROLE_CODE_LABELS.administration}, ${ROLE_CODE_LABELS.tech_department}). ` +
   `Enter the code for your role below.`;

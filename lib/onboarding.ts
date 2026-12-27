@@ -470,6 +470,7 @@ export function routeForOnboardedSchool(
   onboardingRole: OnboardingRole | null
 ):
   | "/school-admin"
+  | "/music-teacher"
   | "/school-admin/executive"
   | "/school-admin/tech"
   | "school-student" {
@@ -482,6 +483,7 @@ export function routeForOnboardedSchool(
   if (membershipRole === "student" || membershipRole === null) {
     return "school-student";
   }
+  if (membershipRole === "music_teacher") return "/music-teacher";
   if (membershipRole === "tech_department") return "/school-admin/tech";
   return "/school-admin";
 }

@@ -345,6 +345,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "music-warmup", label: "Warmup & Scale Builder", icon: Activity, subheading: "Music Studio", section: "music", anchor: "music-warmup" },
       { key: "music-tricky-loop", label: "Tricky Measure Loop", icon: Repeat, subheading: "Music Studio", section: "music", anchor: "music-tricky-loop" },
       { key: "music-duet", label: "Duet Accompaniment", icon: Users, subheading: "Music Studio", section: "music", anchor: "music-duet" },
+      { key: "music-teacher", label: "Music Teacher Dashboard", icon: Music, subheading: "Music Studio", href: "/music-teacher", staffOnly: true },
       { key: "video-studio", label: "Video Studio", icon: Clapperboard, subheading: "Video", section: "video-studio" },
     ],
   },

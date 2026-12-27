@@ -148,6 +148,12 @@ export const REVEAL_ROLE_INFO = [
     role: "teacher",
   },
   {
+    key: "musicTeacher",
+    label: "Music Teacher Code",
+    who: "For your music teacher / band, orchestra and choir directors — Music Studio assignments, ensembles and student practice progress.",
+    role: "music_teacher",
+  },
+  {
     key: "student",
     label: "Student Code",
     who: "For students — share this one with classes so students join your school.",

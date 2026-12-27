@@ -69,15 +69,15 @@ check(
   `tech code uses TECH, got ${shared.tech_department}`,
 );
 check(
-  new Set(Object.values(shared)).size === 4,
-  "the 4 shared codes are distinct",
+  new Set(Object.values(shared)).size === 5,
+  "the 5 shared codes are distinct",
 );
 
 // A second batch for the same school is also 4 distinct codes.
 const shared2 = generateRoleCodesForSchool("MENLO");
 check(
-  new Set(Object.values(shared2)).size === 4,
-  "a second batch is also 4 distinct codes",
+  new Set(Object.values(shared2)).size === 5,
+  "a second batch is also 5 distinct codes",
 );
 
 // roleCodeForSchool is deterministic in shape, random in digits.
@@ -262,12 +262,14 @@ check(!teacherCodeMatches("MENLO-VIP30", teacherShared), "VIP code rejected");
 const codes: Record<OnboardingRole, string> = {
   student: "MENLO-STUDENT-7392",
   teacher: "MENLO-TEACHER-4821",
+  music_teacher: "MENLO-MUSIC-4821",
   administration: "MENLO-ADMIN-1003",
   tech_department: "MENLO-TECH-1004",
 };
 const roles: OnboardingRole[] = [
   "student",
   "teacher",
+  "music_teacher",
   "administration",
   "tech_department",
 ];
@@ -516,15 +518,16 @@ assert.deepEqual(
   [
     "Students — activate your 30-day free trial",
     "Teachers — activate your 30-day free trial",
+    "Music Teachers — activate your 30-day free trial",
     "Administration — activate your 30-day free trial",
     "Technology Department — activate your 30-day free trial",
   ],
-  "the four /schools-partner buttons carry the exact labels",
+  "the five /schools-partner buttons carry the exact labels",
 );
 assert.deepEqual(
   TRIAL_ROLE_BUTTONS.map((b) => b.role),
-  ["student", "teacher", "administration", "tech_department"],
-  "the four buttons cover all four roles, in order",
+  ["student", "teacher", "music_teacher", "administration", "tech_department"],
+  "the five buttons cover all five roles, in order",
 );
 // Every button deep-links to the main make-an-account page with
 // its role preselected — and the link round-trips back to the

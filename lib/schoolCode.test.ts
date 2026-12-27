@@ -60,13 +60,13 @@ assert.equal(afterWindow.allowed, true, "window slides open again");
 // Reveal cards cover exactly the 4 roles in email order.
 assert.deepEqual(
   REVEAL_ROLE_INFO.map((r) => r.key),
-  ["admin", "tech", "teacher", "student"],
+  ["admin", "tech", "teacher", "musicTeacher", "student"],
 );
 
 // Drip emails: ONE school code, no role codes, no VIP code, no tags left.
 const pilot = generatePilotSet("Menlo School", rng);
 const roleCodes = {
-  student: pilot.stu, teacher: pilot.tch, admin: pilot.adm, tech: pilot.tech,
+  student: pilot.stu, teacher: pilot.tch, musicTeacher: pilot.mus, admin: pilot.adm, tech: pilot.tech,
 };
 for (const template of DRIP_TEMPLATES) {
   const rendered = renderDripTemplate(template, {

@@ -138,7 +138,7 @@ export function upgradedMembershipStatus(
 export type MembershipDirectRow = {
   schoolId: string;
   userId: string;
-  role: "school_admin" | "teacher" | "student" | "tech_department";
+  role: "school_admin" | "teacher" | "music_teacher" | "student" | "tech_department";
   status: "pending" | "approved";
 };
 
