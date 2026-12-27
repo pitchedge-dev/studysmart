@@ -5,14 +5,17 @@ import * as THREE from "three";
 import { avatarChoiceById } from "@/lib/avatar";
 import { evolutionStageForStreak, habitatTierInfo, homeKindForSpecies } from "@/lib/petHabitat";
 import { buildPetModel, canvasTexture, type PetMat as Mat } from "@/lib/petModel";
+import { nextPetActivity, petActivityLine, type PetActivity } from "@/lib/petLife";
 
 /**
  * 3D pet habitat (Dec 23 2026): a small natural enclosure that grows
  * with XP upgrades — little house → garden → pond meadow → forest
  * lodge → sky castle. The pet is procedural low-poly in its species
- * colours, scaled by evolution stage (streak milestones), wandering,
- * tail wagging, hopping with hearts when tapped. Drag to orbit,
- * scroll/pinch to zoom. Smooth motion only — zero camera shake.
+ * colours, scaled by evolution stage (streak milestones). Wave 104:
+ * fully autonomous — NO controls of any kind. It walks itself around
+ * its home, reads in the library, eats, naps, plays and explores.
+ * You just watch; studying (XP) improves its life. Camera drifts
+ * slowly on its own. Smooth motion only — zero camera shake.
  * Detailed but light: shared geometries/materials, capped DPR,
  * one rAF loop, full cleanup on unmount.
  */
@@ -22,18 +25,21 @@ export default function PetHabitat3D({
   mood,
   habitatTier,
   accessoryIds = [],
-  onPetTap,
+  petName = "Your pet",
+  onActivity,
 }: {
   speciesId: string;
   streak: number;
   mood: "proud" | "excited" | "sleepy";
   habitatTier: number;
   accessoryIds?: string[];
-  onPetTap?: () => void;
+  petName?: string;
+  /** Wave 104: reports what the pet chose to do, for the status line. */
+  onActivity?: (line: string) => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const tapRef = useRef(onPetTap);
-  tapRef.current = onPetTap;
+  const activityRef = useRef(onActivity);
+  activityRef.current = onActivity;
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -308,11 +314,78 @@ export default function PetHabitat3D({
       world.add(b); butterflies.push(b);
     }
 
+
+    // Wave 104 life places: library nook (bookshelf + rug + cushion),
+    // food bowl, sunny nap bed. More books as the home tier grows —
+    // XP literally improves its life.
+    {
+      const shelfMat = new THREE.MeshStandardMaterial({ map: woodTexture("#8a5a3b", "#6f4527"), roughness: 0.9 });
+      const shelf = new THREE.Group();
+      const back = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.9, 0.12), shelfMat);
+      back.position.y = 0.95; back.castShadow = true; shelf.add(back);
+      [-0.82, 0.82].forEach((x) => {
+        const side = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.9, 0.42), shelfMat);
+        side.position.set(x, 0.95, 0.16); side.castShadow = true; shelf.add(side);
+      });
+      const bookColors = [0xff4757, 0xff9f1a, 0xffd93d, 0x2ed573, 0x1e90ff, 0xa855f7, 0xff4f9a, 0x14b8a6];
+      const bookRand = mulberry(99);
+      [0.32, 0.92, 1.52].forEach((shelfY, row) => {
+        const board = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.09, 0.44), shelfMat);
+        board.position.set(0, shelfY, 0.16); board.castShadow = true; shelf.add(board);
+        const count = 5 + tier * 2 - row;
+        let bx = -0.68;
+        for (let i = 0; i < count && bx < 0.62; i++) {
+          const bw = 0.1 + bookRand() * 0.07, bh = 0.38 + bookRand() * 0.14;
+          const book = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.3), mat(bookColors[(i + row * 3) % bookColors.length], 0.7));
+          book.position.set(bx + bw / 2, shelfY + 0.045 + bh / 2, 0.16);
+          if (i === count - 1) book.rotation.z = -0.18;
+          book.castShadow = true; shelf.add(book);
+          bx += bw + 0.025;
+        }
+      });
+      const roofBoard = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.1, 0.52), shelfMat);
+      roofBoard.position.set(0, 1.95, 0.16); roofBoard.castShadow = true; shelf.add(roofBoard);
+      shelf.position.set(islandR * 0.52, 0, -islandR * 0.5);
+      shelf.rotation.y = -0.65;
+      world.add(shelf);
+      const rug = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 0.05, 28), mat(0xdb2777, 0.95));
+      rug.position.set(islandR * 0.42, 0.03, -islandR * 0.36); rug.receiveShadow = true; world.add(rug);
+      const rugInner = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, 0.06, 28), mat(0xf9a8d4, 0.95));
+      rugInner.position.copy(rug.position); rugInner.position.y = 0.035; world.add(rugInner);
+      // Food + water bowls.
+      [[0xff6b4a, 0], [0x38bdf8, 0.62]].forEach(([c, dx]) => {
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.22, 0.2, 18), mat(c as number, 0.5));
+        bowl.position.set(islandR * 0.52 + (dx as number), 0.1, islandR * 0.34);
+        bowl.castShadow = true; world.add(bowl);
+        const fillTop = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.05, 18), mat(c === 0x38bdf8 ? 0x7dd3fc : 0xb45309, 0.6));
+        fillTop.position.set(bowl.position.x, 0.2, bowl.position.z); world.add(fillTop);
+      });
+      // Sunny nap bed: round cushion + blanket roll.
+      const bed = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.95, 0.24, 24), mat(0x6366f1, 0.95));
+      bed.position.set(islandR * 0.12, 0.12, islandR * 0.52); bed.castShadow = true; bed.receiveShadow = true; world.add(bed);
+      const bedTop = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.1, 24), mat(0xa5b4fc, 0.95));
+      bedTop.position.set(bed.position.x, 0.26, bed.position.z); world.add(bedTop);
+    }
+
     // ---- The pet ----
     const pet = buildPetModel(choice?.ears ?? "pointy", choice?.extra ?? "none", face, ear, muzzle, mat, accessoryIds, stage.id);
     pet.scale.setScalar(stage.scale);
     pet.position.set(1.6, 0, 1.4);
     world.add(pet);
+    const bookProp = new THREE.Group();
+    {
+      const cover = mat(0x7c3aed, 0.6), pages = mat(0xfff7ed, 0.9);
+      [-1, 1].forEach((side) => {
+        const half = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 0.56), cover);
+        half.position.x = side * 0.2; half.rotation.z = side * -0.22; bookProp.add(half);
+        const page = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.03, 0.52), pages);
+        page.position.set(side * 0.2, 0.035, 0); page.rotation.z = side * -0.22; bookProp.add(page);
+      });
+    }
+    bookProp.position.set(0, 0.32, 0.95);
+    bookProp.rotation.x = -0.5;
+    bookProp.visible = false;
+    pet.add(bookProp);
     const tail = pet.getObjectByName("tail");
     const head = pet.getObjectByName("head");
     const earL = pet.getObjectByName("earL"), earR = pet.getObjectByName("earR");
@@ -321,113 +394,38 @@ export default function PetHabitat3D({
     const mouth = pet.getObjectByName("mouth");
     const moodSpeed = mood === "sleepy" ? 0.35 : mood === "proud" ? 1.25 : 1;
 
-    // Hearts burst on tap.
+    // Wave 104: autonomous life. NO controls — no buttons, no
+    // tap-to-walk, no WASD, no drag camera. The pet chooses what to
+    // do next, walks there itself, and does it. Hearts appear on
+    // their own when it is happy (playing / finishing a book).
     const hearts: THREE.Mesh[] = [];
-    const heartMat = new THREE.MeshStandardMaterial({ color: 0xff5d8f, emissive: 0xff2e74, emissiveIntensity: 0.55,  });
+    const heartMat = new THREE.MeshStandardMaterial({ color: 0xff5d8f, emissive: 0xff2e74, emissiveIntensity: 0.55 });
     let heartT = 99;
     for (let i = 0; i < 10; i++) {
       const h = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), heartMat);
       h.visible = false; world.add(h); hearts.push(h);
     }
+    const burstHearts = () => { heartT = 0; hearts.forEach((h) => (h.visible = true)); };
 
-    // Wave 71 clear controls. Modes: wander (default), stay, sit, eat.
-    // Buttons dispatch window "pet-command"; tapping grass walks there;
-    // WASD/arrows walk when the habitat is focused.
-    let hopT = 99;
-    let mode: "wander" | "stay" | "sit" | "eat" = "wander";
-    let modeUntil = 0;
-    const commandTarget = new THREE.Vector3(1.6, 0, 1.4);
-    let hasCommandTarget = false;
-    const clampToIsland = (v: THREE.Vector3) => {
-      const maxR = Math.max(1.5, islandR - 1.6);
-      const len = Math.hypot(v.x, v.z);
-      if (len > maxR) { v.x *= maxR / len; v.z *= maxR / len; }
-      v.y = 0;
-      return v;
+    let activity: PetActivity = nextPetActivity(null, () => 0); // start: library
+    let phase: "walking" | "doing" = "walking";
+    let phaseLeft = activity.seconds;
+    let reportedLine = "";
+    const goal = new THREE.Vector3();
+    const setGoal = () => goal.set(activity.place[0] * islandR, 0, activity.place[1] * islandR);
+    setGoal();
+    const report = () => {
+      const line = petActivityLine(petName, activity, phase === "walking");
+      if (line !== reportedLine) { reportedLine = line; activityRef.current?.(line); }
     };
-    const onCommand = (e: Event) => {
-      const cmd = (e as CustomEvent<string>).detail;
-      const nowS = performance.now() / 1000;
-      if (cmd === "walk") {
-        mode = "wander"; hasCommandTarget = true;
-        const a = Math.random() * Math.PI * 2;
-        commandTarget.copy(clampToIsland(new THREE.Vector3(Math.cos(a) * 3, 0, Math.sin(a) * 2.4 + 0.8)));
-      } else if (cmd === "come") {
-        mode = "wander"; hasCommandTarget = true;
-        commandTarget.set(0, 0, Math.max(2, islandR - 2.2));
-      } else if (cmd === "sit") { mode = "sit"; modeUntil = nowS + 4; hasCommandTarget = false; }
-      else if (cmd === "stay") { mode = "stay"; modeUntil = nowS + 30; hasCommandTarget = false; }
-      else if (cmd === "eat") {
-        mode = "eat"; modeUntil = nowS + 6; hasCommandTarget = true;
-        commandTarget.copy(clampToIsland(new THREE.Vector3(islandR - 3.4, 0, 2.2)));
-      } else if (cmd === "hi") {
-        hopT = 0; heartT = 0; hearts.forEach((h) => (h.visible = true));
-      }
-    };
-    window.addEventListener("pet-command", onCommand);
+    report();
 
-    // Camera orbit (drag) + zoom (wheel), gentle auto-rotate.
-    let azimuth = 0.65, polar = 1.07, radius = 12.4 + tier * 0.38, autoRotate = true;
-    let dragging = false, lastX = 0, lastY = 0, moved = 0;
+    // Camera drifts slowly on its own — nothing to operate.
+    let azimuth = 0.65;
+    const polar = 1.07, radius = 12.4 + tier * 0.38;
     const el = renderer.domElement;
-    el.style.touchAction = "none"; el.style.cursor = "grab"; el.style.display = "block";
-    const onDown = (e: PointerEvent) => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; autoRotate = false; el.setPointerCapture(e.pointerId); };
-    const onMove = (e: PointerEvent) => {
-      if (!dragging) return;
-      const dx = e.clientX - lastX, dy = e.clientY - lastY;
-      moved += Math.abs(dx) + Math.abs(dy);
-      azimuth -= dx * 0.006;
-      polar = THREE.MathUtils.clamp(polar - dy * 0.005, 0.55, 1.35);
-      lastX = e.clientX; lastY = e.clientY;
-    };
-    const ray = new THREE.Raycaster();
-    const onUp = (e: PointerEvent) => {
-      dragging = false;
-      if (moved > 6) return; // it was a drag, not a tap
-      const rect = el.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      ray.setFromCamera(ndc, camera);
-      if (ray.intersectObject(pet, true).length > 0) {
-        hopT = 0; heartT = 0;
-        hearts.forEach((h) => (h.visible = true));
-        tapRef.current?.();
-        return;
-      }
-      // Tap the grass: walk there.
-      const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-      const hit = new THREE.Vector3();
-      if (ray.ray.intersectPlane(ground, hit)) {
-        mode = "wander"; hasCommandTarget = true;
-        commandTarget.copy(clampToIsland(hit));
-      }
-    };
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      radius = THREE.MathUtils.clamp(radius + e.deltaY * 0.02, 9, 24);
-    };
-    el.addEventListener("pointerdown", onDown);
-    el.addEventListener("pointermove", onMove);
-    el.addEventListener("pointerup", onUp);
-    el.addEventListener("wheel", onWheel, { passive: false });
-    el.tabIndex = 0;
-    el.setAttribute("role", "application");
-    el.setAttribute("aria-label", "Pet habitat. Use W A S D or arrow keys to walk your pet, drag to look around.");
-    const onKey = (e: KeyboardEvent) => {
-      const step = 2.2;
-      const dirs: Record<string, [number, number]> = {
-        w: [0, -step], arrowup: [0, -step], s: [0, step], arrowdown: [0, step],
-        a: [-step, 0], arrowleft: [-step, 0], d: [step, 0], arrowright: [step, 0],
-      };
-      const dir = dirs[e.key.toLowerCase()];
-      if (!dir) return;
-      e.preventDefault();
-      mode = "wander"; hasCommandTarget = true;
-      commandTarget.copy(clampToIsland(new THREE.Vector3(pet.position.x + dir[0], 0, pet.position.z + dir[1])));
-    };
-    el.addEventListener("keydown", onKey);
+    el.style.display = "block";
+    el.setAttribute("aria-hidden", "true");
 
     const resize = () => {
       const w = mount.clientWidth || 640, h = mount.clientHeight || 420;
@@ -441,12 +439,11 @@ export default function PetHabitat3D({
 
     const clock = new THREE.Clock();
     let raf = 0;
-    const wander = { angle: 0.6, target: new THREE.Vector3(1.6, 0, 1.4), wait: 0 };
     const animate = () => {
       raf = requestAnimationFrame(animate);
       const dt = Math.min(0.05, clock.getDelta());
       const t = clock.elapsedTime;
-      if (autoRotate) azimuth += dt * 0.07;
+      azimuth += dt * 0.045;
       camera.position.set(
         Math.sin(polar) * Math.sin(azimuth) * radius,
         Math.cos(polar) * radius + 1.6,
@@ -454,54 +451,67 @@ export default function PetHabitat3D({
       );
       camera.lookAt(0, 1.1, 0);
 
-      // Wander: stroll to a point, pause, pick another. Smooth turns.
-      // Wave 71 modes: stay/sit hold still; eat walks to the pond then
-      // nibbles (head down); command targets override wandering.
-      const nowS = performance.now() / 1000;
-      if ((mode === "stay" || mode === "sit" || mode === "eat") && nowS > modeUntil) mode = "wander";
-      const holding = mode === "stay" || mode === "sit";
-      wander.wait -= dt;
-      const goal = hasCommandTarget ? commandTarget : wander.target;
+      // Autonomous routine: walk to the chosen place, do the thing
+      // for a while, choose the next thing. Nobody steers.
       const toTarget = goal.clone().sub(pet.position); toTarget.y = 0;
       const dist = toTarget.length();
       let walking = false;
-      if (!holding && dist > 0.25 && (hasCommandTarget || wander.wait <= 0)) {
-        walking = true;
-        const dir = toTarget.normalize();
-        pet.position.addScaledVector(dir, dt * 1.15 * moodSpeed);
-        const targetRot = Math.atan2(dir.x, dir.z);
-        let diff = targetRot - pet.rotation.y;
+      if (phase === "walking") {
+        if (dist > 0.3) {
+          walking = true;
+          const dir = toTarget.normalize();
+          pet.position.addScaledVector(dir, dt * 1.25 * moodSpeed);
+          const targetRot = Math.atan2(dir.x, dir.z);
+          let diff = targetRot - pet.rotation.y;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          pet.rotation.y += diff * Math.min(1, dt * 5);
+        } else {
+          phase = "doing";
+          phaseLeft = activity.seconds * (mood === "sleepy" && activity.id === "nap" ? 1.6 : 1);
+          if (activity.id === "play" || activity.id === "read") burstHearts();
+          report();
+        }
+      } else {
+        phaseLeft -= dt;
+        // Face the interesting thing: bookshelf, bowls, house.
+        const faceYaw = activity.id === "read" ? 2.5 : activity.id === "home" ? -2.6
+          : activity.id === "eat" || activity.id === "drink" ? 1.35 : pet.rotation.y;
+        let diff = faceYaw - pet.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        pet.rotation.y += diff * Math.min(1, dt * 5);
-      } else if (!holding && hasCommandTarget && dist <= 0.25 && mode !== "eat") {
-        hasCommandTarget = false;
-        wander.wait = 1.2;
-      } else if (!holding && !hasCommandTarget && wander.wait <= 0) {
-        wander.wait = 1.6 + Math.random() * 2.2;
-        const a = Math.random() * Math.PI * 2;
-        const r = 1.2 + Math.random() * (islandR - 2.6);
-        wander.target.set(Math.cos(a) * r, 0, Math.sin(a) * r * 0.8 + 0.8);
+        pet.rotation.y += diff * Math.min(1, dt * 3);
+        if (phaseLeft <= 0) {
+          activity = nextPetActivity(activity.id);
+          phase = "walking";
+          setGoal();
+          report();
+        }
       }
-      // Hop on tap + walk bob + idle breathing.
-      hopT += dt;
-      const hop = hopT < 0.55 ? Math.sin((hopT / 0.55) * Math.PI) * 0.85 : 0;
+      const doing = phase === "doing";
+      bookProp.visible = doing && activity.id === "read";
+      if (bookProp.visible) bookProp.rotation.z = Math.sin(t * 1.4) * 0.05; // page turns
+      const playHop = doing && activity.pose === "hop" ? Math.abs(Math.sin(t * 5.2)) * 0.5 : 0;
       const bob = walking ? Math.abs(Math.sin(t * 9)) * 0.09 : Math.sin(t * 2.2) * 0.03;
-      pet.position.y = hop + bob - (mode === "sit" ? 0.22 * stage.scale : 0);
-      pet.rotation.x = mode === "sit" ? -0.18 : 0;
+      const sitDrop = doing && activity.pose === "sit" ? 0.22 * stage.scale : 0;
+      const lieDrop = doing && activity.pose === "lie" ? 0.34 * stage.scale : 0;
+      pet.position.y = playHop + bob - sitDrop - lieDrop + (doing && activity.id === "nap" ? 0.18 : 0);
+      pet.rotation.x = doing && activity.pose === "sit" ? -0.18
+        : doing && activity.pose === "lie" ? 0.12 : 0;
       if (tail) tail.rotation.y = Math.sin(t * (walking ? 10 : 5) * moodSpeed) * (mood === "sleepy" ? 0.18 : 0.55);
       if (head) {
         head.rotation.z = Math.sin(t * 1.6 * moodSpeed) * 0.05;
         // Facial movement by mood: proud = chin up, brows raised;
         // sleepy = head droops, slow heavy blinks; excited = bouncy.
-        head.rotation.x = mode === "eat" && !walking ? 0.55 + Math.sin(t * 6) * 0.12
+        head.rotation.x = doing && activity.headDown ? 0.5 + Math.sin(t * (activity.id === "read" ? 1.4 : 6)) * 0.1
           : mood === "proud" ? -0.16 + Math.sin(t * 2) * 0.03
           : mood === "sleepy" ? 0.34 + Math.sin(t * 0.8) * 0.06
           : Math.sin(t * 3.2) * 0.06;
       }
       const blinkCycle = mood === "sleepy" ? 1.6 : 3.4;
       const blinkPhase = (t % blinkCycle) / blinkCycle;
-      const eyeOpen = mood === "sleepy"
+      const eyeOpen = doing && activity.id === "nap" ? 0.08
+        : mood === "sleepy"
         ? 0.35 + Math.max(0, Math.sin(t * 0.8)) * 0.3
         : blinkPhase > 0.96 ? 0.12 : 1;
       if (eyeL) eyeL.scale.y = eyeOpen;
@@ -557,12 +567,6 @@ export default function PetHabitat3D({
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      el.removeEventListener("pointerdown", onDown);
-      el.removeEventListener("pointermove", onMove);
-      el.removeEventListener("pointerup", onUp);
-      el.removeEventListener("wheel", onWheel);
-      el.removeEventListener("keydown", onKey);
-      window.removeEventListener("pet-command", onCommand);
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.geometry.dispose();
@@ -576,7 +580,7 @@ export default function PetHabitat3D({
     // Rebuild the world when identity/growth/home changes.
   }, [speciesId, streak, mood, habitatTier, accessoryIds.join(",")]);
 
-  return <div ref={mountRef} className="h-full w-full" aria-label="Your pet's 3D habitat — drag to look around, tap your pet" role="img" />;
+  return <div ref={mountRef} className="h-full w-full" aria-label="Your pet living in its 3D home, all on its own" role="img" />;
 }
 
 function mulberry(seed: number) {

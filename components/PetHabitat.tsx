@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useState } from "react";
 import { Flame, Home, Sparkles, X } from "lucide-react";
 import {
   evolutionStageForStreak,
@@ -14,7 +15,6 @@ import {
 } from "@/lib/petHabitat";
 import { petSpeciesById } from "@/lib/petSpecies";
 import { petGuideNextStep } from "@/lib/petGuide";
-import { PET_CONTROLS, PET_CONTROL_HELP, type PetCommand } from "@/lib/petSection";
 
 const PetHabitat3D = dynamic(() => import("./PetHabitat3D"), {
   ssr: false,
@@ -26,9 +26,10 @@ const PetHabitat3D = dynamic(() => import("./PetHabitat3D"), {
 });
 
 /**
- * Press-the-pet habitat (Dec 23 2026): full-screen 3D home. The pet
- * grows through evolution stages at streak milestones; the habitat
- * upgrades with earned XP. Tap the pet in 3D — it hops with hearts.
+ * Wave 104 autonomous pet home: full-screen 3D, NO controls. The pet
+ * lives its own life — walks, reads in its library, eats, naps,
+ * plays, explores. Studying earns XP, and XP improves its life
+ * (bigger home, more books, better clothes). You just watch.
  */
 export default function PetHabitat({
   speciesId,
@@ -85,14 +86,13 @@ export default function PetHabitat({
     else if (onJumpToStudy) onJumpToStudy();
     else onClose?.();
   };
-  const sendCommand = (command: PetCommand) =>
-    window.dispatchEvent(new CustomEvent("pet-command", { detail: command }));
+  const [activityLine, setActivityLine] = useState(`${petName} is living its best life — all on its own.`);
 
   return (
     <div
       className={embedded
-        ? "flex flex-col overflow-hidden rounded-3xl bg-sky-100 ring-1 ring-ink-100 dark:bg-ink-900"
-        : "fixed inset-0 z-[90] flex flex-col bg-sky-100 dark:bg-ink-900"}
+        ? "relative left-1/2 flex h-[100dvh] w-screen -translate-x-1/2 flex-col overflow-hidden bg-sky-100 dark:bg-ink-900"
+        : "fixed inset-0 z-[90] flex h-[100dvh] flex-col bg-sky-100 dark:bg-ink-900"}
       role={embedded ? "region" : "dialog"}
       aria-modal={embedded ? undefined : true}
       aria-label={`${petName}'s habitat`}
@@ -129,14 +129,21 @@ export default function PetHabitat({
         )}
       </div>
 
-      <div className={embedded ? "relative h-[420px] sm:h-[480px]" : "relative min-h-0 flex-1"}>
+      <div className="relative min-h-0 flex-1">
         <PetHabitat3D
           speciesId={speciesId}
           streak={streak}
           mood={mood}
           habitatTier={habitatTier}
           accessoryIds={accessoryIds}
+          petName={petName}
+          onActivity={setActivityLine}
         />
+        {/* Live status: what it chose to do. No controls anywhere. */}
+        <p className="pointer-events-none absolute bottom-3 left-3 inline-flex max-w-[85%] items-center gap-2 rounded-full bg-white/90 px-4 py-2 text-sm font-extrabold text-ink-900 shadow-lift ring-1 ring-brand-100 backdrop-blur dark:bg-ink-800/90 dark:text-white sm:left-6" aria-live="polite">
+          <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-emerald-500" aria-hidden />
+          {activityLine}
+        </p>
         {/* Pet guide speech bubble: next step, tap jumps there. */}
         <button
           type="button"
@@ -154,22 +161,6 @@ export default function PetHabitat({
             <span className="absolute -bottom-2 left-10 h-4 w-4 rotate-45 bg-white ring-2 ring-brand-200 [clip-path:polygon(100%_0,100%_100%,0_100%)] dark:bg-ink-800" />
           </span>
         </button>
-      </div>
-
-      {/* Wave 71 clear controls: buttons + plain how-to. */}
-      <div className="px-4 pt-3 sm:px-6">
-        <div className="flex flex-wrap gap-2" role="group" aria-label={`Controls for ${petName}`}>
-          {PET_CONTROLS.map((c) => (
-            <button key={c.command} type="button" onClick={() => sendCommand(c.command)}
-              title={c.hint} aria-label={`${c.label} — ${c.hint}`}
-              className="min-h-11 rounded-full bg-white px-4 py-2 text-sm font-extrabold text-ink-900 shadow-sm ring-1 ring-ink-200 transition hover:ring-brand-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 dark:bg-ink-800 dark:text-white">
-              {c.label}
-            </button>
-          ))}
-        </div>
-        <ul className="mt-2 space-y-0.5 text-xs font-semibold text-ink-500">
-          {PET_CONTROL_HELP.map((line) => <li key={line}>{line}</li>)}
-        </ul>
       </div>
 
       <div className="flex gap-2 overflow-x-auto px-4 pb-1 sm:px-6" aria-label="Pet accessories">
