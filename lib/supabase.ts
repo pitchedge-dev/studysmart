@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
-import { autoClassifySubject } from "./subjectClassifier";
+import { categorize } from "./autoCategorize";
 import { autoImageUrl, isUserCover, needsAutoImage } from "./autoImage";
 import { publishQualityGate } from "./browseLibrary";
 
@@ -777,13 +777,32 @@ export async function saveGuideToAccount(args: {
   if (args.course) insertRow.course = args.course;
   // Auto-subject + cover (migration 0081): classify on save, cache cover.
   // Also mirrored into guide JSON so cards work before migration applies.
-  const _cls = autoClassifySubject({ title: args.topic, text: JSON.stringify(args.guide).slice(0,3000), kind: args.kind === "game" ? "arena" : "guide" });
+  // Wave 87 auto-categorization: deterministic signals + margin.
+  // High confidence files itself; low confidence is saved as
+  // needs-sorting with a suggestion — never a guessed subject.
+  const _cat = categorize({
+    title: args.topic,
+    text: JSON.stringify(args.guide).slice(0, 3000),
+    type: args.kind === "game" ? "arena" : "guide",
+    course: args.course ?? null,
+  });
   // Auto AI topic image (Dec 23): subtle, relevant, deterministic per
   // topic. Stored as cover_image_url + mirrored into guide JSON.
   // A user-chosen cover in the guide JSON always wins at display time.
-  const _cover = autoImageUrl({ title: args.topic, subject: _cls.subject_tag, kind: args.kind === "game" ? "arena" : "guide" });
-  insertRow.subject_tag = _cls.subject_tag; insertRow.subtopic = _cls.subtopic; insertRow.cover_image_url = _cover;
-  if (args.guide && typeof args.guide === "object") { const g = args.guide as Record<string,unknown>; g.subject_tag = _cls.subject_tag; g.subtopic = _cls.subtopic; g.autoImageUrl = _cover; if (!isUserCover(g.coverImage as string)) delete g.coverImage; }
+  const _cover = autoImageUrl({ title: args.topic, subject: _cat.subject ?? "Science", kind: args.kind === "game" ? "arena" : "guide" });
+  insertRow.subject_tag = _cat.status === "filed" ? _cat.subject : null;
+  insertRow.subtopic = _cat.subtopic; insertRow.cover_image_url = _cover;
+  if (args.guide && typeof args.guide === "object") {
+    const g = args.guide as Record<string, unknown>;
+    g.subject_tag = _cat.status === "filed" ? _cat.subject : null;
+    g.subtopic = _cat.subtopic;
+    g.category_status = _cat.status;
+    g.category_suggestion = _cat.subject;
+    g.category_alternative = _cat.alternative;
+    g.category_confidence = _cat.confidence;
+    g.autoImageUrl = _cover;
+    if (!isUserCover(g.coverImage as string)) delete g.coverImage;
+  }
   const insertOnce = () =>
     sb.from("study_guides").insert(insertRow).select().single();
   let { data, error } = await insertOnce();
