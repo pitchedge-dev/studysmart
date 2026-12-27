@@ -202,7 +202,7 @@ export default async function SchoolsPartnerPage() {
           is built. The VIP pilot form further down stays: it is
           how the school's admin activates the pilot with the VIP
           code in the first place. */}
-      {/* Wave 73: ONE school code reveals the 4 designated codes. */}
+      {/* Wave 73/100: ONE school code reveals the 5 designated codes. */}
       <SchoolCodeReveal />
 
       <section
@@ -220,7 +220,7 @@ export default async function SchoolsPartnerPage() {
         </h2>
         <p style={{ margin: "0 0 16px" }}>
           Your school was emailed one school code — enter it above
-          to see your four codes (one for each role), or if your
+          to see your five codes (one for each role — including Music Teacher), or if your
           school already gave you your role code, pick your role
           below to make your account and enter it there. The trial is 30 days
           free for up to 5 teachers and their classes, no card
@@ -253,6 +253,73 @@ export default async function SchoolsPartnerPage() {
             </a>
           ))}
         </div>
+      </section>
+
+
+      {/* Wave 100: Music Teacher role + pilot info for music programs. */}
+      <section
+        id="music-teachers"
+        style={{
+          border: "2px solid #7c3aed",
+          borderRadius: 12,
+          padding: 20,
+          marginBottom: 40,
+          scrollMarginTop: 16,
+          background: "#f5f3ff",
+        }}
+      >
+        <h2 style={{ fontSize: 20, margin: "0 0 8px" }}>
+          For Music Teachers — band, orchestra &amp; choir
+        </h2>
+        <p style={{ margin: "0 0 12px" }}>
+          Every school pilot now includes a fifth code: the{" "}
+          <strong>Music Teacher code</strong> (it starts with MUS-). Your
+          band, orchestra and choir directors sign up with it and land in
+          their own Music Teacher dashboard — no school-admin access, no
+          billing, just their music program:
+        </p>
+        <ul style={{ margin: "0 0 12px", paddingLeft: 20 }}>
+          <li>
+            <strong>Assign practice</strong> in the real Music Studio
+            tools — Warmup &amp; Scale Builder, Smart Tuner,
+            Sight-Reading Challenge, Tricky Measure Loop and Duet
+            Accompaniment — with a piece, minutes and a due date.
+          </li>
+          <li>
+            <strong>Run ensembles by section</strong> — Concert Band,
+            Orchestra, Choir, Jazz Band — with parts, repertoire and
+            members in one organised place.
+          </li>
+          <li>
+            <strong>See every student</strong> — instrument, level and
+            goal from Music Studio setup, plus real assignment
+            completion. Nothing estimated, nothing invented.
+          </li>
+        </ul>
+        <p style={{ margin: "0 0 16px" }}>
+          It is part of the same free 30-day school pilot: the Music
+          Teacher code is revealed with your other four codes above, the
+          30 days start when the first code of any kind is activated,
+          and music teachers do not use up any of the 5 pilot teacher
+          seats. After the pilot, the Founding Schools rate covers the
+          whole building — academics and performing arts together, so
+          departments can split one subscription instead of buying two.
+        </p>
+        <a
+          href="/music-teacher"
+          style={{
+            display: "inline-block",
+            padding: "12px 20px",
+            borderRadius: 8,
+            background: "#7c3aed",
+            color: "#fff",
+            fontSize: 15,
+            fontWeight: 700,
+            textDecoration: "none",
+          }}
+        >
+          See the Music Teacher dashboard
+        </a>
       </section>
 
       <div

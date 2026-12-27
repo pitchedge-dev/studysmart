@@ -23,7 +23,7 @@ import { isScholarCodeFormat, normalizeScholarCode } from "./scholarCodes";
 
 export type { PlanId };
 export type FamilyRole = "parent" | "child";
-export type AccountRole = "student" | "teacher" | "administration" | "tech_department" | FamilyRole;
+export type AccountRole = "student" | "teacher" | "music_teacher" | "administration" | "tech_department" | FamilyRole;
 
 export const FAMILY_PRICE_MONTHLY_USD = 9.99;
 export const FAMILY_PRICE_YEARLY_USD = 89.99;
@@ -40,13 +40,14 @@ export const STUDENT_HOME_ROUTE = "/";
 
 export type CodeKind =
   | "family-parent" | "family-child" | "scholar"
-  | "school-student" | "school-teacher" | "school-admin" | "school-tech"
+  | "school-student" | "school-teacher" | "school-music-teacher" | "school-admin" | "school-tech"
   | "unknown";
 
 export type DetectedCode = { kind: CodeKind; code: string; role: AccountRole | null; redirect: string | null };
 
 const SCHOOL_KIND: Record<OnboardingRole, CodeKind> = {
   student: "school-student", teacher: "school-teacher",
+  music_teacher: "school-music-teacher",
   administration: "school-admin", tech_department: "school-tech",
 };
 /** Existing portal routes (verified in app/): /teacher, /school-admin, /tech. */
@@ -56,6 +57,7 @@ export const CODE_REDIRECTS: Record<Exclude<CodeKind, "unknown">, string> = {
   scholar: STUDENT_HOME_ROUTE,
   "school-student": STUDENT_HOME_ROUTE,
   "school-teacher": "/teacher",
+  "school-music-teacher": "/music-teacher",
   "school-admin": "/school-admin",
   "school-tech": "/tech",
 };

@@ -34,6 +34,7 @@ export const PILOT_MAX_TEACHERS = 5;
 export type SchoolRole =
   | "school_admin"
   | "teacher"
+  | "music_teacher"
   | "student"
   | "tech_department";
 
@@ -79,7 +80,7 @@ export type SchoolAccess =
       school: RegisteredSchool;
       role: SchoolRole;
       /** Where this user lands after sign-in. */
-      route: "/school-admin" | "school-student";
+      route: "/school-admin" | "/music-teacher" | "school-student";
     }
   | { matched: false; school: null; role: null; route: "standard" };
 
@@ -119,7 +120,7 @@ export function detectSchoolAccess(
     matched: true,
     school,
     role,
-    route: role === "student" ? "school-student" : "/school-admin",
+    route: role === "student" ? "school-student" : role === "music_teacher" ? "/music-teacher" : "/school-admin",
   };
 }
 
@@ -182,6 +183,7 @@ export type SchoolDetectResult = {
    *  user routes to their own portal, not /school-admin. */
   route:
     | "/school-admin"
+    | "/music-teacher"
     | "/school-admin/executive"
     | "/school-admin/tech"
     | "school-student"

@@ -21,7 +21,8 @@ assert.match(set.stu, /^STU-MEADOWBROOK-[A-Z2-9]{4}$/);
 assert.match(set.tch, /^TCH-MEADOWBROOK-[A-Z2-9]{4}$/);
 assert.match(set.adm, /^ADM-MEADOWBROOK-[A-Z2-9]{4}$/);
 assert.match(set.tech, /^TECH-MEADOWBROOK-[A-Z2-9]{4}$/);
-assert.equal(new Set(Object.values(set)).size, 4);
+assert.match(set.mus, /^MUS-MEADOWBROOK-[A-Z2-9]{4}$/);
+assert.equal(new Set(Object.values(set)).size, 5);
 
 // Caps: TCH 5 pilot, SCH single, STU/ADM/TECH unlimited
 assert.equal(maxRedemptionsFor("tch"), 5);
@@ -107,6 +108,6 @@ for (const s of schools) {
   }
 }
 assert.equal(renders, 450);
-assert.equal(taken.size, 600); // every code distinct
+assert.equal(taken.size, 750); // every code distinct (150 schools x 5)
 
 console.log("w47-master-access-codes: all assertions passed");

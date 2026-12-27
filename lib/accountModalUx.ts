@@ -117,6 +117,7 @@ export function shouldHoldVersionForMembershipCheck(input: {
   if (input.approvedMembershipRole) return false;
   return (
     input.onboardingRole === "teacher" ||
+    input.onboardingRole === "music_teacher" ||
     input.onboardingRole === "administration" ||
     input.onboardingRole === "tech_department" ||
     input.onboardingRole === "admin" ||

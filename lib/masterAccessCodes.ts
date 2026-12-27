@@ -2,24 +2,24 @@
  * Master Access Code Database — pure logic (Wave 47, Dec 12 2026).
  *
  * One registry (access_codes, migration 0078) for every code:
- * school pilot sets STU/TCH/ADM/TECH-[SCHOOL]-XXXX, Scholar
+ * school pilot sets STU/TCH/MUS/ADM/TECH-[SCHOOL]-XXXX, Scholar
  * SCH-XXXX-XXXX, family FAM-PAR/FAM-KID mirrors. Legacy tables keep
  * working as redeem fallback (TEST-* seeded codes included).
  *
- * 30-day rule: first activation of ANY of a school's 4 pilot codes
- * starts the exact 720-hour countdown, synced across all 4
+ * 30-day rule: first activation of ANY of a school's 5 pilot codes
+ * starts the exact 720-hour countdown, synced across all 5
  * (enforced transactionally in redeem_access_code; mirrored here
  * for display/tests). Paid schools never expire.
  */
 
 export type AccessCodeType =
-  | "stu" | "tch" | "adm" | "tech" | "sch" | "fam-par" | "fam-kid"
+  | "stu" | "tch" | "mus" | "adm" | "tech" | "sch" | "fam-par" | "fam-kid"
   // Wave 73: the ONE school code emailed to a school; entering it
   // on /schools-partner reveals the 4 pilot codes. Never redeemable
   // as a role (migration 0099 rejects it in redeem_access_code).
   | "school";
 
-export const PILOT_TYPES: AccessCodeType[] = ["stu", "tch", "adm", "tech"];
+export const PILOT_TYPES: AccessCodeType[] = ["stu", "tch", "mus", "adm", "tech"];
 export const PILOT_DAYS = 30;
 export const PILOT_TEACHER_CAP = 5;
 
@@ -42,13 +42,13 @@ export type AccessCodeRow = {
 };
 
 export const TYPE_ROLE: Record<AccessCodeType, string> = {
-  stu: "student", tch: "teacher", adm: "administration",
+  stu: "student", tch: "teacher", mus: "music_teacher", adm: "administration",
   tech: "tech_department", sch: "student",
   "fam-par": "parent", "fam-kid": "child", school: "school",
 };
 
 export const TYPE_PREFIX: Record<string, string> = {
-  stu: "STU", tch: "TCH", adm: "ADM", tech: "TECH",
+  stu: "STU", tch: "TCH", mus: "MUS", adm: "ADM", tech: "TECH",
 };
 
 /** Max linked accounts per type during pilot (null = unlimited). */
@@ -75,9 +75,9 @@ export function codeSuffix(rng: () => number = Math.random): string {
   return out;
 }
 
-export type PilotSet = Record<"stu" | "tch" | "adm" | "tech", string>;
+export type PilotSet = Record<"stu" | "tch" | "mus" | "adm" | "tech", string>;
 
-/** Generate the 4 distinct pilot codes for one school. */
+/** Generate the 5 distinct pilot codes for one school. */
 export function generatePilotSet(
   schoolName: string,
   rng: () => number = Math.random,
@@ -91,7 +91,7 @@ export function generatePilotSet(
     taken.add(code);
     return code;
   };
-  return { stu: mk("stu"), tch: mk("tch"), adm: mk("adm"), tech: mk("tech") };
+  return { stu: mk("stu"), tch: mk("tch"), mus: mk("mus"), adm: mk("adm"), tech: mk("tech") };
 }
 
 /** Rows to insert for a pilot set (idempotent service checks first). */

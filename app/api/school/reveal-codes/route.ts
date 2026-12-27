@@ -6,7 +6,10 @@ import {
   normalizeSchoolCode,
   revealRateLimit,
 } from "@/lib/schoolCode";
-import { setToCodes } from "@/lib/masterAccessCodesServer";
+import {
+  ensureMusicTeacherCodeRow,
+  setToCodes,
+} from "@/lib/masterAccessCodesServer";
 import type { AccessCodeRow } from "@/lib/masterAccessCodes";
 
 /**
@@ -14,7 +17,7 @@ import type { AccessCodeRow } from "@/lib/masterAccessCodes";
  *
  * Wave 73 one-school-code flow: a school enters the ONE code from
  * its outreach email (SCHOOL-{SLUG}-{8 random}, lib/schoolCode.ts)
- * on /schools-partner and gets its four designated role codes.
+ * on /schools-partner and gets its five designated role codes.
  *
  * Security, in order:
  *  - The school code carries 8 random chars (31^8) and is stored
@@ -31,7 +34,7 @@ import type { AccessCodeRow } from "@/lib/masterAccessCodes";
  *    must never reveal role codes. Schools that already received
  *    their 4 codes keep using them directly — nothing changes.
  *  - Revealing codes does NOT start the 30-day pilot. The clock
- *    starts when the first of the 4 codes is activated at sign-up
+ *    starts when the first of the codes is activated at sign-up
  *    (redeem_access_code), exactly as before.
  */
 
@@ -106,7 +109,7 @@ export async function POST(req: NextRequest) {
       {
         ok: false,
         message:
-          "That's the old VIP pilot code — it doesn't unlock the role codes. Use the school code from our email (it starts with SCHOOL-), or if you already have your 4 codes, just use them at sign-up.",
+          "That's the old VIP pilot code — it doesn't unlock the role codes. Use the school code from our email (it starts with SCHOOL-), or if you already have your codes, just use them at sign-up.",
       },
       { status: 400 },
     );
@@ -156,7 +159,7 @@ export async function POST(req: NextRequest) {
   }
 
   const row = schoolRow as AccessCodeRow;
-  // The four codes: same set first, school-name fallback for sets
+  // The five codes: same set first, school-name fallback for sets
   // created before set_id linking (never another school's codes:
   // both queries are pinned to this row's set / exact name).
   let setRows: AccessCodeRow[] = [];
@@ -165,7 +168,7 @@ export async function POST(req: NextRequest) {
       .from("access_codes")
       .select("*")
       .eq("set_id", row.set_id)
-      .in("type", ["stu", "tch", "adm", "tech"])
+      .in("type", ["stu", "tch", "mus", "adm", "tech"])
       .in("status", ["active", "paid"]);
     setRows = (data ?? []) as AccessCodeRow[];
   }
@@ -174,18 +177,28 @@ export async function POST(req: NextRequest) {
       .from("access_codes")
       .select("*")
       .ilike("school_name", row.school_name)
-      .in("type", ["stu", "tch", "adm", "tech"])
+      .in("type", ["stu", "tch", "mus", "adm", "tech"])
       .in("status", ["active", "paid"]);
     setRows = (data ?? []) as AccessCodeRow[];
   }
   const codes = setToCodes(setRows);
+  if (codes && !codes.musicTeacher && row.school_name) {
+    // Wave 100: sets issued before the Music Teacher code existed
+    // get their 5th code minted here (same pilot clock). Pre-0110
+    // this honestly stays "" and the UI says it is on its way.
+    codes.musicTeacher = await ensureMusicTeacherCodeRow(
+      sb,
+      { schoolName: row.school_name },
+      setRows,
+    );
+  }
   if (!codes) {
     await audit(false, row.school_name);
     return NextResponse.json(
       {
         ok: false,
         message:
-          "Your school code is right, but your 4 codes aren't ready yet — reply to our email and we'll sort it out.",
+          "Your school code is right, but your codes aren't ready yet — reply to our email and we'll sort it out.",
       },
       { status: 409 },
     );
@@ -214,6 +227,6 @@ export async function POST(req: NextRequest) {
       ? "Your 30-day pilot has ended — these codes have expired. Reply to our email about continuing."
       : activatedAt
         ? "Your pilot is already running — the 30 days started when the first code was activated."
-        : "Your 30 days haven't started yet. They start the moment the first of these 4 codes is used at sign-up — not today, and not when you opened this page.",
+        : "Your 30 days haven't started yet. They start the moment the first of these codes is used at sign-up — not today, and not when you opened this page.",
   });
 }

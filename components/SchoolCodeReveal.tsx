@@ -5,18 +5,24 @@ import { REVEAL_ROLE_INFO } from "@/lib/schoolCode";
 import { onboardingLinkForRole } from "@/lib/roleCodes";
 
 /**
- * Wave 73 — one school code in, four designated codes out.
+ * Wave 73 — one school code in, five designated codes out.
  * Mounted on /schools-partner (the page outreach emails link to).
  * The school types the ONE code from its email; the server
  * (/api/school/reveal-codes, rate-limited + audit-logged) returns
- * the Administration / Tech / Teacher / Student codes with who
+ * the Administration / Tech / Teacher / Music Teacher / Student codes with who
  * each is for and copy buttons. Revealing starts nothing: the
  * 30-day pilot clock starts at first code activation at sign-up.
  */
 
 type RevealResult = {
   schoolName: string;
-  codes: { admin: string; tech: string; teacher: string; student: string };
+  codes: {
+    admin: string;
+    tech: string;
+    teacher: string;
+    musicTeacher: string;
+    student: string;
+  };
   message: string;
   pilot: { paid: boolean; activated: boolean; expired: boolean };
 };
@@ -94,14 +100,14 @@ export default function SchoolCodeReveal() {
       }}
     >
       <h2 style={{ fontSize: 20, margin: "0 0 8px" }}>
-        Got your school code? Get your 4 codes here
+        Got your school code? Get your 5 codes here
       </h2>
       <p style={{ margin: "0 0 16px" }}>
         We emailed your school <strong>one school code</strong> — enter it
-        below and we&apos;ll show the four codes your school needs:
-        Administration, Tech Department, Teacher, and Student. Looking at
-        them starts nothing: your free 30 days only start when the first
-        of the four codes is used at sign-up.
+        below and we&apos;ll show the five codes your school needs:
+        Administration, Tech Department, Teacher, Music Teacher, and
+        Student. Looking at them starts nothing: your free 30 days only
+        start when the first of the five codes is used at sign-up.
       </p>
       <form
         onSubmit={submit}
@@ -147,7 +153,7 @@ export default function SchoolCodeReveal() {
             cursor: busy || !code.trim() ? "default" : "pointer",
           }}
         >
-          {busy ? "Checking…" : "Show my 4 codes"}
+          {busy ? "Checking…" : "Show my 5 codes"}
         </button>
       </form>
       {error ? (
@@ -159,7 +165,7 @@ export default function SchoolCodeReveal() {
       {result ? (
         <div style={{ marginTop: 20 }}>
           <h3 style={{ fontSize: 18, margin: "0 0 4px" }}>
-            {result.schoolName} — your 4 codes
+            {result.schoolName} — your 5 codes
           </h3>
           <p style={{ margin: "0 0 16px" }}>{result.message}</p>
           <div
@@ -169,7 +175,7 @@ export default function SchoolCodeReveal() {
               gap: 12,
             }}
           >
-            {REVEAL_ROLE_INFO.map((info) => {
+            {REVEAL_ROLE_INFO.filter((info) => result.codes[info.key]).map((info) => {
               const value = result.codes[info.key];
               return (
                 <div
@@ -234,6 +240,12 @@ export default function SchoolCodeReveal() {
               );
             })}
           </div>
+          {!result.codes.musicTeacher ? (
+            <p style={{ margin: "14px 0 0", fontSize: 14 }}>
+              Your Music Teacher code is being set up — reply to our email
+              and we&apos;ll send it over. The other codes work right now.
+            </p>
+          ) : null}
           <p style={{ margin: "14px 0 0", fontSize: 14 }}>
             Each person uses the code for their own role when they make
             their account. Keep the Administration and Tech codes inside

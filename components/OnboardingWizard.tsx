@@ -159,6 +159,11 @@ const ROLES: {
     description: "Run your classroom — assignments, Study Mode, and your students' progress.",
   },
   {
+    id: "music_teacher",
+    label: "Music Teacher",
+    description: "Band, orchestra & choir — assign Music Studio practice and run your ensembles.",
+  },
+  {
     id: "administration",
     label: "Administration",
     description: "School-wide analytics and account management for your school.",
