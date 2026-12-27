@@ -1,8 +1,11 @@
 import { NEWS_FEEDS, SEED_STORIES, parseRss, isK12Safe, cleanNewsText, findStoryBySlug, dedupeStories, type NewsStory, articleFor, quizFor, vocabFor } from "./news";
 import { getSupabaseServiceRole, getSupabase } from "./supabase";
-export async function fetchLiveStories():Promise<NewsStory[]>{
+export async function fetchLiveStories(fresh=false):Promise<NewsStory[]>{
  const all:NewsStory[]=[];
- for(const f of NEWS_FEEDS){try{const r=await fetch(f.url,{headers:{"user-agent":"StudySMART educational news"},signal:AbortSignal.timeout(8000),next:{revalidate:3600}});if(!r.ok)continue;all.push(...parseRss(await r.text(),f.source,f.category));}catch{}}
+ // Ingest must bypass the Next data cache: with revalidate, the first run
+ // after a gap serves the stale cached feed (stale-while-revalidate) and
+ // re-stores yesterday's stories (Dec 27: ticker stuck on Dec 23-24).
+ for(const f of NEWS_FEEDS){try{const r=await fetch(f.url,{headers:{"user-agent":"StudySMART educational news"},signal:AbortSignal.timeout(8000),...(fresh?{cache:"no-store" as const}:{next:{revalidate:3600}})});if(!r.ok)continue;all.push(...parseRss(await r.text(),f.source,f.category));}catch{}}
  const dedup=dedupeStories(all);
  // one per category first, then fill to 8, newest first
  dedup.sort((a,b)=>+new Date(b.publishedAt)-+new Date(a.publishedAt));
@@ -45,7 +48,7 @@ export async function getStoryBySlug(slug:string):Promise<{story?:NewsStory;stor
  return{stories};
 }
 export async function ingestStories(){
- const stories=await fetchLiveStories();const use=stories.length>=6?stories:SEED_STORIES;
+ const stories=await fetchLiveStories(true);const use=stories.length>=6?stories:SEED_STORIES;
  const db=getSupabaseServiceRole();let stored=0;
  if(db){for(const s of use){const kit={article:articleFor(s,"middle"),quiz:quizFor(s,use),vocab:vocabFor(s),images:s.imageUrl?[{url:s.imageUrl,caption:s.title}]:[]};
   const {error}=await db.from("daily_news_stories").upsert({slug:s.slug,title:s.title,category:s.category,source:s.source,source_url:s.sourceUrl,published_at:s.publishedAt,summary:s.summary,image_url:s.imageUrl||null,images:kit.images,kit,ingested_at:new Date().toISOString()},{onConflict:"slug"});
