@@ -369,6 +369,14 @@ export default function MusicStudio({
   const [musicProfile, setMusicProfile] = useState<MusicProfile | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [studioTab, setStudioTab] = useState<"instrument" | "learn" | "tools">("instrument");
+  // Wave 103: a Music tool screen (Tuner/Warmup/…) opens the
+  // Practice tools tab directly — its own screen, no scrolling.
+  useEffect(() => {
+    const open = () => { setStudioTab("tools"); setShowOnboarding(false); };
+    if (window.location.hash.startsWith("#music/") || new URLSearchParams(window.location.search).get("anchor")?.startsWith("music-")) open();
+    window.addEventListener("studysmart:music-tools", open);
+    return () => window.removeEventListener("studysmart:music-tools", open);
+  }, []);
   useEffect(() => {
     let cancelled = false;
     const local = loadMusicProfileLocal();
@@ -390,7 +398,7 @@ export default function MusicStudio({
             skipped = Number.isFinite(at) && Date.now() - at < 30 * 24 * 60 * 60 * 1000;
           }
         } catch { /* ignore */ }
-        if (!skipped) setShowOnboarding(true);
+        if (!skipped && !window.location.hash.startsWith("#music/") && !new URLSearchParams(window.location.search).get("anchor")?.startsWith("music-")) setShowOnboarding(true);
       }
     });
     return () => { cancelled = true; };

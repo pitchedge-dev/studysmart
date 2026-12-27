@@ -130,7 +130,7 @@ export default function FriendsHub({
         ref={tabBarRef}
         aria-label="Friends screens"
         role="tablist"
-        className="sticky top-2 z-20 mt-4 flex gap-1.5 overflow-x-auto rounded-2xl border border-ink-100 bg-white/95 p-1.5 shadow-sm backdrop-blur"
+        className="sticky top-[7.5rem] z-40 mx-auto mt-4 flex max-w-3xl flex-wrap items-center justify-center gap-1.5 rounded-3xl border border-ink-100 bg-white/95 p-2 shadow-sm backdrop-blur lg:top-[8.5rem]"
       >
         {FRIENDS_PANELS.map((p) => (
           <button

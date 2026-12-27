@@ -127,9 +127,30 @@ export default function SectionNav({
   // render path and the keyboard focus helper read these, never
   // NAV_GROUPS directly, so a hidden item can never be focused.
   // The signed-in flag hides only the "Sign out" row for guests.
-  const visibleGroups = visibleNavGroups(hiddenSections, signedIn, {
+  const allGroups = visibleNavGroups(hiddenSections, signedIn, {
     canSeeTeacherPortal,
   });
+  // Wave 103 (Duolingo/Khan/Notion pattern): max 6 top destinations,
+  // all visible at once, no swipe/scroll through nav. My Pet, My
+  // Plan and Profile live inside one "Me" destination; everything
+  // else lives inside its section screen or global search.
+  const meGroups = allGroups.filter((g) => ["pet", "tasks", "you"].includes(g.id));
+  const visibleGroups = [
+    ...allGroups.filter((g) => !["pet", "tasks", "you"].includes(g.id)),
+    ...(meGroups.length
+      ? [{
+          id: "me",
+          label: "Me",
+          navLabel: "Me",
+          shortLabel: "Me",
+          tagline: "My Pet, My Plan & Profile",
+          icon: meGroups[meGroups.length - 1].icon,
+          items: meGroups.flatMap((g) =>
+            g.items.map((i) => ({ ...i, subheading: g.label })),
+          ),
+        }]
+      : []),
+  ];
   // Open state is the lib/navDropdown.ts machine: it remembers HOW
   // the menu was opened (hover / click / keyboard), so a click can
   // never close the menu that hover just opened.

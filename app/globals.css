@@ -948,7 +948,7 @@ input,select,textarea{max-width:100%}
   .rail>*{flex:none}
 }
 /* Chip rail: filters scroll sideways on phone, wrap on desktop */
-.chip-rail{display:flex;gap:.5rem;overflow-x:auto;padding-bottom:.375rem;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.chip-rail{display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem;padding-bottom:.375rem}
 .chip-rail::-webkit-scrollbar{display:none}
 .chip-rail>*{flex-shrink:0}
 @media(min-width:768px){.chip-rail{flex-wrap:wrap;overflow:visible;padding-bottom:0}}

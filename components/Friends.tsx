@@ -880,7 +880,7 @@ export default function Friends({
                     type="button"
                     onClick={() => {
                       setDmRequest({ friendId: p.user_id, friendName: p.display_name ?? "Friend", nonce: Date.now() });
-                      document.getElementById("friends-chats")?.scrollIntoView({ behavior: "smooth" });
+                      window.location.hash = "#friends/messages";
                     }}
                     className="btn-primary px-3 py-2 text-sm"
                   >

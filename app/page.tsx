@@ -371,6 +371,8 @@ import type { Personalization } from "@/lib/personalization";
 import MeetYourBots from "@/components/MeetYourBots";
 import FooterSitemap from "@/components/FooterSitemap";
 import LearnPracticeTabs from "@/components/LearnPracticeTabs";
+import HubScreenBar from "@/components/HubScreenBar";
+import { hashForScreen, isHubScreen, parseScreenHash, screenIsolationCss } from "@/lib/hubScreens";
 import PracticeLanding from "@/components/PracticeLanding";
 import GrandHero from "@/components/GrandHero";
 import WhatsNewCard from "@/components/WhatsNewCard";
@@ -1196,11 +1198,8 @@ export default function Home() {
       window.setTimeout(() => window.dispatchEvent(new Event("calculator-open")), 600);
     }
     const anchorParam = params.get("anchor");
-    if (anchorParam) {
-      setPendingAnchor((prev) => ({
-        anchor: anchorParam,
-        nonce: (prev?.nonce ?? 0) + 1,
-      }));
+    if (anchorParam && linked && isHubScreen(linked, anchorParam)) {
+      setHubScreen(anchorParam);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2639,7 +2638,9 @@ export default function Home() {
 
   // Switching sections never clears the input or the generated guide —
   // all of that state lives here and survives the switch.
-  function goToSection(next: Section) {
+  const [hubScreen, setHubScreen] = useState<string | null>(null);
+  function goToSection(next: Section, keepScreen = false) {
+    if (!keepScreen) setHubScreen(null);
     if (next !== section && typeof window !== "undefined") {
       // Tag the entry being left with its section (the initial load
       // has no state) and push one for the new section, so the
@@ -2678,6 +2679,8 @@ export default function Home() {
         (ALL_NAV_SECTIONS as readonly string[]).includes(s)
       ) {
         setSection(s as Section);
+        const scr = (e.state as { screen?: unknown })?.screen;
+        setHubScreen(typeof scr === "string" ? scr : parseScreenHash(window.location.hash)?.anchor ?? null);
         setMenuOpen(false);
         window.scrollTo({ top: 0 });
         return;
@@ -2758,9 +2761,7 @@ export default function Home() {
       setGuideMode(action.kind === "memorize" ? "memorize" : "normal");
       goToSection("generate");
       window.setTimeout(() => {
-        document
-          .getElementById("make-guide")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+window.scrollTo({ top: 0 });
       }, 80);
     }
   }
@@ -2771,13 +2772,8 @@ export default function Home() {
    *  the nonce lets the same anchor be re-requested twice in a row,
    *  including when already on the section — goToSection is a
    *  history no-op then, but the effect still fires. */
-  const [pendingAnchor, setPendingAnchor] = useState<{
-    anchor: string;
-    nonce: number;
-  } | null>(null);
   function goToAnchor(section: SectionId, anchor: string) {
-    // Wave 95: Friends options are separate screens routed by
-    // hash — switch screens, never anchor-scroll down a long page.
+    // Wave 95: Friends options are separate screens routed by hash.
     const friendsPanel =
       section === "friends" ? friendsPanelFromAnchor(anchor) : null;
     if (friendsPanel) {
@@ -2787,34 +2783,26 @@ export default function Home() {
       goToSection("friends");
       return;
     }
-    setPendingAnchor((prev) => ({
-      anchor,
-      nonce: (prev?.nonce ?? 0) + 1,
-    }));
+    // Wave 103: every tool is its OWN screen. Never scroll-jump
+    // down a long page — swap the whole screen, name it in the
+    // URL hash, and push history so Back returns here.
+    if (isHubScreen(section, anchor) || anchor === "make-guide") {
+      const screen = anchor === "make-guide" ? null : anchor;
+      if (typeof window !== "undefined") {
+        window.history.pushState(
+          { section, screen },
+          "",
+          screen ? hashForScreen(section, screen) : window.location.pathname + window.location.search,
+        );
+      }
+      setHubScreen(screen);
+      if (section === "music" && screen) window.dispatchEvent(new Event("studysmart:music-tools"));
+      goToSection(section, true);
+      window.scrollTo({ top: 0 });
+      return;
+    }
     goToSection(section);
   }
-  useEffect(() => {
-    if (!pendingAnchor) return;
-    // Wave 68: retry briefly — a cold-load deep link from /features
-    // sets the anchor before the section's tools have mounted.
-    let tries = 0;
-    const t = setInterval(() => {
-      tries += 1;
-      const el = document.getElementById(pendingAnchor.anchor);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "start" });
-        clearInterval(t);
-        // Consumed: clear it so a later plain visit to the same
-        // section does not re-scroll to the old anchor.
-        setPendingAnchor(null);
-      } else if (tries >= 20) {
-        clearInterval(t);
-        setPendingAnchor(null);
-      }
-    }, 150);
-    return () => clearInterval(t);
-  }, [pendingAnchor, section]);
-
   /** Activate Study Mode (Batch 4, B6): the teacher's live session
    *  for this student's school, or null. The StudyModeStudent banner
    *  (rendered with the school panel below) reports it; the locks
@@ -3304,7 +3292,6 @@ export default function Home() {
     setTutorPrefill(null);
     setHomeworkToolRequest(null);
     setArenaSetupRequest(null);
-    setPendingAnchor(null);
     setActiveStudyMode(null);
     setHubPanicFacts([]);
     setCelebration(null);
@@ -5690,7 +5677,7 @@ export default function Home() {
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow sm:h-10 sm:w-10">
               <GraduationCap className="h-5 w-5 sm:h-6 sm:w-6" />
             </span>
-            <span className="text-left max-[399px]:hidden">
+            <span className="text-left">
               <span className="block text-lg font-extrabold leading-tight tracking-tight sm:text-xl">
                 Study<span className="gradient-text">SMART</span>
               </span>
@@ -6100,8 +6087,9 @@ export default function Home() {
         />
       )}
 
-      {!activeStudyMode && <NewsTicker />}
+      {!activeStudyMode && <div className="hidden sm:block"><NewsTicker /></div>}
       <main
+        data-hub-screen={hubScreen ?? undefined}
         className="shell-xl mx-auto w-full max-w-5xl px-4 pb-28 sm:px-6 md:pb-10"
         // Study Mode (Batch 4, B6): when the teacher blocked copy /
         // paste & right-click, the main content blocks them (browser
@@ -6130,6 +6118,8 @@ export default function Home() {
           section. Renders nothing when there is nothing to show. */}
       {user && <StudyPactTopBanner key={user.id} userId={user.id} />}
       <LearnPracticeTabs section={section} onSection={goToSection} onAnchor={goToAnchor} />
+      {hubScreen && <style>{screenIsolationCss(hubScreen)}</style>}
+      <HubScreenBar section={section} screen={hubScreen} onMain={() => goToAnchor(section, "make-guide")} onScreen={(a) => goToAnchor(section, a)} />
 
       {/* Wave 35 Job B — pending teacher waiting state, in flow at
           the top of home (never a fixed overlay covering content):
@@ -6314,7 +6304,7 @@ export default function Home() {
             userId={user.id}
             inTest={false}
             onResume={() => {
-              document.getElementById("make-guide")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              window.scrollTo({ top: 0 });
               window.setTimeout(() => document.getElementById("study-input")?.focus(), 450);
             }}
           />
@@ -6331,7 +6321,7 @@ export default function Home() {
             personalization={personalization}
             onTopic={(topic) => {
               if (topic.trim()) setInputText(topic);
-              document.getElementById("make-guide")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              window.scrollTo({ top: 0 });
               window.setTimeout(() => document.getElementById("study-input")?.focus(), 450);
             }}
             onSection={goToSection}
@@ -6698,7 +6688,7 @@ export default function Home() {
                     source: combinedNotes,
                     nonce: (prev?.nonce ?? 0) + 1,
                   }));
-                  window.setTimeout(() => document.getElementById("memorize-guide")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+                  window.setTimeout(() => goToAnchor("generate", "memorize-guide"), 80);
                 } else {
                   void generate();
                 }
@@ -8531,7 +8521,7 @@ export default function Home() {
         <CollapsibleBlock title="More ways to study" hint="AI helpers, worksheets, live demos">
         <div className="hub-grid">
           <MeetYourBots />
-          <div id="brain-dump" /><PracticeWorksheet /><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
+          <div id="brain-dump"><PracticeWorksheet /></div><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
         </div>
         </CollapsibleBlock>
         </div>
@@ -8699,7 +8689,7 @@ export default function Home() {
           ["generate","Guides",BookOpen],["practice","Arena",Swords],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
-            <Icon className="h-5 w-5"/>{label}
+            <Icon className="h-6 w-6"/>{label}
           </button>))}
         <button type="button" onClick={()=>setHelpSheetOpen((v)=>!v)} aria-expanded={helpSheetOpen} aria-current={section==="homework"||section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"||section==="pet"?"text-brand-700":"text-ink-500"}`}>
           <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Homework</span>
@@ -8707,7 +8697,7 @@ export default function Home() {
         <button type="button" onClick={()=>goToSection("friends")} aria-current={section==="friends"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="friends"?"text-brand-700":"text-ink-500"}`}>
           <Users className="h-5 w-5"/>Friends
         </button>
-        <button type="button" onClick={()=>setMenuOpen(true)} aria-label="More sections" aria-expanded={menuOpen} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold text-ink-500">
+        <button type="button" onClick={()=>setMenuOpen(true)} aria-label="More sections" aria-expanded={menuOpen} className="flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-extrabold text-ink-500">
           <MoreHorizontal className="h-5 w-5"/>More
         </button>
       </nav>
@@ -8740,7 +8730,7 @@ export default function Home() {
           band is the footer's top band — real curated reviews
           only, honest empty state until they exist — with the
           subtle Leave a Review link in its header. */}
-      <footer className="mx-auto max-w-7xl px-4 pb-24 pt-4 sm:px-6">
+      <footer className={`mx-auto max-w-7xl px-4 pb-24 pt-4 sm:px-6 ${hubScreen ? "hidden" : ""}`}>
         <PraiseForStudySMART />
         <p className="mt-4 text-center text-xs text-ink-400">
           StudySMART — learn anything, smarter. Reviews shown here are from

@@ -41,7 +41,7 @@ export function CollapsibleBlock({
           aria-hidden
         />
       </button>
-      <div className={open ? "mt-3 md:mt-0" : "hidden md:block"}>{children}</div>
+      <div className={`collapsible-body ${open ? "mt-3 md:mt-0" : "hidden md:block"}`}>{children}</div>
     </section>
   );
 }
