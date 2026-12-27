@@ -716,7 +716,9 @@ export const CATEGORY_SPECS: Record<GenerationCategory, readonly ModelSpec[]> =
       ["google", "gemini-3.1-flash-lite"],
       ["sarvam", "sarvam-105b"],
       ["pollinations", "openai"],
-      ["cohere", "command-a-03-2025"],
+      // Wave 109: Cohere removed from guides — documented never
+      // completing a full-shape guide; it ate a chain slot and
+      // timed out again Dec 27 while Gemini lite siblings starved.
       ["github", "openai/gpt-4.1-mini"],
       ["nvidia", "nvidia/nemotron-3-ultra-550b-a55b"],
       ["openrouter", "nvidia/nemotron-3-ultra-550b-a55b:free"],

@@ -900,7 +900,7 @@ export async function POST(req: NextRequest) {
       // wins, aborting the loser. Remaining models run
       // sequentially as before. Worst case is bounded by the same
       // wall clock; typical case is the faster of two providers.
-      const HEDGE_MS = 4000;
+      const HEDGE_MS = 2500; // Wave 109: hedge sooner, 3 concurrent (Dec 27 all-5-fail)
       type AttemptOutcome = {
         core: z.infer<typeof GenerateResultSchema> | null;
         model: LanguageModel;
@@ -991,10 +991,14 @@ export async function POST(req: NextRequest) {
           nextIndex = Math.max(nextIndex, i + 1);
         };
         startAttempt(0);
+        // Wave 109: second provider starts immediately (independent
+        // quota), third after HEDGE_MS if still pending — sequential
+        // failover burned the 50s wall on hanging attempts Dec 27.
+        if (models.length > 1) startAttempt(1);
         let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
-        if (models.length > 1) {
+        if (models.length > 2) {
           hedgeTimer = setTimeout(() => {
-            if (pending.size > 0) startAttempt(1);
+            if (pending.size > 0 && nextIndex < 3) startAttempt(2);
           }, HEDGE_MS);
         }
         while (pending.size > 0) {
@@ -1018,7 +1022,7 @@ export async function POST(req: NextRequest) {
             }
           }
           // A failure frees a slot: start the next untried model
-          // immediately (still at most 2 concurrent).
+          // immediately (still at most 3 concurrent).
           if (
             nextIndex < models.length &&
             remainingMs(startedAt, GENERATE_WALL_CLOCK_MS) >= MIN_REMAINING_MS

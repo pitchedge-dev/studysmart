@@ -41,6 +41,9 @@ import { resolveClientAgeTier } from "./clientAgeTier";
  *  itself tries every candidate (hedged), so 10 calls is a long,
  *  honest retry window; after it the thin note stays, never faked. */
 export const TOP_UP_CLIENT_MAX_ATTEMPTS = 10;
+/** Wave 109: stop after 3 consecutive no-progress calls — 10 retries
+ *  left "Adding more questions… 20/20" spinning for minutes. */
+export const TOP_UP_MAX_NO_PROGRESS = 3;
 
 /** Backoff before retry `attempt` (0-based) after a no-progress
  *  attempt: 1s, 2s, 4s … capped at 15s. Pure for tests. */
@@ -80,6 +83,7 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
   let guide = args.guide;
   let added = 0;
   let attempts = 0;
+  let noProgress = 0;
   // Resolved once, before the loop — never per attempt, and never
   // allowed to throw (a failure just means the body omits the tier
   // and the route serves its default).
@@ -98,7 +102,12 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
       ) === 0
     )
       break;
-    args.onProgress?.(total, MIN_GUIDE_QUESTIONS);
+    // Progress = auto-gradeable count (the actual floor), so a
+    // 20-total/<20-MCQ guide never reads a stuck "20/20".
+    args.onProgress?.(
+      Math.min(total, countAutoGradeableQuestions(guide as never)),
+      MIN_GUIDE_QUESTIONS
+    );
     attempts += 1;
     try {
       const res = await authedFetch("/api/more-practice", {
@@ -121,7 +130,10 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
       const newTotal = countGuideQuestions(
         guide as unknown as Parameters<typeof countGuideQuestions>[0]
       ).total;
-      args.onProgress?.(newTotal, MIN_GUIDE_QUESTIONS);
+      args.onProgress?.(
+        Math.min(newTotal, countAutoGradeableQuestions(guide as never)),
+        MIN_GUIDE_QUESTIONS
+      );
       if (
         missingGuideQuestionsForTest(
           guide as unknown as Parameters<typeof missingGuideQuestionsForTest>[0]
@@ -137,6 +149,12 @@ export async function topUpGuideToFloor<T extends Record<string, unknown>>(args:
     const totalAfterAttempt = countGuideQuestions(
       guide as unknown as Parameters<typeof countGuideQuestions>[0]
     ).total;
+    if (totalAfterAttempt <= totalBeforeAttempt) {
+      noProgress += 1;
+      if (noProgress >= TOP_UP_MAX_NO_PROGRESS) break;
+    } else {
+      noProgress = 0;
+    }
     if (
       totalAfterAttempt <= totalBeforeAttempt &&
       attempt < TOP_UP_CLIENT_MAX_ATTEMPTS - 1 &&
