@@ -223,10 +223,9 @@ body {
   overflow-x: clip;
   max-width: 100%;
   background-color: var(--page-bg);
-  background-image:
-    radial-gradient(60rem 30rem at 85% -10%, rgb(var(--brand-500) / 0.10), transparent 60%),
-    radial-gradient(50rem 26rem at -10% 0%, rgb(var(--accent-500) / 0.08), transparent 55%);
-  background-attachment: fixed;
+  /* Wave 106: flat canvas (Linear/Notion restraint). The old fixed
+     dual radial-gradient wash read as a template; color now lives
+     in content and one hero tint, not the whole page. */
   font-feature-settings: "cv11", "ss01";
   text-rendering: optimizeLegibility;
 }
@@ -257,39 +256,45 @@ body {
     @apply rounded-2xl border border-ink-100 bg-white shadow-card;
   }
   .card-hover {
-    @apply transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lift;
+    @apply transition-all duration-200 hover:-translate-y-px hover:shadow-soft;
   }
   .eyebrow {
-    @apply text-[11px] font-bold uppercase tracking-[0.14em] text-ink-400;
+    @apply text-xs font-bold uppercase tracking-[0.12em] text-ink-500;
   }
   .gradient-text {
-    @apply bg-gradient-to-r from-brand-600 via-brand-500 to-accent-500 bg-clip-text text-transparent;
+    /* Wave 106: solid brand ink, not a rainbow gradient (Linear). */
+    @apply text-brand-600;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-b from-brand-500 to-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-glow transition-all duration-200 hover:from-brand-600 hover:to-brand-700 hover:shadow-lift active:scale-[0.98] disabled:opacity-50 disabled:shadow-none disabled:active:scale-100;
+    /* Duolingo pressable edge + Apple 44px target + M3 filled button:
+       solid fill, 3px bottom edge that compresses on press. */
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-[15px] font-bold text-white transition-all duration-150 hover:bg-brand-700 active:translate-y-[2px] disabled:opacity-50 disabled:active:translate-y-0;
+    box-shadow: 0 3px 0 rgb(var(--brand-800));
   }
+  .btn-primary:active { box-shadow: 0 1px 0 rgb(var(--brand-800)); }
+  .btn-primary:disabled { box-shadow: none; }
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-ink-200 bg-white px-4 py-2.5 text-sm font-semibold text-ink-700 shadow-sm transition-all duration-200 hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700 active:scale-[0.98] disabled:opacity-50;
+    @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 border-ink-200 bg-white px-4 py-2.5 text-[15px] font-bold text-ink-700 transition-all duration-150 hover:border-brand-300 hover:bg-brand-50/60 hover:text-brand-700 active:translate-y-[1px] disabled:opacity-50;
   }
   .btn-ghost {
-    @apply inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-ink-500 transition hover:bg-ink-100 hover:text-ink-800;
+    @apply inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-ink-500 transition hover:bg-ink-100 hover:text-ink-800;
   }
   .chip {
-    @apply inline-flex items-center gap-1 rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-100;
+    @apply inline-flex min-h-[28px] items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-[13px] font-semibold text-brand-700 ring-1 ring-inset ring-brand-100;
   }
   .chip-amber {
-    @apply inline-flex items-center gap-1 rounded-full bg-accent-50 px-3 py-1 text-xs font-semibold text-accent-700 ring-1 ring-inset ring-accent-100;
+    @apply inline-flex min-h-[28px] items-center gap-1.5 rounded-full bg-accent-50 px-3 py-1 text-[13px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-100;
   }
   .input {
     /* 16px on phones: iOS Safari zooms the page when a focused input is
        smaller than 16px. Desktop keeps the compact 14px look. */
-    @apply w-full rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-base text-ink-900 placeholder:text-ink-400 shadow-sm outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 sm:text-sm;
+    @apply min-h-[44px] w-full rounded-xl border-2 border-ink-200 bg-white px-4 py-2.5 text-base text-ink-900 placeholder:text-ink-400 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 sm:text-[15px];
   }
   .progress-track {
     @apply h-2.5 w-full overflow-hidden rounded-full bg-ink-100;
   }
   .progress-fill {
-    @apply h-full rounded-full bg-gradient-to-r from-brand-500 via-brand-400 to-accent-400 transition-all duration-500;
+    @apply h-full rounded-full bg-brand-500 transition-all duration-500;
   }
   .option-btn {
     @apply flex w-full items-center justify-between gap-2 rounded-xl border border-ink-200 bg-white px-4 py-3 text-left text-sm font-medium text-ink-800 shadow-sm transition-all duration-150 hover:-translate-y-px hover:border-brand-400 hover:shadow-soft;
@@ -314,8 +319,7 @@ body {
   }
   .hero-glow {
     background:
-      radial-gradient(36rem 18rem at 50% -4rem, rgb(var(--brand-500) / 0.22), transparent 65%),
-      radial-gradient(24rem 12rem at 88% 0%, rgb(var(--accent-500) / 0.16), transparent 60%);
+      radial-gradient(36rem 18rem at 50% -4rem, rgb(var(--brand-500) / 0.10), transparent 65%);
   }
   .shimmer-bar {
     background: linear-gradient(
@@ -764,10 +768,10 @@ body {
 /* ===== Wave 51 flagship design + UX + animations ===== */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
 body{font-family:Inter,ui-sans-serif,system-ui,sans-serif}
-h1,h2,h3,.font-display{font-family:"Plus Jakarta Sans",Inter,sans-serif;letter-spacing:-.01em;word-spacing:.06em}
+h1,h2,h3,.font-display{font-family:"Plus Jakarta Sans",Inter,sans-serif;letter-spacing:-.02em;text-wrap:balance}
 .tabular-nums,time,[data-timer],[data-score],[data-xp]{font-variant-numeric:tabular-nums}
-.card{border-radius:1rem;border-width:1px;box-shadow:0 1px 2px rgba(15,23,42,.05);transition:transform 180ms ease-out,box-shadow 180ms ease-out}
-.card-hover:hover{transform:translateY(-2px);box-shadow:0 20px 25px -12px rgba(15,23,42,.25)}
+.card{border-radius:1rem;border-width:1px;box-shadow:0 1px 2px rgba(15,23,42,.04);transition:transform 180ms ease-out,box-shadow 180ms ease-out,border-color 180ms ease-out}
+.card-hover:hover{transform:translateY(-1px);box-shadow:0 4px 16px -8px rgba(15,23,42,.14)}
 .bento{position:relative;overflow:hidden}
 .bento::before{content:"";position:absolute;inset:0;background:radial-gradient(320px circle at var(--mx,50%) var(--my,50%),rgb(var(--brand-500)/.14),transparent 65%);opacity:0;transition:opacity 180ms;pointer-events:none}
 .bento:hover::before{opacity:1}
@@ -974,3 +978,58 @@ input,select,textarea{max-width:100%}
 /* Hub blocks: single column phone, two columns desktop */
 .hub-grid{display:flex;flex-direction:column;gap:1.25rem}
 @media(min-width:1024px){.hub-grid{display:grid;grid-template-columns:1fr 1fr;align-items:start}.hub-grid>*{min-width:0}}
+
+/* ============================================================
+   Wave 106 — professional design system pass (hand-coded).
+   Reference patterns, adapted not copied:
+   - Linear/Notion: restraint, one focal heading, hairline
+     borders, flat canvas, tight heading tracking.
+   - Duolingo: 2px borders, pressable primary edge, 16-20px
+     card radius, confident type, color reserved for action.
+   - Khan Academy: calm surfaces, clear hierarchy, generous
+     whitespace, readable body size.
+   - Apple HIG: 44px targets, 16/20px margins, translucent
+     header material (blur + saturate), min 11-12px text.
+   - Material 3: shape scale (8/12/16/20/28), tonal elevation
+     over heavy shadows, 8% hover state layers.
+   - Mobbin/Dribbble/Behance pattern language: consistent
+     8pt spacing rhythm, one radius family per component.
+   ============================================================ */
+:root{
+  --radius-chip:8px; --radius-control:12px; --radius-card:16px;
+  --radius-large:20px; --radius-dialog:28px;
+  --space-section:3rem; --measure:65ch;
+}
+body{font-size:15.5px;line-height:1.55;-webkit-font-smoothing:antialiased}
+h1{line-height:1.08} h2{line-height:1.15} h3{line-height:1.25}
+/* Type floor: nothing readable ships at 10px (Apple min ~11-12). */
+.text-\[10px\]{font-size:11.5px;line-height:1.35}
+.text-\[11px\]{font-size:12px;line-height:1.4}
+/* Weight restraint: 774 extrabold + 32 black read as shouting.
+   Headings keep presence at 750/800, not 900 everywhere. */
+.font-black{font-weight:800}
+.font-extrabold{font-weight:750}
+/* One radius family: oversized 24px corners on small cards
+   read as template; large surfaces keep 20px. */
+.rounded-3xl{border-radius:var(--radius-large)}
+/* Elevation ladder: soften stock Tailwind shadows site-wide. */
+.shadow-sm{box-shadow:0 1px 2px rgba(23,21,43,.04)}
+.shadow{box-shadow:0 1px 2px rgba(23,21,43,.05),0 4px 14px -8px rgba(23,21,43,.10)}
+.shadow-md{box-shadow:0 2px 6px rgba(23,21,43,.05),0 10px 24px -14px rgba(23,21,43,.14)}
+.shadow-lg{box-shadow:0 4px 12px rgba(23,21,43,.06),0 16px 36px -18px rgba(23,21,43,.18)}
+.shadow-xl{box-shadow:0 8px 20px rgba(23,21,43,.07),0 24px 48px -24px rgba(23,21,43,.22)}
+.shadow-2xl{box-shadow:0 12px 28px rgba(23,21,43,.09),0 32px 64px -28px rgba(23,21,43,.26)}
+/* Apple material chrome: blur + saturation, hairline separator. */
+header{backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px)}
+/* M3 state layer feel on interactive cards/rows. */
+.card-hover:hover{border-color:rgb(var(--brand-300))}
+/* Focus: one visible, consistent ring (keyboard users). */
+:focus-visible{outline:2px solid rgb(var(--brand-500));outline-offset:2px;border-radius:4px}
+/* Section rhythm + empty state (Notion pattern, hand-coded). */
+.section-title{font-family:"Plus Jakarta Sans",Inter,sans-serif;font-size:1.375rem;font-weight:750;letter-spacing:-.02em;line-height:1.2;color:rgb(var(--ink-900))}
+.section-sub{margin-top:.375rem;font-size:.9375rem;line-height:1.55;color:rgb(var(--ink-500))}
+.empty-state{border:1.5px dashed rgb(var(--ink-200));border-radius:var(--radius-card);background:var(--surface);padding:2rem 1.5rem;text-align:center}
+@media(max-width:767px){
+  body{font-size:15px}
+  .section-title{font-size:1.25rem}
+}
