@@ -59,6 +59,7 @@ import {
 import ArenaOverlay from "./ArenaOverlay";
 import ArenaOrganizer, { type ArenaTab, type ArenaModePick } from "./ArenaOrganizer";
 import { applyCorrect, applyWrong, buyShopItem, coinsForCorrect, freshEconomy, shopItemCost, SHOP_ITEMS, type ArenaEconomyState, type ArenaShopItemId } from "@/lib/arenaEconomy";
+import { bankCoins } from "@/lib/coinWallet";
 import ArenaRealm from "./ArenaRealm";
 import { InfinitePracticeQuickStart } from "./InfinitePractice";
 /** The 3D world (Wave 17, Job 4) loads LAZILY — dynamic import,
@@ -460,6 +461,11 @@ export default function BattleArena({
   const [economy, setEconomy] = useState<ArenaEconomyState>(freshEconomy);
   const [lastCoins, setLastCoins] = useState<number | null>(null);
   const [shopNote, setShopNote] = useState<string | null>(null);
+  // Wave 83: leftover Arena Coins bank into the account coin wallet
+  // (egg/pet store) once per finished game.
+  const [bankedNote, setBankedNote] = useState<string | null>(null);
+  const coinGameKeyRef = useRef<string>("");
+  const coinBankedRef = useRef(false);
   /** A 3-player game keeps Multiplayer mode but plays with 3 local
    *  players (Multiplayer defaults to 4). Set only by the
    *  player-count prompt; cleared when the mode buttons are used. */
@@ -1246,6 +1252,9 @@ export default function BattleArena({
     setOvertimeNote(null);
     setBossState(bossEnabled ? createBossBattle(bossDifficulty) : null);
     setEconomy(freshEconomy());
+    coinGameKeyRef.current = `arena-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+    coinBankedRef.current = false;
+    setBankedNote(null);
     setLastCoins(null);
     setShopNote(null);
   }
@@ -3028,6 +3037,26 @@ export default function BattleArena({
       0
     );
     if (top >= 0.7) playArenaSound("win", muted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished]);
+
+  // Wave 83: bank leftover coins to the pet store wallet at game end.
+  useEffect(() => {
+    if (!finished || !game || coinBankedRef.current) return;
+    if (playMode !== "trivia" && playMode !== "realm") return;
+    coinBankedRef.current = true;
+    const coins = economy.coins;
+    if (!user?.id) {
+      if (coins > 0) setBankedNote(`🪙 ${coins} coins earned — sign in so they bank into your pet's store.`);
+      return;
+    }
+    if (coins <= 0) return;
+    const key = coinGameKeyRef.current || `arena-${game.title}-${coins}-${playerStats[0]?.answered ?? 0}`;
+    bankCoins(user.id, coins, key).then(({ banked, state }) => {
+      if (banked > 0) {
+        setBankedNote(`🪙 ${banked} Arena Coins banked to your pet's store — balance ${state.balance}. Spend them in My Pet.`);
+      }
+    }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished]);
 
@@ -5908,6 +5937,11 @@ export default function BattleArena({
           {bountyNote && (
             <p className="mx-auto mt-2 max-w-md rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900 ring-1 ring-inset ring-amber-200">
               {bountyNote}
+            </p>
+          )}
+          {bankedNote && (
+            <p className="mx-auto mt-2 max-w-md rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900 ring-1 ring-inset ring-amber-200">
+              {bankedNote}
             </p>
           )}
           {bossOutcome && bossState && (
