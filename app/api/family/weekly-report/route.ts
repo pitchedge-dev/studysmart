@@ -13,6 +13,7 @@ import {
   weeklyReportSubject,
   type ParentWeeklyReport,
 } from "@/lib/parentWeeklyReport";
+import { parentEmailReadiness } from "@/lib/wave108Ideas";
 
 export const maxDuration = 30;
 
@@ -133,7 +134,8 @@ export async function GET(req: NextRequest) {
     subject: weeklyReportSubject(loaded.report),
     html: renderWeeklyReportHtml(loaded.report),
     text: renderWeeklyReportText(loaded.report),
-    sending: "off — queued drafts only until a sender email is configured",
+    sending: parentEmailReadiness(process.env).note,
+    senderReady: parentEmailReadiness(process.env).ready,
   });
 }
 
@@ -171,6 +173,8 @@ export async function POST(req: NextRequest) {
     queued: !error,
     queueNote: error
       ? "Report built, but the draft queue table is not applied yet (migration 0092) — nothing was emailed."
-      : "Draft queued. Nothing is emailed until a sender address is configured.",
+      : parentEmailReadiness(process.env).ready
+        ? "Draft queued — sender configured, Sunday worker will send it."
+        : "Draft queued. Nothing is emailed until a sender address is configured.",
   });
 }

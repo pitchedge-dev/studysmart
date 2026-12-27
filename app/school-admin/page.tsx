@@ -95,6 +95,7 @@ import StudyModeBar from "@/components/StudyModeBar";
 import ReviewPromptHost from "@/components/ReviewPromptHost";
 import { announceReviewMilestone } from "@/lib/reviews";
 import AssignmentBuilder from "@/components/AssignmentBuilder";
+import TeacherQuickAssign from "@/components/TeacherQuickAssign";
 import { CALCULATOR_PERMISSION_LABELS, type CalculatorPermission } from "@/lib/studyMode";
 import GrowthBadges from "@/components/GrowthBadges";
 import AccommodationsPanel from "@/components/AccommodationsPanel";
@@ -878,7 +879,10 @@ export default function SchoolAdminPage() {
           </div>
         )}
         {section === "assignment-builder" && (
-          <AssignmentBuilder school={school} userId={userId} token={token} email={email} />
+          <div className="space-y-4">
+            <TeacherQuickAssign />
+            <AssignmentBuilder school={school} userId={userId} token={token} email={email} />
+          </div>
         )}
       </main>
 
