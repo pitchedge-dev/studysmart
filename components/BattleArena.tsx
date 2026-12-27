@@ -25,6 +25,9 @@ import {
   Timer,
   Trophy,
   Users,
+  Maximize,
+  Minimize,
+  X,
   Volume2,
   VolumeX,
   XCircle,
@@ -58,6 +61,8 @@ import {
 } from "@/lib/arenaRoomRestore";
 import ArenaOverlay from "./ArenaOverlay";
 import ArenaOrganizer, { type ArenaTab, type ArenaModePick } from "./ArenaOrganizer";
+import { arenaFullscreenActive, arenaGameType, type ArenaGameTypeId } from "@/lib/arenaGameTypes";
+import { arenaTypePipeline, threeArenaOptions } from "@/lib/arenaTypePipelines";
 import { applyCorrect, applyWrong, buyShopItem, coinsForCorrect, freshEconomy, shopItemCost, SHOP_ITEMS, type ArenaEconomyState, type ArenaShopItemId } from "@/lib/arenaEconomy";
 import { bankCoins } from "@/lib/coinWallet";
 import ArenaRealm from "./ArenaRealm";
@@ -505,6 +510,19 @@ export default function BattleArena({
    *  Realm instead of trivia. A ref, not state, like the Blitz/Lie
    *  launch flags below. */
   const realmAfterGenerateRef = useRef(false);
+  // Wave 86: the ONE game-type dropdown. Every type lives here;
+  // picking one applies its player mode / flags, then Generate
+  // dreams up ideas OF that type, and the picked idea builds the
+  // full game, which always opens full screen.
+  const [gameType, setGameType] = useState<ArenaGameTypeId>("brainstorm");
+  // Wave 97 (Aarav Dec 27): home (Join first, Generate type cards
+  // below) -> options (SEPARATE screen, not scroll) -> three ideas
+  // -> full-screen game. Back walks one step up.
+  const [arenaScreen, setArenaScreen] = useState<"home" | "options" | "join">("home");
+  const [typeOptions, setTypeOptions] = useState<Record<string, string>>({});
+  const playModeAfterGenerateRef = useRef<PlayMode | null>(null);
+  const arenaRootRef = useRef<HTMLDivElement | null>(null);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
   /** WebGL probe for the 3D world (Wave 17, Job 4): null until the
    *  client-side probe has run (first mount), then true when this
    *  browser can really open a WebGL context, false when it cannot
@@ -1807,6 +1825,8 @@ export default function BattleArena({
             // serve the cache. Wave 29 Job D — the names come
             // from the picker (the set on screen), falling back
             // to the current state when no names were passed.
+            gameType: gameType === "brainstorm" ? undefined : gameType,
+            gameTypeOptions: typeOptions,
             regenerate: regenerate || undefined,
             avoidConcepts: regenerate
               ? avoidNamesForRegenerate(
@@ -1853,6 +1873,9 @@ export default function BattleArena({
     }
     setChosenConcept(concept);
     realmAfterGenerateRef.current = true;
+    playModeAfterGenerateRef.current = arenaGameType(gameType).opensIn ?? "realm";
+    blitzAfterGenerateRef.current = gameType === "blitz";
+    lieAfterGenerateRef.current = gameType === "spot-the-lie";
     let parts;
     try {
       parts = await arenaRequestParts(conceptsSource);
@@ -1877,6 +1900,8 @@ export default function BattleArena({
         includeConcepts,
         images: parts.images,
         imageThumbs: parts.imageThumbs,
+        gameType: gameType === "brainstorm" ? undefined : gameType,
+        gameTypeOptions: typeOptions,
         chosenConcept: concept,
       }),
       conceptsSource
@@ -2081,14 +2106,14 @@ export default function BattleArena({
         g.questions.length
       );
       blitzAfterGenerateRef.current = false;
+      const wantedPlayMode = playModeAfterGenerateRef.current;
+      playModeAfterGenerateRef.current = null;
       setPlayMode(
         wantsLie
           ? "spot-the-lie"
           : blitzMode === "blitz"
             ? "blitz"
-            : wantsRealm
-              ? "realm"
-              : "trivia"
+            : wantedPlayMode ?? (wantsRealm ? "realm" : "trivia")
       );
       // Co-Op Relay: the team for this game is the lobby's player
       // list at game start (or Player 1..N with no lobby), fixed now
@@ -3225,21 +3250,45 @@ export default function BattleArena({
     }
   }
 
-  function pickArenaMode(pickMode: ArenaModePick) {
-    blitzAfterGenerateRef.current = pickMode === "blitz";
-    lieAfterGenerateRef.current = pickMode === "spot-the-lie";
-    if (pickMode === "boss") { setMode("1 Player"); setBossEnabled(true); }
-    else if (pickMode === "two-player") setMode("2 Player Local");
-    else if (pickMode === "multiplayer" || pickMode === "bounty" || pickMode === "relay") {
-      setMode("Multiplayer");
-      if (pickMode === "bounty") setBountyMode(true);
-      if (pickMode === "relay") setRelayEnabled(true);
-      setArenaTab("join");
+  /** Wave 86: apply a dropdown game type — player mode and the
+   *  type's flags. This replaces the scattered type pickers. */
+  function applyGameType(id: ArenaGameTypeId) {
+    const t = arenaGameType(id);
+    setGameType(id);
+    setMode(t.playerMode);
+    setPlayerCountOverride(null);
+    setBossEnabled(id === "boss");
+    setBountyMode(id === "bounty");
+    setRelayEnabled(id === "relay");
+    blitzAfterGenerateRef.current = id === "blitz";
+    lieAfterGenerateRef.current = id === "spot-the-lie";
+    playModeAfterGenerateRef.current = t.opensIn ?? null;
+  }
+
+  /** Wave 86 flow step 1->2: type + topic -> generated game ideas
+   *  of that type. Dedicated types route to their own screens. */
+  function generateIdeasForType() {
+    const t = arenaGameType(gameType);
+    if (t.route === "dedicated") {
+      if (gameType === "tournament") { setShowTournament(true); setArenaTab("boards"); }
+      else setArenaTab("modes");
       return;
-    } else if (pickMode === "tournament") { setShowTournament(true); setArenaTab("boards"); return; }
-    else if (pickMode === "royale" || pickMode === "infinite") { setArenaTab("modes"); return; }
-    else setMode("1 Player");
+    }
+    const source = topic.trim() ? topic : guideContent ?? topic;
+    void generateConcepts(source);
+  }
+
+  function pickArenaMode(pickMode: ArenaModePick) {
+    // Mode cards now just set the dropdown type (one home for types).
+    applyGameType(pickMode);
+    const t = arenaGameType(pickMode);
+    if (t.route === "dedicated") {
+      if (pickMode === "tournament") { setShowTournament(true); setArenaTab("boards"); }
+      else setArenaTab("modes");
+      return;
+    }
     setArenaTab("generate");
+    setArenaScreen("options");
   }
 
   function usePowerUp(kind: PowerUpKind) {
@@ -3603,9 +3652,43 @@ export default function BattleArena({
       "Player"
   );
   const liveActive = liveLaunch !== null || liveJoin !== null || royaleSoloOpen;
+  // Wave 86: the final game is ALWAYS full screen — a full-viewport
+  // overlay the moment a game is live, plus the Fullscreen API when
+  // the browser allows it (async generation can outlive the click's
+  // transient activation, so the overlay is the guarantee and the
+  // API is the upgrade; the header button re-requests in-gesture).
+  const fullscreenActive = arenaFullscreenActive({ hasGame: !!game, liveActive });
+  useEffect(() => {
+    const onChange = () => setNativeFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  useEffect(() => {
+    if (!fullscreenActive) return;
+    const el = arenaRootRef.current;
+    if (el && !document.fullscreenElement) {
+      el.requestFullscreen?.().catch(() => { /* overlay fallback */ });
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || document.fullscreenElement) return;
+      const target = e.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      restart();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fullscreenActive]);
 
   return (
-    <div className="card p-5 sm:p-6">
+    <div
+      ref={arenaRootRef}
+      className={
+        fullscreenActive
+          ? "fixed inset-0 z-[90] overflow-y-auto bg-white p-4 dark:bg-ink-950 sm:p-6"
+          : "card p-5 sm:p-6"
+      }
+    >
       <div className="flex items-start gap-2 sm:items-center">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-accent-400 to-accent-600 text-white shadow-glow">
           <Trophy className="h-5 w-5" />
@@ -3613,11 +3696,36 @@ export default function BattleArena({
         <div className="min-w-0 flex-1">
           <h2 className="text-xl font-extrabold tracking-tight">Battle Arena</h2>
           <p className="text-sm leading-relaxed text-ink-400">
-            Three steps, then you play: <strong className="text-ink-700">1 — your material &amp; how many questions</strong> (any number up to {MAX_ARENA_QUESTIONS}),{" "}
-            <strong className="text-ink-700">2 — pick a game mode</strong> from the ideas the AI dreams up,{" "}
-            <strong className="text-ink-700">3 — play the full game</strong> with every question you asked for.
+            Pick a game type in the dropdown and a topic, generate game ideas, choose one — then play the full game full screen, with every question you asked for (any number up to {MAX_ARENA_QUESTIONS}).
           </p>
         </div>
+        {fullscreenActive && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+                else arenaRootRef.current?.requestFullscreen?.().catch(() => {});
+              }}
+              className="btn-ghost ml-auto inline-flex min-h-11 shrink-0 items-center gap-1.5"
+              aria-label={nativeFullscreen ? "Exit full screen" : "Enter full screen"}
+            >
+              {nativeFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+              <span className="hidden sm:inline">{nativeFullscreen ? "Exit full screen" : "Full screen"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+                restart();
+              }}
+              className="btn-ghost inline-flex min-h-11 shrink-0 items-center gap-1.5"
+              aria-label="Exit game"
+            >
+              <X className="h-4 w-4" /> <span className="hidden sm:inline">Exit game</span>
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={() => setMuted((m) => !m)}
@@ -3670,30 +3778,63 @@ export default function BattleArena({
 
       {!liveActive && !game && !loading && !templates && !templatesLoading && !concepts && !conceptsLoading && (
         <div className="mt-4 space-y-3">
-          <ArenaOrganizer
+          {arenaScreen === "home" && (<ArenaOrganizer
             tab={arenaTab}
-            onTab={setArenaTab}
+            onTab={(t) => { setArenaTab(t); setArenaScreen(t === "generate" ? "options" : t === "join" ? "join" : "home"); }}
+            onJoin={() => { setArenaTab("join"); setArenaScreen("join"); }}
             topic={topic}
             onTopic={setTopic}
             questionCount={gameLength}
             canGenerate={canGenerateGame({ topic, imageCount: arenaImages.length }) || !!guideContent}
-            onGenerate={() => {
-              blitzAfterGenerateRef.current = false;
-              lieAfterGenerateRef.current = false;
-              void generateFullGame(topic.trim() ? topic : guideContent ?? topic);
-            }}
+            onGenerate={generateIdeasForType}
             onPickMode={pickArenaMode}
-          />
+            gameType={gameType}
+            onGameType={applyGameType}
+          />)}
+          {arenaScreen !== "home" && (
+            <div className="rounded-3xl border border-ink-100 bg-white p-4 shadow-sm sm:p-5">
+              <button type="button" onClick={() => setArenaScreen("home")} className="btn-secondary px-3 py-1.5 text-sm">
+                ← Back to Battle Arena
+              </button>
+              {arenaScreen === "join" ? (
+                <>
+                  <h3 className="mt-3 text-xl font-black tracking-tight">Join Battle Arena</h3>
+                  <p className="mt-1 text-sm text-ink-500">Enter a battle code or scan a QR — you play the same game, live, on your own screen.</p>
+                </>
+              ) : (
+                <>
+                  <p className="mt-3 text-xs font-black uppercase tracking-[0.18em] text-brand-600">Generate a Battle Arena</p>
+                  <h3 className="mt-1 text-xl font-black tracking-tight">{arenaGameType(gameType).name}</h3>
+                  <p className="mt-1 text-sm text-ink-500">{arenaGameType(gameType).desc} Add your topic or material and options below — then you get three game options to pick from, and the one you choose is built in full and opens full screen.</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {arenaTypePipeline(gameType).options.map((o) => (
+                      <label key={o.key} className="text-sm font-bold text-ink-700">
+                        {o.label}
+                        <select
+                          value={typeOptions[o.key] ?? o.defaultChoice}
+                          onChange={(e) => setTypeOptions((prev) => ({ ...prev, [o.key]: e.target.value }))}
+                          aria-label={o.label}
+                          className="input ml-2 py-1.5"
+                        >
+                          {o.choices.map((c) => (<option key={c} value={c}>{c}</option>))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           {/* Wave 43 D3 — Enter Battle Code + Scan QR, prominent at
               the top of the Arena landing. */}
-          {arenaTab === "join" && (<ArenaJoinCard
+          {arenaScreen === "join" && (<ArenaJoinCard
             defaultName={liveDisplayName}
             signedIn={!!user}
             onJoin={(code, nickname) => setLiveJoin({ code, nickname })}
           />)}
           {/* Wave 43 K — Endless Royale hub card: multiplayer room
               (host-authoritative, battle code) or solo vs AI. */}
-          {arenaTab === "modes" && (<div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-amber-50 p-4">
+          {arenaScreen === "home" && arenaTab === "modes" && (<div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50 to-amber-50 p-4">
             <h3 className="flex items-center gap-2 text-base font-extrabold tracking-tight">
               <Swords className="h-5 w-5 text-rose-600" /> Endless Royale
             </h3>
@@ -3738,7 +3879,7 @@ export default function BattleArena({
               (topic + Survival/Chill Zen) at the top of the Arena hub.
               Self-contained in components/InfinitePractice.tsx; uses
               the guide material / uploaded notes already loaded here. */}
-          {arenaTab === "modes" && (<><div id="infinite-practice" /><InfinitePracticeQuickStart
+          {arenaScreen === "home" && arenaTab === "modes" && (<><div id="infinite-practice" /><InfinitePracticeQuickStart
             guideTopic={guideTopic}
             guideContent={guideContent}
             uploadedText={arenaFiles
@@ -3754,7 +3895,7 @@ export default function BattleArena({
               plays from here). It loads fresh on every Arena visit
               (see loadSavedGames), so it is there on the second
               visit exactly as on the first. */}
-          {arenaTab === "boards" && onOpenSavedGame && user && (
+          {arenaScreen === "home" && arenaTab === "boards" && onOpenSavedGame && user && (
             <div>
               <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
                 Your saved games
@@ -3839,7 +3980,7 @@ export default function BattleArena({
               )}
             </div>
           )}
-          {arenaTab === "generate" && (<>
+          {arenaScreen === "options" && (<>
           <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
             Step 1 of 3 — Your material &amp; question count
           </p>
@@ -4109,148 +4250,22 @@ export default function BattleArena({
             placeholder="Or enter a topic or paste notes to build a game from…"
             className="input"
           />
+          {/* Wave 86: all game types live in the dropdown at the
+              top — this tab only sets material/count, then generates
+              ideas for the chosen type. */}
           <div className="flex flex-wrap items-center gap-2">
-            {(["1 Player", "2 Player Local", "Multiplayer"] as Mode[]).map(
-              (m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => {
-                    setMode(m);
-                    // A manual mode pick clears a prompt-picked count
-                    // (the 3-player override) — the mode decides now.
-                    setPlayerCountOverride(null);
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium ${
-                    mode === m
-                      ? "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-glow"
-                      : "bg-ink-100 text-ink-700 hover:bg-ink-200"
-                  }`}
-                >
-                  <Users className="h-4 w-4" /> {m === "2 Player Local" ? "2 Players · Pass & Play" : m}
-                </button>
-              )
-            )}
-            {isPassAndPlay(mode) && (
-              <p className="w-full rounded-xl bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900 dark:bg-blue-950/40 dark:text-blue-100">
-                👥 Pass &amp; Play: Player 1 answers first, then pass this device to Player 2 — you alternate every question on the same game. Both of you get every round; highest score wins (tie = sudden death).
-              </p>
-            )}
-            {/* Choose your game mode (Wave 15, Job 2) — the PRIMARY
-                path and step 2 of the 3-step flow: the AI dreams up
-                3–4 game-mode ideas from the material (each with how
-                points, power-ups, and strategy work), the student
-                picks one, and only then is the FULL game built — with
-                the exact question count chosen below, never capped.
-                The old direct build is the secondary "Build classic
-                game" button next to it. */}
+            <p className="text-sm font-semibold text-ink-600">
+              Game type: <strong>{arenaGameType(gameType).name}</strong> — go back to
+              pick a different type card.
+            </p>
             <button
               type="button"
-              onClick={() => {
-                // Wave 43 D3: creating a new Arena starts with
-                // "How many people are playing?" before generation.
-                askPlayerCountForGuide({ kind: "concepts", source: topic });
-              }}
-              // A photo alone is enough — the topic may be empty when
-              // images are attached (Dec 5 fix: the buttons used to
-              // stay disabled until a topic was typed).
-              disabled={
-                !canGenerateGame({
-                  topic,
-                  imageCount: arenaImages.length,
-                })
-              }
+              onClick={generateIdeasForType}
+              disabled={!canGenerateGame({ topic, imageCount: arenaImages.length })}
               className="btn-primary ml-auto"
-              title="Dream up a few fun game ideas from your topic, pick your favourite, and play the full game built for it — with every question you asked for."
+              title="Generate game ideas for the type you picked in the dropdown, choose one, and play the full game full screen."
             >
-              <Sparkles className="h-4 w-4" /> Choose your game mode
-            </button>
-            {/* Build classic game — the OLD direct path (Dec 5 fix):
-                the API builds the FULL game straight from the topic,
-                with the exact question count for the chosen length,
-                no game-mode pick first. Kept for players who want a
-                classic game right away. */}
-            <button
-              type="button"
-              onClick={() => {
-                blitzAfterGenerateRef.current = false;
-                void generateFullGame(topic);
-              }}
-              disabled={
-                !canGenerateGame({
-                  topic,
-                  imageCount: arenaImages.length,
-                })
-              }
-              className="btn-secondary"
-              title="Build the full game straight from your topic, with the exact question count chosen below — no game-mode pick first."
-            >
-              <Play className="h-4 w-4" /> Build classic game
-            </button>
-            {/* 60-Second Blitz (Dec 5 fix) — the setup screen only
-                offered Quick / Standard / Marathon, so Blitz was
-                undiscoverable before a game existed. This builds the
-                same full game, then opens it straight in the Blitz
-                round. */}
-            <button
-              type="button"
-              onClick={() => {
-                blitzAfterGenerateRef.current = true;
-                lieAfterGenerateRef.current = false;
-                void generateFullGame(topic);
-              }}
-              disabled={
-                !canGenerateGame({
-                  topic,
-                  imageCount: arenaImages.length,
-                })
-              }
-              className="btn-secondary"
-              title="Generate a game from this topic, then jump straight into a 60-second rapid-fire Blitz round."
-            >
-              <Zap className="h-4 w-4" /> 60-Second Blitz
-            </button>
-            {/* Spot the Lie (Wave 2) — mirrors the Blitz launch above:
-                builds the same full game, then opens it straight in
-                the lie round: five statements from the topic/guide,
-                four true, one lie. */}
-            <button
-              type="button"
-              onClick={() => {
-                lieAfterGenerateRef.current = true;
-                blitzAfterGenerateRef.current = false;
-                void generateFullGame(topic);
-              }}
-              disabled={
-                !canGenerateGame({
-                  topic,
-                  imageCount: arenaImages.length,
-                })
-              }
-              className="btn-secondary"
-              title="Generate a game from this topic, then jump straight into a Spot the Lie round — five statements, one is a lie."
-            >
-              <Swords className="h-4 w-4" /> Spot the Lie
-            </button>
-            {/* Secondary path: three quick game ideas to browse first,
-                then the AI finishes the full game from the one picked. */}
-            <button
-              type="button"
-              onClick={() => {
-                blitzAfterGenerateRef.current = false;
-                lieAfterGenerateRef.current = false;
-                void generateTemplates(topic);
-              }}
-              disabled={
-                !canGenerateGame({
-                  topic,
-                  imageCount: arenaImages.length,
-                })
-              }
-              className="btn-ghost"
-              title="See three quick game ideas first, then pick one to build the full game from."
-            >
-              <LayoutTemplate className="h-4 w-4" /> Browse game ideas
+              <Sparkles className="h-4 w-4" /> Generate my three game options
             </button>
           </div>
           {blitzArmedViaDeepLink && (
@@ -4312,7 +4327,7 @@ export default function BattleArena({
             )}
           </div>
           </>)}
-          {arenaTab === "boards" && (
+          {arenaScreen === "home" && arenaTab === "boards" && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -4341,19 +4356,13 @@ export default function BattleArena({
               (Multiplayer) only. The top scorer holds a High-Value
               Bounty; beating their score next round steals it for
               double bonus points. */}
-          {arenaTab === "join" && mode === "Multiplayer" && (
-            <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-sm leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
-              <input
-                type="checkbox"
-                checked={bountyMode}
-                onChange={(e) => setBountyMode(e.target.checked)}
-                className="mt-1 accent-amber-600"
-              />
+          {arenaScreen === "join" && gameType === "bounty" && (
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-sm leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100">
               <span>
                 <span className="font-bold">Bounty Hunter mode.</span>{" "}
                 The top scorer holds a High-Value Bounty{bountyHolder ? ` (Player ${bountyHolder.playerIndex + 1}, ${bountyHolder.score} pts)` : ""} — beat their score next round to steal it for double bonus points.
               </span>
-            </label>
+            </div>
           )}
           {/* Co-Op Relay (Multiplayer only): one team, taking turns,
               one shared score. The team is the lobby below — host or
@@ -4366,14 +4375,8 @@ export default function BattleArena({
               plays its own copy — so the relay plays on one shared
               device, and the panel says so instead of claiming
               teammates answer live from their own devices. */}
-          {arenaTab === "join" && mode === "Multiplayer" && (
-            <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-sm leading-relaxed text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-100">
-              <input
-                type="checkbox"
-                checked={relayEnabled}
-                onChange={(e) => setRelayEnabled(e.target.checked)}
-                className="mt-1 accent-emerald-600"
-              />
+          {arenaScreen === "join" && gameType === "relay" && (
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-sm leading-relaxed text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-100">
               <span>
                 <span className="font-bold">Co-Op Relay — play as one team.</span>{" "}
                 Teammates take turns answering on this device — pass it
@@ -4383,27 +4386,19 @@ export default function BattleArena({
                   ? ` Team so far: ${lobbyPlayers.map((p) => p.displayName).join(", ")}.`
                   : " Host or join a lobby below and your lobby becomes the team — without one, the team is Player 1–4."}
               </span>
-            </label>
+            </div>
           )}
           {/* Boss Battle (solo only): fight a real boss with HP —
               correct answers damage it (more on a streak), wrong
               answers let it hit you. The game ends when either side
               hits 0 HP. */}
-          {arenaTab === "generate" && mode === "1 Player" && (
+          {arenaScreen === "options" && gameType === "boss" && (
             <div className="mt-3 rounded-xl border border-ink-100 bg-white px-3 py-2.5 text-sm leading-relaxed shadow-sm">
-              <label className="flex cursor-pointer items-start gap-2 font-medium text-ink-900">
-                <input
-                  type="checkbox"
-                  checked={bossEnabled}
-                  onChange={(e) => setBossEnabled(e.target.checked)}
-                  className="mt-1 accent-rose-600"
-                />
-                <span>
-                  <span className="font-bold">Boss Battle.</span> Fight a
-                  boss with real HP — your correct answers damage it,
-                  its hits cost you HP.
-                </span>
-              </label>
+              <p className="font-medium text-ink-900">
+                <span className="font-bold">Boss Battle.</span> Fight a
+                boss with real HP — your correct answers damage it,
+                its hits cost you HP. Pick the boss tier:
+              </p>
               {bossEnabled && (
                 <div className="mt-2 flex flex-wrap gap-2 pl-6">
                   {(["easy", "medium", "hard"] as BossDifficulty[]).map((d) => (
@@ -4430,7 +4425,7 @@ export default function BattleArena({
               Live score sync across devices is NOT built yet: each
               player plays the game on their own device once the host
               starts it. The panel never claims otherwise. */}
-          {arenaTab === "join" && mode === "Multiplayer" && (
+          {arenaScreen === "join" && mode === "Multiplayer" && (
             <div className="mt-3 rounded-xl border border-ink-100 bg-white px-3 py-3 text-sm leading-relaxed shadow-sm">
               <p className="font-bold text-ink-900">Multiplayer lobby</p>
               {lobbyTransport === "unavailable" ? (
@@ -4569,12 +4564,12 @@ export default function BattleArena({
               )}
             </div>
           )}
-          {arenaTab === "boards" && showTournament && (
+          {arenaScreen === "home" && arenaTab === "boards" && showTournament && (
             <div className="mt-3">
               <TournamentBracket />
             </div>
           )}
-          {arenaTab === "boards" && (<div id="weekend-cup" className="mt-3">
+          {arenaScreen === "home" && arenaTab === "boards" && (<div id="weekend-cup" className="mt-3">
             <WeekendCup mySchoolId={mySchoolId} />
           </div>)}
           {(error || templatesError) && (
@@ -4605,7 +4600,7 @@ export default function BattleArena({
           full chosen question count. */}
       {!game && !loading && concepts && (
         <ArenaConceptPicker
-          concepts={concepts}
+          concepts={threeArenaOptions(concepts)}
           gameLength={gameLength}
           building={loading}
           regenerating={conceptsLoading}
@@ -4614,6 +4609,7 @@ export default function BattleArena({
             void generateConcepts(conceptsSource, undefined, true, names)
           }
           onBack={() => {
+            setArenaScreen("options");
             setConcepts(null);
             setChosenConcept(null);
             setConceptsError(null);

@@ -22,6 +22,12 @@ import {
   Users,
   Zap,
 } from "lucide-react";
+import {
+  ARENA_GAME_TYPES,
+  arenaGameType,
+  arenaGameTypeGroups,
+  type ArenaGameTypeId,
+} from "@/lib/arenaGameTypes";
 
 export type ArenaTab = "generate" | "modes" | "join" | "boards";
 export type ArenaModePick =
@@ -105,6 +111,9 @@ export default function ArenaOrganizer({
   canGenerate,
   onGenerate,
   onPickMode,
+  gameType,
+  onGameType,
+  onJoin,
 }: {
   tab: ArenaTab;
   onTab: (t: ArenaTab) => void;
@@ -114,10 +123,33 @@ export default function ArenaOrganizer({
   canGenerate: boolean;
   onGenerate: () => void;
   onPickMode: (m: ArenaModePick) => void;
+  gameType: ArenaGameTypeId;
+  onGameType: (t: ArenaGameTypeId) => void;
+  /** Wave 97: Join is the first, prominent thing on the Arena. */
+  onJoin: () => void;
 }) {
+  const chosenType = arenaGameType(gameType);
   return (
-    <div className="mt-4">
-      {/* Hero: Generate above the fold, no scrolling to find it. */}
+    <div className="mt-4 space-y-4">
+      {/* Wave 97 (Aarav Dec 27): JOIN first and prominent, then
+          scroll to Generate with every game type as a card. */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-cyan-600 via-blue-600 to-indigo-700 p-5 text-white shadow-glow sm:p-6">
+        <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 select-none text-[150px] font-black leading-none text-white/10">👥</div>
+        <p className="text-xs font-black uppercase tracking-[0.2em] text-white/80">Live rooms · battle codes · QR join</p>
+        <h3 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">Join Battle Arena</h3>
+        <p className="mt-1 max-w-xl text-sm text-white/85">
+          Someone already hosting? Enter their battle code or scan their QR
+          and you are in the same game, live, on your own screen.
+        </p>
+        <button
+          type="button"
+          onClick={onJoin}
+          className="mt-4 inline-flex items-center justify-center gap-2 rounded-2xl bg-white px-6 py-3 text-base font-black text-blue-700 shadow-lg transition hover:bg-blue-50"
+        >
+          <Users className="h-5 w-5" /> Join a game →
+        </button>
+      </div>
+      {/* Generate: type cards are primary; dropdown is the quick picker. */}
       <div className="arena-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 p-5 text-white shadow-glow sm:p-6">
         <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 text-[150px] font-black leading-none text-white/10 select-none">⚔</div>
         <p className="text-xs font-black uppercase tracking-[0.2em] text-white/80">
@@ -131,7 +163,28 @@ export default function ArenaOrganizer({
           points, streak flames, an Arena Coin shop, power-ups — built only
           from your material.
         </p>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        {/* Wave 86 (Aarav): ONE dropdown holds every game type.
+            Pick a type + topic -> generated game ideas -> pick one
+            -> the full game, full screen. */}
+        <label className="mt-4 block text-left">
+          <span className="text-sm font-black">What type of game do you want to be generated?</span>
+          <select
+            value={gameType}
+            onChange={(e) => onGameType(e.target.value as ArenaGameTypeId)}
+            aria-label="What type of game do you want to be generated?"
+            className="mt-1.5 w-full rounded-2xl border-0 bg-white/95 px-4 py-3 text-base font-bold text-ink-900 focus:outline-none focus:ring-4 focus:ring-white/40"
+          >
+            {arenaGameTypeGroups().map((g) => (
+              <optgroup key={g.group} label={g.group}>
+                {g.types.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <span className="mt-1.5 block text-sm text-white/85">{chosenType.desc}</span>
+        </label>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <input
             value={topic}
             onChange={(e) => onTopic(e.target.value)}
@@ -148,15 +201,38 @@ export default function ArenaOrganizer({
             disabled={!canGenerate}
             className="inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-400 px-6 py-3 text-base font-black text-amber-950 shadow-lg transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Play className="h-5 w-5" /> Generate a Battle Arena
+            <Play className="h-5 w-5" /> Generate game ideas
           </button>
         </div>
         {!canGenerate && (
           <p className="mt-2 text-xs font-semibold text-white/75">
-            Type a topic above (or add files/notes in the Generate tab) to build your game.
+            Type a topic above (or add files/notes in the Generate tab), then generate ideas for your {chosenType.name} game.
           </p>
         )}
       </div>
+
+      <section aria-label="Generate a Battle Arena — pick a game type">
+        <h4 className="text-base font-extrabold tracking-tight">Pick a game type</h4>
+        <p className="text-sm text-ink-500">Tap one and you go to its generation screen — your topic, level and options, then three game options to choose from.</p>
+        <div className="mt-2 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {ARENA_GAME_TYPES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onPickMode(t.id as ArenaModePick)}
+              aria-label={`Generate this one: ${t.name}`}
+              className={`group rounded-2xl border bg-white p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${gameType === t.id ? "border-brand-400 ring-2 ring-brand-200" : "border-ink-100"}`}
+            >
+              <span className="text-[11px] font-black uppercase tracking-widest text-brand-600">{t.group}</span>
+              <span className="mt-1 block text-sm font-extrabold tracking-tight">{t.name}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">{t.desc}</span>
+              <span className="mt-2 block text-xs font-black text-brand-600 group-hover:underline">
+                Generate this one →
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
 
       {/* Tabs — one page, no endless scroll. */}
       <div role="tablist" aria-label="Battle Arena sections" className="chip-rail mt-4">

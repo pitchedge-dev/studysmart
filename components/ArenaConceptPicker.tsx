@@ -86,15 +86,15 @@ export default function ArenaConceptPicker({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs font-bold uppercase tracking-wide text-ink-400">
-            Step 2 of 3 — Pick your game mode
+            Your three game options
           </p>
           <h3 className="mt-1 text-base font-extrabold tracking-tight">
-            Pick your game
+            Pick one of your three game options
           </h3>
           <p className="text-sm text-ink-400">
-            Four fun game ideas dreamed up from your material — each one
-            plays differently. Pick the one you like most and the AI will
-            build the full {gameLength}-question realm for it.
+            Three game options built for your chosen type from your
+            material. Pick one and the AI builds it in full —{' '}
+            {gameLength} questions, opening full screen.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -108,7 +108,7 @@ export default function ArenaConceptPicker({
             {regenerating ? "Getting fresh ideas…" : "New ideas"}
           </button>
           <button type="button" onClick={onBack} className="btn-secondary">
-            <ArrowLeft className="h-4 w-4" /> Change topic
+            <ArrowLeft className="h-4 w-4" /> Back to options
           </button>
         </div>
       </div>
