@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { REVEAL_ROLE_INFO } from "@/lib/schoolCode";
 import { onboardingLinkForRole } from "@/lib/roleCodes";
+import { toast } from "@/lib/toast";
 
 /**
  * Wave 73 — one school code in, five designated codes out.
@@ -80,6 +81,7 @@ export default function SchoolCodeReveal() {
   async function copy(text: string, key: string) {
     try {
       await navigator.clipboard.writeText(text);
+      toast("Copied to clipboard");
       setCopied(key);
       window.setTimeout(() => setCopied(""), 2000);
     } catch {

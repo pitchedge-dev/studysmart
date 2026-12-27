@@ -10,6 +10,7 @@ import {
   type FeedbackBoardState,
   type FeedbackRow,
 } from "@/lib/feedback";
+import { exactTimeTitle, relativeTime } from "@/lib/relativeTime";
 
 /**
  * The public Suggestions board: what students asked for, what the
@@ -98,11 +99,9 @@ function SuggestionCard({ row }: { row: FeedbackRow }) {
         </p>
       ) : null}
       <p className="mt-2 text-xs text-ink-500 dark:text-ink-300">
-        {new Date(row.created_at).toLocaleDateString(undefined, {
-          year: "numeric",
-          month: "short",
-          day: "numeric",
-        })}
+        <time dateTime={row.created_at} title={exactTimeTitle(row.created_at)}>
+          {relativeTime(row.created_at)}
+        </time>
       </p>
     </li>
   );
