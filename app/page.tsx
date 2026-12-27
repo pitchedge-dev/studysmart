@@ -70,6 +70,7 @@ import {
   isPetEggDead,
   petDisplayName,
   recordEggActivity,
+  addShieldToEgg,
   type PetEggState,
 } from "@/lib/petEgg";
 import {
@@ -381,6 +382,7 @@ import ReferralPanel from "@/components/ReferralPanel";
 import InviteFriendPopup from "@/components/InviteFriendPopup";
 import { fireInviteMilestone } from "@/lib/invitePopup";
 import StreakRescueCard from "@/components/StreakRescueCard";
+import { EarnedFreezeCard, WeakSpotCard } from "@/components/Wave108HomeCards";
 import YourPath from "@/components/YourPath";
 import { isOpenableGuideKey } from "@/lib/yourPath";
 import {
@@ -6342,6 +6344,27 @@ window.scrollTo({ top: 0 });
             onAction={onPathTaskAction}
             variant="compact"
             onOpenTasks={() => goToSection("tasks")}
+          />
+          {/* Wave 108: earned streak freeze + weak-spot of the day */}
+          <EarnedFreezeCard
+            userId={user?.id ?? null}
+            studyDays={Object.values(activity.state.days).filter((d) => isStudyDay(d)).length}
+            shieldsOwned={petEgg?.shieldsOwned ?? 0}
+            onClaim={() => {
+              if (!petEgg || isPetEggDead(petEgg)) return false;
+              const next = addShieldToEgg(petEgg);
+              if (!next) return false;
+              handlePetEggChange(next);
+              return true;
+            }}
+          />
+          <WeakSpotCard
+            userId={user?.id ?? null}
+            onPractice={(concept) => {
+              setInputText(concept);
+              goToSection("generate");
+              window.setTimeout(() => document.getElementById("study-input")?.focus(), 150);
+            }}
           />
           {activity.state.lastGuide?.guideId && (
             <div className="card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
