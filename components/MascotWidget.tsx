@@ -279,7 +279,7 @@ export default function MascotWidget({
           title={egg?.petSpeciesId ? `Visit ${displayName}'s habitat` : undefined}
           className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-brand-50 text-5xl ring-2 ring-brand-100 transition-transform ${egg?.petSpeciesId && !dead ? "cursor-pointer hover:scale-105" : "cursor-default"} ${
             celebrating ? "animate-bounce" : ""
-          } ${sleepy && !dead ? "opacity-60 grayscale" : ""} ${dead ? "opacity-60 grayscale" : ""}`}
+          } ${sleepy && !dead ? "opacity-80" : ""}`}
           role="img"
           aria-label={
             dead
@@ -290,7 +290,7 @@ export default function MascotWidget({
           {egg?.petSpeciesId ? (
             <Avatar displayName={displayName} avatarChoice={egg.petSpeciesId} size={72} />
           ) : (
-            tier.emoji
+            <Egg className="h-10 w-10 text-amber-500" aria-hidden />
           )}
         </button>
         <div className="min-w-0 flex-1">
@@ -335,8 +335,8 @@ export default function MascotWidget({
           )}
           {eggActive && egg && egg.petSpeciesId && !dead && (
             <p className="mt-1 text-xs font-semibold text-ink-400">
-              {petSpeciesById(egg.petSpeciesId)?.emoji}{" "}
-              {petSpeciesById(egg.petSpeciesId)?.label} — your logo everywhere.
+              {petSpeciesById(egg.petSpeciesId)?.label} — your logo everywhere,
+              same pet as your 3D habitat.
             </p>
           )}
           {!embedded && eggActive && egg && egg.petSpeciesId && !dead && (

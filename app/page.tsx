@@ -60,6 +60,8 @@ import {
   applyPetEggDailyCheck,
   adoptAnotherPet,
   choosePetSpecies,
+  reconcilePetSpecies,
+  canonicalPetSpecies,
   computeProtectedStreak,
   namePet,
   needsPetChoice,
@@ -1741,6 +1743,28 @@ export default function Home() {
     if (egg) void syncPetEggToSupabase(userId, egg);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  // Wave 89 unity: a pre-pet avatar pick IS the pet species.
+  // Adopt it onto the egg so habitat/store/logo never disagree.
+  useEffect(() => {
+    if (!petEgg) return;
+    if (!petEgg.petSpeciesId && profile?.avatar_choice) {
+      const next = reconcilePetSpecies(petEgg, profile.avatar_choice);
+      if (next !== petEgg) handlePetEggChange(next);
+      return;
+    }
+    // Egg species is canonical (picker = latest explicit choice):
+    // a stale/divergent profile value is overwritten, never shown.
+    if (
+      petEgg.petSpeciesId &&
+      profile &&
+      profile.avatar_choice !== petEgg.petSpeciesId
+    ) {
+      setProfile({ ...profile, avatar_choice: petEgg.petSpeciesId });
+      void syncPetChoiceToSupabase(user?.id ?? null, petEgg.petSpeciesId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [petEgg?.eggId, petEgg?.petSpeciesId, profile?.avatar_choice]);
 
   // Shield-aware streak (Wave 34): the freeze is applied by the walk
   // itself — a gap day spends a shield instead of breaking the streak.
@@ -5571,6 +5595,7 @@ export default function Home() {
           scientific-only) while a teacher's Study Mode session is
           active — see the StudyModeStudent banner below. */}
       <FloatingCalculator
+        hidePill
         permission={activeStudyMode?.calculatorPermission ?? "full"}
       />
       {celebration && (
@@ -5679,7 +5704,7 @@ export default function Home() {
               {user && (petEgg?.petSpeciesId || profile?.avatar_choice) ? (
                 <Avatar
                   displayName={profile?.display_name ?? "Account"}
-                  avatarChoice={petEgg?.petSpeciesId ?? profile?.avatar_choice}
+                  avatarChoice={canonicalPetSpecies(petEgg, profile?.avatar_choice)}
                   size={22}
                 />
               ) : (
@@ -8657,7 +8682,7 @@ export default function Home() {
         onAiTutor={() => { setTutorTitle("AI Study Assistant"); setTutorContext(undefined); setTutorOpen(true); }}
         onPet={() => goToSection("pet")}
         petLabel={petEgg?.petName ? `${petEgg.petName} (My Pet)` : "My Pet"}
-        petAvatar={user && petEgg?.petSpeciesId ? <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} /> : undefined}
+        petAvatar={user && canonicalPetSpecies(petEgg, profile?.avatar_choice) ? <Avatar displayName={petEgg?.petName ?? "Pet"} avatarChoice={canonicalPetSpecies(petEgg, profile?.avatar_choice)} size={36} /> : undefined}
       />
       <TutorPanel
         open={tutorOpen}

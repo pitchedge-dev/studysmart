@@ -18,7 +18,6 @@ import {
   type ScholarCodeStorage,
 } from "@/lib/scholarCodes";
 import type { AccountSection } from "@/lib/navGroups";
-import { AVATAR_CHOICES } from "@/lib/avatar";
 import {
   resolveAccountPlanDisplay,
   resolveDisplaySiteVersion,
@@ -77,7 +76,6 @@ import {
   getSupabase,
   isSupabaseConfigured,
   updateProfileAgeTier,
-  updateProfileAvatarChoice,
   updateProfileEmailForward,
   updateProfileSiteVersion,
   type AppUser,
@@ -379,11 +377,6 @@ export default function AuthModal({
   // Wave 38 Job B — the subtle Profile Settings "Leave a Review"
   // link opens the review form over this modal (z-[70] > z-50).
   const [leaveReviewOpen, setLeaveReviewOpen] = useState(false);
-  // Custom avatar (Dec 5): built-in choices only, no photo upload.
-  // Picking one saves immediately; null = no choice, initials shown.
-  const [avatarChoice, setAvatarChoice] = useState<string | null>(null);
-  const [avatarSaving, setAvatarSaving] = useState(false);
-  const [avatarMessage, setAvatarMessage] = useState<string | null>(null);
   // Message emails (Wave 28 Job C): whether group-chat messages are
   // forwarded to the account email (profiles.email_forward_messages,
   // migration 0052). Default ON — getProfileEmailForward reads the
@@ -539,7 +532,6 @@ export default function AuthModal({
     setOAuthMessage(null);
     setOAuthBusy(null);
     setTierMessage(null);
-    setAvatarMessage(null);
     setVersionCode("");
     setVersionCodeMessage(null);
     setVersionMessage(null);
@@ -572,7 +564,6 @@ export default function AuthModal({
   useEffect(() => {
     if (open) {
       setAgeTier(ageTierById(profile?.age_tier).id);
-      setAvatarChoice(profile?.avatar_choice ?? null);
       setEmailForward(getProfileEmailForward(profile));
       // Site version (Wave 6, shared read path since Wave 7): the
       // profile wins when migration 0035 is applied; otherwise the
@@ -947,30 +938,6 @@ export default function AuthModal({
           ? "Message emails aren't set up yet — try again after the next update."
           : "Couldn't save that setting yet — try again in a moment."
       );
-    }
-  }
-
-  // Custom avatar — tap a choice and it saves right away. The saved
-  // message only appears after the update succeeds; a failure says so
-  // honestly and leaves the previous choice in place. The parent
-  // re-reads the profile via onAuthChanged, so friends see the new
-  // avatar next time their screens load it.
-  async function handlePickAvatar(id: string) {
-    if (!user || avatarSaving || avatarChoice === id) return;
-    setAvatarSaving(true);
-    setAvatarMessage(null);
-    const res = await updateProfileAvatarChoice(user.id, id);
-    setAvatarSaving(false);
-    if (res.ok) {
-      setAvatarChoice(id);
-      setAvatarMessage("Avatar saved — your friends will see it now.");
-      onAuthChanged();
-    } else if (res.needsMigration) {
-      setAvatarMessage(
-        "Avatars need a quick database update before they can save — try again later."
-      );
-    } else {
-      setAvatarMessage("Couldn't save your avatar yet — try again in a moment.");
     }
   }
 
@@ -2137,41 +2104,27 @@ export default function AuthModal({
                 {pendingTeacherWaitingMessage(pendingSchoolName)}
               </p>
             )}
-            {/* Custom avatar (Dec 5): pick a built-in character — it
-                shows next to your name for friends, in group chats,
-                and in Battle Arena. No photo upload. Tapping a choice
-                saves it right away. */}
+            {/* Wave 89: ONE pet everywhere. There is no separate
+                avatar picker — your logo IS your pet, chosen at
+                hatch and living in the 3D habitat. This shows the
+                real 3D pet; changing it happens in My Pet. */}
             <div id="account-avatar" ref={avatarBlockRef}>
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-ink-400">
-                Your avatar
+                Your pet &amp; logo
               </p>
-              <div className="mt-1.5 grid grid-cols-7 gap-2">
-                {AVATAR_CHOICES.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => void handlePickAvatar(c.id)}
-                    disabled={avatarSaving}
-                    aria-pressed={avatarChoice === c.id}
-                    aria-label={`Pick the ${c.label} avatar`}
-                    title={c.label}
-                    className={`rounded-full p-0.5 transition ${
-                      avatarChoice === c.id
-                        ? "ring-2 ring-brand-500 ring-offset-2"
-                        : "hover:ring-2 hover:ring-ink-200 hover:ring-offset-2"
-                    } disabled:opacity-60`}
-                  >
-                    <Avatar
-                      displayName={c.label}
-                      avatarChoice={c.id}
-                      size={36}
-                    />
-                  </button>
-                ))}
+              <div className="mt-1.5 flex items-center gap-3">
+                <Avatar
+                  displayName={profile?.display_name ?? user.email}
+                  avatarChoice={profile?.avatar_choice ?? null}
+                  photoUrl={profile?.avatar_url ?? null}
+                  size={48}
+                />
+                <p className="text-sm leading-relaxed text-ink-600">
+                  {profile?.avatar_choice
+                    ? "This is your pet — the same one in your 3D habitat, shown next to your name for friends, in group chats and in Battle Arena."
+                    : "Study one day and your egg hatches — you choose your pet then, and it becomes your logo everywhere."}
+                </p>
               </div>
-              {avatarMessage && (
-                <p className="feedback-neutral mt-2">{avatarMessage}</p>
-              )}
             </div>
             {/* Teacher / Classroom switcher (Dec 3 nav restructure):
                 the same account can switch between the Teacher Portal

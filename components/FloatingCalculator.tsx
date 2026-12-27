@@ -15,7 +15,11 @@ import Calculator from "./Calculator";
  */
 export default function FloatingCalculator({
   permission = "full",
+  hidePill = false,
 }: {
+  /** Wave 89: the side dock owns the Calculator button now; the
+   *  floating pill is hidden so buttons never overlap content. */
+  hidePill?: boolean;
   /** Study Mode (Batch 4, B6) can block the calculator entirely
    *  ("none") or limit it to scientific-only. "none" hides the pill
    *  completely — there is nothing to open. */
@@ -74,6 +78,7 @@ export default function FloatingCalculator({
           assistant button + 16px gap), so it reads as a bottom-right
           pill next to the assistant, not a mid-edge circle. The
           draggable, resizable overlay behaviour is unchanged. */}
+      {!hidePill && (
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -85,6 +90,7 @@ export default function FloatingCalculator({
         <CalculatorIcon className="h-5 w-5" />
         Calculator <span className="keycap">C</span>
       </button>
+      )}
       {open && (
         <div
           className="spring-modal frosted fixed z-50 flex flex-col overflow-hidden rounded-2xl border border-ink-200 bg-white shadow-lift dark:border-ink-700 dark:bg-ink-800"
