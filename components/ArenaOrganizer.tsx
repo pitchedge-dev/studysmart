@@ -22,6 +22,11 @@ import {
   Users,
   Zap,
 } from "lucide-react";
+import {
+  arenaGameType,
+  arenaGameTypeGroups,
+  type ArenaGameTypeId,
+} from "@/lib/arenaGameTypes";
 
 export type ArenaTab = "generate" | "modes" | "join" | "boards";
 export type ArenaModePick =
@@ -105,6 +110,8 @@ export default function ArenaOrganizer({
   canGenerate,
   onGenerate,
   onPickMode,
+  gameType,
+  onGameType,
 }: {
   tab: ArenaTab;
   onTab: (t: ArenaTab) => void;
@@ -114,7 +121,10 @@ export default function ArenaOrganizer({
   canGenerate: boolean;
   onGenerate: () => void;
   onPickMode: (m: ArenaModePick) => void;
+  gameType: ArenaGameTypeId;
+  onGameType: (t: ArenaGameTypeId) => void;
 }) {
+  const chosenType = arenaGameType(gameType);
   return (
     <div className="mt-4">
       {/* Hero: Generate above the fold, no scrolling to find it. */}
@@ -131,7 +141,28 @@ export default function ArenaOrganizer({
           points, streak flames, an Arena Coin shop, power-ups — built only
           from your material.
         </p>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        {/* Wave 86 (Aarav): ONE dropdown holds every game type.
+            Pick a type + topic -> generated game ideas -> pick one
+            -> the full game, full screen. */}
+        <label className="mt-4 block text-left">
+          <span className="text-sm font-black">What type of game do you want to be generated?</span>
+          <select
+            value={gameType}
+            onChange={(e) => onGameType(e.target.value as ArenaGameTypeId)}
+            aria-label="What type of game do you want to be generated?"
+            className="mt-1.5 w-full rounded-2xl border-0 bg-white/95 px-4 py-3 text-base font-bold text-ink-900 focus:outline-none focus:ring-4 focus:ring-white/40"
+          >
+            {arenaGameTypeGroups().map((g) => (
+              <optgroup key={g.group} label={g.group}>
+                {g.types.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <span className="mt-1.5 block text-sm text-white/85">{chosenType.desc}</span>
+        </label>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <input
             value={topic}
             onChange={(e) => onTopic(e.target.value)}
@@ -148,12 +179,12 @@ export default function ArenaOrganizer({
             disabled={!canGenerate}
             className="inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-400 px-6 py-3 text-base font-black text-amber-950 shadow-lg transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Play className="h-5 w-5" /> Generate a Battle Arena
+            <Play className="h-5 w-5" /> Generate game ideas
           </button>
         </div>
         {!canGenerate && (
           <p className="mt-2 text-xs font-semibold text-white/75">
-            Type a topic above (or add files/notes in the Generate tab) to build your game.
+            Type a topic above (or add files/notes in the Generate tab), then generate ideas for your {chosenType.name} game.
           </p>
         )}
       </div>

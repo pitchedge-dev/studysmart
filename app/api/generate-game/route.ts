@@ -8,6 +8,7 @@ import {
   OVERLOADED_MESSAGE,
 } from "@/lib/gemini";
 import { getCached, setCached } from "@/lib/ai/cache";
+import { arenaGameType, isArenaGameTypeId } from "@/lib/arenaGameTypes";
 import { dispatch } from "@/lib/ai/dispatcher";
 import {
   acquireServiceSlot,
@@ -250,6 +251,7 @@ export async function POST(req: NextRequest) {
       ageTier,
       regenerate,
       avoidConcepts,
+      gameType,
     } = body as {
       topicOrNotes?: string;
       playerCount?: number;
@@ -275,6 +277,8 @@ export async function POST(req: NextRequest) {
        */
       regenerate?: boolean;
       avoidConcepts?: unknown;
+      /** Wave 86: dropdown game type — ideas must be of this type. */
+      gameType?: unknown;
     };
 
     // Wave 27 Job D — the avoid list is client-supplied display
@@ -294,6 +298,7 @@ export async function POST(req: NextRequest) {
     // A regenerate is a fresh generation, not a re-read of the
     // cached set (see the cache block below).
     const isConceptsRegenerate = step === "concepts" && regenerate === true;
+    const chosenGameType = isArenaGameTypeId(gameType) ? arenaGameType(gameType) : null;
 
     // ---- Arena image upload (Batch 4, A1): up to 3 photos /
     // screenshots the student attached. Vision-capable models read
@@ -441,6 +446,7 @@ export async function POST(req: NextRequest) {
       includeConcepts,
       playerCount,
       questionCount,
+      gameType: chosenGameType?.id,
       images,
     });
     const cachedGame = isConceptsRegenerate
@@ -762,7 +768,7 @@ export async function POST(req: NextRequest) {
               generateObjectSafe({
                 model,
                 zodSchema: ArenaConceptsSchema,
-                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${avoidNote}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. EACH concept must also carry a full blueprint: ideaId (unique lowercase slug), title exactly equal to its name, theme and environmentPreset3d (the same value, one of cyber_vault, fantasy_castle, space_station, volcano_island, underwater_lab, neon_city), coreMechanic (one of mystery_chest_heist, tower_defense_waves, factory_tycoon_upgrades, vertical_race_climb, boss_hp_raid — a DIFFERENT coreMechanic per concept), a topic-tailored currencyName, exactly 4 upgradeShopItems (themed name, description, cost, effect kind, magnitude), exactly 3 sabotageActions (themed name, description, kind), 3-8 topic-tailored announcerCallouts, and a winCondition. The blueprint IS the game that will be built if picked — no generic points/coins/Freeze labels unless themed to this topic. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
+                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${avoidNote}${chosenGameType?.ideaInstruction ? `GAME TYPE (chosen by the student in the dropdown): ${chosenGameType.name}. ${chosenGameType.ideaInstruction} The four ideas are four different takes on THIS type — different names, themes and twists, all clearly ${chosenGameType.name} games. ` : ""}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. EACH concept must also carry a full blueprint: ideaId (unique lowercase slug), title exactly equal to its name, theme and environmentPreset3d (the same value, one of cyber_vault, fantasy_castle, space_station, volcano_island, underwater_lab, neon_city), coreMechanic (one of mystery_chest_heist, tower_defense_waves, factory_tycoon_upgrades, vertical_race_climb, boss_hp_raid — a DIFFERENT coreMechanic per concept), a topic-tailored currencyName, exactly 4 upgradeShopItems (themed name, description, cost, effect kind, magnitude), exactly 3 sabotageActions (themed name, description, kind), 3-8 topic-tailored announcerCallouts, and a winCondition. The blueprint IS the game that will be built if picked — no generic points/coins/Freeze labels unless themed to this topic. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
                 ...(attachImages
                   ? { messages: buildImageMessage(conceptPrompt, images) }
                   : { prompt: conceptPrompt }),

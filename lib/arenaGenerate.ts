@@ -287,6 +287,8 @@ export function buildConceptsRequest(input: {
    */
   regenerate?: boolean;
   avoidConcepts?: string[];
+  /** Wave 86 dropdown game type — ideas must be of this type. */
+  gameType?: string;
 }): Record<string, unknown> {
   const resolvedAgeTier = resolveArenaAgeTier(
     input.ageTier,
@@ -311,6 +313,7 @@ export function buildConceptsRequest(input: {
     ...(input.imageThumbs && input.imageThumbs.length > 0
       ? { imageThumbs: input.imageThumbs }
       : {}),
+    ...(input.gameType ? { gameType: input.gameType } : {}),
     ...(input.regenerate ? { regenerate: true } : {}),
     ...(avoid.length > 0 ? { avoidConcepts: avoid } : {}),
   };
