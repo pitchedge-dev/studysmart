@@ -113,6 +113,8 @@ import {
 } from "@/lib/imageUploadBatch";
 import { resizeImageToDataUrl } from "@/lib/homeworkUploads";
 import UploadProgressBar from "@/components/UploadProgressBar";
+import VoicePhotoGuideInputs from "@/components/VoicePhotoGuideInputs";
+import { appendNotesBlock } from "@/lib/voicePhotoGuide";
 import {
   ExtractionProgressBar,
   StagedImagesSummary,
@@ -584,13 +586,8 @@ export default function Home() {
   const [linkUrl, setLinkUrl] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkNote, setLinkNote] = useState<string | null>(null);
-  // Audio lecture upload + live lecture recorder (item 20).
-  const [audioBusy, setAudioBusy] = useState(false);
-  const [audioNote, setAudioNote] = useState<string | null>(null);
-  const [recording, setRecording] = useState(false);
-  const audioInputRef = useRef<HTMLInputElement | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordChunksRef = useRef<Blob[]>([]);
+  // Wave 81: voice-note + textbook-photo inputs live in
+  // components/VoicePhotoGuideInputs.tsx (own state).
   const [loading, setLoading] = useState(false);
   // "Generating" popup state — the popup explains the wait while a
   // guide is being built. `generatingStage` advances only on real
@@ -4608,74 +4605,6 @@ export default function Home() {
     }
   }
 
-  /** Audio lecture upload / live lecture recorder (item 20): the
-   *  audio is transcribed by /api/transcribe and the transcript is
-   *  appended to the notes — with a warning to check it, because
-   *  transcription can mishear words. */
-  async function transcribeAudioBlob(blob: Blob, name: string) {
-    setAudioBusy(true);
-    setAudioNote(null);
-    try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () => reject(new Error("Could not read the audio file."));
-        reader.readAsDataURL(blob);
-      });
-      const mimeType = blob.type || "audio/webm";
-      const res = await fetch("/api/transcribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ audio: dataUrl, mimeType, fileName: name }),
-      });
-      const data = (await res.json()) as { transcript?: string; note?: string; error?: string };
-      if (!res.ok) throw new Error(data.error ?? "Couldn't transcribe that recording.");
-      if (!data.transcript) {
-        setAudioNote(data.note ?? "The recording came back empty — it may be silent.");
-        return;
-      }
-      setInputText((prev) =>
-        [prev.trim(), `--- Lecture transcript (${name}) ---\n${data.transcript}`].filter(Boolean).join("\n\n")
-      );
-      setAudioNote("Transcript added to your notes — check it before generating (transcription can mishear words).");
-    } catch (err) {
-      setAudioNote(err instanceof Error ? err.message : "Couldn't transcribe that recording.");
-    } finally {
-      setAudioBusy(false);
-    }
-  }
-
-  async function handleAudioFile(file: File | undefined) {
-    if (!file) return;
-    await transcribeAudioBlob(file, file.name);
-  }
-
-  async function toggleRecording() {
-    if (recording) {
-      mediaRecorderRef.current?.stop();
-      setRecording(false);
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream);
-      recordChunksRef.current = [];
-      rec.ondataavailable = (e) => {
-        if (e.data.size > 0) recordChunksRef.current.push(e.data);
-      };
-      rec.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(recordChunksRef.current, { type: rec.mimeType || "audio/webm" });
-        void transcribeAudioBlob(blob, "lecture recording");
-      };
-      mediaRecorderRef.current = rec;
-      rec.start();
-      setRecording(true);
-    } catch {
-      setAudioNote("Couldn't access the microphone — check the browser permission, or upload an audio file instead.");
-    }
-  }
-
   /**
    * Generate a guide from the notes (or the override) and save it
    * when signed in. Returns the saved guide row id, or null when
@@ -6451,7 +6380,7 @@ export default function Home() {
             What do you want to learn today?
           </label>
           <p className="mt-0.5 text-sm text-ink-400">
-            Paste notes, upload a photo of your textbook, or type a topic.
+            Paste notes, record a voice note, snap your textbook, or type a topic.
           </p>
           <textarea
             id="study-input"
@@ -6460,6 +6389,21 @@ export default function Home() {
             rows={6}
             placeholder="What do you want to learn today? Paste your notes, upload an image, or type a topic"
             className="input mt-3 min-h-32 resize-y leading-relaxed"
+          />
+
+          {/* Wave 81 (ideas 3+4): voice note + textbook photo,
+              right here in the generate section. Both land in the
+              notes above (editable first), then the normal guide
+              pipeline builds the guide + quiz. */}
+          <VoicePhotoGuideInputs
+            disabled={loading}
+            onAddNotes={(block) =>
+              setInputText((prev) => appendNotesBlock(prev, block))
+            }
+            onGenerateWith={(block) => {
+              setInputText((prev) => appendNotesBlock(prev, block));
+              void generate(appendNotesBlock(combinedNotes, block));
+            }}
           />
 
           {/* Demo pills (Dec 3 order): one tap generates a REAL guide
@@ -6727,7 +6671,8 @@ export default function Home() {
               mega-spec, item 20). A Doc's text is read in; a YouTube
               link is verified and added as its real topic (no
               transcript is available without a key — the note says
-              so). Audio is transcribed and appended as notes. */}
+              so). Voice notes + textbook photos: Wave 81 panel
+              above, under the notes box. */}
           <div className="mt-4 space-y-2 rounded-xl border border-ink-100 bg-white p-3">
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -6749,36 +6694,6 @@ export default function Home() {
               </button>
             </div>
             {linkNote && <p className="text-xs font-medium text-ink-600">{linkNote}</p>}
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={audioInputRef}
-                type="file"
-                accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm"
-                className="hidden"
-                onChange={(e) => {
-                  void handleAudioFile(e.target.files?.[0]);
-                  e.target.value = "";
-                }}
-              />
-              <button type="button" onClick={() => audioInputRef.current?.click()} disabled={audioBusy} className="btn-secondary px-3 py-2 text-sm">
-                {audioBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                Upload audio lecture
-              </button>
-              <button
-                type="button"
-                onClick={() => void toggleRecording()}
-                disabled={audioBusy}
-                className={`rounded-xl border px-3 py-2 text-sm font-semibold shadow-sm transition ${
-                  recording ? "border-rose-300 bg-rose-50 text-rose-700" : "border-ink-200 bg-white text-ink-700 hover:border-brand-300"
-                }`}
-              >
-                {recording ? "● Stop recording" : "○ Record lecture"}
-              </button>
-              <span className="text-xs font-medium text-ink-400">
-                {recording ? "Recording… tap Stop when done — it will be transcribed into your notes." : "Audio is transcribed into notes; check the transcript before generating."}
-              </span>
-            </div>
-            {audioNote && <p className="text-xs font-medium text-ink-600">{audioNote}</p>}
           </div>
 
           {images.length > 0 && (
