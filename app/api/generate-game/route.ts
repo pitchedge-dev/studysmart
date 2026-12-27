@@ -9,6 +9,10 @@ import {
 } from "@/lib/gemini";
 import { getCached, setCached } from "@/lib/ai/cache";
 import { arenaGameType, isArenaGameTypeId } from "@/lib/arenaGameTypes";
+import {
+  arenaTypeOptionsInstruction,
+  arenaTypePipeline,
+} from "@/lib/arenaTypePipelines";
 import { dispatch } from "@/lib/ai/dispatcher";
 import {
   acquireServiceSlot,
@@ -252,6 +256,7 @@ export async function POST(req: NextRequest) {
       regenerate,
       avoidConcepts,
       gameType,
+      gameTypeOptions,
     } = body as {
       topicOrNotes?: string;
       playerCount?: number;
@@ -279,6 +284,8 @@ export async function POST(req: NextRequest) {
       avoidConcepts?: unknown;
       /** Wave 86: dropdown game type — ideas must be of this type. */
       gameType?: unknown;
+      /** Wave 97: type-specific options from the options screen. */
+      gameTypeOptions?: Record<string, string>;
     };
 
     // Wave 27 Job D — the avoid list is client-supplied display
@@ -447,6 +454,7 @@ export async function POST(req: NextRequest) {
       playerCount,
       questionCount,
       gameType: chosenGameType?.id,
+      gameTypeOptions,
       images,
     });
     const cachedGame = isConceptsRegenerate
@@ -768,7 +776,7 @@ export async function POST(req: NextRequest) {
               generateObjectSafe({
                 model,
                 zodSchema: ArenaConceptsSchema,
-                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${avoidNote}${chosenGameType?.ideaInstruction ? `GAME TYPE (chosen by the student in the dropdown): ${chosenGameType.name}. ${chosenGameType.ideaInstruction} The four ideas are four different takes on THIS type — different names, themes and twists, all clearly ${chosenGameType.name} games. ` : ""}Dream up exactly 4 DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. EACH concept must also carry a full blueprint: ideaId (unique lowercase slug), title exactly equal to its name, theme and environmentPreset3d (the same value, one of cyber_vault, fantasy_castle, space_station, volcano_island, underwater_lab, neon_city), coreMechanic (one of mystery_chest_heist, tower_defense_waves, factory_tycoon_upgrades, vertical_race_climb, boss_hp_raid — a DIFFERENT coreMechanic per concept), a topic-tailored currencyName, exactly 4 upgradeShopItems (themed name, description, cost, effect kind, magnitude), exactly 3 sabotageActions (themed name, description, kind), 3-8 topic-tailored announcerCallouts, and a winCondition. The blueprint IS the game that will be built if picked — no generic points/coins/Freeze labels unless themed to this topic. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
+                system: `You are StudySMART's Battle Arena game designer. ${topicHint}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${avoidNote}${chosenGameType?.ideaInstruction ? `GAME TYPE (chosen by the student in the dropdown): ${chosenGameType.name}. ${chosenGameType.ideaInstruction} The three ideas are three different takes on THIS type — different names, themes and twists, all clearly ${chosenGameType.name} games. ${arenaTypeOptionsInstruction(chosenGameType.id, gameTypeOptions)}` : ""}Dream up exactly ${chosenGameType ? 3 : 4} DIFFERENT interactive game concepts for the supplied topic or notes — in the spirit of Kahoot and Blooket: competitive, visual, fast, genuinely fun to play with friends, not just a quiz with a new name. Each concept must have a DIFFERENT core mechanic from the others (for example race, capture, tower defence, duel, collection, building) — four concepts that are all "answer questions to move" are not four concepts. For each concept give a short name, one line saying why it is fun, its mechanic in a few words, two or three sentences on how a round plays (what the players do, how answering questions moves them, how someone wins), one or two sentences on how POINTS, POWER-UPS/upgrades, and STRATEGY work (how points are earned, what power-ups do, what smart play looks like), and one line on what the game world looks like. EACH concept must also carry a full blueprint: ideaId (unique lowercase slug), title exactly equal to its name, theme and environmentPreset3d (the same value, one of cyber_vault, fantasy_castle, space_station, volcano_island, underwater_lab, neon_city), coreMechanic (one of mystery_chest_heist, tower_defense_waves, factory_tycoon_upgrades, vertical_race_climb, boss_hp_raid — a DIFFERENT coreMechanic per concept), a topic-tailored currencyName, exactly 4 upgradeShopItems (themed name, description, cost, effect kind, magnitude), exactly 3 sabotageActions (themed name, description, kind), 3-8 topic-tailored announcerCallouts, and a winCondition. The blueprint IS the game that will be built if picked — no generic points/coins/Freeze labels unless themed to this topic. Everything must come strictly from the supplied material — do not invent facts beyond what it supports, and do not add topics of your own.`,
                 ...(attachImages
                   ? { messages: buildImageMessage(conceptPrompt, images) }
                   : { prompt: conceptPrompt }),
@@ -1015,7 +1023,7 @@ export async function POST(req: NextRequest) {
     }
 
     const basePrompt = `Topic / notes to build the game from:\n\n${topicText}`;
-    const baseSystem = `You are StudySMART's Battle Arena game generator. ${topicHint}${templateInstruction}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${lockedBlueprint ? `The game type is already decided by the locked blueprint above (mechanicType=${lockedBlueprint.coreMechanic}, theme=${lockedBlueprint.theme}) — do NOT choose a different game type. Build that game strictly` : `First decide the game type that fits this topic — for example a timed speed drill for quantitative material, matching or flashcards for vocabulary material, or a quiz race for other material — then build that game strictly`} from the topic or notes the user supplies. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Vary the difficulty and assign points between 100 and 500 per question based on difficulty. Build a real difficulty ladder across the game: the first third warms up with core recall, the middle third applies the material, and the final third is boss-tier (multi-step, edge cases, traps). At least half the questions must be scenario or application questions (a situation, data, or example to reason about), not bare definition recall. Every wrong option must be a plausible misconception a real student would pick — never a joke, never obviously unrelated — and each explanation must say why the correct answer is right AND why the most tempting wrong option is wrong. When the chosen game type is timed, set seconds per question — at least 15 seconds, so the player has time to read the question and all four options. When the chosen game type uses cards, also provide front/back cards taken from the supplied material. Every question must have EXACTLY ONE correct option — before returning, check each question: if two options could both be right, fix it, either by asking for the distinguishing fact (largest, first, only, closest…) or by replacing the extra option with one that is clearly wrong. Never ask "which of these is a …" when more than one option belongs to that category, and never ask a question with several valid answers unless the question names what makes one of them the answer. A "known for" claim must be true and unique to the answer: only call something "known for" a trait when that trait really belongs to it and sets it apart (Saturn, not Titan, is known for its ring system; Titan is known for its thick atmosphere) — if you are not sure the trait belongs to the answer, ask a different question. Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic. ${ARENA_FACT_SELF_CHECK}`;
+    const baseSystem = `You are StudySMART's Battle Arena game generator. ${topicHint}${templateInstruction}${optionGuidance ? `${optionGuidance} ` : ""}${imageNote}${chosenGameType ? `GAME TYPE PIPELINE (${chosenGameType.name}): ${arenaTypePipeline(chosenGameType.id).generationInstruction} ${arenaTypeOptionsInstruction(chosenGameType.id, gameTypeOptions)}` : ""}${lockedBlueprint ? `The game type is already decided by the locked blueprint above (mechanicType=${lockedBlueprint.coreMechanic}, theme=${lockedBlueprint.theme}) — do NOT choose a different game type. Build that game strictly` : `First decide the game type that fits this topic — for example a timed speed drill for quantitative material, matching or flashcards for vocabulary material, or a quiz race for other material — then build that game strictly`} from the topic or notes the user supplies. Do not invent facts beyond what the supplied material supports, and do not add topics of your own. Vary the difficulty and assign points between 100 and 500 per question based on difficulty. Build a real difficulty ladder across the game: the first third warms up with core recall, the middle third applies the material, and the final third is boss-tier (multi-step, edge cases, traps). At least half the questions must be scenario or application questions (a situation, data, or example to reason about), not bare definition recall. Every wrong option must be a plausible misconception a real student would pick — never a joke, never obviously unrelated — and each explanation must say why the correct answer is right AND why the most tempting wrong option is wrong. When the chosen game type is timed, set seconds per question — at least 15 seconds, so the player has time to read the question and all four options. When the chosen game type uses cards, also provide front/back cards taken from the supplied material. Every question must have EXACTLY ONE correct option — before returning, check each question: if two options could both be right, fix it, either by asking for the distinguishing fact (largest, first, only, closest…) or by replacing the extra option with one that is clearly wrong. Never ask "which of these is a …" when more than one option belongs to that category, and never ask a question with several valid answers unless the question names what makes one of them the answer. A "known for" claim must be true and unique to the answer: only call something "known for" a trait when that trait really belongs to it and sets it apart (Saturn, not Titan, is known for its ring system; Titan is known for its thick atmosphere) — if you are not sure the trait belongs to the answer, ask a different question. Never write a question whose answer is just the topic itself, or that can only be answered by naming the topic. ${ARENA_FACT_SELF_CHECK}`;
 
     let merged: z.infer<typeof GameSchema> | null = null;
     let lastErr: unknown = null;
@@ -1364,13 +1372,24 @@ export async function POST(req: NextRequest) {
       // the shortfall instead of silently dropping the photo.
       ...(imageWarning ? { imageWarning } : {}),
     };
+    // Wave 97 — per-type validation gate: a game that fails its
+    // type's rules (matching pairs not unique, boss phases flat,
+    // pass-and-play odd count...) is named honestly in
+    // typeProblems and never cached; the client shows it instead
+    // of silently playing a broken type.
+    const typeProblems = chosenGameType
+      ? arenaTypePipeline(chosenGameType.id).validate(response)
+      : [];
+    if (typeProblems.length > 0) {
+      (response as Record<string, unknown>).typeProblems = typeProblems;
+    }
     // Wave 19 Job D — a SHORT game is never cached. The Dec 8
     // re-test's 19/20 Bastille build stayed 19/20 because the
     // short game was cached and every retry was served it from
     // cache, so the fill never ran again. Only a game that reached
     // the exact requested count is cached; a short one is rebuilt
     // next time (and the client retries once, see BattleArena).
-    if (shouldCacheArenaGame(response, count)) {
+    if (typeProblems.length === 0 && shouldCacheArenaGame(response, count)) {
       await setCached("arena-generation", serviceTier, cacheKeyInput, response);
     }
     // The game landed — only now is the use counted, so a failed

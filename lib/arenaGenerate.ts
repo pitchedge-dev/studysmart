@@ -127,6 +127,9 @@ export type FullGameRequestInput = {
    *  ArenaConcept (name / pitch / mechanic / howItPlays / realmLook);
    *  the route validates it and folds it into the game prompt. */
   chosenConcept?: unknown;
+  /** Wave 97: chosen game type — its pipeline builds the game. */
+  gameType?: string;
+  gameTypeOptions?: Record<string, string>;
   /** Open the finished game straight in the Blitz round. */
   blitz?: boolean;
 };
@@ -184,6 +187,9 @@ export function buildFullGameRequest(
     studyHours: input.studyHours || undefined,
     includeQuiz: input.includeQuiz,
     includeConcepts: input.includeConcepts,
+    ...(input.gameType ? { gameType: input.gameType } : {}),
+    ...(input.gameTypeOptions ? { gameTypeOptions: input.gameTypeOptions } : {}),
+    ...(input.gameTypeOptions ? { gameTypeOptions: input.gameTypeOptions } : {}),
     ...(input.images && input.images.length > 0
       ? { images: input.images }
       : {}),
@@ -289,6 +295,8 @@ export function buildConceptsRequest(input: {
   avoidConcepts?: string[];
   /** Wave 86 dropdown game type — ideas must be of this type. */
   gameType?: string;
+  /** Wave 97 type-specific options from the options screen. */
+  gameTypeOptions?: Record<string, string>;
 }): Record<string, unknown> {
   const resolvedAgeTier = resolveArenaAgeTier(
     input.ageTier,
