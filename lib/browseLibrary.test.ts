@@ -36,7 +36,7 @@ function guideRow(patch: Partial<PublicRowLike> = {}): PublicRowLike {
     author_name: "Aarav K.",
     created_at: "2026-12-20T00:00:00Z",
     subject_tag: "Science",
-    cover_image_url: "/api/cover-image?title=Photosynthesis&v=5&subject=Science&kind=guide",
+    cover_image_url: "/api/cover-image?title=Photosynthesis&v=6&subject=Science&kind=guide",
     guide: {
       guideTitle: "Photosynthesis Study Guide",
       summary:

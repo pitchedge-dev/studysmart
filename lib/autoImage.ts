@@ -31,7 +31,7 @@
 
 export type AutoImageKind = "guide" | "arena" | "homework" | "worksheet" | "music" | "graph" | string;
 
-export const AUTO_IMAGE_VERSION = 5;
+export const AUTO_IMAGE_VERSION = 6; // Wave 110: bust CDN-cached wrong covers (Density)
 
 /** Clean a topic: short, no quotes/URLs, no guide/test suffixes. */
 export function cleanTopicForImage(title: string): string {
