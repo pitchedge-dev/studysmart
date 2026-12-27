@@ -383,31 +383,48 @@ function normalize(s: string): string {
 }
 
 /**
- * Search articles the way Google/Khan help search behaves: every
- * word must match somewhere (title, keywords, category, body),
- * title matches rank first, popular breaks ties. Empty query
+ * Search articles the way Google/Khan help search behaves.
+ * Wave 102 tightening: whole-word matches in the strong fields
+ * (title / keywords / category) are what qualify an article — a
+ * passing body mention no longer drags unrelated articles in
+ * ("pet" used to return account + privacy articles that merely
+ * mention the pet). Body matches only fill in when nothing strong
+ * matches, so natural-language queries still find an answer.
+ * Title matches rank first, popular breaks ties. Empty query
  * returns popular articles.
  */
+function wordMatch(haystack: string, word: string): boolean {
+  return haystack
+    .split(" ")
+    .some((token) => token === word || (word.length >= 4 && token.startsWith(word)));
+}
+
 export function searchHelpArticles(query: string): HelpArticle[] {
   const q = normalize(query);
   if (!q) return HELP_ARTICLES.filter((a) => a.popular);
   const words = q.split(" ");
-  const scored: { article: HelpArticle; score: number }[] = [];
+  const strong: { article: HelpArticle; score: number }[] = [];
+  const bodyOnly: { article: HelpArticle; score: number }[] = [];
   for (const article of HELP_ARTICLES) {
     const title = normalize(article.title);
-    const hay = normalize(
-      `${article.title} ${article.keywords} ${categoryOf(article.category).label} ${article.body.join(" ")}`,
-    );
-    if (!words.every((w) => hay.includes(w))) continue;
+    const keywords = normalize(article.keywords);
+    const category = normalize(categoryOf(article.category).label);
+    const body = normalize(article.body.join(" "));
     let score = 0;
+    let strongWords = 0;
+    let matchedWords = 0;
     for (const w of words) {
-      if (title.includes(w)) score += 3;
-      if (normalize(article.keywords).includes(w)) score += 2;
+      if (wordMatch(title, w)) { score += 4; strongWords++; matchedWords++; }
+      else if (wordMatch(keywords, w)) { score += 3; strongWords++; matchedWords++; }
+      else if (wordMatch(category, w)) { score += 2; strongWords++; matchedWords++; }
+      else if (wordMatch(body, w)) { score += 1; matchedWords++; }
     }
-    if (article.popular) score += 1;
-    scored.push({ article, score });
+    if (article.popular) score += 0.5;
+    if (strongWords === words.length) strong.push({ article, score });
+    else if (matchedWords === words.length) bodyOnly.push({ article, score });
   }
-  return scored
+  const pool = strong.length > 0 ? strong : bodyOnly;
+  return pool
     .sort((a, b) => b.score - a.score || a.article.title.localeCompare(b.article.title))
     .map((s) => s.article);
 }

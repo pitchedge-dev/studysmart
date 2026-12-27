@@ -1102,7 +1102,12 @@ export type PraiseFetchResult =
 /** Read the curated praise wall. Never throws, never invents rows. */
 export async function fetchPraise(): Promise<PraiseFetchResult> {
   try {
-    const res = await fetch("/api/reviews");
+    // Wave 102: never leave grey skeletons forever — a hung/slow
+    // reviews endpoint (seen signed-out on Friends) must resolve to
+    // the honest error/empty state within a few seconds.
+    const res = await fetch("/api/reviews", {
+      signal: AbortSignal.timeout(6000),
+    });
     const data = (await res.json().catch(() => ({}))) as {
       featured?: PublicReview[];
       average?: { average: number; count: number } | null;

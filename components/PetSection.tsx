@@ -1,7 +1,8 @@
 "use client";
 
-import { BookOpen, Egg, PawPrint } from "lucide-react";
+import { BookOpen, Egg, Flame, PawPrint, Sparkles, Target } from "lucide-react";
 import MascotWidget from "@/components/MascotWidget";
+import PetPortrait from "@/components/PetPortrait";
 import PetStore from "@/components/PetStore";
 import { petStoreItem } from "@/lib/petStore";
 import type { PetEggState } from "@/lib/petEgg";
@@ -34,7 +35,10 @@ export default function PetSection({
   const name = companionName(egg);
   return (
     <section aria-label="My Pet" className="mx-auto mt-6 max-w-4xl space-y-4">
-      <header className="card p-5 sm:p-7">
+      {/* Wave 102: hero balanced — copy left, pet portrait + real
+          stats right (was a large empty right whitespace). */}
+      <header className="card grid items-center gap-6 p-5 sm:p-7 md:grid-cols-[1fr_auto]">
+        <div>
         <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand-600">
           <PawPrint className="h-4 w-4" /> My Pet
         </p>
@@ -64,6 +68,37 @@ export default function PetSection({
               Choose your pet
             </button>
           )}
+        </div>
+        </div>
+        <div className="flex items-center gap-4 md:flex-col md:gap-3">
+          {egg?.petSpeciesId ? (
+            <PetPortrait speciesId={egg.petSpeciesId} size={132} label={name} />
+          ) : (
+            <span
+              role="img"
+              aria-label="Your pet egg"
+              className="flex h-[132px] w-[132px] shrink-0 items-center justify-center rounded-full ring-1 ring-black/5"
+              style={{ background: "radial-gradient(circle at 50% 30%, #e8f7ff 0%, #bfeaff 55%, #7ed6ff 100%)" }}
+            >
+              <Egg className="h-16 w-16 text-brand-600" aria-hidden />
+            </span>
+          )}
+          <ul className="grid gap-1.5 text-sm font-bold text-ink-700 dark:text-ink-200">
+            <li className="flex items-center gap-2">
+              <Flame className="h-4 w-4 text-amber-500" aria-hidden />
+              {displayStreak} day{displayStreak === 1 ? "" : "s"} streak
+            </li>
+            <li className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-brand-600" aria-hidden />
+              {xp.toLocaleString()} XP
+            </li>
+            {accuracyPct !== null && (
+              <li className="flex items-center gap-2">
+                <Target className="h-4 w-4 text-teal-600" aria-hidden />
+                {Math.round(accuracyPct)}% accuracy
+              </li>
+            )}
+          </ul>
         </div>
       </header>
 

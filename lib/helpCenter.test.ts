@@ -33,6 +33,11 @@ assert.equal(searchHelpArticles("invite scholar")[0]?.id, "invite-friend");
 assert(searchHelpArticles("password").some((a) => a.id === "cant-sign-in"));
 assert(searchHelpArticles("refund").some((a) => a.id === "refunds"));
 
+// Wave 102: "pet" returns pet articles only — no body-mention noise.
+const petResults = searchHelpArticles("pet");
+assert(petResults.length >= 2 && petResults.every((a) => a.category === "pet"), petResults.map((a) => a.id).join(","));
+assert.equal(petResults[0]?.id, "pet-basics");
+
 // Every word must match — nonsense finds nothing, honestly.
 assert.equal(searchHelpArticles("zzzzqqqq").length, 0);
 assert.equal(searchHelpArticles("code zzzzqqqq").length, 0);
