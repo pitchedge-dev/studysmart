@@ -24,7 +24,7 @@ export default function CornerDock({
   showBackToTop?: boolean;
 }) {
   const btn =
-    "group relative flex h-12 w-12 items-center justify-center rounded-2xl shadow-lift ring-1 ring-black/5 backdrop-blur transition hover:-translate-y-0.5 hover:shadow-glow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 active:scale-95 md:h-14 md:w-14";
+    "group relative flex h-12 w-12 items-center justify-center rounded-2xl shadow-soft ring-1 ring-ink-900/10 backdrop-blur transition hover:-translate-y-px hover:shadow-lift focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 active:scale-95 md:h-14 md:w-14";
   const tip =
     "pointer-events-none absolute right-full mr-2 hidden whitespace-nowrap rounded-full bg-ink-900 px-2.5 py-1 text-[11px] font-bold text-white opacity-0 transition group-hover:opacity-100 md:block";
   return (
@@ -58,7 +58,7 @@ export default function CornerDock({
         aria-label="Open AI Tutor"
         title="AI Tutor"
         onClick={onAiTutor}
-        className={`${btn} bg-gradient-to-br from-brand-500 to-brand-700 text-white`}
+        className={`${btn} bg-brand-600 text-white hover:bg-brand-700`}
       >
         <Bot className="h-5 w-5 md:h-6 md:w-6" aria-hidden />
         <span className={tip}>AI Tutor</span>

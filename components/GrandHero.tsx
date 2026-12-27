@@ -38,8 +38,8 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
   const tiles = orderHeroTiles(allTiles, personalization ?? null);
   return (
     <section aria-label="Welcome to StudySMART" className="relative -mx-4 overflow-hidden px-4 pb-6 pt-6 sm:-mx-6 sm:px-6 sm:pb-10 sm:pt-16">
-      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60rem_28rem_at_50%_-10%,rgba(79,70,229,0.16),transparent_65%),radial-gradient(40rem_20rem_at_90%_10%,rgba(20,184,166,0.12),transparent_60%)]" />
-      <p className="text-center text-[11px] font-extrabold uppercase tracking-[0.22em] text-brand-600">
+      <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(60rem_28rem_at_50%_-10%,rgba(79,70,229,0.08),transparent_65%)]" />
+      <p className="text-center text-xs font-bold uppercase tracking-[0.14em] text-brand-600">
         {signedIn && displayName ? `Welcome back, ${displayName}` : "Your notes in · A full study kit out"}
       </p>
       <h1 className="mx-auto mt-3 max-w-3xl text-center text-4xl font-extrabold leading-[1.04] tracking-tight text-ink-900 sm:mt-4 sm:text-6xl">
@@ -51,21 +51,21 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
       </p>
       <form
         data-tour="make-guide"
-        className="mx-auto mt-8 flex max-w-2xl items-center gap-2 rounded-full border border-ink-200 bg-white p-2 shadow-lift focus-within:ring-2 focus-within:ring-brand-400"
+        className="mx-auto mt-8 flex max-w-2xl items-center gap-2 rounded-2xl border-2 border-ink-200 bg-white p-2 shadow-soft sm:rounded-full focus-within:ring-2 focus-within:ring-brand-400"
         onSubmit={(e) => { e.preventDefault(); onTopic(topic); }}
       >
         <label className="sr-only" htmlFor="grand-hero-topic">What do you want to learn?</label>
         <input id="grand-hero-topic" value={topic} onChange={(e) => setTopic(e.target.value)}
           placeholder="Type a topic — we'll make your study guide"
           className="min-w-0 flex-1 bg-transparent px-4 py-2 text-base outline-none placeholder:text-ink-400" />
-        <button type="submit" className="btn-primary shrink-0 px-5 py-2.5">
+        <button type="submit" className="btn-primary shrink-0 px-4 py-2.5 sm:px-5">
           Make my guide <ArrowRight className="h-4 w-4" />
         </button>
       </form>
       {personalization && personalization.subjects.length > 0 && (
         <div className="mx-auto mt-5 flex max-w-2xl flex-wrap items-center justify-center gap-2"
           aria-label="Your subjects">
-          <span className="text-xs font-extrabold uppercase tracking-[0.14em] text-ink-400">
+          <span className="text-xs font-bold uppercase tracking-[0.12em] text-ink-500">
             Your subjects
           </span>
           {personalization.subjects.map((s) => (

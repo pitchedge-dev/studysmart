@@ -231,7 +231,7 @@ export default function HelpCenter() {
       {/* Grand hero — this is where people land when something went
           wrong, so it has to restore faith in the first screen:
           calm, beautiful, honest status, a human at the end. */}
-      <section className="relative overflow-hidden rounded-[2rem] border border-brand-100 bg-gradient-to-br from-brand-50 via-white to-teal-50 px-6 py-12 text-center shadow-lift dark:border-ink-800 dark:from-ink-900 dark:via-ink-900 dark:to-ink-800 sm:px-12 sm:py-16">
+      <section className="relative overflow-hidden rounded-[1.75rem] border border-brand-100 bg-brand-50/60 px-6 py-12 text-center shadow-soft dark:border-ink-800 dark:from-ink-900 dark:via-ink-900 dark:to-ink-800 sm:px-12 sm:py-16">
         <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(36rem_16rem_at_50%_-10%,rgba(79,70,229,0.18),transparent_65%),radial-gradient(24rem_12rem_at_90%_110%,rgba(20,184,166,0.16),transparent_60%)]" />
         <div className="relative">
           <p className="flex items-center justify-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.24em] text-brand-600">
@@ -356,7 +356,7 @@ export default function HelpCenter() {
         </section>
       )}
 
-      <section aria-label="A note from the founder" className="mt-14 overflow-hidden rounded-[2rem] border border-amber-200/70 bg-gradient-to-br from-amber-50 via-white to-brand-50 p-6 shadow-sm dark:border-ink-800 dark:from-ink-900 dark:via-ink-900 dark:to-ink-800 sm:p-10">
+      <section aria-label="A note from the founder" className="mt-14 overflow-hidden rounded-[1.75rem] border border-amber-200/70 bg-amber-50/60 p-6 shadow-sm dark:border-ink-800 dark:from-ink-900 dark:via-ink-900 dark:to-ink-800 sm:p-10">
         <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.22em] text-brand-600">
           <Sparkles className="h-4 w-4" aria-hidden /> A note from the founder
         </p>

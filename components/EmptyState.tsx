@@ -22,8 +22,8 @@ export default function EmptyState({
   onAction: () => void;
 }) {
   return (
-    <div className="rounded-2xl border border-dashed border-brand-300 bg-white/70 p-6 text-center sm:p-8">
-      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow">
+    <div className="rounded-2xl border-[1.5px] border-dashed border-ink-200 bg-white p-6 text-center sm:p-8">
+      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100">
         {icon}
       </span>
       <h3 className="mt-4 text-lg font-extrabold tracking-tight text-ink-900">
@@ -46,12 +46,12 @@ export default function EmptyState({
 /** 3-card Quick Start dock for brand-new dashboards (student/teacher/parent). */
 export function QuickStart({ title, cards }: { title: string; cards: { icon: ReactNode; label: string; hint: string; onAction: () => void }[] }) {
   return (
-    <div className="rounded-2xl border border-dashed border-brand-300 bg-white/70 p-5 sm:p-6">
+    <div className="rounded-2xl border-[1.5px] border-dashed border-ink-200 bg-white p-5 sm:p-6">
       <h3 className="text-base font-extrabold tracking-tight text-ink-900">{title}</h3>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         {cards.slice(0, 3).map((c) => (
           <SpotlightCard key={c.label} className="rounded-2xl"><button type="button" onClick={c.onAction} className="h-full w-full rounded-2xl border border-ink-100 bg-white p-4 text-left shadow-sm transition hover:border-brand-300 hover:shadow">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-white">{c.icon}</span>
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100">{c.icon}</span>
             <span className="mt-3 block font-extrabold text-ink-900">{c.label}</span>
             <span className="mt-1 block text-sm text-ink-500">{c.hint}</span>
           </button></SpotlightCard>

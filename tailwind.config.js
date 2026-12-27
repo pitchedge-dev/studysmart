@@ -57,13 +57,18 @@ module.exports = {
         ],
       },
       boxShadow: {
-        soft: "0 1px 2px rgba(23,21,43,0.05), 0 8px 24px -12px rgba(23,21,43,0.14)",
-        lift: "0 2px 4px rgba(23,21,43,0.06), 0 16px 40px -16px rgba(23,21,43,0.22)",
-        glow: "0 0 0 1px rgb(var(--brand-500) / 0.18), 0 12px 32px -8px rgb(var(--brand-600) / 0.45)",
-        card: "0 1px 3px rgba(23,21,43,0.06), 0 10px 30px -18px rgba(23,21,43,0.25)",
+        // Wave 106: Material 3 elevation ladder, adapted — tone and
+        // hairline borders do the separating, shadows stay soft and
+        // only floating things (menus, dock, dialogs) lift.
+        soft: "0 1px 2px rgba(23,21,43,0.04), 0 4px 16px -8px rgba(23,21,43,0.10)",
+        lift: "0 2px 6px rgba(23,21,43,0.05), 0 12px 32px -16px rgba(23,21,43,0.16)",
+        glow: "0 1px 2px rgba(23,21,43,0.06), 0 8px 20px -10px rgb(var(--brand-600) / 0.35)",
+        card: "0 1px 2px rgba(23,21,43,0.04)",
       },
       borderRadius: {
-        "4xl": "2rem",
+        // Wave 106 shape scale (M3/Duolingo adapted): chips 8,
+        // buttons/inputs 12, cards 16, large surfaces 20, dialogs 28.
+        "4xl": "1.75rem",
       },
       keyframes: {
         "fade-up": {
