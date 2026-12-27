@@ -41,11 +41,12 @@ export type PortalKind = "teacher" | "executive" | "tech" | "founder-admin";
 /** Normalise every role spelling the app uses to one word. */
 export function normalizePortalRole(
   role: string | null | undefined,
-): "student" | "teacher" | "school_admin" | "tech_department" | null {
+): "student" | "teacher" | "music_teacher" | "school_admin" | "tech_department" | null {
   if (!role) return null;
   const r = role.trim().toLowerCase();
   if (r === "student") return "student";
   if (r === "teacher") return "teacher";
+  if (r === "music_teacher") return "music_teacher";
   if (r === "school_admin" || r === "administration" || r === "admin" || r === "principal")
     return "school_admin";
   if (r === "tech_department" || r === "tech") return "tech_department";
@@ -58,7 +59,7 @@ export function isStudentRole(role: string | null | undefined): boolean {
 
 export function isStaffRole(role: string | null | undefined): boolean {
   const r = normalizePortalRole(role);
-  return r === "teacher" || r === "school_admin" || r === "tech_department";
+  return r === "teacher" || r === "music_teacher" || r === "school_admin" || r === "tech_department";
 }
 
 /** Which staff portal a pathname belongs to, aliases included. */

@@ -51,7 +51,7 @@ export default function LearnPracticeTabs({
       className="mt-4 flex items-center gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       <span className="shrink-0 text-[11px] font-extrabold uppercase tracking-[0.16em] text-ink-400">
-        {inLearn ? "Study Guides" : "Battle Arena"}
+        {inLearn ? "Study Guides" : "Practice"}
       </span>
       {inLearn &&
         LEARN_TABS.map((t) => (

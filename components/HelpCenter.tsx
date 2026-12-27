@@ -34,6 +34,7 @@ import {
   type HelpCategoryId,
 } from "@/lib/helpCenter";
 import { submitFeedback } from "@/lib/feedback";
+import SiteHeader from "@/components/SiteHeader";
 
 /**
  * Wave 98 — Help Center. Google/Khan/Duolingo pattern: search hero,
@@ -224,6 +225,8 @@ export default function HelpCenter() {
           : "bg-ink-300";
 
   return (
+    <>
+    <SiteHeader current="help-center" />
     <main className="mx-auto max-w-5xl px-4 pb-24 pt-10 sm:px-6 sm:pt-14">
       {/* Grand hero — this is where people land when something went
           wrong, so it has to restore faith in the first screen:
@@ -247,7 +250,10 @@ export default function HelpCenter() {
         <label className="sr-only" htmlFor="help-search">
           Search help articles
         </label>
-        <div className="flex items-center gap-2 rounded-full border border-ink-200 bg-white p-2 shadow-lift focus-within:ring-2 focus-within:ring-brand-400 dark:border-ink-700 dark:bg-ink-900">
+        {/* Wave 102: ONE border only — wrapper owns border+ring,
+            the input itself is borderless/appearance-none (native
+            search-input chrome was drawing a second inner border). */}
+        <div className="flex items-center gap-2 rounded-full border border-ink-200 bg-white p-2 shadow-lift transition focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-400/40 dark:border-ink-700 dark:bg-ink-900">
           <Search className="ml-3 h-5 w-5 shrink-0 text-ink-400" aria-hidden />
           <input
             id="help-search"
@@ -258,7 +264,7 @@ export default function HelpCenter() {
               setCategory(null);
             }}
             placeholder="Search help — try “code”, “streak”, “sign in”…"
-            className="min-w-0 flex-1 bg-transparent py-2 text-base outline-none placeholder:text-ink-400"
+            className="min-w-0 flex-1 appearance-none border-0 bg-transparent py-2 text-base shadow-none outline-none ring-0 placeholder:text-ink-400 focus:border-0 focus:outline-none focus:ring-0 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
           />
         </div>
         <p className="mt-3 flex items-center justify-center gap-2 text-sm font-medium text-ink-500" role="status">
@@ -392,5 +398,6 @@ export default function HelpCenter() {
         </Link>
       </p>
     </main>
+    </>
   );
 }
