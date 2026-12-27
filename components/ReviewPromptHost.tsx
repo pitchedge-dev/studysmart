@@ -15,6 +15,7 @@ import {
   type ReviewMilestone,
 } from "@/lib/reviews";
 import LeaveReviewModal from "./LeaveReviewModal";
+import { claimAutoPopup, notePopupClosed } from "@/lib/popupCoordinator";
 
 /**
  * ReviewPromptHost (Wave 38 Job B) — listens for milestone moments
@@ -103,6 +104,18 @@ export default function ReviewPromptHost() {
           }
           if (openRef.current) return;
           if (document.querySelector('[role="dialog"]')) return;
+          // Wave 96: review popup goes through pacing too. Denied
+          // (spacing/grace) = retry later WITHOUT stamping.
+          const claim = claimAutoPopup("review");
+          if (!claim.granted) {
+            if (timerRef.current === null) {
+              timerRef.current = window.setTimeout(() => {
+                timerRef.current = null;
+                window.dispatchEvent(new CustomEvent(REVIEW_MILESTONE_EVENT, { detail: { milestone } }));
+              }, Math.min(Math.max(claim.retryAfterMs, 15_000), 300_000));
+            }
+            return;
+          }
 
           // Stamp on show: this is the account's one automatic ask.
           writeReviewPromptState(storage, accountId, {
@@ -126,7 +139,7 @@ export default function ReviewPromptHost() {
   return (
     <LeaveReviewModal
       open={openMilestone !== null}
-      onClose={() => setOpenMilestone(null)}
+      onClose={() => { notePopupClosed("review"); setOpenMilestone(null); }}
       milestone={openMilestone}
       showDontAskAgain
       userId={userId}

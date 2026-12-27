@@ -188,3 +188,42 @@ assert.deepEqual(readPopupState(storage), {
 });
 
 console.log("popupCoordinator.test.ts PASS");
+
+// ---- Wave 96 signup timeline simulation -------------------------
+// t=0 account created. Tour (grace-exempt) runs t=30s..90s.
+// Every other auto popup must be denied until BOTH grace (5m
+// from creation) and spacing (5m from tour close) pass, and
+// popups after that are >=5m apart, same-id included.
+{
+  const t0 = now;
+  let sim = state({});
+  const tryClaim = (id: Parameters<typeof decidePopupClaim>[0]["id"], at: number, extra = {}) =>
+    decidePopupClaim({
+      id, now: at, state: sim, openPopupId: null, freshIntents: [],
+      accountCreatedAt: t0, ...extra,
+    });
+  const record = (id: typeof sim.lastPopupId, shown: number, closed: number) => {
+    sim = { ...sim, lastPopupId: id, lastShownAt: shown, lastClosedAt: closed };
+  };
+  // Tour exempt from grace, granted at 30s.
+  assert.equal(tryClaim("spotlight-tour", t0 + 30_000, { exemptFromSignupGrace: true }).granted, true);
+  record("spotlight-tour", t0 + 30_000, t0 + 90_000);
+  // Nothing else in first 5 minutes, whatever it is.
+  for (const id of ["welcome", "personalization-quiz", "free-welcome", "newsletter", "color-choice", "pet-choice", "review", "whats-new"] as const) {
+    const d = tryClaim(id, t0 + 120_000);
+    assert.equal(d.granted, false, `${id} inside grace`);
+    if (!d.granted) assert.equal(d.reason, "signup-grace");
+  }
+  // Grace over at 5m, but spacing from tour close (90s+5m=390s) binds.
+  const atGraceEnd = tryClaim("color-choice", t0 + POPUP_SIGNUP_GRACE_MS);
+  assert.equal(atGraceEnd.granted, false);
+  if (!atGraceEnd.granted) assert.equal(atGraceEnd.reason, "spacing");
+  // At 390s color-choice grants; closes 400s.
+  assert.equal(tryClaim("color-choice", t0 + 390_000).granted, true);
+  record("color-choice", t0 + 390_000, t0 + 400_000);
+  // Next popup AND same popup both wait full spacing.
+  assert.equal(tryClaim("newsletter", t0 + 500_000).granted, false);
+  assert.equal(tryClaim("color-choice", t0 + 500_000).granted, false, "same-id spacing (Wave 96)");
+  assert.equal(tryClaim("newsletter", t0 + 400_000 + POPUP_SPACING_MS).granted, true);
+}
+console.log("popupCoordinator signup-timeline simulation PASS");

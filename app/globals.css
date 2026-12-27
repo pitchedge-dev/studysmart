@@ -189,6 +189,16 @@
   --tint-accent: #713f12; --tint-accent-text: #fef08a;
   --success: #4ade80; --focus-hl-bg: #a16207; --focus-hl-text: #fefce8;
 }
+
+/* Wave 96: deep accent + ink stops so aliased palettes
+   (teal/cyan/sky/blue -> accent, slate/gray -> ink) have every stop. */
+:root, :root[data-style="indigo"] { --accent-800: 146 64 14; --accent-900: 120 53 15; --accent-950: 69 26 3; --ink-950: 12 10 26; }
+:root[data-style="midnight"] { --accent-800: 21 94 117; --accent-900: 22 78 99; --accent-950: 8 47 73; --ink-950: 2 6 23; }
+:root[data-style="forest"] { --accent-800: 146 64 14; --accent-900: 120 53 15; --accent-950: 69 26 3; --ink-950: 12 10 9; }
+:root[data-style="sunset"] { --accent-800: 134 25 143; --accent-900: 112 26 117; --accent-950: 74 4 78; --ink-950: 12 10 9; }
+:root[data-style="ocean"] { --accent-800: 30 64 175; --accent-900: 30 58 138; --accent-950: 23 37 84; --ink-950: 2 6 23; }
+:root[data-style="kids"] { --accent-800: 133 77 14; --accent-900: 113 63 18; --accent-950: 66 32 6; --ink-950: 30 5 55; }
+
 /* Mastery + streak colors follow the active style. */
 :root {
   --mastery-attempted: var(--ink-400);

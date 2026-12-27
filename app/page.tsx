@@ -1373,9 +1373,13 @@ export default function Home() {
       setPopupAccountContext(null, null);
       return;
     }
-    const parsed = profile?.created_at
-      ? Date.parse(profile.created_at)
-      : NaN;
+    // Wave 96: auth user.created_at is available immediately;
+    // waiting for the profile row left a window with NO grace.
+    const createdRaw =
+      profile?.created_at ??
+      (user as { created_at?: string } | null)?.created_at ??
+      null;
+    const parsed = createdRaw ? Date.parse(createdRaw) : NaN;
     let createdMs: number | null = Number.isFinite(parsed) ? parsed : null;
     if (createdMs === null && justCreatedAccount) {
       if (signupGraceStartRef.current === null) {
@@ -1384,7 +1388,7 @@ export default function Home() {
       createdMs = signupGraceStartRef.current;
     }
     setPopupAccountContext(user.id, createdMs);
-  }, [user?.id, profile?.created_at, justCreatedAccount]);
+  }, [user, profile?.created_at, justCreatedAccount]);
 
   // Wave 72 — FreeWelcome is render-derived, so gate its opening
   // on a coordinator claim: eligible != open until a slot grants

@@ -22,8 +22,26 @@ module.exports = {
     extend: {
       colors: {
         brand: scale("brand", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
-        accent: scale("accent", [50, 100, 200, 300, 400, 500, 600, 700]),
-        ink: scale("ink", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900]),
+        accent: scale("accent", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        ink: scale("ink", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        // Wave 96: hardcoded brand-ish palettes follow the chosen
+        // theme too (Aarav: colors must apply EVERYWHERE). Semantic
+        // palettes (emerald/amber/rose/red = success/warn/error)
+        // deliberately keep their meaning.
+        indigo: scale("brand", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        violet: scale("brand", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        purple: scale("brand", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        fuchsia: scale("brand", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        pink: scale("brand", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        teal: scale("accent", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        cyan: scale("accent", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        sky: scale("accent", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        blue: scale("accent", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        slate: scale("ink", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        gray: scale("ink", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        zinc: scale("ink", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        stone: scale("ink", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
+        neutral: scale("ink", [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]),
       },
       fontFamily: {
         display: ["Plus Jakarta Sans","Inter","sans-serif"], mono: ["JetBrains Mono","monospace"], sans: [

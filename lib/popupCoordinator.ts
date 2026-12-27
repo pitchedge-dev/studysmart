@@ -58,7 +58,11 @@ export type AutoPopupId =
   | "newsletter"
   | "feedback"
   | "help-us-decide"
-  | "upgrade";
+  | "upgrade"
+  | "color-choice"
+  | "review"
+  | "pet-choice"
+  | "whats-new";
 
 /** Higher wins when several popups become eligible at once.
  *  Onboarding-ish first, sales last. */
@@ -71,6 +75,10 @@ export const POPUP_PRIORITIES: Record<AutoPopupId, number> = {
   feedback: 40,
   "help-us-decide": 30,
   upgrade: 20,
+  "color-choice": 65,
+  review: 45,
+  "pet-choice": 75,
+  "whats-new": 35,
 };
 
 /** Minimum gap between any two automatic popups. */
@@ -204,7 +212,10 @@ export function decidePopupClaim(args: {
     args.state.lastShownAt ?? 0,
     args.state.lastClosedAt ?? 0,
   );
-  if (lastAt > 0 && args.state.lastPopupId !== args.id) {
+  if (lastAt > 0) {
+    // Wave 96: same-id is NOT exempt. The old exemption let a
+    // popup reopen seconds after closing (pollers re-claiming),
+    // which read as "no grace period at all".
     const since = args.now - lastAt;
     if (since < POPUP_SPACING_MS) {
       return {
@@ -232,6 +243,12 @@ export function decidePopupClaim(args: {
 let openPopupId: AutoPopupId | null = null;
 const intents = new Map<AutoPopupId, number>();
 let currentUserId: string | null = null;
+/** Wave 96: when a signed-in user's account age is still unknown
+ *  (profile not loaded yet), grace runs from first sight this
+ *  session instead of being skipped — the registration race was
+ *  a root cause of popups firing right after signup. Cleared
+ *  once the real created_at registers. */
+let unknownAgeSince: number | null = null;
 
 function browserStorage(): PopupStorage | null {
   try {
@@ -253,7 +270,12 @@ export function setPopupAccountContext(
   accountCreatedAtMs: number | null,
 ): void {
   currentUserId = userId;
-  if (!userId || accountCreatedAtMs === null) return;
+  if (!userId) { unknownAgeSince = null; return; }
+  if (accountCreatedAtMs === null) {
+    if (unknownAgeSince === null) unknownAgeSince = Date.now();
+    return;
+  }
+  unknownAgeSince = null;
   const storage = browserStorage();
   const state = readPopupState(storage);
   if (state.accountCreatedAt[userId] !== accountCreatedAtMs) {
@@ -302,7 +324,7 @@ export function claimAutoPopup(
     freshIntents: freshIntentIds(now),
     accountCreatedAt:
       currentUserId !== null
-        ? (state.accountCreatedAt[currentUserId] ?? null)
+        ? (state.accountCreatedAt[currentUserId] ?? unknownAgeSince)
         : null,
     suppressed: opts.suppressed,
     exemptFromSignupGrace: opts.exemptFromSignupGrace,
