@@ -22,6 +22,8 @@ import {
   Loader2,
   Menu,
   MoreHorizontal,
+  PawPrint,
+  Calculator as CalculatorIcon,
   Moon,
   Pencil,
   Plus,
@@ -174,6 +176,7 @@ import { StudyPactCard, StudyPactTopBanner } from "@/components/StudyPact";
 import { recordStudyPactActivity } from "@/lib/studyPactClient";
 import GuideExtras from "@/components/GuideExtras";
 import FloatingCalculator from "@/components/FloatingCalculator";
+import CornerDock from "@/components/CornerDock";
 import WorksheetSection from "@/components/WorksheetSection";
 import FinalTestCard from "@/components/FinalTestCard";
 import Flashcards from "@/components/Flashcards";
@@ -647,6 +650,7 @@ export default function Home() {
   const landingPendingCodeRef = useRef(false);
   const [resultView, setResultView] = useState<ResultView>("guide");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [helpSheetOpen, setHelpSheetOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   // Whether the open feedback prompt is the automatic one: it
@@ -5561,7 +5565,7 @@ export default function Home() {
   );
 
   return (
-    <div className="min-h-screen pb-24">
+    <div className="min-h-screen pb-48 md:pb-24">
       {/* Floating calculator pill (Batch 4, B7.2): draggable overlay,
           bottom-right next to the Pomodoro timer. Blocked (or
           scientific-only) while a teacher's Study Mode session is
@@ -5639,7 +5643,7 @@ export default function Home() {
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <NextTestPill /><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{dueCount>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{dueCount}</span>}</button><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
+            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{dueCount>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{dueCount}</span>}</button><ClassroomMute /><CallParentButton userId={user?.id ?? null} />
             <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}
@@ -5681,7 +5685,7 @@ export default function Home() {
               ) : (
                 <User className="h-3.5 w-3.5" />
               )}
-              <span className="max-w-20 truncate" title={user ? (profile?.display_name ?? "Account") : "Sign in"}>
+              <span className="max-w-14 truncate min-[400px]:max-w-20" title={user ? (profile?.display_name ?? "Account") : "Sign in"}>
                 {user ? (profile?.display_name ?? "Account") : "Sign in"}
               </span>
               {/* Site version (Wave 6): once the switcher is unlocked,
@@ -7934,13 +7938,13 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => setEditOpen((v) => !v)}
-                className="fixed bottom-24 right-5 z-40 inline-flex items-center gap-1.5 rounded-full bg-gradient-to-b from-accent-400 to-accent-500 px-4 py-2.5 text-sm font-bold text-white shadow-lift transition hover:from-accent-500 hover:to-accent-600 active:scale-95"
+                className="fixed bottom-64 right-3 z-40 inline-flex items-center gap-1.5 rounded-full bg-gradient-to-b from-accent-400 md:bottom-72 md:right-5 to-accent-500 px-4 py-2.5 text-sm font-bold text-white shadow-lift transition hover:from-accent-500 hover:to-accent-600 active:scale-95"
               >
                 <Sparkles className="h-4 w-4" /> AI Edit
               </button>
 
               {editOpen && (
-                <div className="card animate-pop fixed bottom-36 right-5 z-40 w-[calc(100vw-2.5rem)] max-w-sm p-4 shadow-lift">
+                <div className="card animate-pop fixed bottom-80 right-3 z-40 md:right-5 w-[calc(100vw-2.5rem)] max-w-sm p-4 shadow-lift">
                   <h3 className="text-sm font-bold tracking-tight">
                     Edit with AI
                   </h3>
@@ -8556,21 +8560,6 @@ export default function Home() {
         </div>
       )}
 
-      {user && petEgg?.petSpeciesId && (
-        <button
-          type="button"
-          aria-label="Open your pet's habitat"
-          title="Your pet's habitat"
-          onClick={() => {
-            goToSection("generate");
-            window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 60);
-          }}
-          className="fixed bottom-5 left-5 z-40 flex h-14 items-center gap-2 rounded-full bg-white px-3 text-sm font-extrabold text-ink-900 shadow-lift ring-2 ring-brand-200 transition hover:scale-105 dark:bg-ink-800 dark:text-white"
-        >
-          <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} />
-          <span className="hidden sm:inline">{petEgg.petName ?? "My pet"}</span>
-        </button>
-      )}
       {user && petEgg && (needsPetChoice(petEgg) || (adoptRequested && isPetMaxed(protectedStreak.streak, petEgg.habitatTier))) && !petChoiceDismissed && (
         <PetChoiceModal
           eggName={petEgg.eggName}
@@ -8585,15 +8574,45 @@ export default function Home() {
           (same seven sections as desktop). */}
       <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-5 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
-          ["generate","Learn",BookOpen],["arena","Practice",Swords],["homework","Help",NotebookPen],["friends","Friends",Users],
+          ["generate","Learn",BookOpen],["arena","Practice",Swords],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-5 w-5"/>{label}
           </button>))}
+        <button type="button" onClick={()=>setHelpSheetOpen(true)} aria-haspopup="dialog" aria-expanded={helpSheetOpen} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"||section==="pet"?"text-brand-700":"text-ink-500"}`}>
+          <NotebookPen className="h-5 w-5"/>Help
+        </button>
+        <button type="button" onClick={()=>goToSection("friends")} aria-current={section==="friends"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="friends"?"text-brand-700":"text-ink-500"}`}>
+          <Users className="h-5 w-5"/>Friends
+        </button>
         <button type="button" onClick={()=>setMenuOpen(true)} aria-label="More sections" aria-expanded={menuOpen} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold text-ink-500">
           <MoreHorizontal className="h-5 w-5"/>More
         </button>
       </nav>
+      {helpSheetOpen && (
+        <div className="fixed inset-0 z-[60] md:hidden" role="dialog" aria-modal="true" aria-label="Help: AI Tutor, Calculator and My Pet">
+          <button type="button" aria-label="Close help" onClick={()=>setHelpSheetOpen(false)} className="absolute inset-0 bg-ink-900/40" />
+          <div className="absolute inset-x-0 bottom-0 rounded-t-3xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-lift">
+            <p className="text-center text-[11px] font-extrabold uppercase tracking-[0.18em] text-ink-400">Help</p>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <button type="button" onClick={()=>{setHelpSheetOpen(false); setTutorTitle("AI Study Assistant"); setTutorContext(undefined); setTutorOpen(true);}} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 p-4 text-white shadow-glow">
+                <Bot className="h-7 w-7" aria-hidden /><span className="text-sm font-extrabold">AI Assistant</span><span className="text-[11px] opacity-90">Ask anything</span>
+              </button>
+              <button type="button" onClick={()=>{setHelpSheetOpen(false); goToSection("homework");}} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border border-brand-100 bg-brand-50 p-4 text-ink-900">
+                <NotebookPen className="h-7 w-7 text-brand-600" aria-hidden /><span className="text-sm font-extrabold">AI Tutor</span><span className="text-[11px] text-ink-500">Homework Help</span>
+              </button>
+              <button type="button" onClick={()=>{setHelpSheetOpen(false); window.dispatchEvent(new Event("calculator-open"));}} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl bg-ink-900 p-4 text-white">
+                <CalculatorIcon className="h-7 w-7" aria-hidden /><span className="text-sm font-extrabold">Calculator</span><span className="text-[11px] opacity-90">Graphing + scientific</span>
+              </button>
+              <button type="button" onClick={()=>{setHelpSheetOpen(false); goToSection("pet");}} className="flex min-h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border border-brand-100 bg-brand-50 p-4 text-ink-900">
+                <PawPrint className="h-7 w-7 text-brand-600" aria-hidden /><span className="text-sm font-extrabold">My Pet</span><span className="text-[11px] text-ink-500">Your study pet</span>
+              </button>
+            </div>
+            <button type="button" onClick={()=>setHelpSheetOpen(false)} className="mt-3 w-full rounded-full border border-ink-200 py-3 text-sm font-bold text-ink-600">Close</button>
+          </div>
+        </div>
+      )}
+
 
       {/* Main footer (Wave 38 Job B): the "Praise for StudySMART"
           band is the footer's top band — real curated reviews
@@ -8632,22 +8651,14 @@ export default function Home() {
           the popup asks once per account, ever). */}
       <ReviewPromptHost />
 
-      {/* Global floating AI Study Assistant */}
-      <button
-        type="button"
-        onClick={() => {
-          setTutorTitle(
-            result ? "AI Study Assistant" : "AI Study Assistant"
-          );
-          setTutorContext(undefined);
-          setTutorOpen(true);
-        }}
-        aria-label="Open AI Study Assistant"
-        className="fixed bottom-24 right-5 z-40 flex h-14 w-14 md:bottom-5 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow transition hover:scale-105 active:scale-95"
-      >
-        <Bot className="h-6 w-6" />
-      </button>
 
+      <CornerDock
+        showBackToTop={showBackToTop}
+        onAiTutor={() => { setTutorTitle("AI Study Assistant"); setTutorContext(undefined); setTutorOpen(true); }}
+        onPet={() => goToSection("pet")}
+        petLabel={petEgg?.petName ? `${petEgg.petName} (My Pet)` : "My Pet"}
+        petAvatar={user && petEgg?.petSpeciesId ? <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} /> : undefined}
+      />
       <TutorPanel
         open={tutorOpen}
         onClose={() => setTutorOpen(false)}
@@ -9040,15 +9051,6 @@ export default function Home() {
           </button>
         )}
 
-      {showBackToTop && (
-        <button
-          type="button"
-          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          className="fixed bottom-24 left-5 z-40 inline-flex md:bottom-5 items-center gap-1.5 rounded-full border border-ink-200 bg-white px-4 py-2.5 text-sm font-bold text-ink-700 shadow-lift transition hover:border-brand-300 hover:text-brand-700"
-        >
-          <ChevronUp className="h-4 w-4" /> Back to top
-        </button>
-      )}
     </div>
   );
 }
