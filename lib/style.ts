@@ -16,6 +16,8 @@
  */
 
 import { getSupabase } from "@/lib/supabase";
+import { BRAND_STOPS, deriveBrandScale, isHexColor } from "@/lib/customAccent";
+export { BRAND_STOPS, deriveBrandScale, hexToHsl, isHexColor } from "@/lib/customAccent";
 
 export const STYLE_KEY = "studysmart-style";
 
@@ -105,6 +107,14 @@ export function applyStyle(id: StyleId, userId?: string | null): StyleId {
     // Storage unavailable — the style just won't persist.
   }
   document.documentElement.dataset.style = next;
+  // Wave 96: picking a palette replaces any custom accent, or the
+  // inline custom vars would hide the palette change entirely.
+  try {
+    for (const [stop] of BRAND_STOPS) document.documentElement.style.removeProperty(`--brand-${stop}`);
+    delete document.documentElement.dataset.customAccent;
+    window.localStorage.removeItem(CUSTOM_ACCENT_KEY);
+    window.localStorage.setItem(COLOR_CHOSEN_KEY, "1");
+  } catch { /* best-effort */ }
   const meta = document.querySelector('meta[name="theme-color"]');
   const style = STYLES.find((s) => s.id === next);
   if (meta && style) meta.setAttribute("content", style.themeColor);
@@ -144,4 +154,68 @@ export async function loadStyleFromProfile(
   } catch {
     return null;
   }
+}
+
+/** Wave 96 — custom accent color. The student picks any color;
+ *  we derive a full brand scale (50..950) from it in HSL so every
+ *  brand-* surface (and, via tailwind aliases, indigo/violet/
+ *  teal/slate surfaces) follows. Inline CSS vars on <html> win
+ *  over the data-style palette; clearing them restores the style. */
+export const CUSTOM_ACCENT_KEY = "studysmart-custom-accent";
+export const COLOR_CHOSEN_KEY = "studysmart-color-chosen";
+
+export function getCustomAccent(): string | null {
+  try {
+    const v = window.localStorage.getItem(CUSTOM_ACCENT_KEY);
+    return isHexColor(v) ? v.toLowerCase() : null;
+  } catch { return null; }
+}
+
+export function applyCustomAccent(hex: string | null, userId?: string | null): void {
+  const root = document.documentElement;
+  if (hex && isHexColor(hex)) {
+    const scale = deriveBrandScale(hex);
+    for (const [k, v] of Object.entries(scale)) root.style.setProperty(k, v);
+    root.dataset.customAccent = hex.toLowerCase();
+    try {
+      window.localStorage.setItem(CUSTOM_ACCENT_KEY, hex.toLowerCase());
+      window.localStorage.setItem(COLOR_CHOSEN_KEY, "1");
+    } catch { /* persist is best-effort */ }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", hex);
+  } else {
+    for (const [stop] of BRAND_STOPS) root.style.removeProperty(`--brand-${stop}`);
+    delete root.dataset.customAccent;
+    try { window.localStorage.removeItem(CUSTOM_ACCENT_KEY); } catch { /* noop */ }
+  }
+  if (userId) void saveCustomAccentToProfile(userId, hex && isHexColor(hex) ? hex.toLowerCase() : null);
+}
+
+export async function saveCustomAccentToProfile(userId: string, hex: string | null): Promise<void> {
+  try {
+    const sb = getSupabase();
+    if (!sb) return;
+    await sb.from("profiles").update({ custom_accent: hex }).eq("user_id", userId);
+  } catch { /* column may not be applied yet; localStorage holds it */ }
+}
+
+export async function loadCustomAccentFromProfile(userId: string): Promise<string | null> {
+  try {
+    const sb = getSupabase();
+    if (!sb) return null;
+    const { data } = await sb.from("profiles").select("custom_accent").eq("user_id", userId).maybeSingle();
+    const v = (data as { custom_accent?: unknown } | null)?.custom_accent;
+    return isHexColor(v) ? v.toLowerCase() : null;
+  } catch { return null; }
+}
+
+export function hasChosenColor(): boolean {
+  try {
+    return window.localStorage.getItem(COLOR_CHOSEN_KEY) === "1" ||
+      window.localStorage.getItem(STYLE_KEY) !== null;
+  } catch { return false; }
+}
+
+export function markColorChosen(): void {
+  try { window.localStorage.setItem(COLOR_CHOSEN_KEY, "1"); } catch { /* noop */ }
 }

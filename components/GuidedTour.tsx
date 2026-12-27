@@ -18,6 +18,7 @@ import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { getSupabase } from "@/lib/supabase";
 import { readWelcomeState } from "@/lib/welcomePrompt";
 import { tourKey } from "@/lib/og";
+import { claimAutoPopup, notePopupClosed } from "@/lib/popupCoordinator";
 import {
   GUIDED_TOUR_ENDED_EVENT,
   GUIDED_TOUR_OPEN_EVENT,
@@ -58,6 +59,9 @@ export default function GuidedTour() {
 
   const end = useCallback(
     (completed: boolean) => {
+      // Wave 96: tour records its slot so the next auto popup
+      // waits the full 5-minute spacing after the tour.
+      notePopupClosed("spotlight-tour");
       markTourDone(window.localStorage, uid);
       delete document.documentElement.dataset.tourActive;
       window.dispatchEvent(
@@ -87,6 +91,7 @@ export default function GuidedTour() {
     ).matches;
     const onOpen = () => {
       if (document.documentElement.dataset.tourActive) return;
+      claimAutoPopup("spotlight-tour", { userInvoked: true });
       if (!start()) window.location.href = "/?tour=1";
     };
     window.addEventListener(GUIDED_TOUR_OPEN_EVENT, onOpen);
@@ -142,7 +147,18 @@ export default function GuidedTour() {
         targetsPresent: findTarget(TOUR_STOPS[0].selector) !== null,
       });
       if (go) {
-        start();
+        // Wave 96: claim (grace-exempt onboarding, spacing-bound).
+        // Denied = another popup owns the slot; keep polling.
+        const claim = claimAutoPopup("spotlight-tour", {
+          exemptFromSignupGrace: true,
+        });
+        if (claim.granted) {
+          start();
+          return;
+        }
+        if (tries++ < 60 && !cancelled) {
+          window.setTimeout(() => void attempt(), 5000);
+        }
         return;
       }
       // Only keep waiting if this account could still qualify

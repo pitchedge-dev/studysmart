@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Egg, Sparkles } from "lucide-react";
 import PetPortrait from "@/components/PetPortrait";
 import { PET_SPECIES } from "@/lib/petSpecies";
+import { claimAutoPopup, notePopupClosed, registerPopupIntent } from "@/lib/popupCoordinator";
 
 /**
  * Hatch-moment pet chooser (Dec 23 2026; Wave 89 art): the 1-day
@@ -24,9 +25,29 @@ export default function PetChoiceModal({
   onChoose: (speciesId: string, petName: string) => void;
   onLater: () => void;
 }) {
+  // Wave 96: hatch moment goes through popup pacing (grace +
+  // spacing) instead of ambushing right after another popup.
+  const [granted, setGranted] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    let timer = 0;
+    const attempt = () => {
+      if (cancelled) return;
+      registerPopupIntent("pet-choice");
+      const claim = claimAutoPopup("pet-choice", {
+        suppressed: document.querySelector('[role="dialog"][aria-modal="true"]') !== null &&
+          !document.querySelector('[aria-label="Your egg hatched — choose your pet"]'),
+      });
+      if (claim.granted) { setGranted(true); return; }
+      timer = window.setTimeout(attempt, Math.min(Math.max(claim.retryAfterMs, 10_000), 60_000));
+    };
+    attempt();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, []);
   const [selected, setSelected] = useState<string | null>(null);
   const [name, setName] = useState("");
   const chosen = PET_SPECIES.find((s) => s.id === selected) ?? null;
+  if (!granted) return null;
 
   return (
     <div
@@ -96,13 +117,13 @@ export default function PetChoiceModal({
           <button
             type="button"
             disabled={!chosen}
-            onClick={() => chosen && onChoose(chosen.id, name)}
+            onClick={() => { if (chosen) { notePopupClosed("pet-choice"); onChoose(chosen.id, name); } }}
             className="btn-primary flex-1 disabled:opacity-40"
           >
             <Sparkles className="h-4 w-4" />
             {chosen ? `Make the ${chosen.label} my pet & logo` : "Pick a pet first"}
           </button>
-          <button type="button" onClick={onLater} className="btn-secondary">
+          <button type="button" onClick={() => { notePopupClosed("pet-choice"); onLater(); }} className="btn-secondary">
             Choose later
           </button>
         </div>

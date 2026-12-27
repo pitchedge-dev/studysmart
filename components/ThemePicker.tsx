@@ -70,6 +70,13 @@ export default function ThemePicker({
           Pick a look for the whole site — it saves on this device
           {userId ? " and to your account" : ""}.
         </p>
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event("studysmart:open-color-choice"))}
+          className="btn-primary w-full py-2.5"
+        >
+          <Palette className="h-4 w-4" /> Choose your color (palettes + any color)
+        </button>
         <div className="grid grid-cols-1 gap-2">
           {STYLES.map((s) => (
             <StyleOption
@@ -91,7 +98,7 @@ export default function ThemePicker({
     <div className="relative" ref={popRef}>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => window.dispatchEvent(new Event("studysmart:open-color-choice"))}
         aria-label={`Customize colors: ${current.name}. Change colors`}
         title={`Customize colors: ${current.name}`}
         aria-expanded={open}

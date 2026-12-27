@@ -8,6 +8,7 @@ import {
   type ChangelogEntry,
 } from "@/lib/changelog";
 import { getSupabase } from "@/lib/supabase";
+import { claimAutoPopup, notePopupClosed, registerPopupIntent } from "@/lib/popupCoordinator";
 
 /**
  * Wave 61 — returning-user "New since you were here" card.
@@ -121,7 +122,9 @@ export default function WhatsNewCard({
             anotherPopupOpen: anotherOpen !== null,
           })
         ) {
-          setVisible(true);
+          registerPopupIntent("whats-new");
+          if (claimAutoPopup("whats-new").granted) setVisible(true);
+          else if (attempt < 40) timer = window.setTimeout(() => tryShow(attempt + 1), 15000);
         } else if (attempt < 10) {
           timer = window.setTimeout(() => tryShow(attempt + 1), 3000);
         }
@@ -143,6 +146,7 @@ export default function WhatsNewCard({
     seenRef.current = next;
     writeLocalSeen(userId, next);
     void writeAccountSeen(userId, next);
+    notePopupClosed("whats-new");
     setVisible(false);
   };
 
