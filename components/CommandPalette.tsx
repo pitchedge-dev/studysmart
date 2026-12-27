@@ -118,9 +118,9 @@ export default function CommandPalette({
         onClick={() => setOpen(true)}
         aria-label="Search StudySMART (Ctrl+K)"
         title="Search & commands (Ctrl+K)"
-        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
+        className="inline-flex min-h-12 min-w-12 items-center justify-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700"
       >
-        <Search className="h-3.5 w-3.5" />
+        <Search className="h-5 w-5" />
         <span className="hidden sm:inline">Search</span>
         <kbd className="hidden rounded bg-ink-100 px-1.5 py-0.5 text-[10px] font-bold text-ink-500 sm:inline">
           Ctrl K
