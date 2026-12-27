@@ -58,6 +58,8 @@ import {
   applyPetEggDailyCheck,
   adoptAnotherPet,
   choosePetSpecies,
+  reconcilePetSpecies,
+  canonicalPetSpecies,
   computeProtectedStreak,
   namePet,
   needsPetChoice,
@@ -401,6 +403,7 @@ import { hiddenSectionsForPermissions } from "@/lib/familyPortal";
 import VideoResearchHub from "@/components/VideoResearchHub";
 import PetSection from "@/components/PetSection";
 import MascotWidget from "@/components/MascotWidget";
+import SideDock from "@/components/SideDock";
 import PetChoiceModal from "@/components/PetChoiceModal";
 import { isPetMaxed } from "@/lib/petHabitat";
 import Avatar from "@/components/Avatar";
@@ -1739,6 +1742,28 @@ export default function Home() {
     if (egg) void syncPetEggToSupabase(userId, egg);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  // Wave 89 unity: a pre-pet avatar pick IS the pet species.
+  // Adopt it onto the egg so habitat/store/logo never disagree.
+  useEffect(() => {
+    if (!petEgg) return;
+    if (!petEgg.petSpeciesId && profile?.avatar_choice) {
+      const next = reconcilePetSpecies(petEgg, profile.avatar_choice);
+      if (next !== petEgg) handlePetEggChange(next);
+      return;
+    }
+    // Egg species is canonical (picker = latest explicit choice):
+    // a stale/divergent profile value is overwritten, never shown.
+    if (
+      petEgg.petSpeciesId &&
+      profile &&
+      profile.avatar_choice !== petEgg.petSpeciesId
+    ) {
+      setProfile({ ...profile, avatar_choice: petEgg.petSpeciesId });
+      void syncPetChoiceToSupabase(user?.id ?? null, petEgg.petSpeciesId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [petEgg?.eggId, petEgg?.petSpeciesId, profile?.avatar_choice]);
 
   // Shield-aware streak (Wave 34): the freeze is applied by the walk
   // itself — a gap day spends a shield instead of breaking the streak.
@@ -5636,6 +5661,7 @@ export default function Home() {
           scientific-only) while a teacher's Study Mode session is
           active — see the StudyModeStudent banner below. */}
       <FloatingCalculator
+        hidePill
         permission={activeStudyMode?.calculatorPermission ?? "full"}
       />
       {celebration && (
@@ -5744,7 +5770,7 @@ export default function Home() {
               {user && (petEgg?.petSpeciesId || profile?.avatar_choice) ? (
                 <Avatar
                   displayName={profile?.display_name ?? "Account"}
-                  avatarChoice={petEgg?.petSpeciesId ?? profile?.avatar_choice}
+                  avatarChoice={canonicalPetSpecies(petEgg, profile?.avatar_choice)}
                   size={22}
                 />
               ) : (
@@ -8632,21 +8658,14 @@ export default function Home() {
         </div>
       )}
 
-      {user && petEgg?.petSpeciesId && (
-        <button
-          type="button"
-          aria-label="Open your pet's habitat"
-          title="Your pet's habitat"
-          onClick={() => {
-            goToSection("generate");
-            window.setTimeout(() => window.dispatchEvent(new Event("pet-habitat-open")), 60);
-          }}
-          className="fixed bottom-5 left-5 z-40 flex h-14 items-center gap-2 rounded-full bg-white px-3 text-sm font-extrabold text-ink-900 shadow-lift ring-2 ring-brand-200 transition hover:scale-105 dark:bg-ink-800 dark:text-white"
-        >
-          <Avatar displayName={petEgg.petName ?? "Pet"} avatarChoice={petEgg.petSpeciesId} size={36} />
-          <span className="hidden sm:inline">{petEgg.petName ?? "My pet"}</span>
-        </button>
-      )}
+      {/* Wave 89 side dock: AI Tutor + Calculator + 3D Pet pinned
+          to the edge on every screen, one tap from anywhere. */}
+      <SideDock
+        petSpeciesId={canonicalPetSpecies(petEgg, profile?.avatar_choice)}
+        petName={petEgg?.petName ?? null}
+        onTutor={() => { setTutorContext(undefined); setTutorOpen(true); }}
+        onPet={() => goToSection("pet")}
+      />
       {user && petEgg && (needsPetChoice(petEgg) || (adoptRequested && isPetMaxed(protectedStreak.streak, petEgg.habitatTier))) && !petChoiceDismissed && (
         <PetChoiceModal
           eggName={petEgg.eggName}
@@ -8707,22 +8726,6 @@ export default function Home() {
           Music Studio milestones announce from their components;
           the popup asks once per account, ever). */}
       <ReviewPromptHost />
-
-      {/* Global floating AI Study Assistant */}
-      <button
-        type="button"
-        onClick={() => {
-          setTutorTitle(
-            result ? "AI Study Assistant" : "AI Study Assistant"
-          );
-          setTutorContext(undefined);
-          setTutorOpen(true);
-        }}
-        aria-label="Open AI Study Assistant"
-        className="fixed bottom-24 right-5 z-40 flex h-14 w-14 md:bottom-5 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-glow transition hover:scale-105 active:scale-95"
-      >
-        <Bot className="h-6 w-6" />
-      </button>
 
       <TutorPanel
         open={tutorOpen}

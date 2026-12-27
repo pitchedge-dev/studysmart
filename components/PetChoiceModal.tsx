@@ -2,15 +2,18 @@
 
 import { useState } from "react";
 import { Egg, Sparkles } from "lucide-react";
-import Avatar from "@/components/Avatar";
+import PetPortrait from "@/components/PetPortrait";
 import { PET_SPECIES } from "@/lib/petSpecies";
 
 /**
- * Hatch-moment pet chooser (Dec 23 2026): the 1-day streak hatches
- * the egg, the user CHOOSES which pet it becomes, and that pet is
- * their logo everywhere (header, profile, Arena, Friends, chats)
- * from then on. The choice is permanent — the copy says so plainly
- * before confirming, and accessories are how the look evolves.
+ * Hatch-moment pet chooser (Dec 23 2026; Wave 89 art): the 1-day
+ * streak hatches the egg, the user CHOOSES which pet it becomes,
+ * and that pet is their logo everywhere (header, profile, Arena,
+ * Friends, chats) from then on. Each option is a snapshot of the
+ * actual 3D habitat model — what you pick is exactly the pet that
+ * will live in the habitat. The choice is permanent — the copy
+ * says so plainly before confirming, and accessories are how the
+ * look evolves.
  */
 export default function PetChoiceModal({
   eggName,
@@ -41,9 +44,9 @@ export default function PetChoiceModal({
         </h2>
         <p className="mt-1 text-sm font-medium text-ink-500">
           This pet becomes <strong>your logo everywhere</strong> — header,
-          profile, Battle Arena, Friends. Choose carefully: the pet stays
-          yours for good. Accessories and evolution change the look, not
-          the pet.
+          profile, Battle Arena, Friends — and lives in your 3D habitat.
+          What you see is the real pet. Choose carefully: it stays yours
+          for good. Accessories and evolution change the look, not the pet.
         </p>
 
         <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4">
@@ -61,9 +64,9 @@ export default function PetChoiceModal({
                     : "border-ink-100 hover:border-brand-200 dark:border-ink-700"
                 }`}
               >
-                <Avatar displayName={s.label} avatarChoice={s.id} size={52} />
+                <PetPortrait speciesId={s.id} size={76} label={s.label} />
                 <span className="text-xs font-extrabold text-ink-900 dark:text-white">
-                  {s.emoji} {s.label}
+                  {s.label}
                 </span>
               </button>
             );
@@ -72,7 +75,7 @@ export default function PetChoiceModal({
 
         {chosen && (
           <p className="mt-3 rounded-xl bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-700 dark:bg-brand-500/10">
-            {chosen.emoji} {chosen.label} — {chosen.trait}
+            {chosen.label} — {chosen.trait}
           </p>
         )}
 

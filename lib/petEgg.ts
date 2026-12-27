@@ -399,6 +399,42 @@ export function choosePetSpecies(
   return { ...state, petSpeciesId: speciesId };
 }
 
+/**
+ * Wave 89 unity: ONE pet, one species, everywhere. Before the pet
+ * existed, accounts could pick a standalone "avatar" stored in
+ * profiles.avatar_choice — that pick IS their pet species now.
+ * When the egg has no species yet but the profile carries a valid
+ * one, adopt it onto the egg (hatched: they already had the logo)
+ * so habitat, store, header and Friends can never disagree.
+ * Returns the same state object when nothing changes.
+ */
+export function reconcilePetSpecies(
+  state: PetEggState,
+  profileAvatarChoice: unknown
+): PetEggState {
+  if (state.petSpeciesId) return state;
+  if (!isValidPetSpecies(profileAvatarChoice)) return state;
+  return { ...state, hatched: true, petSpeciesId: profileAvatarChoice };
+}
+
+/**
+ * THE canonical species every surface reads (Wave 89): the egg's
+ * chosen species wins — the picker is the only writer left, and it
+ * writes egg + profile together. The profile value is only the
+ * fallback for a device whose egg has not loaded/chosen yet.
+ * Header, dock, pet card, habitat, store and profile all resolve
+ * through here, so two species can never show at once.
+ */
+export function canonicalPetSpecies(
+  egg: PetEggState | null,
+  profileAvatarChoice: unknown
+): string | null {
+  if (egg?.petSpeciesId && isValidPetSpecies(egg.petSpeciesId)) {
+    return egg.petSpeciesId;
+  }
+  return isValidPetSpecies(profileAvatarChoice) ? profileAvatarChoice : null;
+}
+
 /** Upgrade the habitat one tier (XP spend is the caller's ledger —
  *  lib/shopStore.ts spendXp, same as shields). Null when dead,
  *  unhatched, or already at the top tier. */
