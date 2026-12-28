@@ -64,16 +64,17 @@ async function sarvamTts(text: string, signal: AbortSignal): Promise<TtsResult> 
       "Content-Type": "application/json",
       "api-subscription-key": key,
     },
+    // Current Sarvam REST shape (docs.sarvam.ai, Dec 2026):
+    // text + language_code + bulbul:v3 speaker. The old
+    // inputs/target_language_code/bulbul:v2 shape now 400s.
     body: JSON.stringify({
-      inputs: [text],
-      target_language_code: "en-IN",
-      speaker: "anushka",
-      model: "bulbul:v2",
-      pitch: 0,
+      text,
+      language_code: "en-IN",
+      speaker: "priya",
+      model: "bulbul:v3",
       pace: 1.05,
-      loudness: 1.1,
       speech_sample_rate: 24000,
-      enable_preprocessing: true,
+      output_audio_codec: "wav",
     }),
   });
   if (!r.ok) throw new Error(`sarvam ${r.status}`);
@@ -193,14 +194,14 @@ export async function POST(req: Request) {
     timeoutMs: number;
   }> = [];
   if (process.env.SARVAM_API_KEY) {
-    attempts.push({ run: (s) => sarvamTts(clean, s), delayMs: 0, timeoutMs: 12000 });
+    attempts.push({ run: (s) => sarvamTts(clean, s), delayMs: 0, timeoutMs: 8000 });
   }
   if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
     // Hedge Gemini in after 3s — only paid for when Sarvam is slow.
     attempts.push({
       run: (s) => geminiTts(clean, s),
-      delayMs: attempts.length ? 3000 : 0,
-      timeoutMs: 25000,
+      delayMs: attempts.length ? 2000 : 0,
+      timeoutMs: 20000,
     });
   }
   if (!attempts.length) {
