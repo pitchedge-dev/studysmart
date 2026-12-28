@@ -314,7 +314,7 @@ export default function PersonalizedPractice({
                   {q.conceptTitle} · Question {i + 1}
                   {q.difficulty && (
                     <span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-brand-700">
-                      {q.difficulty}
+                      {q.difficulty === "Analyse" ? "Analyze" : q.difficulty}
                     </span>
                   )}
                 </p>

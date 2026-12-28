@@ -55,7 +55,7 @@ function ipHash(ip: string): string {
 }
 
 const GENERIC_FAIL =
-  "That school code isn't recognised. Check it against the email we sent your school — it looks like SCHOOL-NAME-XXXXXXXX.";
+  "That school code isn't recognized. Check it against the email we sent your school — it looks like SCHOOL-NAME-XXXXXXXX.";
 
 export async function POST(req: NextRequest) {
   const ip = clientIp(req);

@@ -316,7 +316,7 @@ export default function TeacherDemo() {
                 </Link>
               </div>
               <p className="mt-3 text-xs text-ink-400">
-                Everything you just saw was labelled sample data. Your real
+                Everything you just saw was labeled sample data. Your real
                 classroom starts empty and fills with your students&apos;
                 actual work.
               </p>

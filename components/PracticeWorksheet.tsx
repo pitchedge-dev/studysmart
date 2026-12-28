@@ -19,7 +19,10 @@ export default function PracticeWorksheet({ageTier,onUseGuideAllowance}:{ageTier
    }catch(e){setErr(friendlyError(e));}finally{setBusy(false);}
  }
  function printKey(){setTab("key");setReveal(true);setTimeout(()=>window.print(),150);}
- return <section id="practice-worksheet" className="card flat-container enter-up p-6" aria-label="Practice Worksheet Generator">
+ // Wave 112: the id="practice-worksheet" anchor lives on the wrapper
+ // in app/page.tsx (its Battle Arena hub screen), not here — one id,
+ // owned by the screen, so it can never duplicate or drift.
+ return <section className="card flat-container enter-up p-6" aria-label="Practice Worksheet Generator">
   <h3 className="flex items-center gap-2 text-lg font-extrabold"><FileText className="h-5 w-5 text-brand-600"/> Practice Worksheet Generator</h3>
   <p className="mt-1 text-sm text-ink-500">Generated on demand from your notes or topic — counts toward the free weekly guide allowance, unlimited on paid plans.</p>
   <textarea value={topic} onChange={e=>setTopic(e.target.value)} placeholder="Paste notes or type a topic (photos: paste the text from your photos, or generate a guide from photos first)" className="input mt-3 min-h-24"/>

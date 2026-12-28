@@ -139,6 +139,7 @@ export function BrainDump({
   concepts,
   ageTier,
   guideTitle,
+  standalone = false,
 }: {
   guideKey: string | null;
   /** Key concepts of this guide (title + definition, from
@@ -147,6 +148,13 @@ export function BrainDump({
   /** Student's age/grade tier — the grading API adapts tone. */
   ageTier?: AgeTierId;
   guideTitle?: string;
+  /** Wave 112: mounted on the standalone Brain Dump screen (typed
+   *  topic, no guide) instead of inside a guide. The host screen
+   *  supplies the heading/card, and the copy stops referring to
+   *  "the guide above" / readiness — there is no guide, so there
+   *  is no AI check here either (it grades against a guide's key
+   *  concepts; concepts are never invented to fill the gap). */
+  standalone?: boolean;
 }) {
   const storageKey = `studysmart-guide-extras:${guideKey ?? "session"}:brain-dumps`;
   const [dumps, setDumps] = useState<string[]>(() => {
@@ -222,6 +230,29 @@ export function BrainDump({
     };
     window.addEventListener("studysmart:brain-dump-saved", reload);
     return () => window.removeEventListener("studysmart:brain-dump-saved", reload);
+  }, [storageKey]);
+
+  // Wave 112: the key can change under a live mount — on the
+  // standalone screen every keystroke in the topic box re-slugs it,
+  // and in a guide the student can open a different guide. The
+  // saved-dump list (and any grade on screen) must follow the key,
+  // or the student sees the previous topic's/guide's dumps and a
+  // save would append to a list that was never theirs. Text being
+  // written is deliberately kept: editing the topic mid-dump must
+  // not eat the dump.
+  useEffect(() => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
+      setDumps(
+        Array.isArray(parsed)
+          ? parsed.filter((d): d is string => typeof d === "string")
+          : []
+      );
+    } catch {
+      setDumps([]);
+    }
+    setGradeResult(null);
+    setGradeError(null);
   }, [storageKey]);
 
   /** The latest saved dump, read from storage at click time. */
@@ -410,14 +441,28 @@ export function BrainDump({
   const wordCount = dumpText.trim().split(/\s+/).filter(Boolean).length;
 
   return (
-    <div className="card p-4 sm:p-5">
-      <h3 className="flex items-center gap-2 text-sm font-bold tracking-tight text-ink-900">
-        <Brain className="h-4 w-4 text-brand-600" /> 60-second brain dump
-      </h3>
+    <div className={standalone ? "" : "card p-4 sm:p-5"}>
+      {!standalone && (
+        <h3 className="flex items-center gap-2 text-sm font-bold tracking-tight text-ink-900">
+          <Brain className="h-4 w-4 text-brand-600" /> 60-second brain dump
+        </h3>
+      )}
       <p className="mt-1 text-xs leading-relaxed text-ink-400">
-        Before you look at the guide again: write down everything you remember about this topic in 60 seconds. Then
-        compare what you wrote with the guide — the gaps are what to study next. {dumps.length} dump
-        {dumps.length === 1 ? "" : "s"} saved so far (each one lifts your readiness).
+        {standalone ? (
+          <>
+            {guideTitle
+              ? `Everything you remember about ${guideTitle}, from memory, in 60 seconds. Then check your notes — the gaps are what to study next. `
+              : "Everything you remember about your topic, from memory, in 60 seconds. Then check your notes — the gaps are what to study next. "}
+            {dumps.length} dump{dumps.length === 1 ? "" : "s"} saved
+            {guideTitle ? " for this topic" : ""} on this device.
+          </>
+        ) : (
+          <>
+            Before you look at the guide again: write down everything you remember about this topic in 60 seconds. Then
+            compare what you wrote with the guide — the gaps are what to study next. {dumps.length} dump
+            {dumps.length === 1 ? "" : "s"} saved so far (each one lifts your readiness).
+          </>
+        )}
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
@@ -432,7 +477,11 @@ export function BrainDump({
         {dumpDone && (
           <span className="text-sm font-semibold text-ink-700">
             Time! You wrote {wordCount} word{wordCount === 1 ? "" : "s"}
-            {savedThisRun ? " — saved." : " — now check them against the guide above."}
+            {savedThisRun
+              ? " — saved."
+              : standalone
+                ? " — now check them against your notes."
+                : " — now check them against the guide above."}
           </span>
         )}
       </div>
@@ -527,8 +576,19 @@ export function BrainDump({
           silently showing nothing. */}
       {dumps.length > 0 && usableConcepts.length === 0 && (
         <p className="mt-3 text-sm font-medium text-ink-600">
-          Your dump is saved. This guide has no key concepts listed, so the AI check isn&apos;t available for it —
-          compare your dump against the guide above instead.
+          {standalone ? (
+            <>
+              Your dump is saved on this device. There&apos;s no AI check
+              here — it grades against a study guide&apos;s key concepts,
+              so open the Brain Dump inside a guide for that. Compare this
+              dump against your notes to find the gaps.
+            </>
+          ) : (
+            <>
+              Your dump is saved. This guide has no key concepts listed, so the AI check isn&apos;t available for it —
+              compare your dump against the guide above instead.
+            </>
+          )}
         </p>
       )}
 

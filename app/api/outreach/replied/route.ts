@@ -85,6 +85,6 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     ok: true,
     schoolId: row.id,
-    note: "Marked as replied — all remaining follow-ups for this contact are cancelled.",
+    note: "Marked as replied — all remaining follow-ups for this contact are canceled.",
   });
 }

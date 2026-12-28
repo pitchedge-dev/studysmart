@@ -90,7 +90,7 @@ export default function GrowthBadges({
           <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-amber-700">Certificate of Growth</p>
           <p className="mt-2 text-2xl font-extrabold text-ink-900">{certificateFor}</p>
           <p className="mt-1 text-sm font-medium text-ink-600">
-            Most-improved student, {periodLabel} — recognised for score growth and focused Pomodoro minutes on
+            Most-improved student, {periodLabel} — recognized for score growth and focused Pomodoro minutes on
             StudySMART.
           </p>
           <p className="mt-1 text-xs font-medium text-ink-400">{new Date().toLocaleDateString()}</p>

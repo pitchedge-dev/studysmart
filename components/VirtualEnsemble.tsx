@@ -1277,7 +1277,7 @@ function EnsembleMixer({
         <strong>Ensemble mix</strong>
         <p className="mt-1">
           No takes submitted yet — the mix appears here once students submit.
-          Nothing is synthesised in place of a missing take.
+          Nothing is synthesized in place of a missing take.
         </p>
       </div>
     );
@@ -1387,7 +1387,7 @@ function EnsembleMixer({
                   />
                 </label>
                 <label>
-                  Pan {track.pan === 0 ? "centre" : track.pan < 0 ? `L${Math.round(-track.pan * 100)}` : `R${Math.round(track.pan * 100)}`}
+                  Pan {track.pan === 0 ? "center" : track.pan < 0 ? `L${Math.round(-track.pan * 100)}` : `R${Math.round(track.pan * 100)}`}
                   <input
                     aria-label={`${part.name} pan`}
                     type="range"

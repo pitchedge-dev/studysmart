@@ -338,7 +338,7 @@ export function ArenaCreationFlow({
           </h3>
           <p className="mt-1 text-sm leading-relaxed text-ink-600">
             {count} questions, as set in step 1. Each realm plays differently. Or let the AI dream up game
-            ideas from your material and pick your favourite — the
+            ideas from your material and pick your favorite — the
             picked idea is locked in and built exactly as chosen.
           </p>
           <div className="mt-3">
@@ -2045,7 +2045,7 @@ export function ArenaRoyaleSolo({
         <h3 className="text-lg font-extrabold tracking-tight">
           Endless Royale — solo vs AI
         </h3>
-        <span className="chip">AI opponents, labelled — not real players</span>
+        <span className="chip">AI opponents, labeled — not real players</span>
         <label className="ml-auto inline-flex items-center gap-2 text-xs font-bold text-ink-500">
           Smartboard view
           <input

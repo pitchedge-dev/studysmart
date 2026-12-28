@@ -504,7 +504,7 @@ export default function GuideExtras({
                   >
                     {term}
                   </button>
-                  <span className="flex gap-0.5" role="group" aria-label={`Highlight colour for ${term}`}>
+                  <span className="flex gap-0.5" role="group" aria-label={`Highlight color for ${term}`}>
                     {HIGHLIGHT_COLORS.map((c) => (
                       <button
                         key={c}

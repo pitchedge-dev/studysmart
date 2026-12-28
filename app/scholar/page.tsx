@@ -64,7 +64,7 @@ export default function ScholarPage() {
     if (checkout === "cancelled") {
       setNotice({
         ok: true,
-        message: "Checkout was cancelled — nothing was charged, and you're still on the Free plan.",
+        message: "Checkout was canceled — nothing was charged, and you're still on the Free plan.",
       });
       return;
     }

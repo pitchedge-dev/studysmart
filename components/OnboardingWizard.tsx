@@ -626,7 +626,7 @@ export default function OnboardingWizard({
         // Failed code: show the server's reason verbatim and stay
         // on the code screen — the user can retype and retry.
         setMessage(
-          verify.reason || "That code isn't recognised — check it and try again."
+          verify.reason || "That code isn't recognized — check it and try again."
         );
         return;
       }

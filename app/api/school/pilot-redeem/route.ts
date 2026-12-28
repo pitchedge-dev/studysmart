@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
     }
     const found = await findVipCode(code);
     if (!found) {
-      return NextResponse.json({ ok: false, message: "That code isn't recognised. Check it with your school." }, { status: 404 });
+      return NextResponse.json({ ok: false, message: "That code isn't recognized. Check it with your school." }, { status: 404 });
     }
     const { row, school } = found;
     if (row.redeemed_at) {

@@ -289,7 +289,7 @@ export default async function SchoolsPartnerPage() {
           <li>
             <strong>Run ensembles by section</strong> — Concert Band,
             Orchestra, Choir, Jazz Band — with parts, repertoire and
-            members in one organised place.
+            members in one organized place.
           </li>
           <li>
             <strong>See every student</strong> — instrument, level and

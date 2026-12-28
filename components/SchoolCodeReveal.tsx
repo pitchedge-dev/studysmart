@@ -66,7 +66,7 @@ export default function SchoolCodeReveal() {
       if (!res.ok || !data || data.ok !== true) {
         setError(
           (data && "message" in data && data.message) ||
-            "That school code isn't recognised. Check it against the email we sent your school.",
+            "That school code isn't recognized. Check it against the email we sent your school.",
         );
         return;
       }

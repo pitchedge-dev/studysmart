@@ -99,7 +99,7 @@ function isOnboardingRole(value: unknown): value is OnboardingRole {
 }
 
 const NOT_RECOGNISED =
-  "That code isn't recognised. Check it with your school — codes are case-insensitive.";
+  "That code isn't recognized. Check it with your school — codes are case-insensitive.";
 
 /** The server is not configured for code checks at all (no
  *  Supabase URL / anon key). */

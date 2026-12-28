@@ -103,6 +103,7 @@ import Achievements from "@/components/Achievements";
 import { clearGuestBrainSaverOptIn, dueCount as dueCountOf, loadAllErrors } from "@/lib/review";
 import { listMyGroups } from "@/lib/groupChats";
 import { loadReads, totalUnreadGroups } from "@/lib/messaging";
+import { notify, OPEN_NOTIFICATION_SETTINGS_EVENT } from "@/lib/notifications";
 import {
   ALL_NAV_SECTIONS,
   isDropdownGroup,
@@ -171,6 +172,7 @@ import StreakWidget from "@/components/StreakWidget";
 import CommandPalette, { type PaletteAction } from "@/components/CommandPalette";
 import { ClassroomMute, ResumeBanner } from "@/components/GlobalUx";
 import PracticeWorksheet from "@/components/PracticeWorksheet";
+import BrainDumpStandalone from "@/components/BrainDumpStandalone";
 import { TryItLive, DemoTours, EmergencySubPlan, NextTestPill } from "@/components/Wave51Extras";
 import SectionNav from "@/components/SectionNav";
 import { filterHub } from "@/lib/hubDirectory";
@@ -1948,6 +1950,13 @@ export default function Home() {
   // the bell badge showed review-due cards and new messages had
   // no badge anywhere.
   const [unreadChats, setUnreadChats] = useState(0);
+  const prevUnreadRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (prevUnreadRef.current !== null && unreadChats > prevUnreadRef.current) {
+      notify("friend-message", "New message", "A friend sent you a message.", "/#friends/messages");
+    }
+    prevUnreadRef.current = unreadChats;
+  }, [unreadChats]);
   useEffect(() => {
     if (!user?.id) { setUnreadChats(0); return; }
     let cancelled = false;
@@ -4846,6 +4855,7 @@ window.scrollTo({ top: 0 });
       // day-by-day plan can use the real calendar date instead of a
       // timing bucket. It is client-side metadata, like studyHours.
       const generated: GenerateResult = testDate ? { ...rawGenerated, testDate } : rawGenerated;
+      notify("guide-ready", "Your study guide is ready", generated.guideTitle || "Tap to start studying.", "/#generate");
       if (includedNote) setImageIncludedNote(includedNote);
       // "Generating" popup: the core guide arrived — the request is no
       // longer waiting on providers; the guide is now being checked
@@ -5728,7 +5738,7 @@ window.scrollTo({ top: 0 });
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>goToSection("friends")} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{(unreadChats+dueCount)>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadChats+dueCount}</span>}</button><span className="hidden sm:inline-flex"><ClassroomMute /></span><CallParentButton userId={user?.id ?? null} />
+            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS_EVENT))} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{(unreadChats+dueCount)>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadChats+dueCount}</span>}</button><span className="hidden sm:inline-flex"><ClassroomMute /></span><CallParentButton userId={user?.id ?? null} />
             <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
                 onOpen={() => goToSection("generate")}
@@ -8547,14 +8557,49 @@ window.scrollTo({ top: 0 });
           the Generate landing page, not buried in menus. */}
       {section === "generate" && !result && !loading && (
         <div className="mt-16">
-        <CollapsibleBlock title="More ways to study" hint="AI helpers, worksheets, live demos">
+        <CollapsibleBlock title="More ways to study" hint="AI helpers and live demos">
         <div className="hub-grid">
           <MeetYourBots />
-          <div id="brain-dump"><PracticeWorksheet /></div><TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
+          <TryItLive onPreset={(t)=>setInputText(t)} /><DemoTours /><EmergencySubPlan />
         </div>
         </CollapsibleBlock>
         </div>
       )}
+
+      {/* Wave 112 — Brain Dump + Practice Worksheets, fixed. The
+          brain-dump anchor used to wrap <PracticeWorksheet />, so
+          Battle Arena → Brain Dump (and nav/search//features)
+          showed the worksheet, and the real BrainDump only existed
+          collapsed inside a generated guide. Both tools are Battle
+          Arena screens hosted on this section (lib/hubScreens.ts),
+          so they must render whenever their screen is open — even
+          with a guide result on screen or one loading — or the
+          screen-isolation CSS hides everything else and the student
+          gets a blank page. They also show on the Generate landing
+          (no result yet) so they are findable without the nav. */}
+      {section === "generate" &&
+        ((!result && !loading) ||
+          hubScreen === "brain-dump" ||
+          hubScreen === "practice-worksheet") && (
+          <div
+            className={
+              hubScreen === "brain-dump" || hubScreen === "practice-worksheet"
+                ? "mx-auto mt-10 w-full max-w-3xl"
+                : "mt-10 grid items-start gap-5 lg:grid-cols-2"
+            }
+          >
+            <div id="practice-worksheet" className="scroll-mt-32">
+              <PracticeWorksheet ageTier={effectiveAgeTier} />
+            </div>
+            <BrainDumpStandalone
+              ageTier={effectiveAgeTier}
+              onMakeGuide={(topic) => {
+                setInputText(topic);
+                goToAnchor("generate", "make-guide");
+              }}
+            />
+          </div>
+        )}
 
       {/* Hub tools below the fold (Wave 68 declutter): focus timer +
           pet study room, Panic Mode, Study Pact, mascot, syllabus

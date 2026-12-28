@@ -48,7 +48,7 @@ export type ArenaGameType = {
 };
 
 export const ARENA_GAME_TYPES: ArenaGameType[] = [
-  { id: "brainstorm", name: "Surprise me — AI invents the game", group: "Start here", desc: "The AI dreams up brand-new game ideas from your topic. Pick your favourite.", route: "ideas", opensIn: "realm", playerMode: "1 Player", ideaInstruction: "" },
+  { id: "brainstorm", name: "Surprise me — AI invents the game", group: "Start here", desc: "The AI dreams up brand-new game ideas from your topic. Pick your favorite.", route: "ideas", opensIn: "realm", playerMode: "1 Player", ideaInstruction: "" },
   { id: "trivia", name: "Trivia Battle", group: "Level 1 · Learn the material", desc: "Answer questions, earn speed + streak points and Arena Coins for the shop.", route: "ideas", opensIn: "trivia", playerMode: "1 Player", ideaInstruction: "Every idea must be a trivia battle: timed questions, points for speed and streaks, Arena Coins to earn and spend." },
   { id: "flashcards", name: "Flashcards", group: "Level 1 · Learn the material", desc: "Flip cards built from your material and mark what you know.", route: "ideas", opensIn: "flashcards", playerMode: "1 Player", ideaInstruction: "Every idea must be a flashcard game: flip cards from the material, mark known/unknown, review what you miss." },
   { id: "matching", name: "Matching", group: "Level 1 · Learn the material", desc: "Pair every term with its meaning against the clock.", route: "ideas", opensIn: "matching", playerMode: "1 Player", ideaInstruction: "Every idea must be a matching game: pair terms with their meanings against the clock, mistakes cost points." },

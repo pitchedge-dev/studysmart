@@ -530,7 +530,7 @@ export default function MusicTeacherPage() {
           Your music program
         </h1>
         <p className="mt-2 max-w-2xl text-indigo-100">
-          Assign practice in the real Music Studio tools, organise
+          Assign practice in the real Music Studio tools, organize
           ensembles by section, and watch progress — without touching
           school admin, billing or rosters.
         </p>

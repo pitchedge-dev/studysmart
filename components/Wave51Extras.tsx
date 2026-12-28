@@ -16,7 +16,7 @@ export function TryItLive({ onPreset }: { onPreset: (t: string) => void }) {
   const presets = ["Photosynthesis", "Quadratic equations", "The water cycle"];
   return <section className="card bento flat-container p-6" aria-label="Try it live">
     <h3 className="text-lg font-extrabold">Try It Live</h3>
-    <p className="text-sm text-ink-500">Pick a preset — your guide is generated on demand, never premade. The mini demos below are clearly-labelled samples.</p>
+    <p className="text-sm text-ink-500">Pick a preset — your guide is generated on demand, never premade. The mini demos below are clearly labeled samples.</p>
     <div className="mt-3 flex flex-wrap gap-2">{presets.map(p => <button key={p} className="btn-secondary" onClick={() => onPreset(p)}>{p}</button>)}</div>
     <div className="mt-4 grid gap-4 sm:grid-cols-3">
       <div className="rounded-2xl border border-ink-100 p-4"><p className="font-bold">Hint Ladder <span className="chip">SAMPLE</span></p>

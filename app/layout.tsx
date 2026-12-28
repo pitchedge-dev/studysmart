@@ -13,6 +13,7 @@ import AnnouncementBar from "@/components/AnnouncementBar";
 import SiteFooter from "@/components/SiteFooter";
 import { OfflineHost } from "@/components/OfflineGuides";
 import ToastHost from "@/components/Toasts";
+import NotificationCenter from "@/components/NotificationCenter";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -58,7 +59,7 @@ export default function RootLayout({
         <AnnouncementBar />
         <FounderPreviewProvider>{children}</FounderPreviewProvider>
         <SiteFooter />
-        <OfflineHost /><ToastHost /><GlobalUx /><SpotlightTour /><ColorChoicePopup /><FounderPreviewBar />
+        <OfflineHost /><ToastHost /><NotificationCenter /><GlobalUx /><SpotlightTour /><ColorChoicePopup /><FounderPreviewBar />
         <Analytics />
         <SpeedInsights />
       </body>

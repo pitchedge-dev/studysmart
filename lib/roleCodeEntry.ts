@@ -182,7 +182,7 @@ export async function enterSchoolRoleCode(
       ok: false,
       message:
         verify.reason ||
-        "That code isn't recognised — check it and try again.",
+        "That code isn't recognized — check it and try again.",
     };
   }
   const ownerBypass = verify.ownerBypass === true;

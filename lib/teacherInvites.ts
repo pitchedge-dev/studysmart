@@ -169,7 +169,7 @@ export async function redeemTeacherInvite(
   if (!found) {
     return {
       ok: false,
-      message: "That invite code isn't recognised. Check it with your school — codes are case-insensitive.",
+      message: "That invite code isn't recognized. Check it with your school — codes are case-insensitive.",
     };
   }
   if (expectedSchoolId) {

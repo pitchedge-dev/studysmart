@@ -3869,7 +3869,7 @@ export default function BattleArena({
                 type="button"
                 onClick={() => setRoyaleSoloOpen(true)}
                 className="btn-secondary"
-                title="Play Royale against labelled AI opponents with an endless question stream."
+                title="Play Royale against labeled AI opponents with an endless question stream."
               >
                 <Play className="h-4 w-4" /> Solo vs AI
               </button>
@@ -4019,7 +4019,7 @@ export default function BattleArena({
                   })
                 }
                 className="btn-primary mt-3"
-                title="Dream up a few fun game ideas from this guide, pick your favourite, and play it as a full game realm."
+                title="Dream up a few fun game ideas from this guide, pick your favorite, and play it as a full game realm."
               >
                 <Sparkles className="h-4 w-4" /> Build a game realm
               </button>

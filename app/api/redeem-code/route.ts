@@ -105,7 +105,7 @@ export async function POST(req: NextRequest) {
         : "Welcome to StudySMART Family — everything is unlocked for you.");
     }
     const messages: Record<string, string> = {
-      "not-recognised": "That family code wasn't recognised — check it and try again.",
+      "not-recognised": "That family code wasn't recognized — check it and try again.",
       "code-already-used": "That family code is already used by another account. Each code works for one person — ask the family plan owner for a spare code.",
       "subscription-inactive": "That family's plan isn't active right now, so the code can't be used yet.",
       "not-signed-in": "Sign in first — a code needs an account to go on.",
@@ -178,7 +178,7 @@ export async function POST(req: NextRequest) {
   const row = parseVerifyRoleCodeRpcResult(data);
   if (!row) {
     return NextResponse.json({ ok: false, message:
-      "That school code wasn't recognised — check it with your school and try again." });
+      "That school code wasn't recognized — check it with your school and try again." });
   }
   const role = row.role as OnboardingRole;
   const service = getSupabaseServiceRole();

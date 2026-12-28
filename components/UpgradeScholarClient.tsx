@@ -157,7 +157,7 @@ export default function UpgradeScholarClient({ checkoutConfigured = false }: { c
         </div>
       )}
       {notice && <p className="mt-4 rounded-xl bg-indigo-950/70 px-3 py-2 text-xs leading-relaxed text-amber-200" role="status">{notice}</p>}
-      {cancelled && !confirmation && <p className="mt-3 text-xs text-indigo-200">Checkout cancelled — nothing was charged.</p>}
+      {cancelled && !confirmation && <p className="mt-3 text-xs text-indigo-200">Checkout canceled — nothing was charged.</p>}
     </div>
   );
 

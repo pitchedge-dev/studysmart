@@ -47,7 +47,7 @@ const STEPS: Step[] = [
   },
   {
     icon: Swords,
-    title: "Practise like a game",
+    title: "Practice like a game",
     body: "Battle Arena turns any topic into quiz battles and boss fights. Flashcards and Review bring back exactly what you got wrong, at the right time.",
     actionLabel: "Open Battle Arena",
     section: "arena",

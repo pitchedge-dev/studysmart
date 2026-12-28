@@ -167,7 +167,7 @@ export default function LiveTutor() {
     } catch {
       setCamOn(false);
       setCamMsg(
-        "Camera unavailable or permission denied — no page was attached. You can upload a snapshot of your homework, or use the labelled sample sheet to try it out."
+        "Camera unavailable or permission denied — no page was attached. You can upload a snapshot of your homework, or use the labeled sample sheet to try it out."
       );
     }
   }
@@ -183,7 +183,7 @@ export default function LiveTutor() {
     const v = videoRef.current;
     if (!v || !camOn) {
       setCamMsg(
-        "Camera isn't on, so there's no page to show yet. Turn the camera on, upload a snapshot, or use the labelled sample sheet."
+        "Camera isn't on, so there's no page to show yet. Turn the camera on, upload a snapshot, or use the labeled sample sheet."
       );
       return;
     }
