@@ -407,7 +407,7 @@ export default function VoicePhotoGuideInputs({
   return (
     <div className="mt-4 grid gap-3 md:grid-cols-2">
       {/* ---- Voice note ---- */}
-      <section
+      <section id="voice-note-guide"
         aria-label="Voice note to study guide"
         className="rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
       >
@@ -589,7 +589,7 @@ export default function VoicePhotoGuideInputs({
 
       {/* ---- Textbook photo ---- */}
       <section
-        aria-label="Photo of a textbook page to study guide"
+        id="textbook-photo-guide" aria-label="Photo of a textbook page to study guide"
         className="rounded-2xl border border-ink-100 bg-white p-4 shadow-sm"
       >
         <h3 className="flex items-center gap-2 text-sm font-extrabold tracking-tight text-ink-900">

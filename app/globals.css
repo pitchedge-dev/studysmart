@@ -280,10 +280,10 @@ body {
     @apply inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-ink-500 transition hover:bg-ink-100 hover:text-ink-800;
   }
   .chip {
-    @apply inline-flex min-h-[28px] items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-[13px] font-semibold text-brand-700 ring-1 ring-inset ring-brand-100;
+    @apply inline-flex min-h-[28px] items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1 text-[13px] font-semibold text-brand-700 ring-1 ring-inset ring-brand-100;
   }
   .chip-amber {
-    @apply inline-flex min-h-[28px] items-center gap-1.5 rounded-full bg-accent-50 px-3 py-1 text-[13px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-100;
+    @apply inline-flex min-h-[28px] items-center gap-1.5 rounded-lg bg-accent-50 px-3 py-1 text-[13px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-100;
   }
   .input {
     /* 16px on phones: iOS Safari zooms the page when a focused input is

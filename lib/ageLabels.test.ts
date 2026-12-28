@@ -104,7 +104,7 @@ assert.equal(ageLabelsFor("college-adult").nav.arena, "Practice Arena");
 assert.equal(ageLabelsFor("college-adult").guide.spotTheLie, "Spot the Error");
 
 /* ---- middle is the unchanged baseline ---- */
-assert.equal(ageLabelsFor("middle").nav.generate, "Study Hub");
+assert.equal(ageLabelsFor("middle").nav.generate, "Study Guides");
 assert.equal(ageLabelsFor("middle").guide.brainDump, "60-Second Brain Dump");
 
 console.log("ageLabels: all assertions passed.");

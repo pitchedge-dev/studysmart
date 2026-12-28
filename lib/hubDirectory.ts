@@ -23,14 +23,14 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Daily News",desc:"Today's news with a quiz for +50 coins",href:"/news",keywords:"news current events daily"},
 {label:"All Features",desc:"Search everything StudySMART can do",href:"/features",keywords:"all features directory search everything sitemap"},
 
-{label:"Worksheets",desc:"Printable worksheets with answer keys",section:"generate",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
+{label:"Worksheets",desc:"Printable worksheets with answer keys",section:"arena",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
 {label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"},
-{label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"generate",anchor:"brain-dump",keywords:"brain dump recall timer"},
-{label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"generate",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
-{label:"Infinite Practice",desc:"Endless questions on one topic until it sticks",section:"generate",anchor:"infinite-practice",keywords:"infinite endless practice questions"},
+{label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"arena",anchor:"brain-dump",keywords:"brain dump recall timer"},
+{label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"focus",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
+{label:"Infinite Practice",desc:"Endless questions on one topic until it sticks",section:"arena",anchor:"infinite-practice",keywords:"infinite endless practice questions"},
 {label:"Mega-Merge",desc:"Combine several guides into one master guide",section:"generate",anchor:"mega-merge",keywords:"merge combine guides"},
-{label:"Bookmarklet",desc:"Save any web page straight into StudySMART",section:"generate",anchor:"bookmarklet",keywords:"bookmarklet import save page"},
-{label:"Lab Simulator",desc:"Virtual science labs you can run in the browser",section:"generate",anchor:"lab-simulator",keywords:"lab science simulation experiment"}]},
+{label:"Bookmarklet",desc:"Save any web page straight into StudySMART",section:"homework",anchor:"bookmarklet",keywords:"bookmarklet import save page"},
+{label:"Lab Simulator",desc:"Virtual science labs you can run in the browser",section:"homework",anchor:"lab-simulator",keywords:"lab science simulation experiment"}]},
 {id:"practice",label:"Battle Arena",blurb:"Quiz battles & live rooms",items:[
 {label:"Battle Arena",desc:"Quiz battles, boss fights, coins and a shop",section:"arena",keywords:"arena game battle quiz multiplayer coins gimkit"},
 {label:"Co-Op Relay",desc:"Team relay battles in Battle Arena",section:"arena",keywords:"arena coop relay team multiplayer"},
@@ -54,7 +54,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Unit Converter",desc:"Convert units without the arithmetic slips",href:"/?section=homework&tool=unit-conversion",keywords:"unit converter convert measurement"},
 {label:"Roleplay Café",desc:"Practise a language by chatting in character",href:"/?section=homework&tool=roleplay",keywords:"language roleplay spanish french speaking"},
 {label:"Lab Graph Builder",desc:"Graph lab results properly for science reports",href:"/?section=homework&tool=lab-graph",keywords:"lab graph science report chart"}]},
-{id:"create",label:"Studios",blurb:"Music & video studios",items:[
+{id:"music",label:"Music",blurb:"Music studio & practice tools",items:[
 {label:"Music Studio",desc:"Practice for your instrument and level — tuner, scales, duets",section:"music",keywords:"music tuner instrument practice violin piano flute"},
 {label:"Smart Tuner",desc:"Tune your instrument with your microphone",section:"music",anchor:"music-tuner",keywords:"tuner tune pitch microphone"},
 {label:"Sight-Reading Challenge",desc:"Read new music against the clock",section:"music",anchor:"music-sight-reading",keywords:"sight reading sheet music challenge"},

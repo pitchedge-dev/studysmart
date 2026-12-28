@@ -21,6 +21,7 @@ import { ageTierById, type AgeTierId } from "./ageTier";
  */
 
 export type NavLabels = {
+  home: string;
   generate: string;
   flashcards: string;
   homework: string;
@@ -63,7 +64,8 @@ export type AgeLabels = {
 };
 
 const BASE_NAV: NavLabels = {
-  generate: "Study Hub",
+  home: "Home",
+  generate: "Study Guides",
   flashcards: "Flashcards",
   homework: "AI Tutor",
   arena: "Battle Arena",

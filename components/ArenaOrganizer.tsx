@@ -205,7 +205,7 @@ export default function ArenaOrganizer({
           <span className="mt-1.5 block text-sm text-white/85">{chosenType.desc}</span>
         </label>
         <a href="/arena-options" className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-sm font-extrabold text-white ring-1 ring-inset ring-white/40 transition hover:bg-white/25">
-          More about your options →
+          Learn more about our game options →
         </a>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <input
@@ -234,28 +234,6 @@ export default function ArenaOrganizer({
         )}
       </div>
 
-      <section aria-label="Generate a Battle Arena — pick a game type">
-        <h4 className="text-base font-extrabold tracking-tight">Pick a game type</h4>
-        <p className="text-sm text-ink-500">Tap one and you go to its generation screen — your topic, level and options, then three game options to choose from.</p>
-        <div className="mt-2 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {ARENA_GAME_TYPES.filter((t) => t.id !== "infinite").map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => onPickMode(t.id as ArenaModePick)}
-              aria-label={`Generate this one: ${t.name}`}
-              className={`group rounded-2xl border bg-white p-3.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${gameType === t.id ? "border-brand-400 ring-2 ring-brand-200" : "border-ink-100"}`}
-            >
-              <span className="text-[11px] font-black uppercase tracking-widest text-brand-600">{t.group}</span>
-              <span className="mt-1 block text-sm font-extrabold tracking-tight">{t.name}</span>
-              <span className="mt-0.5 block text-xs leading-relaxed text-ink-500">{t.desc}</span>
-              <span className="mt-2 block text-xs font-black text-brand-600 group-hover:underline">
-                Generate this one →
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
 
       </>)}
       {tab === "modes" && (

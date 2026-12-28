@@ -31,70 +31,30 @@ export const TOUR_NEW_ACCOUNT_DAYS = 7;
 
 export type TourStop = {
   id: string;
-  /** CSS selector for the REAL element to spotlight. */
   selector: string;
   title: string;
   body: string;
+  /** Section the tour navigates to before spotlighting (Wave 117:
+   *  Duolingo-style walkthrough — it takes you to each page,
+   *  circles the real control, and you press it to continue). */
+  section?: string;
+  pressLabel?: string;
 };
+export const GUIDED_TOUR_NAVIGATE_EVENT = "studysmart:tour-navigate";
 
 /** 9 stops max, best features first, one idea each. Targets are
  *  data-tour anchors on the home page; a stop whose element is
  *  missing (role/version differences) is skipped, never faked. */
 export const TOUR_STOPS: TourStop[] = [
-  {
-    id: "make-guide",
-    selector: '[data-tour="make-guide"]',
-    title: "Start here: make a guide",
-    body: "Type any topic — or paste your notes further down — and StudySMART builds a full study guide with practice questions and a quiz, fresh every time.",
-  },
-  {
-    id: "guide-mode",
-    selector: '[data-tour="guide-mode"]',
-    title: "Normal or Memorization",
-    body: "Normal gives you the full guide. Memorization is hardcore recall from your own notes, for when you have to actually remember it word for word.",
-  },
-  {
-    id: "homework",
-    selector: '[data-tour="tile-homework-help"]',
-    title: "Homework Help",
-    body: "Stuck on homework? Talk it through face to face on AI Video, or type it in AI Text Assistance. It hints first and never just hands over the answer.",
-  },
-  {
-    id: "arena",
-    selector: '[data-tour="tile-battle-arena"]',
-    title: "Battle Arena",
-    body: "Turn any topic into quiz battles and boss fights. Earn coins for right answers and spend them in the shop between questions.",
-  },
-  {
-    id: "music",
-    selector: '[data-tour="tile-music-studio"]',
-    title: "Music Studio",
-    body: "Practice your instrument with warmups, note-by-note breakdowns and feedback. It asks your instrument and level first, then adjusts to you.",
-  },
-  {
-    id: "your-path",
-    selector: '[data-tour="your-path"]',
-    title: "Your Path",
-    body: "This map shows exactly what you've mastered and what keeps tripping you up, so you always know what to study next.",
-  },
-  {
-    id: "features",
-    selector: '[data-tour="features"]',
-    title: "Every feature, one place",
-    body: "Calculator, flashcards, timers, Browse library and more — search or tap here instead of hunting through menus.",
-  },
-  {
-    id: "pet",
-    selector: '[data-tour="tile-my-pet"]',
-    title: "Your pet",
-    body: "Study to keep your streak alive and your pet grows with you. It lives in its own home — tap here to visit.",
-  },
-  {
-    id: "account",
-    selector: '[data-tour="account"]',
-    title: "Your account & codes",
-    body: "Tap your name for your plan, classroom and quick links. Got a school, family or Scholar code? Redeem it in here — every account starts Free until then.",
-  },
+  { id:"home", section:"home", selector:'[data-tour="tile-study-guides"], [data-tour="tile-battle-arena"]', title:"Welcome to Home", body:"Home is your day at a glance: first steps, exam countdown, streak freeze and Your Path. Press a tile to try it.", pressLabel:"Press it" },
+  { id:"make-guide", section:"generate", selector:"#make-guide", title:"Study Guides: make one", body:"Type a topic, paste notes, record a voice note or add a textbook photo — a full guide with questions is built fresh.", pressLabel:"Got it" },
+  { id:"arena", section:"arena", selector:"#battle-arena-root", title:"Battle Arena", body:"Join a live game with a code, or generate your own quiz battle. Worksheets, Brain Dump and Infinite Practice live here too.", pressLabel:"Got it" },
+  { id:"homework", section:"homework", selector:"#homework-help", title:"Homework", body:"AI Video and AI Text help, plus Additional features: Research Help, essay tools, citations and more.", pressLabel:"Got it" },
+  { id:"music", section:"music", selector:"#music-studio-root", title:"Music", body:"Your own Music section: studio, tuner, sight-reading, warmups and duets.", pressLabel:"Got it" },
+  { id:"friends", section:"friends", selector:"#friends-root", title:"Friends", body:"Friends, squads, messages, quests and the class leaderboard.", pressLabel:"Got it" },
+  { id:"pet", section:"pet", selector:"#my-pet-root", title:"My Pet", body:"Studying earns coins and improves your pet's life. It lives on its own — no controls, just watch it grow.", pressLabel:"Got it" },
+  { id:"focus", section:"focus", selector:"#focus-timer", title:"Focus Timer", body:"Start a focus session here; the bar at the top shows countdown, elapsed time and coins earned.", pressLabel:"Got it" },
+  { id:"account", section:"home", selector:'[data-tour="account"]', title:"Your account", body:"Plan, classroom, codes and settings live here. You're ready — start on Home.", pressLabel:"Finish" },
 ];
 
 export function tourDoneKey(userId?: string | null): string {

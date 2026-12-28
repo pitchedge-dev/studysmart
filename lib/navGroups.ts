@@ -23,6 +23,7 @@ import {
   Languages,
   Layers,
   LifeBuoy,
+  Home,
   LayoutDashboard,
   Library,
   Lightbulb,
@@ -104,6 +105,7 @@ import type { NavLabels } from "./ageLabels";
  */
 
 export type SectionId =
+  | "home"
   | "generate"
   | "flashcards"
   | "my-guides"
@@ -267,6 +269,15 @@ export function navItemDisplayLabel(item: NavItem, nav: NavLabels): string {
 
 export const NAV_GROUPS: NavGroup[] = [
   {
+    id: "home", label: "Home", navLabel: "Home", shortLabel: "Home",
+    tagline: "Start here — your day at a glance", icon: Home,
+    items: [
+      { key: "home", label: "Home", icon: Home, subheading: "Home", section: "home" },
+      { key: "home-exam", label: "Exam Countdown", icon: CalendarClock, subheading: "Your day", section: "home", anchor: "exam-countdown" },
+      { key: "home-path", label: "Your Path", icon: TrendingUp, subheading: "Your day", section: "home", anchor: "your-path" },
+    ],
+  },
+  {
     id: "learn",
     label: "Study Guides",
     navLabel: "Study Guides",
@@ -282,14 +293,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "video-hub", label: "Video & Research Hub", icon: Clapperboard, subheading: "Explore", section: "video-hub" },
       { key: "daily-news", label: "Daily News", icon: Globe, subheading: "Explore", href: "/news" },
       { key: "all-features", label: "All Features", icon: LayoutDashboard, subheading: "Explore", href: "/features" },
-      { key: "practice-worksheet", label: "Worksheets", icon: ClipboardList, subheading: "Practice", section: "generate", anchor: "practice-worksheet" },
-      { key: "friends-quests", label: "Quests & Challenges", icon: Trophy, subheading: "Practice", section: "friends", anchor: "friends-quests" },
-      { key: "brain-dump", label: "60-Second Brain Dump", icon: Zap, subheading: "Practice", section: "generate", anchor: "brain-dump" },
-      { key: "hub-panic-mode", label: "Panic Mode", icon: Siren, subheading: "Practice", section: "generate", anchor: "panic-mode" },
-      { key: "infinite-practice", label: "Infinite Practice", icon: Repeat, subheading: "Practice", section: "generate", anchor: "infinite-practice" },
       { key: "hub-mega-merge", label: "Mega-Merge", icon: Layers, subheading: "Study tools", section: "generate", anchor: "mega-merge" },
-      { key: "hub-bookmarklet", label: "Bookmarklet", icon: Bookmark, subheading: "Study tools", section: "generate", anchor: "bookmarklet" },
-      { key: "hub-lab-simulator", label: "Lab Simulator", icon: FlaskConical, subheading: "Study tools", section: "generate", anchor: "lab-simulator" },
     ],
   },
   {
@@ -307,6 +311,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "arena-bounty-hunter", label: "Bounty Hunter", icon: Crosshair, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer", bounty: true } },
       { key: "arena-boss-battle", label: "Boss Battle", icon: Skull, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "1 Player", boss: true } },
       { key: "arena-tournament", label: "Tournament Bracket", icon: Crown, subheading: "Battle Arena", section: "arena", arenaSetup: { tournament: true } },
+      { key: "practice-worksheet", label: "Worksheets", icon: ClipboardList, subheading: "Practice", section: "arena", anchor: "practice-worksheet" },
+      { key: "brain-dump", label: "60-Second Brain Dump", icon: Zap, subheading: "Practice", section: "arena", anchor: "brain-dump" },
+      { key: "infinite-practice", label: "Infinite Practice", icon: Repeat, subheading: "Practice", section: "arena", anchor: "infinite-practice" },
     ],
   },
   {
@@ -319,27 +326,29 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: "homework-ask", label: "AI Tutor", icon: NotebookPen, subheading: "Everyday helpers", section: "homework" },
       { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Everyday helpers", action: "open-calculator" },
-      { key: "homework-research", label: "Research Help", icon: Search, subheading: "Write", section: "homework", homeworkTool: "research" },
-      { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Write", section: "homework", homeworkTool: "roast-essay" },
-      { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Write", section: "homework", homeworkTool: "thesis" },
-      { key: "homework-citation", label: "Citation Builder", icon: Quote, subheading: "Write", section: "homework", homeworkTool: "citation" },
-      { key: "homework-mnemonics", label: "Memory Tricks", icon: Lightbulb, subheading: "Understand", section: "homework", homeworkTool: "mnemonics" },
-      { key: "homework-scratchpad", label: "Step-by-Step Scratchpad", icon: PenLine, subheading: "Understand", section: "homework", homeworkTool: "scratchpad" },
-      { key: "homework-word-problem", label: "Word Problem Translator", icon: Sigma, subheading: "Understand", section: "homework", homeworkTool: "word-problem" },
-      { key: "homework-bug-hunter", label: "Code Bug Hunter", icon: Bug, subheading: "Understand", section: "homework", homeworkTool: "bug-hunter" },
-      { key: "homework-source-decode", label: "Source Decoder", icon: ScrollText, subheading: "Understand", section: "homework", homeworkTool: "source-decode" },
-      { key: "homework-unit-conversion", label: "Unit Converter", icon: Sparkles, subheading: "Understand", section: "homework", homeworkTool: "unit-conversion" },
-      { key: "homework-roleplay", label: "Roleplay Café", icon: Languages, subheading: "Speak & create", section: "homework", homeworkTool: "roleplay" },
-      { key: "homework-lab-graph", label: "Lab Graph Builder", icon: FlaskConical, subheading: "Speak & create", section: "homework", homeworkTool: "lab-graph" },
+      { key: "homework-research", label: "Research Help", icon: Search, subheading: "Additional features — Write", section: "homework", homeworkTool: "research" },
+      { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Additional features — Write", section: "homework", homeworkTool: "roast-essay" },
+      { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Additional features — Write", section: "homework", homeworkTool: "thesis" },
+      { key: "homework-citation", label: "Citation Builder", icon: Quote, subheading: "Additional features — Write", section: "homework", homeworkTool: "citation" },
+      { key: "homework-mnemonics", label: "Memory Tricks", icon: Lightbulb, subheading: "Additional features — Understand", section: "homework", homeworkTool: "mnemonics" },
+      { key: "homework-scratchpad", label: "Step-by-Step Scratchpad", icon: PenLine, subheading: "Additional features — Understand", section: "homework", homeworkTool: "scratchpad" },
+      { key: "homework-word-problem", label: "Word Problem Translator", icon: Sigma, subheading: "Additional features — Understand", section: "homework", homeworkTool: "word-problem" },
+      { key: "homework-bug-hunter", label: "Code Bug Hunter", icon: Bug, subheading: "Additional features — Understand", section: "homework", homeworkTool: "bug-hunter" },
+      { key: "homework-source-decode", label: "Source Decoder", icon: ScrollText, subheading: "Additional features — Understand", section: "homework", homeworkTool: "source-decode" },
+      { key: "homework-unit-conversion", label: "Unit Converter", icon: Sparkles, subheading: "Additional features — Understand", section: "homework", homeworkTool: "unit-conversion" },
+      { key: "homework-roleplay", label: "Roleplay Café", icon: Languages, subheading: "Additional features — Speak & create", section: "homework", homeworkTool: "roleplay" },
+      { key: "homework-lab-graph", label: "Lab Graph Builder", icon: FlaskConical, subheading: "Additional features — Speak & create", section: "homework", homeworkTool: "lab-graph" },
+      { key: "hub-lab-simulator", label: "Lab Simulator", icon: FlaskConical, subheading: "Additional features — Labs", section: "homework", anchor: "lab-simulator" },
+      { key: "hub-bookmarklet", label: "Bookmarklet", icon: Bookmark, subheading: "Additional features — Labs", section: "homework", anchor: "bookmarklet" },
     ],
   },
   {
-    id: "create",
-    label: "Studios",
-    navLabel: "Studios",
-    shortLabel: "Studios",
-    tagline: "Music & video studios",
-    icon: Clapperboard,
+    id: "music",
+    label: "Music",
+    navLabel: "Music",
+    shortLabel: "Music",
+    tagline: "Music studio, tuner & practice tools",
+    icon: Music,
     items: [
       { key: "music-studio", label: "Music Studio", icon: Music, subheading: "Music Studio", section: "music" },
       { key: "music-tuner", label: "Smart Tuner", icon: Gauge, subheading: "Music Studio", section: "music", anchor: "music-tuner" },
@@ -348,6 +357,12 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "music-tricky-loop", label: "Tricky Measure Loop", icon: Repeat, subheading: "Music Studio", section: "music", anchor: "music-tricky-loop" },
       { key: "music-duet", label: "Duet Accompaniment", icon: Users, subheading: "Music Studio", section: "music", anchor: "music-duet" },
       { key: "music-teacher", label: "Music Teacher Dashboard", icon: Music, subheading: "Music Studio", href: "/music-teacher", staffOnly: true },
+    ],
+  },
+  {
+    id: "video", label: "Video Studio", navLabel: "Video Studio", shortLabel: "Video",
+    tagline: "Make study videos", icon: Clapperboard,
+    items: [
       { key: "video-studio", label: "Video Studio", icon: Clapperboard, subheading: "Video", section: "video-studio" },
     ],
   },
@@ -365,6 +380,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "friends-messages", label: "Messages", icon: MessageCircle, subheading: "People", section: "friends", anchor: "friends-messages" },
       { key: "friends-leaderboard", label: "Class Leaderboard", icon: Trophy, subheading: "Together", section: "friends", anchor: "friends-leaderboard" },
       { key: "friends-invite", label: "Invite a Friend", icon: Sparkles, subheading: "Together", section: "friends", anchor: "friends-invite" },
+      { key: "friends-quests", label: "Quests & Challenges", icon: Trophy, subheading: "Together", section: "friends", anchor: "friends-quests" },
       { key: "hub-study-buddy", label: "Study Buddy & Pacts", icon: Handshake, subheading: "Together", section: "friends", anchor: "study-buddy" },
     ],
   },
@@ -388,6 +404,7 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: Timer,
     items: [
       { key: "focus-timer", label: "Focus Timer", icon: Timer, subheading: "Focus", section: "focus" },
+      { key: "hub-panic-mode", label: "Panic Mode", icon: Siren, subheading: "Focus", section: "focus", anchor: "panic-mode" },
     ],
   },
   {
@@ -400,8 +417,6 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: "my-tasks", label: "My Tasks", icon: ClipboardList, subheading: "Assignments & Pacts", section: "tasks" },
       { key: "my-classroom", label: "My Classroom", icon: School, subheading: "Assignments & Pacts", section: "tasks", anchor: "classroom" },
-      { key: "your-path", label: "Your Path", icon: TrendingUp, subheading: "Your plan", section: "tasks", anchor: "your-path" },
-      { key: "exam-countdown", label: "Exam Countdown", icon: CalendarClock, subheading: "Your plan", section: "tasks", anchor: "exam-countdown" },
       { key: "hub-syllabus-scanner", label: "Syllabus Scanner", icon: CalendarDays, subheading: "Your plan", section: "tasks", anchor: "syllabus-scanner" },
       { key: "teacher-dashboard", label: "Teacher Dashboard", icon: LayoutDashboard, subheading: "Classroom (staff)", href: "/school-admin" , staffOnly: true },
       { key: "teacher-assignment-builder", label: "Assignment Builder", icon: ClipboardList, subheading: "Classroom (staff)", href: "/school-admin?tab=assignment-builder" , staffOnly: true },

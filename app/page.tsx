@@ -18,6 +18,7 @@ import {
   ChevronUp,
   FileUp,
   GraduationCap,
+  Home as HomeIcon,
   ImagePlus,
   Lightbulb,
   Loader2,
@@ -651,7 +652,7 @@ export default function Home() {
   // cleared before a new attempt.
   const [limitError, setLimitError] = useState(false);
   const [result, setResult] = useState<GenerateResult | null>(null);
-  const [section, setSection] = useState<Section>("generate");
+  const [section, setSection] = useState<Section>("home");
   // Wave 34 Job E — a class code scanned from a teacher's QR
   // (`/?section=tasks&classCode=ALGEBRA-P2`): held here until the
   // school detection has run (Tasks is gated on it — see below),
@@ -2658,6 +2659,12 @@ export default function Home() {
   // Switching sections never clears the input or the generated guide —
   // all of that state lives here and survives the switch.
   const [hubScreen, setHubScreen] = useState<string | null>(null);
+  useEffect(() => {
+    const onTourNav = (e: Event) => { const sec = (e as CustomEvent).detail?.section; if (typeof sec === "string") goToSection(sec as Section, true); };
+    window.addEventListener("studysmart:tour-navigate", onTourNav);
+    return () => window.removeEventListener("studysmart:tour-navigate", onTourNav);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section]);
   function goToSection(next: Section, keepScreen = false) {
     if (!keepScreen) setHubScreen(null);
     if (next !== section && typeof window !== "undefined") {
@@ -5694,7 +5701,7 @@ window.scrollTo({ top: 0 });
         <div className="mx-auto flex w-full max-w-[1440px] flex-nowrap items-center gap-1.5 px-3 py-3 sm:px-4 xl:gap-2">
           <button
             type="button"
-            onClick={() => goToSection("generate")}
+            onClick={() => goToSection("home")}
             aria-label="StudySMART home"
             className="flex shrink-0 items-center gap-2.5"
           >
@@ -6291,9 +6298,7 @@ window.scrollTo({ top: 0 });
           the persisted skip, so without this there would be no way
           to complete setup later. Only for a signed-in account
           whose setup is still incomplete. */}
-      {section === "generate" &&
-        !result &&
-        !loading &&
+      {section === "home" &&
         user !== null &&
         profile !== null &&
         schoolDetectionSettled &&
@@ -6323,7 +6328,7 @@ window.scrollTo({ top: 0 });
         )}
 
       {/* Wave 62 streak rescue / comeback (real activity only) */}
-      {section === "generate" && !result && !loading && user !== null && (
+      {section === "home" && user !== null && (
         <div className="mt-6">
           <StreakRescueCard
             userId={user.id}
@@ -6337,7 +6342,7 @@ window.scrollTo({ top: 0 });
       )}
 
       {/* Wave 55 grand public entry */}
-      {section === "generate" && !result && !loading && (
+      {section === "home" && (
         <>
           <GrandHero
             signedIn={user !== null}
@@ -6360,8 +6365,8 @@ window.scrollTo({ top: 0 });
       {/* Continue where you left off + first-run checklist — from real
           activity only. The checklist hides itself once all three steps
           are genuinely done. */}
-      {section === "generate" && !result && !loading && (
-        <div className="mt-6 space-y-4">
+      {section === "home" && (
+        <div id="exam-countdown" className="mt-6 space-y-4 scroll-mt-32">
           <ExamCountdown
             userId={user?.id ?? null}
             onAction={onPathTaskAction}
@@ -6504,6 +6509,8 @@ window.scrollTo({ top: 0 });
       <section id="make-guide" className="card mt-6 scroll-mt-32 overflow-hidden">
         <div className="h-1.5 w-full bg-gradient-to-r from-brand-500 via-brand-400 to-accent-400" />
         <div className="p-5 sm:p-7">
+          <h2 className="text-xl font-extrabold tracking-tight text-ink-900">Make a study guide</h2>
+          <p className="mt-1 text-sm text-ink-500">Three clear ways in: type or paste below, record a <strong>voice note</strong>, or add a <strong>textbook photo</strong>. Everything lands in one guide.</p>
           <label
             htmlFor="study-input"
             className="text-base font-bold tracking-tight text-ink-900"
@@ -6702,6 +6709,9 @@ window.scrollTo({ top: 0 });
             >
               <FileUp className="h-4 w-4 text-brand-600" /> Upload files
             </button>
+            <button type="button" onClick={() => document.getElementById("textbook-photo-guide")?.scrollIntoView({behavior:"smooth",block:"center"})} className="btn-secondary">Upload photo of textbook</button>
+            <button type="button" onClick={() => document.getElementById("voice-note-guide")?.scrollIntoView({behavior:"smooth",block:"center"})} className="btn-secondary">Upload voice note</button>
+            <button type="button" onClick={() => document.getElementById("study-input")?.focus()} className="btn-secondary">Type a topic or paste notes</button>
             <span className="text-xs font-medium text-ink-400">
               .pdf, .txt, .md, .csv, or images — 100+ photos welcome; text is read from your files and every photo is read and used
             </span>
@@ -8235,7 +8245,7 @@ window.scrollTo({ top: 0 });
       {/* Battle Arena — standalone, straight into arenas (Wave 115:
           no Choose screen; legacy "practice" lands here too) */}
       {(section === "arena" || section === "practice") && (
-        <section className="mt-4 animate-fade-up">
+        <section id="battle-arena-root" className="mt-4 animate-fade-up">
           <SectionErrorBoundary section="Battle Arena">
           <BattleArena
             guideTopic={result?.guideTitle}
@@ -8346,9 +8356,6 @@ window.scrollTo({ top: 0 });
             }
             ageTier={effectiveAgeTier}
           />
-          <div className="mt-6">
-            <MemorizeTool onSendToArena={() => goToSection("arena")} />
-          </div>
         </section>
       )}
 
@@ -8452,7 +8459,7 @@ window.scrollTo({ top: 0 });
       {/* Friends hub (Wave 74) — people, squads & pact, quests,
           invite, consolidated in one findable section. */}
       {section === "friends" && (
-        <section className="mt-8 animate-fade-up">
+        <section className="mt-8 animate-fade-up" id="friends-root">
           <FriendsHub
             user={user}
             friends={friends}
@@ -8482,8 +8489,7 @@ window.scrollTo({ top: 0 });
 
       {/* Wave 71 — My Pet: its own section, next to AI Tutor +
           Calculator in the Tools & friends nav cluster. */}
-      {section === "pet" && (
-        <PetSection
+      {section === "pet" && (<div id="my-pet-root"><PetSection
           userId={user?.id ?? null}
           egg={petEgg}
           onEggChange={handlePetEggChange}
@@ -8502,14 +8508,14 @@ window.scrollTo({ top: 0 });
           })()}
           onStudy={() => goToSection("generate")}
           onSignUp={openSignIn}
-        />
+        /></div>
       )}
 
       {/* Music Studio — note-by-note music coach: part breakdown,
           camera positioning coach, mic pitch test, performance
           recording and scoring. */}
       {section === "music" && (
-        <section className="mt-8 animate-fade-up space-y-6">
+        <section className="mt-8 animate-fade-up space-y-6" id="music-studio-root">
           <SectionErrorBoundary section="Music Studio">
             <MusicStudio
               userId={user?.id ?? null}
@@ -8577,11 +8583,11 @@ window.scrollTo({ top: 0 });
 
       {/* Wave 68: full feature directory moved to /features —
           one quiet strip here instead of the whole catalogue. */}
-      {section === "generate" && !result && !loading && (
+      {section === "home" && (
         <div className="mt-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink-100 bg-white p-5 shadow-sm">
           <div>
             <p className="text-base font-extrabold tracking-tight text-ink-900">Everything in StudySMART, organized by what you want to do</p>
-            <p className="mt-0.5 text-sm text-ink-500">Study Guides · Battle Arena · Homework · Studios · Friends · My Pet</p>
+            <p className="mt-0.5 text-sm text-ink-500">Home · Study Guides · Battle Arena · Homework · Music · Friends · My Pet · Focus</p>
           </div>
           <a href="/features" className="shrink-0 rounded-full border border-ink-200 bg-white px-4 py-2 text-sm font-bold text-brand-700 shadow-sm transition hover:border-brand-300">Browse all features</a>
         </div>
@@ -8589,7 +8595,7 @@ window.scrollTo({ top: 0 });
 
       {/* Wave 54 — Your Path progress map: subject lanes of real
           mastered/weak/next concept nodes, tap → guide/review/test. */}
-      {section === "generate" && !result && !loading && (
+      {section === "home" && (
         <div id="your-path" className="mt-10 scroll-mt-32">
           <YourPath
             userId={user?.id ?? null}
@@ -8615,7 +8621,7 @@ window.scrollTo({ top: 0 });
 
       {/* Meet your bots — the three AI helpers, introduced up front on
           the Generate landing page, not buried in menus. */}
-      {section === "generate" && !result && !loading && (
+      {section === "home" && (
         <div className="mt-16">
         <CollapsibleBlock title="More ways to study" hint="AI helpers and live demos">
         <div className="hub-grid">
@@ -8637,10 +8643,8 @@ window.scrollTo({ top: 0 });
           screen-isolation CSS hides everything else and the student
           gets a blank page. They also show on the Generate landing
           (no result yet) so they are findable without the nav. */}
-      {section === "generate" &&
-        ((!result && !loading) ||
-          hubScreen === "brain-dump" ||
-          hubScreen === "practice-worksheet") && (
+      {(section === "arena" || section === "practice") &&
+        (hubScreen === "brain-dump" || hubScreen === "practice-worksheet") && (
           <div
             className={
               hubScreen === "brain-dump" || hubScreen === "practice-worksheet"
@@ -8662,7 +8666,7 @@ window.scrollTo({ top: 0 });
         )}
 
 
-      {section === "generate" && ((!result && !loading) || hubScreen === "infinite-practice") && (
+      {(section === "arena" || section === "practice") && hubScreen === "infinite-practice" && (
         <div id="infinite-practice" className="mx-auto mt-10 w-full max-w-3xl scroll-mt-32">
           <InfinitePracticeQuickStart guideTopic={result?.guideTitle} guideContent={result ? guideContentForGame : undefined} userId={user?.id ?? null} ageTier={effectiveAgeTier} />
         </div>
@@ -8671,7 +8675,7 @@ window.scrollTo({ top: 0 });
       {/* Hub tools below the fold (Wave 68 declutter): focus timer +
           pet study room, Panic Mode, Study Pact, mascot, syllabus
           scanner — same anchors, no longer above the generator. */}
-      {section === "generate" && !result && !loading && (
+      {(section === "focus" || section === "friends" || section === "tasks" || section === "home") && (
         <div className="mt-10">
         <CollapsibleBlock title="Focus, pet & study tools" hint="Timer, Panic Mode, Study Pact, syllabus scanner">
         <div className="hub-grid">
@@ -8680,24 +8684,17 @@ window.scrollTo({ top: 0 });
               your most recent guide's concepts, plus the 3-minute
               rapid-fire check. With no saved guide yet it still shows
               and says to generate one first. */}
-          <div id="panic-mode">
-            <PanicMode facts={hubPanicFacts} />
-          </div>
+          {section === "focus" && (<div id="panic-mode"><PanicMode facts={hubPanicFacts} /></div>)}
           {/* Study Pact (Wave 43 Job B): friends-only daily goal,
               tracked from real activity — replaces the old manual
               check-in Study Buddy Pact card. */}
           {/* Wave 45 Part 5 — Call Parent card by the mascot room
               (linked family children only). */}
-          <CallParentButton userId={user?.id ?? null} variant="card" />
-          <div id="study-buddy">
-            <StudyPactCard
-              key={user?.id ?? "signed-out"}
-              userId={user?.id ?? null}
-            />
-          </div>
+          {section === "home" && <CallParentButton userId={user?.id ?? null} variant="card" />}
+{section === "friends" && (<div id="study-buddy"><StudyPactCard key={user?.id ?? "signed-out"} userId={user?.id ?? null} /></div>)}
           {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
               (item 3) — on the Study Hub, next to the focus timer. */}
-          <MascotWidget
+          {section === "home" && (<MascotWidget
             key={user?.id ?? "guest"}
             userId={user?.id ?? null}
             xp={activity.xp}
@@ -8715,14 +8712,8 @@ window.scrollTo({ top: 0 });
               return answered > 0 ? Math.round((correct / answered) * 100) : null;
             })()}
             displayStreak={protectedStreak.streak}
-          />
-          <div id="syllabus-scanner">
-            <SyllabusScanner
-              onPlanFromDate={(d) => {
-                setTestDate(d);
-              }}
-            />
-          </div>
+          />)}
+{section === "tasks" && (<div id="syllabus-scanner"><SyllabusScanner onPlanFromDate={(d) => setTestDate(d)} /></div>)}
         </div>
         </CollapsibleBlock>
         </div>
@@ -8731,24 +8722,18 @@ window.scrollTo({ top: 0 });
       {/* Study Tools (Batch 3): Lab Simulator (item 21), Mega-Merge
           (item 20) and the Send-to-StudySMART bookmarklet (item 14) —
           on the Study Hub, available before a guide exists. */}
-      {section === "generate" && !result && !loading && (
+      {(section === "homework" || section === "generate" || section === "home") && (
         <div className="mt-6">
-        <CollapsibleBlock title="Labs & extra tools" hint="Reviews due, lab simulator, mega-merge">
+        <CollapsibleBlock title="Additional features — Labs & extra tools" hint="Reviews due, lab simulator, mega-merge">
         <div className="hub-grid">
           {/* Brain-Saver drip (Dec 5, job 5): the real in-app
               due-review queue — opted-in students see today's due
               reviews here on the Hub daily. No push notification;
               the queue below is the drip. */}
-          <BrainSaverDrip userId={user?.id ?? null} onOpenReview={() => goToSection("review")} />
-          <div id="lab-simulator">
-            <LabSimulator />
-          </div>
-          <div id="mega-merge">
-            <MegaMerge userId={user?.id ?? null} />
-          </div>
-          <div id="bookmarklet">
-            <BookmarkletPanel />
-          </div>
+          {section === "home" && <BrainSaverDrip userId={user?.id ?? null} onOpenReview={() => goToSection("review")} />}
+{section === "homework" && (<div id="lab-simulator"><LabSimulator /></div>)}
+          {section === "generate" && (<div id="mega-merge"><MegaMerge userId={user?.id ?? null} /></div>)}
+          {section === "homework" && (<div id="bookmarklet"><BookmarkletPanel /></div>)}
         </div>
         </CollapsibleBlock>
         </div>
@@ -8781,7 +8766,7 @@ window.scrollTo({ top: 0 });
       )}
       <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-6 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
-          ["generate","Guides",BookOpen],["arena","Arena",Swords],
+          ["home","Home",HomeIcon],["generate","Guides",BookOpen],["arena","Arena",Swords],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-6 w-6"/>{label}
@@ -8794,9 +8779,6 @@ window.scrollTo({ top: 0 });
         </button>
         <button type="button" onClick={()=>goToSection("pet")} aria-current={section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="pet"?"text-brand-700":"text-ink-500"}`}>
           <PetMark className="h-7 w-7"/>My Pet
-        </button>
-        <button type="button" onClick={()=>setMenuOpen(true)} aria-label="More sections" aria-expanded={menuOpen} className="flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-extrabold text-ink-500">
-          <MoreHorizontal className="h-5 w-5"/>More
         </button>
       </nav>
       {helpSheetOpen && (

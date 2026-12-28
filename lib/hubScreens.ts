@@ -25,21 +25,25 @@ export interface Hub {
 }
 
 export const HUBS: Hub[] = [
-  {
-    // Wave 115: Study Guides owns its study tools. Memorize is a
-    // toggle inside the generator (no section); Lab is LAST.
-    section: "generate",
-    mainLabel: "Make a Guide", mainShort: "Guide",
-    screens: [
-      { anchor: "practice-worksheet", label: "Worksheets", short: "Sheets" },
-      { anchor: "brain-dump", label: "Brain Dump", short: "Dump" },
-      { anchor: "panic-mode", label: "Panic Mode", short: "Panic" },
-      { anchor: "infinite-practice", label: "Infinite Practice", short: "Infinite" },
+  { section: "home", mainLabel: "Home", screens: [
+      { anchor: "exam-countdown", label: "Exam Countdown", short: "Exam" },
+      { anchor: "your-path", label: "Your Path", short: "Path" },
+  ]},
+  { section: "generate", mainLabel: "Make a Guide", mainShort: "Guide", screens: [
       { anchor: "mega-merge", label: "Mega-Merge", short: "Merge" },
-      { anchor: "bookmarklet", label: "Bookmarklet", short: "Clip" },
-      { anchor: "lab-simulator", label: "Lab Simulator", short: "Lab" },
-    ],
-  },
+  ]},
+  { section: "arena", mainLabel: "Battle Arena", mainShort: "Arena", screens: [
+      { anchor: "practice-worksheet", label: "Worksheets", short: "Sheets", host: "arena" },
+      { anchor: "brain-dump", label: "Brain Dump", short: "Dump", host: "arena" },
+      { anchor: "infinite-practice", label: "Infinite Practice", short: "Infinite", host: "arena" },
+  ]},
+  { section: "focus", mainLabel: "Focus Timer", mainShort: "Focus", screens: [
+      { anchor: "panic-mode", label: "Panic Mode", short: "Panic", host: "focus" },
+  ]},
+  { section: "homework", mainLabel: "Homework", screens: [
+      { anchor: "lab-simulator", label: "Lab Simulator", short: "Lab", host: "homework" },
+      { anchor: "bookmarklet", label: "Bookmarklet", short: "Clip", host: "homework" },
+  ]},
   {
     section: "music",
     mainLabel: "Music Studio", mainShort: "Studio",
@@ -55,8 +59,8 @@ export const HUBS: Hub[] = [
     section: "friends",
     mainLabel: "Friends",
     screens: [
-      { anchor: "mascot-study-room", label: "Study Room", host: "generate" },
-      { anchor: "study-buddy", label: "Study Pact", host: "generate" },
+      { anchor: "mascot-study-room", label: "Study Room", host: "focus" },
+      { anchor: "study-buddy", label: "Study Pact", host: "friends" },
     ],
   },
   {
@@ -64,9 +68,7 @@ export const HUBS: Hub[] = [
     mainLabel: "My Plan", mainShort: "Plan",
     screens: [
       { anchor: "classroom", label: "My Classroom", short: "Classroom" },
-      { anchor: "exam-countdown", label: "Exam Countdown", short: "Exam" },
-      { anchor: "your-path", label: "Your Path", short: "Path", host: "generate" },
-      { anchor: "syllabus-scanner", label: "Syllabus Scanner", short: "Syllabus", host: "generate" },
+      { anchor: "syllabus-scanner", label: "Syllabus Scanner", short: "Syllabus", host: "tasks" },
     ],
   },
 ];

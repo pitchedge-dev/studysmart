@@ -18,7 +18,7 @@ import {
 assert.ok(TOUR_STOPS.length >= 7 && TOUR_STOPS.length <= 9, "7-9 stops");
 assert.equal(new Set(TOUR_STOPS.map((s) => s.id)).size, TOUR_STOPS.length);
 for (const s of TOUR_STOPS) {
-  assert.ok(s.selector.includes("data-tour"), s.id);
+  assert.ok(s.selector.length > 2 && s.section, s.id); // Wave 117 navigates pages
   assert.ok(s.title.length > 3 && s.body.length > 30, s.id);
   assert.ok(s.body.length < 220, `${s.id} body short`);
 }
@@ -55,7 +55,7 @@ assert.equal(shouldAutoStartTour({ ...base, accountCreatedAt: null }), false);
 assert.equal(shouldAutoStartTour({ ...base, accountCreatedAt: "junk" }), false);
 
 // Missing elements are skipped, order kept
-const present = new Set(['[data-tour="make-guide"]', '[data-tour="account"]']);
+const present = new Set(['#make-guide', '[data-tour="account"]']);
 const avail = availableStops(TOUR_STOPS, (sel) => present.has(sel));
 assert.deepEqual(avail.map((s) => s.id), ["make-guide", "account"]);
 

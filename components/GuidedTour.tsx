@@ -21,6 +21,7 @@ import { tourKey } from "@/lib/og";
 import { claimAutoPopup, notePopupClosed } from "@/lib/popupCoordinator";
 import {
   GUIDED_TOUR_ENDED_EVENT,
+  GUIDED_TOUR_NAVIGATE_EVENT,
   GUIDED_TOUR_OPEN_EVENT,
   GUIDED_TOUR_STARTED_EVENT,
   TOUR_STOPS,
@@ -75,8 +76,7 @@ export default function GuidedTour() {
   );
 
   const start = useCallback((): boolean => {
-    const avail = availableStops(TOUR_STOPS, (sel) => findTarget(sel) !== null);
-    if (avail.length === 0) return false;
+    const avail = TOUR_STOPS; // Wave 117: tour navigates to each page, targets may not exist yet
     document.documentElement.dataset.tourActive = "1";
     window.dispatchEvent(new CustomEvent(GUIDED_TOUR_STARTED_EVENT));
     setIndex(0);
@@ -189,11 +189,15 @@ export default function GuidedTour() {
     if (!active) return;
     const stop = stops[index];
     if (!stop) return;
+    if (stop.section) window.dispatchEvent(new CustomEvent(GUIDED_TOUR_NAVIGATE_EVENT,{detail:{section:stop.section}}));
     const el = findTarget(stop.selector);
     if (!el) {
-      if (index < stops.length - 1) setIndex(index + 1);
-      else end(false);
-      return;
+      const t = window.setTimeout(() => {
+        if (!findTarget(stop.selector)) {
+          if (index < stops.length - 1) setIndex(index + 1); else end(false);
+        } else setRect((r) => (r ? { ...r } : r));
+      }, 700);
+      return () => window.clearTimeout(t);
     }
     el.scrollIntoView({
       block: "center",
