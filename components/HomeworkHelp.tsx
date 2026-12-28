@@ -188,8 +188,11 @@ export default function HomeworkHelp({
   const [insertedGraph, setInsertedGraph] = useState<string | null>(null);
   /** Homework sub-tools (Batch 4, A5/A6/A8/B2) — mnemonics, citation
    *  builder, scratchpad line-checking, essay roaster, and more. */
-  const [showTools, setShowTools] = useState(false);
-  const [activeTool, setActiveTool] = useState<HomeworkToolId>("mnemonics");
+  // Wave 116: a ?tool= deep link arrives as props on first mount;
+// initialise from it so the panel actually opens (the nonce
+// effect below only fires for later in-app nav requests).
+  const [showTools, setShowTools] = useState(Boolean(requestedTool));
+  const [activeTool, setActiveTool] = useState<HomeworkToolId>(requestedTool ?? "research");
   /** Wave 31 Job E — the imported-context banner below starts
    *  collapsed (a snippet); this expands it to the full text. */
   const [showFullImport, setShowFullImport] = useState(false);
@@ -953,7 +956,7 @@ export default function HomeworkHelp({
             </button>
           </div>
           <p className="text-sm text-ink-500">
-            Twelve tools that work from what you supply — memory tricks,
+            Thirteen tools that work from what you supply — research help, memory tricks,
             citations, line-by-line working checks, essay critique, thesis
             outlines, code hints, roleplay, lab graphs, source decoding,
             unit conversion, and the graphing calculator.
