@@ -22,7 +22,7 @@ export default function ConnectClient() {
       const detected = detectCodePrefix(raw);
       if (detected.kind === "unknown") {
         setState("error");
-        setMessage("That link doesn't carry a code we recognise. Check the code and enter it on the pricing page instead.");
+        setMessage("That link doesn't carry a code we recognize. Check the code and enter it on the pricing page instead.");
         return;
       }
       setCode(detected.code);

@@ -9,7 +9,7 @@
  *  - Only immutable /_next/static/ assets are cache-first.
  * Bump SW_VERSION on any change to this file.
  */
-const SW_VERSION = "v1";
+const SW_VERSION = "v2";
 const SHELL_CACHE = `studysmart-shell-${SW_VERSION}`;
 const STATIC_CACHE = `studysmart-static-${SW_VERSION}`;
 const SHELL_URLS = ["/", "/offline"];
@@ -92,4 +92,41 @@ self.addEventListener("fetch", (event) => {
       ),
     );
   }
+});
+
+/* Wave 112 — Web Push + notification clicks (all browsers that
+ * support the Push API; iOS requires the installed PWA). */
+self.addEventListener("push", (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) {
+    data = { title: "StudySMART", body: event.data ? event.data.text() : "" };
+  }
+  const title = data.title || "StudySMART";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: data.body || "",
+      icon: "/api/og?title=StudySMART",
+      badge: "/api/og?title=StudySMART",
+      tag: data.tag || "studysmart",
+      data: { url: data.url || "/" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) => {
+        for (const client of clients) {
+          if ("focus" in client) {
+            client.navigate(url).catch(() => undefined);
+            return client.focus();
+          }
+        }
+        return self.clients.openWindow(url);
+      }),
+  );
 });

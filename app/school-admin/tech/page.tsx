@@ -482,7 +482,7 @@ function SettingsSection({ school }: { school: RegisteredSchool }) {
       </h2>
       <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
         Change a control, then save. Every save is written to the audit log below. A control
-        labelled &quot;Setting saved&quot; stores a real value the app reads — it is not a fake
+        labeled &quot;Setting saved&quot; stores a real value the app reads — it is not a fake
         switch — but its enforcement lands with the next release.
       </p>
       {error && (
@@ -631,8 +631,8 @@ function AuditLogSection() {
         </p>
       ) : rows.length === 0 ? (
         <p className="mt-2 text-sm text-ink-500 dark:text-ink-400">
-          No admin or tech actions have been recorded for this school yet. Settings saves, role
-          changes, enrollments resets and role-code regenerations appear here.
+          No admin or tech actions have been recorded for this school yet. Setting saves, role
+          changes, enrollment resets and role-code regenerations appear here.
         </p>
       ) : (
         <ul className="mt-2 space-y-2">

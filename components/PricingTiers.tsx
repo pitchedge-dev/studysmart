@@ -125,7 +125,7 @@ export default function PricingTiers() {
     if (checkout === "cancelled") {
       setCheckoutNotice({
         ok: true,
-        message: "Checkout was cancelled — nothing was charged, and you're still on the Free plan.",
+        message: "Checkout was canceled — nothing was charged, and you're still on the Free plan.",
       });
       return;
     }

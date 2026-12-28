@@ -337,13 +337,13 @@ function WordProblemTool({ ageTier }: { ageTier?: AgeTierId }) {
   const [result, setResult] = useState<{ equation: string; mapping: Array<{ phrase: string; symbol: string }> } | null>(null);
   const call = useExtraCall(ageTier);
   return (
-    <ToolShell title="Word Problem Translator" blurb="Turn English into a maths equation — and see exactly which phrase maps to which symbol. It translates, it doesn't solve.">
+    <ToolShell title="Word Problem Translator" blurb="Turn English into a math equation — and see exactly which phrase maps to which symbol. It translates, it doesn't solve.">
       <textarea value={problem} onChange={(e) => setProblem(e.target.value)} rows={3} placeholder="e.g. Maya has 3 times as many stickers as Leo. Together they have 48 stickers. How many does each have?" className="w-full rounded-xl border border-ink-200 px-3 py-2 text-sm" />
       <GenerateButton loading={call.loading} disabled={!problem.trim()} onClick={async () => {
         const data = await call.run<typeof result>("word-problem", { problem });
         if (data) setResult(data);
       }}>
-        Translate to maths
+        Translate to math
       </GenerateButton>
       <ErrorLine error={call.error} />
       {result && (
@@ -433,7 +433,7 @@ function RoleplayTool({ ageTier }: { ageTier?: AgeTierId }) {
 
   const langCode = language === "Spanish" ? "es-ES" : language === "French" ? "fr-FR" : language === "Mandarin" ? "zh-CN" : "la";
   return (
-    <ToolShell title="Roleplay Café & Accent Coach" blurb="Practise real conversations — order lunch in Madrid, ask for directions in Paris, and more. Grammar, vocabulary, and pronunciation tips on every line. Pronunciation uses your browser's speech tools (Web Speech API) — the AI can't hear you, your device does the listening, and results vary by browser.">
+    <ToolShell title="Roleplay Café & Accent Coach" blurb="Practice real conversations — order lunch in Madrid, ask for directions in Paris, and more. Grammar, vocabulary, and pronunciation tips on every line. Pronunciation uses your browser's speech tools (Web Speech API) — the AI can't hear you, your device does the listening, and results vary by browser.">
       <div className="flex flex-wrap gap-2">
         <select value={language} onChange={(e) => setLanguage(e.target.value)} className="rounded-xl border border-ink-200 px-2 py-2 text-sm" aria-label="Language">
           {["Spanish", "French", "Mandarin", "Latin"].map((l) => <option key={l} value={l}>{l}</option>)}
@@ -569,7 +569,7 @@ function LabGraphTool({ ageTier }: { ageTier?: AgeTierId }) {
   }, [draw]);
 
   return (
-    <ToolShell title="Lab Report & Science Fair Graph Builder" blurb="Paste a raw data table (one x, y pair per line) and get a labelled graph with a line of best fit — plus an AI check of whether your conclusion actually matches the data.">
+    <ToolShell title="Lab Report & Science Fair Graph Builder" blurb="Paste a raw data table (one x, y pair per line) and get a labeled graph with a line of best fit — plus an AI check of whether your conclusion actually matches the data.">
       <div className="grid gap-3 lg:grid-cols-2">
         <div className="space-y-2">
           <label className="block text-xs font-bold uppercase tracking-wide text-ink-500">Data — one x, y pair per line</label>

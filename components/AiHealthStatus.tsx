@@ -64,7 +64,7 @@ export default function AiHealthStatus() {
         if (cancelled) return;
         const normalized = normalizeHealthResponse(json);
         if (normalized) setData(normalized);
-        else setError("The health endpoint returned a shape this panel doesn't recognise.");
+        else setError("The health endpoint returned a shape this panel doesn't recognize.");
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "Could not load AI health.");

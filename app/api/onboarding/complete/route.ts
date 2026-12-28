@@ -471,7 +471,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         ok: false,
         reason:
-          "That school isn't recognised — go back and check the code with your school.",
+          "That school isn't recognized — go back and check the code with your school.",
       });
     }
     if (confirmed === "lookup-failed") {

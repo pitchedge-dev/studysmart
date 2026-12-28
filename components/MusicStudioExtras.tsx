@@ -784,7 +784,7 @@ function TrickyLoop({ notes, tempoBpm }: { notes: MusicNote[] | null; tempoBpm: 
         >
           That pass felt clean
         </button>
-        <span className="text-xs text-ink-500">{cleans} clean pass{cleans === 1 ? "" : "es"} (your judgement — the app can&apos;t hear whether it was clean)</span>
+        <span className="text-xs text-ink-500">{cleans} clean pass{cleans === 1 ? "" : "es"} (your judgment — the app can&apos;t hear whether it was clean)</span>
       </div>
       <p className="text-xs text-ink-400">Up to 4 measures at a time. Notes, clicks, backing and the highlighted cursor all run on one audio clock, so they can&apos;t drift apart.</p>
     </Section>
@@ -896,7 +896,7 @@ function Accompaniment({ notes, tempoBpm, part }: { notes: MusicNote[] | null; t
   return (
     <Section title="Duet / Ensemble Accompaniment" icon={<Music className="h-5 w-5 text-brand-600" />}>
       <p className="text-ink-600">
-        A playable backing track of the <em>other</em> parts, generated from your isolated {part || "part"} — piano chords (I–V–vi–IV in {detected ? `${detected.key} major` : "the detected key"}) plus a bass line. &ldquo;Rest of the band&rdquo; adds a harmony line a third above your part. Everything is synthesised live with Web Audio — no recording, no fake audio file.
+        A playable backing track of the <em>other</em> parts, generated from your isolated {part || "part"} — piano chords (I–V–vi–IV in {detected ? `${detected.key} major` : "the detected key"}) plus a bass line. &ldquo;Rest of the band&rdquo; adds a harmony line a third above your part. Everything is synthesized live with Web Audio — no recording, no fake audio file.
       </p>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => setMode("piano")} disabled={playing} className={mode === "piano" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}>Piano accompaniment</button>

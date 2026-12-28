@@ -89,7 +89,7 @@ check("validateTeacherInviteRow: non-teacher role + unknown code fail", () => {
   assert.strictEqual(wrongRole.ok, false);
   const unknown = validateTeacherInviteRow(null, "school-1");
   assert.strictEqual(unknown.ok, false);
-  if (!unknown.ok) assert.match(unknown.reason, /isn't recognised/i);
+  if (!unknown.ok) assert.match(unknown.reason, /isn't recognized/i);
 });
 
 console.log(`\n${passed} checks passed`);

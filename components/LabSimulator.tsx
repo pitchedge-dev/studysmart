@@ -175,7 +175,7 @@ export default function LabSimulator() {
           </div>
           {proj && (
             <>
-              <svg viewBox="0 0 400 200" className="w-full rounded-xl bg-ink-50" role="img" aria-label={`Projectile arc: range ${proj.rangeM.toFixed(1)} metres, max height ${proj.maxHeightM.toFixed(1)} metres`}>
+              <svg viewBox="0 0 400 200" className="w-full rounded-xl bg-ink-50" role="img" aria-label={`Projectile arc: range ${proj.rangeM.toFixed(1)} meters, max height ${proj.maxHeightM.toFixed(1)} meters`}>
                 <line x1={10} y1={190} x2={390} y2={190} stroke="#94a3b8" strokeWidth={2} />
                 <polyline
                   points={proj.points.map((p) => `${10 + (p.x / maxX) * 370},${190 - (p.y / maxY) * 170}`).join(" ")}
@@ -189,7 +189,7 @@ export default function LabSimulator() {
                 Range: {proj.rangeM.toFixed(1)} m · Max height: {proj.maxHeightM.toFixed(1)} m · Flight time:{" "}
                 {proj.flightTimeS.toFixed(2)} s
                 <span className="block font-medium text-ink-600">
-                  Try 45° for the longest range on flat ground — the maths says so, not the app.
+                  Try 45° for the longest range on flat ground — the math says so, not the app.
                 </span>
               </div>
             </>

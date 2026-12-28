@@ -117,7 +117,7 @@ export default function UpgradeFamilyClient({
                 : "Checkout isn't connected yet — nothing will be charged until Stripe is connected."}
             </p>
             {notice && <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 ring-1 ring-amber-200" role="status">{notice}</p>}
-            {cancelled && <p className="mt-3 text-xs text-slate-500">Checkout cancelled — nothing was charged.</p>}
+            {cancelled && <p className="mt-3 text-xs text-slate-500">Checkout canceled — nothing was charged.</p>}
           </div>
         </header>
 

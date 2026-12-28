@@ -97,7 +97,7 @@ export function validateTeacherInviteRow(
   if (!row) {
     return {
       ok: false,
-      reason: "That invite code isn't recognised. Check it with your school — codes are case-insensitive.",
+      reason: "That invite code isn't recognized. Check it with your school — codes are case-insensitive.",
     };
   }
   if (row.role !== "teacher") {

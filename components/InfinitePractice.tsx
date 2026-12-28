@@ -908,7 +908,7 @@ export function InfinitePracticeQuickStart({
           placeholder={
             sourceText
               ? "Topic (your guide / notes are already loaded)"
-              : "Topic to practise endlessly…"
+              : "Topic to practice endlessly…"
           }
           className="input min-w-52 flex-1"
           aria-label="Infinite Practice topic"

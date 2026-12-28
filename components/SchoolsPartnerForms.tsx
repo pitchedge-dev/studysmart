@@ -104,7 +104,7 @@ export default function SchoolsPartnerForms(props: {
     if (checkout === "cancelled") {
       setNotice({
         ok: true,
-        message: "Checkout was cancelled — nothing was charged.",
+        message: "Checkout was canceled — nothing was charged.",
       });
       return;
     }

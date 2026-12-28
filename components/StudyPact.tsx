@@ -630,7 +630,7 @@ export function StudyPactCard({ userId }: { userId: string | null }) {
                   void act(
                     pact.id,
                     () => endStudyPact(pact.id),
-                    "Pact request cancelled."
+                    "Pact request canceled."
                   )
                 }
                 className="btn-ghost btn-sm"

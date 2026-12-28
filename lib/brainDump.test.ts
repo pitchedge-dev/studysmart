@@ -18,6 +18,7 @@ import {
   loadBrainDumpGrades,
   MAX_BRAIN_DUMP_ENTRIES,
   saveBrainDumpGrade,
+  standaloneBrainDumpKey,
   type BrainDumpGradeEntry,
 } from "./brainDump";
 
@@ -134,5 +135,16 @@ assert.deepEqual(loadBrainDumpGrades("u2", store), []);
 // Corrupt JSON degrades to an empty list, never throws.
 store.setItem(brainDumpStorageKeyFor("u1"), "{not json");
 assert.deepEqual(loadBrainDumpGrades("u1", store), []);
+
+// --- standalone topic key (Wave 112) ------------------------------------
+assert.equal(standaloneBrainDumpKey("Cell Biology"), "standalone:cell-biology");
+assert.equal(standaloneBrainDumpKey("  Causes of World War I!  "), "standalone:causes-of-world-war-i");
+assert.equal(standaloneBrainDumpKey(""), "standalone");
+assert.equal(standaloneBrainDumpKey("   "), "standalone");
+assert.equal(standaloneBrainDumpKey("!!!"), "standalone");
+// Same topic, different typing, same key — earlier dumps are found again.
+assert.equal(standaloneBrainDumpKey("cell  biology"), standaloneBrainDumpKey("Cell Biology"));
+// Never collides with a real guide key of the same name.
+assert.ok(standaloneBrainDumpKey("Photosynthesis").startsWith("standalone:"));
 
 console.log("brainDump.test.ts: all assertions passed");

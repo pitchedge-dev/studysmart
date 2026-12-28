@@ -335,7 +335,7 @@ async function main(): Promise<void> {
             return {
               ok: false,
               reason:
-                "That code isn't recognised. Check it with your school — codes are case-insensitive.",
+                "That code isn't recognized. Check it with your school — codes are case-insensitive.",
             };
           }
           return { ok: true, schoolId: "school-test", schoolName: "Test School" };
@@ -368,7 +368,7 @@ async function main(): Promise<void> {
       verifyCode: async (code, verifyRole): Promise<RoleCodeVerifyResult> => {
         const parsed = parseRoleCode(code);
         if (!parsed || parsed.role !== verifyRole) {
-          return { ok: false, reason: "That code isn't recognised." };
+          return { ok: false, reason: "That code isn't recognized." };
         }
         return { ok: true, schoolId: "school-test", schoolName: "Test School" };
       },

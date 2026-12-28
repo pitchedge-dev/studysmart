@@ -604,7 +604,7 @@ async function main(): Promise<void> {
         ): Promise<RoleCodeVerifyResult> => {
           const parsed = parseRoleCode(typed);
           if (!parsed || parsed.role !== verifyRole) {
-            return { ok: false, reason: "That code isn't recognised." };
+            return { ok: false, reason: "That code isn't recognized." };
           }
           return {
             ok: true,

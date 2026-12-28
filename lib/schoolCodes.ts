@@ -57,7 +57,7 @@ export async function validateSchoolCode(rawCode: string): Promise<SchoolCodeRes
       };
     }
     if (!data) {
-      return { ok: false, reason: "That code isn't recognised. Check it with your school — codes are case-insensitive." };
+      return { ok: false, reason: "That code isn't recognized. Check it with your school — codes are case-insensitive." };
     }
     if ((data as { redeemed_at?: string | null }).redeemed_at) {
       return { ok: false, reason: "That code has already been redeemed. Ask your school admin for a fresh code." };

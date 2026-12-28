@@ -188,7 +188,7 @@ const INSTRUMENT_GUIDANCE: Record<MusicInstrument, string> = {
   "Vocals/Choir":
     "Stand tall, shoulders relaxed, breathe low into your belly, jaw loose — let the sound come from the breath.",
   "Drums/Percussion":
-    "Sit centred on the throne, sticks held loosely near the balance point, wrists do the work — not your arms.",
+    "Sit centered on the throne, sticks held loosely near the balance point, wrists do the work — not your arms.",
 };
 
 /** A simple labelled diagram for the selected instrument, drawn
@@ -302,7 +302,7 @@ function InstrumentDiagram({
         <circle cx={215} cy={60} r={26} fill="#ffffff" stroke="#334155" strokeWidth={2} />
         <text x={215} y={64} textAnchor="middle" fontSize={10} fill="#334155">Kick</text>
         <text x={140} y={95} textAnchor="middle" fontSize={10} fill="#64748b">
-          Sit centred — wrists do the work, not your arms
+          Sit centered — wrists do the work, not your arms
         </text>
       </svg>
     );
@@ -315,7 +315,7 @@ function InstrumentDiagram({
         <circle key={k} cx={55 + k * 36} cy={41} r={11} fill={k === 1 ? "#a7f3d0" : "#ffffff"} stroke="#334155" strokeWidth={2} />
       ))}
       <text x={140} y={80} textAnchor="middle" fontSize={10} fill="#64748b">
-        Keys in a row — curved fingers, press the centre of each key
+        Keys in a row — curved fingers, press the center of each key
       </text>
     </svg>
   );
@@ -1517,7 +1517,7 @@ export default function MusicStudio({
                   <Link2 className="h-4 w-4" /> Open the link
                 </a>{" "}
                 <span className="text-ink-500">
-                  — the audio itself is not analysed. The breakdown works
+                  — the audio itself is not analyzed. The breakdown works
                   from your pasted text or the named piece.
                 </span>
               </p>
@@ -1642,7 +1642,7 @@ export default function MusicStudio({
 
           <div className="rounded-2xl border border-ink-200 p-4 dark:border-ink-700">
             <p className="text-sm font-semibold">
-              Hear your part (synthesised — no audio files)
+              Hear your part (synthesized — no audio files)
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {previewPlaying ? (

@@ -43,7 +43,7 @@ import {
  *  either way, so existence is never leaked. Tells the user the
  *  two ways forward: fix it, or clear it and sign up without. */
 export const SIGNUP_CODE_NOT_RECOGNISED_MESSAGE =
-  "That code isn't recognised — check it and try again, or clear the code to sign up without it.";
+  "That code isn't recognized — check it and try again, or clear the code to sign up without it.";
 
 /** The check itself could not run (server/database unreachable).
  *  Still fail closed — no account is created with an unchecked

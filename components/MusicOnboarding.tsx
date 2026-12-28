@@ -137,7 +137,7 @@ export default function MusicOnboarding({
               ))}
             </div>
             <label className="mt-5 block text-sm font-bold">
-              Minutes you can practise a day: {minutes}
+              Minutes you can practice a day: {minutes}
               <input type="range" min={5} max={60} step={5} value={minutes}
                 onChange={(e) => setMinutes(Number(e.target.value))}
                 className="ml-3 align-middle accent-fuchsia-500" />

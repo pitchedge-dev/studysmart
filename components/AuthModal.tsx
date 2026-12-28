@@ -1014,7 +1014,7 @@ export default function AuthModal({
     const entered = resolveEnteredCode(versionCode);
     if (entered.kind === "invalid") {
       setVersionCodeMessage(
-        "That code isn't recognised — check it and try again.",
+        "That code isn't recognized — check it and try again.",
       );
       return;
     }
@@ -1691,7 +1691,7 @@ export default function AuthModal({
         // sign-up code and never blocks account creation.
         if (isParentSignup && !isParentCodeFormat(parentCodeInput)) {
           setParentCodeMessage(
-            "That doesn't look like a parent code — parent codes look like FAM-PAR-XXXX. Check the code, or untick “I am a Parent” to sign up as a student."
+            "That doesn't look like a parent code — parent codes look like FAM-PAR-XXXX. Check the code, or uncheck “I am a Parent” to sign up as a student."
           );
           setBusy(false);
           return;

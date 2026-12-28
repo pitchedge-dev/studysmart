@@ -44,6 +44,27 @@ export function brainDumpStorageKeyFor(userId: string | null): string {
 export const MAX_BRAIN_DUMP_ENTRIES = 50;
 
 /**
+ * Storage key for a STANDALONE Brain Dump (Wave 112 — the Battle
+ * Arena → Brain Dump screen, no guide involved): the typed topic,
+ * slugged. The "standalone:" prefix keeps these dumps out of every
+ * real guide's readiness meter — a topic typed here must never
+ * count as a dump for a guide that happens to share its name. A
+ * blank or punctuation-only topic falls back to plain "standalone",
+ * so the screen is usable before anything is typed. Pure.
+ */
+export function standaloneBrainDumpKey(topic: string): string {
+  const slug = topic
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/-+$/g, "");
+  return slug ? `standalone:${slug}` : "standalone";
+}
+
+/**
  * The key concepts a Brain Dump AI check grades against, for one guide.
  *
  * Module concepts first — title + definition from the guide's own

@@ -47,7 +47,7 @@ export default function PracticeLanding({
   return (
     <section aria-label="Practice" className="mt-6 animate-fade-up">
       <h2 className="text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">
-        How do you want to practise?
+        How do you want to practice?
       </h2>
       <p className="mt-1 text-sm text-ink-500">Pick one — each opens its own screen.</p>
 

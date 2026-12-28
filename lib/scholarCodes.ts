@@ -101,7 +101,7 @@ export type ScholarRedeemReason =
 /** The sentence shown for each redemption outcome. */
 export const SCHOLAR_REDEEM_MESSAGES: Record<ScholarRedeemReason, string> = {
   "not-recognised":
-    "That Scholar code isn't recognised — check it and try again.",
+    "That Scholar code isn't recognized — check it and try again.",
   "already-redeemed":
     "That Scholar code has already been used — each code works once.",
   "already-scholar":

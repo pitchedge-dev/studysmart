@@ -7,7 +7,7 @@ export default function Briefing(){
  if(!d)return <main className="mx-auto max-w-3xl p-6"><div className="skeleton h-40 rounded-2xl"/></main>;
  return <main className="mx-auto max-w-4xl p-6">
   <h1 className="text-3xl font-extrabold">Daily Founder Briefing</h1>
-  <p className="text-sm text-ink-500">Last 24 hours · real database aggregates · zeros labelled, nothing invented</p>
+  <p className="text-sm text-ink-500">Last 24 hours · real database aggregates · zeros labeled, nothing invented</p>
   <section className="card bento flat-container mt-4 p-6"><h2 className="font-extrabold">TL;DR</h2><ul className="mt-2 list-disc pl-5">{(d.tldr||[]).map((x:string)=><li key={x}>{x}</li>)}</ul></section>
   <section className="mt-4 grid gap-4 sm:grid-cols-3">{Object.entries(d.metrics||{}).map(([k,v]:any)=><div key={k} className="card bento flat-container p-6"><p className="eyebrow">{k}</p><p className="odometer text-3xl font-extrabold tabular-nums"><span>{v===null?"n/a":v}</span></p>{v===0&&<p className="text-xs">zero in last 24h</p>}</div>)}</section>
   <section className="card bento flat-container mt-4 space-y-1 p-6 text-sm">

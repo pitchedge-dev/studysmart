@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
       typeof body.sourceText === "string" ? body.sourceText : "";
     if (!topic && !sourceText.trim()) {
       return NextResponse.json(
-        { error: "Give Infinite Practice a topic or material to practise." },
+        { error: "Give Infinite Practice a topic or material to practice." },
         { status: 400 }
       );
     }

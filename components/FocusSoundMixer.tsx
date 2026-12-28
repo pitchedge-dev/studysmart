@@ -199,7 +199,7 @@ export default function FocusSoundMixer() {
   return (
     <div className="mt-3 rounded-xl border border-ink-200 bg-white/70 p-3 dark:border-ink-700 dark:bg-ink-800/60">
       <p className="flex items-center gap-1.5 text-xs font-bold text-ink-900">
-        <Volume2 className="h-4 w-4" /> Focus sounds — synthesised, no audio files
+        <Volume2 className="h-4 w-4" /> Focus sounds — synthesized, no audio files
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {SOUNDS.map((s) => (

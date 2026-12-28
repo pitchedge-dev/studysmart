@@ -67,7 +67,7 @@ async function main(): Promise<void> {
       deps({
         verifyCode: async () => ({
           ok: false,
-          reason: "That code isn't recognised. Check it with your school — codes are case-insensitive.",
+          reason: "That code isn't recognized. Check it with your school — codes are case-insensitive.",
         }),
         completeOnboarding: async () => {
           completeCalls += 1;
@@ -79,7 +79,7 @@ async function main(): Promise<void> {
     assert.deepEqual(result, {
       ok: false,
       message:
-        "That code isn't recognised. Check it with your school — codes are case-insensitive.",
+        "That code isn't recognized. Check it with your school — codes are case-insensitive.",
     });
     assert.equal(completeCalls, 0);
   }
