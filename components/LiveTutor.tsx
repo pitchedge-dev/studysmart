@@ -41,6 +41,8 @@ export default function LiveTutor() {
   ]);
   const [input, setInput] = useState("");
   const [speaking, setSpeaking] = useState(false);
+  const [preparingVoice, setPreparingVoice] = useState(false);
+  const [spokenCaption, setSpokenCaption] = useState("");
   const [listening, setListening] = useState(false);
   const [sending, setSending] = useState(false);
   const [camOn, setCamOn] = useState(false);
@@ -68,7 +70,7 @@ export default function LiveTutor() {
   const micStreamRef = useRef<MediaStream | null>(null);
   const levelRef = useRef(0);
   const stateRef = useRef({ listening: false, speaking: false, sending: false });
-  stateRef.current = { listening, speaking, sending };
+  stateRef.current = { listening, speaking: speaking || preparingVoice, sending };
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptMobileRef = useRef<HTMLDivElement>(null);
 
@@ -198,21 +200,45 @@ export default function LiveTutor() {
   }
 
   async function speak(text: string) {
-    // Natural neural voice (Gemini TTS via /api/tts) — never robotic speechSynthesis.
-    setSpeaking(true);
-    const r = await playNaturalVoice(text, 1, undefined, (audio) => {
-      const an = ensureAnalyser();
-      const ctx = audioCtxRef.current;
-      if (an && ctx) {
-        try {
-          const src = ctx.createMediaElementSource(audio);
-          src.connect(an);
-          an.connect(ctx.destination);
-        } catch { /* already routed; circle falls back to pulse */ }
-      }
-    });
-    void r.done.then(() => setSpeaking(false));
-    if (!r.ok && r.error) setBadge(r.error);
+    // Natural neural voice via /api/tts — never robotic
+    // speechSynthesis. Wave 116: "Speaking" is only claimed once
+    // audio is really playing; before that the honest state is
+    // "Preparing voice…", and playback failures are shown, not
+    // swallowed. Audio is routed through the analyser (for the
+    // voice circle) ONLY when the AudioContext is running —
+    // routing through a suspended context silences the element,
+    // which is why the tutor used to move its lips in silence.
+    setPreparingVoice(true);
+    const r = await playNaturalVoice(
+      text,
+      1,
+      (_i, _n, chunk) => setSpokenCaption(chunk),
+      (audio) => {
+        const ctx = audioCtxRef.current;
+        if (ctx && ctx.state === "running") {
+          const an = ensureAnalyser();
+          if (an) {
+            try {
+              const src = ctx.createMediaElementSource(audio);
+              src.connect(an);
+              an.connect(ctx.destination);
+            } catch { /* already routed; circle falls back to pulse */ }
+          }
+        }
+      },
+      () => { setPreparingVoice(false); setSpeaking(true); },
+      (error) => { setPreparingVoice(false); setSpeaking(false); setBadge(error); }
+    );
+    void r.done.then(() => { setSpeaking(false); setPreparingVoice(false); setSpokenCaption(""); });
+    if (!r.ok && r.error) { setPreparingVoice(false); setBadge(r.error); }
+  }
+
+  // Browsers only unlock audio inside a user gesture. Prime the
+  // AudioContext on Talk/Send taps so the reply can actually be
+  // heard when it arrives seconds later.
+  function primeAudio() {
+    ensureAnalyser();
+    void audioCtxRef.current?.resume().catch(() => {});
   }
 
   function useSample() {
@@ -238,8 +264,9 @@ export default function LiveTutor() {
 
   async function send(text: string) {
     if (!text.trim() || sending) return;
+    primeAudio();
     stopNaturalVoice();
-    setSpeaking(false); // barge-in
+    setSpeaking(false); setPreparingVoice(false); setSpokenCaption(""); // barge-in
     const next = [...msgsRef.current, { role: "user" as const, content: text }];
     setMsgs(next);
     setInput("");
@@ -282,6 +309,7 @@ export default function LiveTutor() {
   }
 
   function listen() {
+    primeAudio();
     if (listening) {
       recogRef.current?.stop();
       stopMicMeter();
@@ -308,7 +336,7 @@ export default function LiveTutor() {
       return;
     }
     stopNaturalVoice();
-    setSpeaking(false); // barge-in
+    setSpeaking(false); setPreparingVoice(false); setSpokenCaption(""); // barge-in
     const rec = new SR();
     recogRef.current = rec;
     setListening(true);
@@ -334,9 +362,11 @@ export default function LiveTutor() {
     ? "Listening…"
     : speaking
       ? "Speaking"
-      : sending
-        ? "Thinking…"
-        : "Ready when you are";
+      : preparingVoice
+        ? "Preparing voice…"
+        : sending
+          ? "Thinking…"
+          : "Ready when you are";
 
   const composer = (
     <div className="flex items-center gap-1.5 rounded-full border border-ink-200 bg-white p-1.5 shadow-card focus-within:border-brand-300 focus-within:ring-4 focus-within:ring-brand-500/10 dark:border-ink-600 dark:bg-ink-700">
@@ -435,14 +465,14 @@ export default function LiveTutor() {
 
           {/* Top bar */}
           <div className="absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-4">
-            <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-white ring-1 ring-inset ring-white/15 backdrop-blur">
+            <span className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold text-white ring-1 ring-inset ring-white/15 backdrop-blur sm:text-xs">
               <span
                 className={`h-2 w-2 rounded-full ${listening ? "animate-pulse bg-rose-400" : speaking || sending ? "animate-pulse bg-amber-300" : "bg-emerald-400"}`}
               />
               {status}
             </span>
             <div className="flex items-center gap-2">
-              <span className="hidden rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/85 ring-1 ring-inset ring-white/15 backdrop-blur sm:inline">
+              <span className="hidden max-w-[46vw] truncate rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/85 ring-1 ring-inset ring-white/15 backdrop-blur min-[480px]:inline sm:max-w-none">
                 {badge}
               </span>
               <button
@@ -542,14 +572,16 @@ export default function LiveTutor() {
                 }}
               />
             </div>
-            <p className="mt-6 max-w-sm text-sm font-medium leading-relaxed text-white/75" aria-live="polite">
+            <p className="mt-5 w-[64%] -translate-x-[16%] text-sm font-medium leading-relaxed text-white/80 sm:mt-6 sm:w-auto sm:max-w-sm sm:translate-x-0" aria-live="polite">
               {listening
                 ? "Listening — talk naturally."
-                : speaking
-                  ? "Speaking…"
-                  : sending
-                    ? "Thinking…"
-                    : "Show your homework, or tap Talk. Guiding questions — never just the answer."}
+                : speaking && spokenCaption
+                  ? spokenCaption
+                  : preparingVoice
+                    ? "Preparing voice…"
+                    : sending
+                      ? "Thinking…"
+                      : "Show your homework, or tap Talk. Guiding questions — never just the answer."}
             </p>
             {snapshot && (
               <p

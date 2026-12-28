@@ -41,7 +41,9 @@ export async function playNaturalVoice(
   text: string,
   rate = 1,
   onChunk?: (index: number, total: number, chunk: string) => void,
-  onAudio?: (audio: HTMLAudioElement) => void
+  onAudio?: (audio: HTMLAudioElement) => void,
+  onPlaying?: () => void,
+  onPlaybackError?: (error: string) => void
 ): Promise<{ ok: boolean; error?: string; audio?: HTMLAudioElement; done: Promise<void> }> {
   stopNaturalVoice();
   const gen = generation;
@@ -70,8 +72,21 @@ export async function playNaturalVoice(
         onAudio?.(audio);
         await new Promise<void>((resolve) => {
           audio.onended = () => resolve();
-          audio.onerror = () => resolve();
-          audio.play().catch(() => resolve());
+          audio.onerror = () => {
+            // Wave 116: playback failures were swallowed, so the UI
+            // claimed "Speaking" while nothing was audible.
+            onPlaybackError?.(
+              "Voice audio could not play in this browser — captions are shown instead."
+            );
+            resolve();
+          };
+          audio.onplaying = () => onPlaying?.();
+          audio.play().catch(() => {
+            onPlaybackError?.(
+              "Voice playback was blocked by the browser — tap Talk or Send once, then it can speak. Captions are shown meanwhile."
+            );
+            resolve();
+          });
         });
         if (gen !== generation) return;
         if (i < chunks.length - 1) await new Promise((r) => setTimeout(r, pauseAfterMs(chunks[i]) / rate));

@@ -44,6 +44,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {id:"help",label:"Homework",blurb:"AI Tutor, Calculator & homework helpers",items:[
 {label:"AI Tutor",desc:"Talk it through on AI Video or type in AI Text — hints first, never just the answer",section:"homework",keywords:"homework tutor ai video text help ask question assistant"},
 {label:"Calculator",desc:"Graphing and scientific calculator, opens anywhere",href:"/?action=open-calculator",keywords:"calculator graph math scientific desmos"},
+{label:"Research Help",desc:"Real sources, cited summary, outline to write from",href:"/?section=homework&tool=research",keywords:"research sources citations bibliography project essay facts"},
 {label:"Roast My Essay",desc:"Honest, funny feedback on your draft",href:"/?section=homework&tool=roast-essay",keywords:"essay roast writing feedback"},
 {label:"Thesis Outliner",desc:"Turn a rough idea into a thesis and outline",href:"/?section=homework&tool=thesis",keywords:"thesis outline essay structure"},
 {label:"Citation Builder",desc:"Correct citations without the headache",href:"/?section=homework&tool=citation",keywords:"citation bibliography mla apa"},
