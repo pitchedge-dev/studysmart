@@ -16,7 +16,7 @@ export const UPGRADE_MODAL_UNLOCKS = [
   { icon: "BookOpen", title: "Unlimited Study Guides & Popup Videos", detail: "No weekly cap — every topic, every test." },
   { icon: "Calculator", title: "Unlimited Homework Help & Desmos Calculator", detail: "Anti-cheat hints that teach, never just answer." },
   { icon: "Swords", title: "Unlimited 3D Battle Arena & Music Studio", detail: "All realms, Endless Practice, note-by-note coaching." },
-  { icon: "Sparkles", title: "2x XP Boost & Custom Study Mascot Gear", detail: "Golden crown, exclusive outfits and themes." },
+  { icon: "Sparkles", title: "2x coins Boost & Custom Study Mascot Gear", detail: "Golden crown, exclusive outfits and themes." },
 ] as const;
 
 export const SCHOLAR_BENTO = [
@@ -33,7 +33,7 @@ export const SCHOLAR_BENTO = [
   {
     title: "Unlimited 3D Battle Arena & Endless Practice",
     free: "10 games/week",
-    scholar: "All 3D Realms, AI Boss Battles, Infinite Practice survival runs, bonus XP multipliers.",
+    scholar: "All 3D Realms, AI Boss Battles, Infinite Practice survival runs, bonus coins multipliers.",
   },
   {
     title: "Full Music Studio & AI Video Studio",

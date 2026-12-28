@@ -17,10 +17,10 @@
  *                      prompts carry the tier + bossLevel so Boss
  *                      questions keep getting harder, never cap out)
  *
- * XP — base 10 XP per correct answer (the app-wide XP_PER_CORRECT
+ * coins — base 10 coins per correct answer (the app-wide XP_PER_CORRECT
  * rate in lib/activity.ts), times the streak multiplier, times 2
- * while a 2x XP Booster is active. XP is a run pool only; it is
- * BANKED into the real XP system once, at Cash Out or hearts-out
+ * while a 2x coins Booster is active. coins are a run pool only; it is
+ * BANKED into the real coins system once, at Cash Out or hearts-out
  * (bankRun below is the once-only gate; lib/activity.ts
  * bankEndlessRunXp does the actual credit). Nothing is credited
  * per-answer, so abandoning a run mid-question never double-counts.
@@ -28,7 +28,7 @@
  * Streak multiplier — by current streak INCLUDING the answer just
  * given: streak 1–2 → 1x, 3–5 → 1.5x, 6–9 → 2x, 10–14 → 3x,
  * 15+ → 5x. (Survival shows it in the HUD; Chill Zen earns the same
- * XP — the multiplier is a streak rule, not a Survival-only rule.)
+ * coins — the multiplier is a streak rule, not a Survival-only rule.)
  *
  * Survival — 3 hearts, max 3. A wrong answer costs 1 heart and
  * resets the streak. Every time the streak REACHES a multiple of
@@ -41,28 +41,28 @@
  *
  * Mystery Milestone Drops — every 15 ANSWERED questions (15, 30,
  * 45…), rotating in this fixed order:
- *   1. 2x XP Booster — the NEXT 10 answered questions earn double
- *      XP (correct answers only, as always; wrong answers consume
+ *   1. 2x coins Booster — the NEXT 10 answered questions earn double
+ *      coins (correct answers only, as always; wrong answers consume
  *      booster questions too — it is a window, not a charge count
  *      of correct answers). Re-dropping while active refreshes the
  *      window back to 10, it never stacks to 4x.
  *   2. Hint Shield — a held charge (max 1 held; re-dropping while
- *      one is held converts to +25 XP so the drop is never wasted).
+ *      one is held converts to +25 coins so the drop is never wasted).
  *      The next WRONG answer consumes it: no heart is lost
  *      (Survival) and the streak is NOT reset. The question still
  *      counts as answered + wrong for accuracy and weak-spot
  *      recycling — the shield protects hearts/streak, not the record.
  *   3. Boss Challenge — the NEXT question served is the Boss
- *      Challenge: answering it correctly pays a flat +500 bonus XP
- *      on top of its normal XP (the 500 is never multiplied). Wrong
+ *      Challenge: answering it correctly pays a flat +500 bonus coins
+ *      on top of its normal coins (the 500 is never multiplied). Wrong
  *      pays nothing extra and normal heart/streak rules apply.
  *      Generation prompts flag bossPending so prefetched batches ask
  *      for a boss-difficulty question first.
  *   4. Mascot Energy Recharge — the app has NO separate mascot
- *      energy meter (lib/mascot.ts is XP tiers; lib/petEgg.ts is
- *      streak/activity), so this honestly pays +25 XP into the run
- *      pool and is labelled as XP in the UI — never a fake meter.
- *   …then the rotation repeats from 2x XP Booster.
+ *      energy meter (lib/mascot.ts is coins tiers; lib/petEgg.ts is
+ *      streak/activity), so this honestly pays +25 coins into the run
+ *      pool and is labelled as coins in the UI — never a fake meter.
+ *   …then the rotation repeats from 2x coins Booster.
  *
  * Weak-spot recycling — a missed question's CONCEPT is scheduled to
  * return as a NEW variation (different numbers/scenario/wording,
@@ -221,7 +221,7 @@ export function streakMultiplier(streak: number): number {
   return 1;
 }
 
-/** XP for one correct answer at this streak (booster doubles after
+/** coins for one correct answer at this streak (booster doubles after
  *  the multiplier; boss bonus is added flat by the caller). */
 export function xpForCorrect(streak: number, boosterActive: boolean): number {
   const xp = ENDLESS_BASE_XP * streakMultiplier(streak);
@@ -246,7 +246,7 @@ export const MILESTONE_ROTATION: MilestoneDropId[] = [
 ];
 
 export const MILESTONE_LABELS: Record<MilestoneDropId, string> = {
-  "xp-booster": "2x XP Booster",
+  "xp-booster": "2x coins Booster",
   "hint-shield": "Hint Shield",
   "boss-challenge": "Boss Challenge Question",
   "mascot-energy": "Mascot Energy Recharge",
@@ -307,7 +307,7 @@ export type EndlessRunState = {
   streak: number;
   bestStreak: number;
   hearts: number;
-  /** Run XP pool — banked once at the end, never per answer. */
+  /** Run coins pool — banked once at the end, never per answer. */
   xpPool: number;
   /** Answered questions remaining in the 2x booster window. */
   boosterQuestionsLeft: number;
@@ -359,8 +359,8 @@ export type AnswerEvent =
 export type AnswerResult = {
   state: EndlessRunState;
   events: AnswerEvent[];
-  /** XP this single answer added to the pool (incl. boss bonus and
-   *  any milestone XP paid by this answer). */
+  /** coins this single answer added to the pool (incl. boss bonus and
+   *  any milestone coins paid by this answer). */
   xpEarned: number;
 };
 
@@ -472,23 +472,23 @@ export function applyAnswer(
     let note = "";
     if (drop === "xp-booster") {
       state.boosterQuestionsLeft = ENDLESS_BOOSTER_QUESTIONS;
-      note = `Next ${ENDLESS_BOOSTER_QUESTIONS} questions earn double XP.`;
+      note = `Next ${ENDLESS_BOOSTER_QUESTIONS} questions earn double coins.`;
     } else if (drop === "hint-shield") {
       if (state.hintShields >= 1) {
         state.xpPool += ENDLESS_SHIELD_OVERFLOW_XP;
         xpEarned += ENDLESS_SHIELD_OVERFLOW_XP;
-        note = `You already hold a Hint Shield, so it converted to +${ENDLESS_SHIELD_OVERFLOW_XP} XP.`;
+        note = `You already hold a Hint Shield, so it converted to +${ENDLESS_SHIELD_OVERFLOW_XP} coins.`;
       } else {
         state.hintShields = 1;
         note = "Your next wrong answer costs no heart and keeps your streak.";
       }
     } else if (drop === "boss-challenge") {
       state.bossPending = true;
-      note = `The next question is a Boss Challenge — get it right for +${ENDLESS_BOSS_BONUS_XP} bonus XP.`;
+      note = `The next question is a Boss Challenge — get it right for +${ENDLESS_BOSS_BONUS_XP} bonus coins.`;
     } else {
       state.xpPool += ENDLESS_MASCOT_ENERGY_XP;
       xpEarned += ENDLESS_MASCOT_ENERGY_XP;
-      note = `+${ENDLESS_MASCOT_ENERGY_XP} XP — mascot energy is XP here (there is no separate energy meter).`;
+      note = `+${ENDLESS_MASCOT_ENERGY_XP} coins — mascot energy is coins here (there is no separate energy meter).`;
     }
     events.push({ kind: "milestone", drop, note });
   }
@@ -511,7 +511,7 @@ export function cashOut(prev: EndlessRunState): EndlessRunState {
 /**
  * The once-only banking gate: returns the payout exactly once for an
  * ended run, then null forever after. The component passes the
- * payout to lib/activity.ts bankEndlessRunXp (real XP credit) and
+ * payout to lib/activity.ts bankEndlessRunXp (real coins credit) and
  * persists the run row; a double-tap or remount can never re-pay.
  */
 export function bankRun(

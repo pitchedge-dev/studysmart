@@ -8,7 +8,6 @@ import {
   Bell,
   BookOpen,
   Calculator,
-  PawPrint,
   ClipboardList,
   Music,
   NotebookPen,
@@ -376,7 +375,9 @@ import FooterSitemap from "@/components/FooterSitemap";
 import LearnPracticeTabs from "@/components/LearnPracticeTabs";
 import HubScreenBar from "@/components/HubScreenBar";
 import { hashForScreen, hostSectionForAnchor, hubForAnchor, isHubScreen, parseScreenHash, screenIsolationCss } from "@/lib/hubScreens";
-import PracticeLanding from "@/components/PracticeLanding";
+import FocusTimerBar from "@/components/FocusTimerBar";
+import PetMark from "@/components/PetMark";
+import { InfinitePracticeQuickStart } from "@/components/InfinitePractice";
 import GrandHero from "@/components/GrandHero";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import ReferralClaim from "@/components/ReferralClaim";
@@ -414,7 +415,7 @@ import FriendsHub from "@/components/FriendsHub";
 import { friendsPanelFromAnchor, hashForFriendsPanel } from "@/lib/friendsHub";
 import { type FriendEntry } from "@/components/Friends";
 import HomeworkStudio from "@/components/HomeworkStudio";
-import MemorizeTool, { MemorizeDuel, type MemorizePreset } from "@/components/MemorizeTool";
+import MemorizeTool, { type MemorizePreset } from "@/components/MemorizeTool";
 import { memorizeTitleFromInput } from "@/lib/memorize";
 import MusicStudio from "@/components/MusicStudio";
 import VirtualEnsemble from "@/components/VirtualEnsemble";
@@ -435,7 +436,6 @@ import LabSimulator from "@/components/LabSimulator";
 import MegaMerge from "@/components/MegaMerge";
 import BookmarkletPanel from "@/components/BookmarkletPanel";
 import WrappedRecap from "@/components/WrappedRecap";
-import ThemeShop from "@/components/ThemeShop";
 import GuideBatch3Tools from "@/components/GuideBatch3Tools";
 import GuideSlots from "@/components/GuideSlots";
 import WalkQuiz from "@/components/WalkQuiz";
@@ -1706,7 +1706,7 @@ export default function Home() {
     "exact" | "topic" | null
   >(null);
 
-  // Streaks + XP + daily goal, from real activity only (0 for a new user).
+  // Streaks + coins + daily goal, from real activity only (0 for a new user).
   const activity = useActivity(user?.id ?? null);
 
   // Study Mascot egg (Wave 34 Job A) — the account's ONE egg, created
@@ -2423,7 +2423,7 @@ export default function Home() {
   const [currentGuideId, setCurrentGuideId] = useState<string | null>(null);
   const guideErrors = useGuideErrors(currentGuideId, user?.id ?? null);
 
-  /** Record an answer: error tracking + XP/streak, and celebrate when a
+  /** Record an answer: error tracking + coins/streak, and celebrate when a
    *  concept crosses into Mastered (2 correct in a row after a miss). */
   function recordAnswer(answer: ErrorAnswerInput) {
     const title = answer.conceptTitle.trim() || "Practice Quiz";
@@ -3094,7 +3094,7 @@ window.scrollTo({ top: 0 });
   //
   // Wave 16 Job D(c): React state alone was NOT enough — the Dec 8
   // re-test showed the next account inheriting the previous
-  // account's 75 XP / 1-day streak, paused focus timer and
+  // account's 75 coins / 1-day streak, paused focus timer and
   // answered homework. FocusTimer and HomeworkHelp rehydrate
   // mount-once from GLOBAL localStorage keys, and the plan /
   // school keys are global too, so this also removes those keys
@@ -3396,7 +3396,7 @@ window.scrollTo({ top: 0 });
         // own progress on every reload). The shared activity key
         // holds whatever the last signed-out session earned,
         // including pre-per-user-key activity, so without this the
-        // signed-out home showed the previous account's XP/streak
+        // signed-out home showed the previous account's coins/streak
         // and checked checklist items; the shared Brain-Saver
         // opt-in key did the same for its checkbox. Signed-in
         // state lives under per-user keys and is untouched.
@@ -5738,10 +5738,10 @@ window.scrollTo({ top: 0 });
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS_EVENT))} className="relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white/80 p-2 text-ink-600 shadow-sm"><Bell className="h-4 w-4"/>{(unreadChats+dueCount)>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadChats+dueCount}</span>}</button><span className="hidden sm:inline-flex"><ClassroomMute /></span><CallParentButton userId={user?.id ?? null} />
+            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS_EVENT))} className="relative inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-ink-200 bg-white text-ink-700 shadow-sm"><Bell className="h-6 w-6" strokeWidth={2.4}/>{(unreadChats+dueCount)>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadChats+dueCount}</span>}</button><span className="hidden sm:inline-flex"><ClassroomMute /></span><CallParentButton userId={user?.id ?? null} />
             <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
-                onOpen={() => goToSection("generate")}
+                onOpen={() => goToSection("focus")}
                 userId={user?.id ?? null}
               />
             </span>
@@ -5757,12 +5757,12 @@ window.scrollTo({ top: 0 });
               onClick={toggleDark}
               aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
               title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
-              className="hidden min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white p-2 text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700 md:inline-flex"
+              className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-ink-200 bg-white text-ink-700 shadow-sm transition hover:border-brand-300 hover:text-brand-700 md:inline-flex"
             >
               {darkMode ? (
-                <Sun className="h-4 w-4" />
+                <Sun className="h-6 w-6" strokeWidth={2.4} />
               ) : (
-                <Moon className="h-4 w-4" />
+                <Moon className="h-6 w-6" strokeWidth={2.4} />
               )}
             </button>
             <button
@@ -5775,7 +5775,7 @@ window.scrollTo({ top: 0 });
                 <Avatar
                   displayName={profile?.display_name ?? "Account"}
                   avatarChoice={canonicalPetSpecies(petEgg, profile?.avatar_choice)}
-                  size={22}
+                  size={30}
                 />
               ) : (
                 <User className="h-3.5 w-3.5" />
@@ -5864,12 +5864,12 @@ window.scrollTo({ top: 0 });
               aria-label={menuOpen ? "Close menu" : "Open menu"}
               aria-expanded={menuOpen}
               aria-controls="mobile-menu"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-ink-200 bg-white p-2 text-ink-600 shadow-sm transition hover:border-brand-300 hover:text-brand-700 lg:hidden"
+              className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-ink-200 bg-white text-ink-700 shadow-sm transition hover:border-brand-300 hover:text-brand-700 lg:hidden"
             >
               {menuOpen ? (
-                <X className="h-5 w-5" />
+                <X className="h-7 w-7" strokeWidth={2.4} />
               ) : (
-                <Menu className="h-5 w-5" />
+                <Menu className="h-7 w-7" strokeWidth={2.4} />
               )}
             </button>
           </div>
@@ -6106,6 +6106,7 @@ window.scrollTo({ top: 0 });
       )}
 
       {!activeStudyMode && <div className="hidden sm:block"><NewsTicker /></div>}
+      <FocusTimerBar userId={user?.id ?? null} onOpen={() => goToSection("focus")} />
       <main
         data-hub-screen={hubScreen ?? undefined}
         className="shell-xl mx-auto w-full max-w-5xl px-4 pb-28 sm:px-6 md:pb-10"
@@ -6727,7 +6728,7 @@ window.scrollTo({ top: 0 });
                     source: combinedNotes,
                     nonce: (prev?.nonce ?? 0) + 1,
                   }));
-                  window.setTimeout(() => goToAnchor("generate", "memorize-guide"), 80);
+                  window.setTimeout(() => document.getElementById("memorize-guide")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
                 } else {
                   void generate();
                 }
@@ -8225,12 +8226,9 @@ window.scrollTo({ top: 0 });
         </section>
       )}
 
-      {section === "practice" && (
-        <PracticeLanding onSection={goToSection} onAnchor={goToAnchor} />
-      )}
-
-      {/* Battle Arena — standalone, no guide needed */}
-      {section === "arena" && (
+      {/* Battle Arena — standalone, straight into arenas (Wave 115:
+          no Choose screen; legacy "practice" lands here too) */}
+      {(section === "arena" || section === "practice") && (
         <section className="mt-4 animate-fade-up">
           <SectionErrorBoundary section="Battle Arena">
           <BattleArena
@@ -8255,7 +8253,64 @@ window.scrollTo({ top: 0 });
             }}
           />
           </SectionErrorBoundary>
-          <div className="mt-6"><MemorizeDuel onAnswer={activity.recordQuestion} /></div>
+        </section>
+      )}
+
+
+      {/* Wave 115 — Focus Timer: its own big, simple section.
+          Start it here; while it runs, the bar under the news
+          ticker shows countdown / elapsed / coins earned. */}
+      {section === "focus" && (
+        <section aria-label="Focus Timer" className="mx-auto mt-8 max-w-3xl animate-fade-up">
+          <h2 className="text-3xl font-extrabold tracking-tight text-ink-900">Focus Timer</h2>
+          <p className="mt-1 text-base text-ink-500">One simple timer. Press start, study, earn coins — 25 for a full session, 50 if you stay on this tab.</p>
+          <div className="mt-5">
+      <div id="focus-timer">
+        {/* Wave 16 Job D(c): remounted per account, so the
+            timer re-reads fresh state on the next sign-in
+            instead of showing the previous account's paused
+            timer from mount-once memory. Wave 18 Job D: the
+            timer state itself is namespaced per account
+            (focusTimerKeyForUser), so the same account's paused
+            timer survives sign-out and the next account starts
+            fresh — sign-out no longer deletes the key. */}
+        <MascotStudyRoomHost
+          userId={user?.id ?? null}
+          displayName={certificateName}
+          petEgg={petEgg}
+          xp={activity.xp}
+          onBonusXp={(bonusXp) => {
+            activity.recordBonusXp(bonusXp);
+            setCelebration(
+              `Study room bonus — +${bonusXp} coins for staying locked in together!`
+            );
+          }}
+        >
+          {(onTimerStateChange) => (
+        <FocusTimer
+          key={user?.id ?? "signed-out"}
+          userId={user?.id ?? null}
+          onTimerStateChange={onTimerStateChange}
+          completedSessions={activity.totalFocusSessions}
+          onFocusComplete={(tabLocked) => {
+            activity.recordFocusSession(tabLocked);
+            // Study Pact: a completed Pomodoro is real progress.
+            recordStudyPactActivity("pomodoro");
+            setCelebration(
+              tabLocked
+                ? "Focus session done — +50 coins (Tab-Lock!)"
+                : "Focus session done — +25 coins",
+            );
+            // Automatic feedback prompt (Wave 9 item 5): a
+            // completed focus session is a study session ending —
+            // ask once for it, 1.5s after the celebration lands.
+            promptFeedbackAfterFocusSession();
+          }}
+        />
+          )}
+        </MascotStudyRoomHost>
+      </div>
+          </div>
         </section>
       )}
 
@@ -8329,7 +8384,7 @@ window.scrollTo({ top: 0 });
             xp={activity.xp}
             onGenerate={() => goToSection("generate")}
           />
-          {/* Wrapped recap (Batch 3, item 26) + XP Theme Shop (item 17),
+          {/* Wrapped recap (Batch 3, item 26) + coins Theme Shop (item 17),
               from this student's real activity only. */}
           <WrappedRecap
             input={{
@@ -8338,7 +8393,6 @@ window.scrollTo({ top: 0 });
               musicHighScore: null,
             }}
           />
-          <ThemeShop key={user?.id ?? "guest"} xp={activity.xp} userId={user?.id ?? null} />
           {/* Parent–Teacher 1-click report card (item 24). */}
           <ParentReport
             studentName={certificateName}
@@ -8493,7 +8547,7 @@ window.scrollTo({ top: 0 });
             initialNotes={videoImport?.notes}
             onWatchComplete={() => {
               activity.recordSectionCompleted();
-              setCelebration("Video watched to the end — +15 XP");
+              setCelebration("Video watched to the end — +15 coins");
             }}
             onLaunchArena={(topic, content) => {
               writePendingArenaExport({ topic, content });
@@ -8601,6 +8655,13 @@ window.scrollTo({ top: 0 });
           </div>
         )}
 
+
+      {section === "generate" && ((!result && !loading) || hubScreen === "infinite-practice") && (
+        <div id="infinite-practice" className="mx-auto mt-10 w-full max-w-3xl scroll-mt-32">
+          <InfinitePracticeQuickStart guideTopic={result?.guideTitle} guideContent={result ? guideContentForGame : undefined} userId={user?.id ?? null} ageTier={effectiveAgeTier} />
+        </div>
+      )}
+
       {/* Hub tools below the fold (Wave 68 declutter): focus timer +
           pet study room, Panic Mode, Study Pact, mascot, syllabus
           scanner — same anchors, no longer above the generator. */}
@@ -8608,51 +8669,6 @@ window.scrollTo({ top: 0 });
         <div className="mt-10">
         <CollapsibleBlock title="Focus, pet & study tools" hint="Timer, Panic Mode, Study Pact, syllabus scanner">
         <div className="hub-grid">
-          <div id="focus-timer">
-            {/* Wave 16 Job D(c): remounted per account, so the
-                timer re-reads fresh state on the next sign-in
-                instead of showing the previous account's paused
-                timer from mount-once memory. Wave 18 Job D: the
-                timer state itself is namespaced per account
-                (focusTimerKeyForUser), so the same account's paused
-                timer survives sign-out and the next account starts
-                fresh — sign-out no longer deletes the key. */}
-            <MascotStudyRoomHost
-              userId={user?.id ?? null}
-              displayName={certificateName}
-              petEgg={petEgg}
-              xp={activity.xp}
-              onBonusXp={(bonusXp) => {
-                activity.recordBonusXp(bonusXp);
-                setCelebration(
-                  `Study room bonus — +${bonusXp} XP for staying locked in together!`
-                );
-              }}
-            >
-              {(onTimerStateChange) => (
-            <FocusTimer
-              key={user?.id ?? "signed-out"}
-              userId={user?.id ?? null}
-              onTimerStateChange={onTimerStateChange}
-              completedSessions={activity.totalFocusSessions}
-              onFocusComplete={(tabLocked) => {
-                activity.recordFocusSession(tabLocked);
-                // Study Pact: a completed Pomodoro is real progress.
-                recordStudyPactActivity("pomodoro");
-                setCelebration(
-                  tabLocked
-                    ? "Focus session done — +50 XP (Tab-Lock!)"
-                    : "Focus session done — +25 XP",
-                );
-                // Automatic feedback prompt (Wave 9 item 5): a
-                // completed focus session is a study session ending —
-                // ask once for it, 1.5s after the celebration lands.
-                promptFeedbackAfterFocusSession();
-              }}
-            />
-              )}
-            </MascotStudyRoomHost>
-          </div>
           {/* Panic Mode on the hub itself (Dec 5 fix) — the bright red
               "Test Starts in 15 Mins!" button, ranking the top 20% of
               your most recent guide's concepts, plus the 3-minute
@@ -8759,7 +8775,7 @@ window.scrollTo({ top: 0 });
       )}
       <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-6 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
         {([
-          ["generate","Guides",BookOpen],["practice","Arena",Swords],
+          ["generate","Guides",BookOpen],["arena","Arena",Swords],
         ] as const).map(([sec,label,Icon])=>(
           <button key={sec} type="button" onClick={()=>goToSection(sec)} aria-current={section===sec?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section===sec?"text-brand-700":"text-ink-500"}`}>
             <Icon className="h-6 w-6"/>{label}
@@ -8771,7 +8787,7 @@ window.scrollTo({ top: 0 });
           <Users className="h-5 w-5"/>Friends
         </button>
         <button type="button" onClick={()=>goToSection("pet")} aria-current={section==="pet"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="pet"?"text-brand-700":"text-ink-500"}`}>
-          <PawPrint className="h-5 w-5"/>My Pet
+          <PetMark className="h-7 w-7"/>My Pet
         </button>
         <button type="button" onClick={()=>setMenuOpen(true)} aria-label="More sections" aria-expanded={menuOpen} className="flex min-h-16 flex-col items-center justify-center gap-1 text-xs font-extrabold text-ink-500">
           <MoreHorizontal className="h-5 w-5"/>More

@@ -84,7 +84,7 @@ export function MemorizeDuel({ onAnswer }: { onAnswer?: (correct: boolean) => vo
     const st = stateRef.current;
     if (st.boss <= 0 || st.hp <= 0) return;
     const d = duelDamage(correct, st.left * 1000, st.streak);
-    onAnswer?.(correct); // Wave 110: duel answers earn XP/daily-goal like Arena
+    onAnswer?.(correct); // Wave 110: duel answers earn coins/daily-goal like Arena
     if (correct) { st.boss = Math.max(0, st.boss - d.damage); st.streak += 1; setLog(`💥 ${d.crit ? "CRITICAL " : ""}${d.damage} damage! Streak x${st.streak}`); }
     else { st.hp = Math.max(0, st.hp - d.counter); st.streak = 0; setLog(`🐲 Boss counterattacks for ${d.counter}!`); }
     st.idx += 1; st.left = 12;

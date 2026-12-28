@@ -722,9 +722,9 @@ function TelemetrySection({ school }: { school: RegisteredSchool }) {
           <dd className="text-lg font-extrabold">{totalGuides}</dd>
         </div>
         <div className="rounded-xl bg-ink-50 p-3 dark:bg-ink-900">
-          <dt className="text-ink-500 dark:text-ink-400">Questions answered / XP</dt>
+          <dt className="text-ink-500 dark:text-ink-400">Questions answered / coins</dt>
           <dd className="text-lg font-extrabold">
-            {answered} / {totalXp} XP
+            {answered} / {totalXp} coins
           </dd>
         </div>
       </dl>
@@ -748,7 +748,7 @@ function PrivacySection() {
       <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-700 dark:text-ink-200">
         <li>
           What the app stores for your school: profiles (display name, username, age tier),
-          school memberships and roles, study activity (XP, questions, guides, focus minutes),
+          school memberships and roles, study activity (coins, questions, guides, focus minutes),
           guide errors (struggling concepts), synced student metrics (Music, Teach-Back, Brain
           Dump, Pomodoro, Tab-Lock), assigned tasks and progress, Staff Lounge threads, and the
           audit log on this page.

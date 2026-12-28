@@ -240,7 +240,7 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
   { feature: "Music Studio", free: "1 preview", scholar: "Unlimited", family: "Unlimited" },
   { feature: "Video Studio exports", free: "1 preview", scholar: "Unlimited", family: "Unlimited" },
   { feature: "Notability notes & Brain Dump", free: "Included", scholar: "Unlimited", family: "Unlimited" },
-  { feature: "Mascot, XP & streaks", free: "Included", scholar: "Included", family: "Included + Family Quests" },
+  { feature: "Mascot, coins & streaks", free: "Included", scholar: "Included", family: "Included + Family Quests" },
   { feature: "Accounts included", free: "1", scholar: "1", family: "4 (2 parents + 2 children)" },
   { feature: "Parent portal & permissions", free: "—", scholar: "—", family: "Included" },
 ];

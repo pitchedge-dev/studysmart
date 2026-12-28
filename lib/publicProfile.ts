@@ -84,7 +84,7 @@ export function sanitizeProfileText(raw: string, max: number): { text: string; r
   return { text, removed: text !== before.trim() };
 }
 
-/** Duolingo-style level from lifetime XP: level n needs 100*(n-1)^2 XP.
+/** Duolingo-style level from lifetime coins: level n needs 100*(n-1)^2 coins.
  *  Returns level + progress fraction to the next level (0..1). */
 export function levelForXp(xp: number): { level: number; into: number; needed: number; fraction: number } {
   const safe = Math.max(0, Math.floor(xp || 0));

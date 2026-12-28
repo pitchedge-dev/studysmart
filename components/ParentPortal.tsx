@@ -454,7 +454,7 @@ function ActivityTab({
         {a.streak > 0
           ? `${a.name} has a ${a.streak}-day study streak`
           : `${a.name} has no study streak going yet`}
-        <span className="text-ink-400">· {a.week.xp} XP this week · {a.week.activeDays} active day{a.week.activeDays === 1 ? "" : "s"}</span>
+        <span className="text-ink-400">· {a.week.xp} coins this week · {a.week.activeDays} active day{a.week.activeDays === 1 ? "" : "s"}</span>
       </p>
       <div className="card mt-4 p-5">
         <h3 className="text-lg font-extrabold">Recent activity</h3>
@@ -519,7 +519,7 @@ function PermissionsTab({
       <QuickStart title="No child linked yet — quick start" cards={[
         {icon:<Ticket className="h-5 w-5"/>,label:"Share the child code",hint:"Your child redeems it to link this portal.",onAction:()=>window.scrollTo({top:0,behavior:"smooth"})},
         {icon:<ShieldCheck className="h-5 w-5"/>,label:"Set permissions",hint:"Choose exactly what they can use, incl. the news ticker.",onAction:()=>window.scrollTo({top:0,behavior:"smooth"})},
-        {icon:<Trophy className="h-5 w-5"/>,label:"See progress & quests",hint:"XP, streaks and family quests appear here.",onAction:()=>window.scrollTo({top:0,behavior:"smooth"})},
+        {icon:<Trophy className="h-5 w-5"/>,label:"See progress & quests",hint:"coins, streaks and family quests appear here.",onAction:()=>window.scrollTo({top:0,behavior:"smooth"})},
       ]} />
     );
   }

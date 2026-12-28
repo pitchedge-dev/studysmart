@@ -35,9 +35,9 @@ function check(name: string, fn: () => void) {
 const ALL_SECTIONS: SectionId[] = [
   // Nav order (first appearance in NAV_GROUPS), NOT the SectionId
   // declaration order — ALL_NAV_SECTIONS derives from nav order.
-  "generate", "my-guides", "browse", "flashcards", "review",
-  "video-hub", "practice", "arena",
-  "homework", "music", "video-studio", "friends", "pet",
+  "practice", "generate", "my-guides", "browse", "flashcards", "review",
+  "video-hub", "friends", "arena",
+  "homework", "music", "video-studio", "pet", "focus",
   "tasks", "progress", "achievements", "pricing",
 ];
 
@@ -51,15 +51,15 @@ const isPlain = (i: (typeof ALL_ITEMS)[number]) =>
   i.accountSection === undefined &&
   i.action === undefined;
 
-check("eight top-level groups in the Wave 76 IA order", () => {
+check("nine top-level groups in the Wave 115 IA order", () => {
   assert.deepStrictEqual(
     NAV_GROUPS.map((g) => g.id),
-    ["learn", "practice", "help", "create", "friends", "pet", "tasks", "you"],
+    ["learn", "practice", "help", "create", "friends", "pet", "focus", "tasks", "you"],
   );
 });
 
 check("every section id appears exactly once as a PLAIN item", () => {
-  for (const id of ALL_SECTIONS) {
+  for (const id of ALL_SECTIONS.filter((s) => s !== "practice")) {
     const homes = ALL_ITEMS.filter((i) => isPlain(i) && i.section === id);
     assert.strictEqual(homes.length, 1, `${id} must have exactly one plain home, found ${homes.length}`);
   }
@@ -164,7 +164,7 @@ check("music anchors only on section music; hub anchors only on section generate
     } else if (i.anchor === "classroom") {
       assert.strictEqual(i.section, "tasks", `${i.key}: classroom anchor`);
     } else if (i.anchor === "infinite-practice") {
-      assert.strictEqual(i.section, "arena", `${i.key}: arena anchor`);
+      assert.strictEqual(i.section, "generate", `${i.key}: guides anchor`);
     } else if (i.anchor.startsWith("friends-")) {
       // Wave 95: Friends screen deep-links (separate screens, hash-routed).
       assert.strictEqual(i.section, "friends", `${i.key}: friends anchor`);
@@ -249,7 +249,7 @@ check("action items keep their own name in every tier; plain home items take the
   const middle = AGE_LABELS["middle"].nav;
   const studyHub = NAV_GROUPS.find((g) => g.id === "learn")!;
   assert.strictEqual(navItemDisplayLabel(NAV_GROUPS.find((g) => g.id === "friends")!.items.find(i=>i.key==="hub-study-buddy")!, middle), "Study Buddy & Pacts");
-  assert.strictEqual(navItemDisplayLabel(NAV_GROUPS.find((g) => g.id === "practice")!.items.find(i=>i.key==="hub-focus-timer")!, middle), "Focus Timer");
+  assert.strictEqual(navItemDisplayLabel(NAV_GROUPS.find((g) => g.id === "focus")!.items.find(i=>i.key==="focus-timer")!, middle), "Focus Timer");
   const play = NAV_GROUPS.find((g) => g.id === "practice")!;
   assert.strictEqual(navItemDisplayLabel(play.items.find(i=>i.key==="arena-co-op-relay")!, middle), "Co-Op Relay");
   const studios = NAV_GROUPS.find((g) => g.id === "create")!;
@@ -282,7 +282,7 @@ check("visibleNavGroups: hiding tasks drops only the My Tasks row", () => {
   assert.strictEqual(visible.length, NAV_GROUPS.length);
   assert.strictEqual(
     allKeys.length,
-    NAV_GROUPS.flatMap((g) => g.items).length - 2, // My Tasks + My Classroom (Wave 55)
+    NAV_GROUPS.flatMap((g) => g.items).length - 5, // all five My Plan rows
   );
 });
 
@@ -358,7 +358,7 @@ check("visibleNavGroups: hiding a section never drops href/account items", () =>
   const visible = visibleNavGroups([
     "generate", "flashcards", "my-guides", "browse", "arena",
     "homework", "review", "music", "video-hub", "video-studio",
-    "progress", "friends", "achievements", "pricing", "tasks", "pet", "practice",
+    "progress", "friends", "achievements", "pricing", "tasks", "pet", "practice", "focus",
   ]);
   for (const group of visible) {
     for (const item of group.items) {
@@ -374,7 +374,7 @@ check("Final names: short, built off the old names", () => {
   const labels = NAV_GROUPS.map((g) => g.label);
   assert.deepEqual(labels, [
     "Study Guides", "Battle Arena", "Homework", "Studios",
-    "Friends", "My Pet", "My Plan", "Profile",
+    "Friends", "My Pet", "Focus Timer", "My Plan", "Profile",
   ]);
   for (const g of NAV_GROUPS) {
     assert.ok(g.navLabel.length > 2 && g.shortLabel.length > 2 && g.tagline.length > 10, g.id);

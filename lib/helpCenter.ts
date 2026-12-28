@@ -218,7 +218,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: "streak reset missed day freeze shield",
     body: [
       "Streaks count days you actually study. A streak freeze/shield covers a missed day if you have one ready.",
-      "If your streak reset anyway, it restarts from your next study day — your pet, XP and guides are untouched.",
+      "If your streak reset anyway, it restarts from your next study day — your pet, coins and guides are untouched.",
     ],
   },
   // ---- Friends

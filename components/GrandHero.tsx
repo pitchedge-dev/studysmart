@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
-import { ArrowRight, BookOpen, Bot, Calculator, Heart, LayoutGrid, Music, NotebookPen, PawPrint, Swords, UserPlus } from "lucide-react";
+import { ArrowRight, BookOpen, Bot, Calculator, Heart, LayoutGrid, Music, NotebookPen, Swords, Timer, UserPlus } from "lucide-react";
 import type { SectionId } from "@/lib/navGroups";
+import PetMark from "@/components/PetMark";
 import {
   orderHeroTiles, subjectShortLabel, type Personalization,
 } from "@/lib/personalization";
@@ -23,17 +23,17 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
   onSection: (s: SectionId) => void;
   onSignUp: () => void;
 }) {
-  const [topic, setTopic] = useState("");
   // Wave 68 declutter (Aarav: homepage too cluttered, doesn't say
   // what exists): ONE row of the four main actions, each with a
   // one-line what-it-does. Everything else lives on /features
   // (searchable directory) and in the nav/account — Calculator,
   // My Pet, Founder and Schools keep quiet text links below.
   const allTiles: { label: string; desc: string; icon: typeof BookOpen; run: () => void }[] = [
-    { label: "Study Guides", desc: "Notes or a topic → a full guide, practice & quiz", icon: BookOpen, run: () => onTopic(topic) },
+    { label: "Study Guides", desc: "Notes or a topic → a full guide, practice & quiz", icon: BookOpen, run: () => onTopic("") },
     { label: "Battle Arena", desc: "Quiz battles, boss fights & multiplayer", icon: Swords, run: () => onSection("arena") },
     { label: "Homework Help", desc: "AI Video or text — hints first, never just answers", icon: NotebookPen, run: () => onSection("homework") },
     { label: "Music Studio", desc: "Tuner, scales, sheet music & duets", icon: Music, run: () => onSection("music") },
+    { label: "Focus Timer", desc: "Timed focus sessions that earn coins", icon: Timer, run: () => onSection("focus") },
   ];
   const tiles = orderHeroTiles(allTiles, personalization ?? null);
   return (
@@ -49,34 +49,17 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
         One place for study guides, homework help, quiz battles, music
         practice and your classroom — built fresh for you, every time.
       </p>
-      <form
-        data-tour="make-guide"
-        className="mx-auto mt-8 flex max-w-2xl items-center gap-2 rounded-2xl border-2 border-ink-200 bg-white p-2 shadow-soft sm:rounded-full focus-within:ring-2 focus-within:ring-brand-400"
-        onSubmit={(e) => { e.preventDefault(); onTopic(topic); }}
-      >
-        <label className="sr-only" htmlFor="grand-hero-topic">What do you want to learn?</label>
-        <input id="grand-hero-topic" value={topic} onChange={(e) => setTopic(e.target.value)}
-          placeholder="Type a topic — we'll make your study guide"
-          className="min-w-0 flex-1 bg-transparent px-4 py-2 text-base outline-none placeholder:text-ink-400" />
-        <button type="submit" className="btn-primary shrink-0 px-4 py-2.5 sm:px-5">
-          Make my guide <ArrowRight className="h-4 w-4" />
+      <div className="mx-auto mt-8 flex max-w-2xl flex-wrap items-center justify-center gap-3">
+        <button type="button" onClick={() => onTopic("")} className="btn-primary px-6 py-3.5 text-base">
+          Start a study guide <ArrowRight className="h-5 w-5" />
         </button>
-      </form>
-      {personalization && personalization.subjects.length > 0 && (
-        <div className="mx-auto mt-5 flex max-w-2xl flex-wrap items-center justify-center gap-2"
-          aria-label="Your subjects">
-          <span className="text-xs font-bold uppercase tracking-[0.12em] text-ink-500">
-            Your subjects
-          </span>
-          {personalization.subjects.map((s) => (
-            <button key={s} type="button"
-              onClick={() => onTopic(`${subjectShortLabel(s)}: `)}
-              className="rounded-full border border-brand-200 bg-white px-3.5 py-1.5 text-sm font-bold text-brand-700 shadow-sm transition hover:border-brand-400 hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
-              {subjectShortLabel(s)}
-            </button>
-          ))}
-        </div>
-      )}
+        <button type="button" onClick={() => onSection("arena")} className="btn-secondary px-6 py-3.5 text-base">
+          <Swords className="h-5 w-5" /> Play Battle Arena
+        </button>
+      </div>
+      <p className="mx-auto mt-3 max-w-xl text-center text-sm font-medium text-ink-400">
+        Paste your notes, snap your textbook, or type a topic in the guide maker below — every guide is built fresh for you.
+      </p>
       {!signedIn && (
         <p className="mt-4 text-center text-sm font-medium text-ink-400">
           Free to start — no card.{" "}
@@ -112,7 +95,7 @@ export default function GrandHero({ signedIn, displayName, hasClassroom, persona
               <Calculator className="h-4 w-4 text-brand-600" aria-hidden /> Calculator
             </button>
             <button type="button" onClick={() => onSection("pet")} className="inline-flex items-center gap-1.5 border-l border-ink-100 px-4 py-2 text-sm font-bold text-ink-900 transition hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
-              <PawPrint className="h-4 w-4 text-brand-600" aria-hidden /> My Pet
+              <PetMark className="h-5 w-5 text-brand-600" /> My Pet
             </button>
           </span>
         </div>

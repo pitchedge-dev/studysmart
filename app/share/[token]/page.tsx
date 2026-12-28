@@ -10,7 +10,7 @@ import ShareWatermark from "@/components/ShareWatermark";
 /**
  * Shared progress snapshot (Batch 4, A9) — a read-only page anyone
  * with the link can open: a parent or teacher sees the student's real
- * progress (XP, streak, accuracy, last 7 days, weak concepts) as of
+ * progress (coins, streak, accuracy, last 7 days, weak concepts) as of
  * the moment the snapshot was shared. No live data, no editing.
  */
 export default function ShareSnapshotPage() {
@@ -62,7 +62,7 @@ export default function ShareSnapshotPage() {
       </p>
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {[
-          { label: "Total XP", value: String(snapshot.totalXp) },
+          { label: "Total coins", value: String(snapshot.totalXp) },
           { label: "Day streak", value: `${snapshot.streakDays} day${snapshot.streakDays === 1 ? "" : "s"}` },
           { label: "Questions answered", value: String(snapshot.questionsAnswered) },
           { label: "Accuracy", value: snapshot.accuracyPct === null ? "—" : `${snapshot.accuracyPct}%` },
@@ -80,7 +80,7 @@ export default function ShareSnapshotPage() {
         <div className="mt-3 flex items-end gap-2">
           {snapshot.last7Days.map((d) => (
             <div key={d.date} className="flex-1 text-center">
-              <div className="mx-auto w-full max-w-8 rounded-t bg-brand-500" style={{ height: `${Math.max(4, (d.questions / maxDayQ) * 64)}px` }} title={`${d.questions} questions, ${d.xp} XP`} />
+              <div className="mx-auto w-full max-w-8 rounded-t bg-brand-500" style={{ height: `${Math.max(4, (d.questions / maxDayQ) * 64)}px` }} title={`${d.questions} questions, ${d.xp} coins`} />
               <p className="mt-1 text-[10px] font-semibold text-ink-400">{new Date(`${d.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</p>
               <p className="text-[10px] text-ink-500">{d.questions} q</p>
             </div>

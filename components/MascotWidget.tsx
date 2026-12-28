@@ -37,8 +37,8 @@ import {
  * Evolving Mascot (Batch 3, item 1) — Study Hub widget.
  * Wave 34 Job A: the egg is now a real per-account entity (lib/petEgg.ts).
  *
- * Egg → Rookie → Scholar → Sage → Grandmaster by total earned XP.
- * Accessories / themes unlock with XP and are bought with earned XP
+ * Egg → Rookie → Scholar → Sage → Grandmaster by total earned coins.
+ * Accessories / themes unlock with coins and are bought with earned coins
  * only (shared ledger with the Theme Shop — see lib/shopStore.ts),
  * and attach to the SAME egg (its id never changes). The egg hatches
  * into the pet after a ONE-DAY streak. A Streak Shield (freeze) is
@@ -52,7 +52,7 @@ import {
  * send path (lib/petDeathEmail.ts). The egg and the pet can be named;
  * the chosen name is shown everywhere the mascot appears.
  * Every number comes from the parent's real activity (xp / streak /
- * last study day); a new student sees an Egg at 0 XP.
+ * last study day); a new student sees an Egg at 0 coins.
  *
  * When `egg` is not provided (legacy callers), the widget falls back
  * to the old shop-owned shield behaviour — the egg-aware path needs
@@ -111,7 +111,7 @@ export default function MascotWidget({
   const balance = effectiveXp(xp, shop);
   // Wave 35 Job D: tier/emoji/blurb/next come from ONE
   // deterministic display (lib/mascot.ts mascotDisplay) keyed on
-  // the egg's hatched state — the XP tier alone contradicted it.
+  // the egg's hatched state — the coins tier alone contradicted it.
   const display = mascotDisplay(
     balance,
     eggActive && egg
@@ -119,7 +119,7 @@ export default function MascotWidget({
         ? "hatched"
         : "unhatched"
       : // Signed out (Wave 36 Job C): no account, no egg — generic
-        // egg copy, never an XP tier or an "Evolved!" story.
+        // egg copy, never an coins tier or an "Evolved!" story.
         !userId
         ? "guest"
         : "legacy"
@@ -164,7 +164,7 @@ export default function MascotWidget({
     }
     const nextShop = buyItem(shop, id, cost, xp, userId);
     if (!nextShop) {
-      setNote("Not enough XP yet — keep studying to earn it.");
+      setNote("Not enough coins yet — keep studying to earn it.");
       return;
     }
     setShop(nextShop);
@@ -174,7 +174,7 @@ export default function MascotWidget({
       const nextEgg = attachAccessory(egg, id);
       if (nextEgg) onEggChange(nextEgg);
     }
-    setNote("Unlocked! It is yours — XP only, no real money.");
+    setNote("Unlocked! It is yours — coins only, no real money.");
   }
 
   function onBuyShield() {
@@ -185,7 +185,7 @@ export default function MascotWidget({
     if (eggActive && egg && onEggChange) {
       const nextShop = spendXp(shop, STREAK_SHIELD_COST_XP, xp, userId);
       if (!nextShop) {
-        setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} XP — keep studying to earn it.`);
+        setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} coins — keep studying to earn it.`);
         return;
       }
       const nextEgg = addShieldToEgg(egg);
@@ -202,7 +202,7 @@ export default function MascotWidget({
     }
     const nextShop = buyShield(shop, xp, STREAK_SHIELD_COST_XP, userId);
     if (!nextShop) {
-      setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} XP — keep studying to earn it.`);
+      setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} coins — keep studying to earn it.`);
       return;
     }
     setShop(nextShop);
@@ -212,7 +212,7 @@ export default function MascotWidget({
   function onWakeUp() {
     const nextShop = useShield(shop, userId);
     if (!nextShop) {
-      setNote("No shields left — buy one with XP first.");
+      setNote("No shields left — buy one with coins first.");
       return;
     }
     setShop(nextShop);
@@ -225,7 +225,7 @@ export default function MascotWidget({
     if (!upgrade) return;
     const nextShop = spendXp(shop, upgrade.costXp, xp, userId);
     if (!nextShop) {
-      setNote(`Upgrading to ${upgrade.next.label} costs ${upgrade.costXp} XP — keep studying to earn it.`);
+      setNote(`Upgrading to ${upgrade.next.label} costs ${upgrade.costXp} coins — keep studying to earn it.`);
       return;
     }
     const nextEgg = upgradeHabitat(egg);
@@ -239,7 +239,7 @@ export default function MascotWidget({
     if (!egg || !onEggChange || !userId) return;
     if (egg.accessoryIds.includes(id)) return;
     const nextShop = spendXp(shop, cost, xp, userId);
-    if (!nextShop) { setNote(`That accessory costs ${cost} XP — keep studying!`); return; }
+    if (!nextShop) { setNote(`That accessory costs ${cost} coins — keep studying!`); return; }
     setShop(nextShop);
     onEggChange({ ...egg, accessoryIds: [...egg.accessoryIds, id] });
     setNote("Accessory unlocked and equipped!");
@@ -327,8 +327,8 @@ export default function MascotWidget({
             <p className="mt-0.5 text-sm font-medium text-ink-500">{display.blurb}</p>
           )}
           <p className="mt-1 text-xs font-semibold text-ink-400">
-            {userId ? `${balance.toLocaleString()} XP · ${shownStreak}-day streak` : "Sign in to start your streak"}
-            {next && !dead ? ` · ${remaining} XP to ${next.tier}` : dead || !userId || (eggActive && egg && !egg.hatched) ? "" : " · Top tier reached!"}
+            {userId ? `${balance.toLocaleString()} coins · ${shownStreak}-day streak` : "Sign in to start your streak"}
+            {next && !dead ? ` · ${remaining} coins to ${next.tier}` : dead || !userId || (eggActive && egg && !egg.hatched) ? "" : " · Top tier reached!"}
           </p>
           {eggActive && egg && egg.hatched && !dead && (
             <p className="mt-1 text-xs font-semibold text-ink-400">
@@ -408,7 +408,7 @@ export default function MascotWidget({
       <div className="mt-4 flex flex-wrap gap-2">
         {!dead && (
           <button type="button" onClick={onBuyShield} className="btn-secondary text-xs">
-            <Shield className="h-4 w-4" /> Buy Streak Shield ({STREAK_SHIELD_COST_XP} XP) — {shieldsOwned} owned
+            <Shield className="h-4 w-4" /> Buy Streak Shield ({STREAK_SHIELD_COST_XP} coins) — {shieldsOwned} owned
           </button>
         )}
         {sleepy && !eggActive && (
@@ -421,63 +421,16 @@ export default function MascotWidget({
         <p className="mt-2 text-xs font-medium text-ink-500">
           {shieldsOwned > 0
             ? `${shieldsOwned} shield${shieldsOwned === 1 ? "" : "s"} ready — used automatically if you miss a day, so your streak (and your pet) survive a break.`
-            : "No shields — a missed day breaks your streak. Buy one with XP to freeze it."}
+            : "No shields — a missed day breaks your streak. Buy one with coins to freeze it."}
           {egg.shieldedDates.length > 0 &&
             ` Shielded days: ${[...egg.shieldedDates].sort().join(", ")}.`}
         </p>
       )}
       {note && <p className="mt-2 text-xs font-medium text-ink-500">{note}</p>}
 
-      <details className="mt-4">
-        <summary className="cursor-pointer text-sm font-bold text-ink-900">
-          Accessories &amp; themes — unlocked with XP
-        </summary>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {MASCOT_ACCESSORIES.map((a) => {
-            const owned = shop.ownedIds.includes(a.id) || (egg?.accessoryIds.includes(a.id) ?? false);
-            const affordable = balance >= a.xpCost;
-            return (
-              <div key={a.id} className="rounded-xl border border-ink-200 p-3 text-center dark:border-ink-700">
-                <p className="text-2xl" aria-hidden>{a.emoji}</p>
-                <p className="mt-1 text-xs font-bold text-ink-900">{a.name}</p>
-                <p className="text-[11px] font-medium text-ink-400">{a.xpCost} XP</p>
-                {owned ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                        setShop(
-                          equipItem(
-                            // Egg-owned accessories (adopted before
-                            // the per-account shop ledger) equip
-                            // without re-buying: record ownership
-                            // in this account's ledger, no XP spent.
-                            shop.ownedIds.includes(a.id)
-                              ? shop
-                              : { ...shop, ownedIds: [...shop.ownedIds, a.id] },
-                            a.id,
-                            userId
-                          )
-                        )
-                      }
-                    className="mt-2 rounded-full bg-brand-50 px-3 py-1 text-[11px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100"
-                  >
-                    {shop.equippedId === a.id ? "Equipped ✓" : "Equip"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={!affordable || dead}
-                    onClick={() => onBuy(a.id, a.xpCost)}
-                    className="mt-2 rounded-full bg-ink-900 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-40"
-                  >
-                    {affordable ? "Unlock" : "Locked"}
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </details>
+      <p className="mt-4 text-sm font-semibold text-ink-500">
+        Clothes, accessories, home and toys are all in the Shop below — one coin balance.
+      </p>
       {embedded && egg?.petSpeciesId && !dead && (
         <div className="mt-4">
           <PetHabitat

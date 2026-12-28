@@ -9,7 +9,7 @@
  * small).
  *
  * Signed out, or 0067 not applied yet: everything degrades honestly —
- * the run still plays and banks XP, Personal Best lives in
+ * the run still plays and banks coins, Personal Best lives in
  * localStorage on this device (labelled as such), and the
  * leaderboard reports needsMigration instead of inventing rows.
  */

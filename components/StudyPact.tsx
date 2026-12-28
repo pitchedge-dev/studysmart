@@ -451,7 +451,7 @@ export function StudyPactCard({ userId }: { userId: string | null }) {
         className="mt-3 flex items-center justify-between gap-2 rounded-2xl bg-brand-50 px-4 py-3 text-sm font-bold text-brand-700 ring-1 ring-inset ring-brand-100 transition hover:bg-brand-100"
       >
         <span>Silent Mascot Study Room — study side by side, no chat</span>
-        <span className="shrink-0">+25% XP together →</span>
+        <span className="shrink-0">+25% coins together →</span>
       </a>
 
       {loading && !list ? (

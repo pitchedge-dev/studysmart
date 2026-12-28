@@ -6,7 +6,7 @@
  * meta-analysis: monitoring goal progress reliably improves
  * attainment). The goal is the student's own choice — kind + target —
  * stored only in this browser, and progress is measured from their real
- * activity days (lib/activity.ts): questions answered, XP earned, or
+ * activity days (lib/activity.ts): questions answered, coins earned, or
  * focus minutes (25 minutes per completed focus session).
  */
 
@@ -16,13 +16,13 @@ export type WeeklyGoalKind = "questions" | "xp" | "focus";
 
 export type WeeklyGoal = {
   kind: WeeklyGoalKind;
-  /** Target for the week: questions, XP, or focus minutes. */
+  /** Target for the week: questions, coins, or focus minutes. */
   target: number;
 };
 
 export const WEEKLY_GOAL_LABELS: Record<WeeklyGoalKind, string> = {
   questions: "Questions answered",
-  xp: "XP earned",
+  xp: "coins earned",
   focus: "Focus minutes",
 };
 

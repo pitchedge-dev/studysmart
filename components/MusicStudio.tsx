@@ -328,7 +328,7 @@ export default function MusicStudio({
 }: {
   /** Signed-in user id, when one exists (same pattern as
    *  ReviewQueue / ProgressDashboard in app/page.tsx). Scores and
-   *  XP are stored per account; signed-out play uses the shared
+   *  coins are stored per account; signed-out play uses the shared
    *  local key, like the rest of the app. */
   userId?: string | null;
   /** Student's age/grade tier — the fingering hints are worded
@@ -1160,7 +1160,7 @@ export default function MusicStudio({
     if (overall !== null && overall >= 85) {
       announceReviewMilestone("music-studio");
     }
-    // One completion XP award per finished performance (the same
+    // One completion coins award per finished performance (the same
     // +15 "completed section" award the rest of the app uses).
     // Guarded so re-renders never double-award.
     if (!xpAwarded) {
@@ -2191,7 +2191,7 @@ export default function MusicStudio({
                 test and this performance. A category with no data shows
                 as not measured and is left out of the overall score.
                 {xpAwarded &&
-                  ` +${XP_PER_SECTION} XP awarded for completing a performance.`}
+                  ` +${XP_PER_SECTION} coins awarded for completing a performance.`}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button

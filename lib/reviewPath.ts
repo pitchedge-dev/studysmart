@@ -8,8 +8,8 @@
  *     by them; the five nodes are generic stages (structure only) and
  *     every question is generated on demand by /api/review-path.
  *
- * Progress (completed nodes, path XP) persists per account in
- * localStorage; XP/streak themselves still flow through the existing
+ * Progress (completed nodes, path coins) persists per account in
+ * localStorage; coins/streak themselves still flow through the existing
  * activity system via onActivity in the component.
  */
 import { autoClassifySubject, SUBJECT_TAGS, type SubjectTag } from "./subjectClassifier";
@@ -139,7 +139,7 @@ export function nodeState(
   return "locked";
 }
 
-/** XP for a finished lesson: base per correct + completion bonus,
+/** coins for a finished lesson: base per correct + completion bonus,
  *  scaled by accuracy so guessing through earns less. */
 export function lessonXp(correct: number, total: number): number {
   if (total <= 0) return 0;

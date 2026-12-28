@@ -77,7 +77,7 @@ import {playNaturalVoice,stopNaturalVoice} from "@/lib/naturalVoice";
  * The video WAITS — no auto-advance — until the student answers
  * (multiple choice) or tries it and reveals the answer (recall
  * check), sees whether they were right and why, and taps
- * Continue. XP still fires only when the last scene finishes.
+ * Continue. coins still fires only when the last scene finishes.
  *
  * (d) MORE VISUALS (Wave 11 Job 3): every concept scene draws a
  * labeled diagram from its own steps (step chain, cycle with a

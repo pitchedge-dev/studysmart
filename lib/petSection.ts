@@ -25,7 +25,7 @@ export function companionName(egg: PetEggState | null): string {
 export const PET_LIFECYCLE = [
   { title: "1. You get an egg", body: "Every account starts with one egg. The egg is your pet — same companion, just young." },
   { title: "2. Study one day to hatch it", body: "A 1-day streak hatches the egg. Then you choose which animal it is, and it becomes your logo around the site." },
-  { title: "3. It lives its own life — you improve it", body: "No controls, ever. It walks around its home by itself, reads in its library, eats, naps and plays. Longer streaks grow it through Baby, Young, Adult and Elder, and XP from studying upgrades its home, books and clothes." },
+  { title: "3. It lives its own life — you improve it", body: "No controls, ever. It walks around its home by itself, reads in its library, eats, naps and plays. Longer streaks grow it through Baby, Young, Adult and Elder, and coins from studying upgrades its home, books and clothes." },
   { title: "4. It never dies", body: "Take a break and it just gets sleepy. Study again and it wakes up. A Streak Shield can freeze your streak for a missed day." },
 ] as const;
 

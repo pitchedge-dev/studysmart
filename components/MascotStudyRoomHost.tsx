@@ -8,7 +8,7 @@
  * fed by FocusTimer transitions, and the bonus award flow against
  * migration 0070's completion + award tables.
  *
- * Award honesty: XP is credited ONLY after the award-row insert
+ * Award honesty: coins are credited ONLY after the award-row insert
  * succeeds (unique room_session_id+user_id). Missing 0070 tables,
  * a friend who has not finished, or any insert failure leaves the
  * bonus in a plainly-worded pending state — never silently paid.
@@ -99,7 +99,7 @@ export default function MascotStudyRoomHost({
   displayName: string;
   petEgg: PetEggState | null;
   xp: number;
-  /** Credit bonus XP — called only after the award insert lands. */
+  /** Credit bonus coins — called only after the award insert lands. */
   onBonusXp: (bonusXp: number) => void;
   children: (
     onTimerStateChange: (change: FocusTimerStateChange) => void
@@ -125,7 +125,7 @@ export default function MascotStudyRoomHost({
   > | null>(null);
   const subscribedRef = useRef(false);
   /** Room sessions whose award insert already succeeded (or was a
-   *  unique-conflict): never credit XP twice from this device. */
+   *  unique-conflict): never credit coins twice from this device. */
   const paidRef = useRef<Set<string>>(new Set());
   /** Room sessions with a final verdict — stop polling. */
   const finalRef = useRef<Set<string>>(new Set());
@@ -372,7 +372,7 @@ export default function MascotStudyRoomHost({
     const sb = getSupabase();
     if (!sb) {
       setPendingNote(
-        "Bonus pending — StudySMART isn't connected, so the room bonus can't be recorded yet. Normal session XP already counts."
+        "Bonus pending — StudySMART isn't connected, so the room bonus can't be recorded yet. Normal session coins already counts."
       );
       return;
     }
@@ -388,8 +388,8 @@ export default function MascotStudyRoomHost({
       if (friendQuery.error) {
         setPendingNote(
           isMissingRoomTable(friendQuery.error.message)
-            ? "Bonus pending — the study-room bonus ledger (migration 0070) isn't set up yet, so no bonus XP has been paid. Normal session XP already counts."
-            : "Bonus pending — the room bonus couldn't be checked just now. Normal session XP already counts."
+            ? "Bonus pending — the study-room bonus ledger (migration 0070) isn't set up yet, so no bonus coins has been paid. Normal session coins already counts."
+            : "Bonus pending — the room bonus couldn't be checked just now. Normal session coins already counts."
         );
         return;
       }
@@ -418,7 +418,7 @@ export default function MascotStudyRoomHost({
         !/duplicate|unique/i.test(ownInsert.error.message);
       if (ownInsert.error && isMissingRoomTable(ownInsert.error.message)) {
         setPendingNote(
-          "Bonus pending — the study-room bonus ledger (migration 0070) isn't set up yet, so no bonus XP has been paid. Normal session XP already counts."
+          "Bonus pending — the study-room bonus ledger (migration 0070) isn't set up yet, so no bonus coins has been paid. Normal session coins already counts."
         );
         return;
       }
@@ -434,8 +434,8 @@ export default function MascotStudyRoomHost({
       if (awardsQuery.error) {
         setPendingNote(
           isMissingRoomTable(awardsQuery.error.message)
-            ? "Bonus pending — the study-room bonus ledger (migration 0070) isn't set up yet, so no bonus XP has been paid. Normal session XP already counts."
-            : "Bonus pending — the room bonus couldn't be checked just now. Normal session XP already counts."
+            ? "Bonus pending — the study-room bonus ledger (migration 0070) isn't set up yet, so no bonus coins has been paid. Normal session coins already counts."
+            : "Bonus pending — the room bonus couldn't be checked just now. Normal session coins already counts."
         );
         return;
       }
@@ -451,7 +451,7 @@ export default function MascotStudyRoomHost({
           accepted: currentPact.status === "active",
           areFriends: currentPact.status === "active",
         },
-        // Tab-Lock base: 50 XP stayed-on-tab, 25 otherwise.
+        // Tab-Lock base: 50 coins stayed-on-tab, 25 otherwise.
         baseXp: record.leftTabDuringRun ? 25 : 50,
         bonusesAwardedToday: awards.length,
         awardedKeys: awards.map(
@@ -465,7 +465,7 @@ export default function MascotStudyRoomHost({
           verdict.rejections.every((r) => r === "friend-not-finished")
         ) {
           setPendingNote(
-            "Bonus pending — it lands when your friend finishes their full session too. Normal session XP already counts."
+            "Bonus pending — it lands when your friend finishes their full session too. Normal session coins already counts."
           );
           return;
         }
@@ -478,11 +478,11 @@ export default function MascotStudyRoomHost({
       }
       if (ownInsertFailed) {
         setPendingNote(
-          "Bonus pending — your finished session couldn't be recorded, so no bonus XP has been paid yet. Normal session XP already counts."
+          "Bonus pending — your finished session couldn't be recorded, so no bonus coins has been paid yet. Normal session coins already counts."
         );
         return;
       }
-      // Award insert FIRST; XP only on success.
+      // Award insert FIRST; coins only on success.
       const awardInsert = await sb
         .from("mascot_study_room_bonus_awards")
         .insert({
@@ -506,8 +506,8 @@ export default function MascotStudyRoomHost({
         } else {
           setPendingNote(
             isMissingRoomTable(awardInsert.error.message)
-              ? "Bonus pending — the study-room bonus ledger (migration 0070) isn't set up yet, so no bonus XP has been paid. Normal session XP already counts."
-              : "Bonus pending — the bonus couldn't be recorded just now, so no bonus XP has been paid yet. Normal session XP already counts."
+              ? "Bonus pending — the study-room bonus ledger (migration 0070) isn't set up yet, so no bonus coins has been paid. Normal session coins already counts."
+              : "Bonus pending — the bonus couldn't be recorded just now, so no bonus coins has been paid yet. Normal session coins already counts."
           );
         }
         return;
@@ -574,14 +574,14 @@ export default function MascotStudyRoomHost({
               <p className="text-sm font-extrabold tracking-tight text-ink-900">
                 Silent Mascot Study Room
               </p>
-              <span className="chip">+25% XP together</span>
+              <span className="chip">+25% coins together</span>
             </div>
             <p className="mt-2 text-sm leading-relaxed text-ink-500">
               {!userId
-                ? "Sign in and start a Study Pact with a friend to study side by side here — your mascots sit at one silent desk, no chat, and you both earn +25% XP when you each finish a full 25-minute session staying on this tab."
+                ? "Sign in and start a Study Pact with a friend to study side by side here — your mascots sit at one silent desk, no chat, and you both earn +25% coins when you each finish a full 25-minute session staying on this tab."
                 : pact
-                  ? "Your mascot is still loading — the desk appears here in a moment. Start the Focus Timer above when you're both ready; finish a full 25-minute session staying on this tab and you both earn +25% XP."
-                  : "Start a Study Pact with a friend below and your mascots get a silent shared desk here — no chat, just presence. When you both finish a full 25-minute Focus session staying on this tab, you both earn +25% XP (up to 4 bonuses a day). Leaving the tab loses the bonus for both; normal session XP still counts."}
+                  ? "Your mascot is still loading — the desk appears here in a moment. Start the Focus Timer above when you're both ready; finish a full 25-minute session staying on this tab and you both earn +25% coins."
+                  : "Start a Study Pact with a friend below and your mascots get a silent shared desk here — no chat, just presence. When you both finish a full 25-minute Focus session staying on this tab, you both earn +25% coins (up to 4 bonuses a day). Leaving the tab loses the bonus for both; normal session coins still counts."}
             </p>
           </section>
         )}

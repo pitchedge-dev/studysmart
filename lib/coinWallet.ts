@@ -15,6 +15,7 @@ import { getSupabase } from "./supabase";
 import {
   bankArenaCoins,
   buyPetStoreItem,
+  buyWithUnifiedCoins,
   emptyWallet,
   parseWallet,
   toggleEquip,
@@ -84,7 +85,7 @@ export async function loadWallet(
         // Keep local banked-game keys so a game banked on this
         // device is never double-banked after a server load.
         const local = loadLocalWallet(userId);
-        const merged = { ...server, bankedGameKeys: local.bankedGameKeys };
+        const merged = { ...server, bankedGameKeys: local.bankedGameKeys, studyCoinsSpent: local.studyCoinsSpent, ownedIds: [...new Set([...server.ownedIds, ...local.ownedIds])], equippedIds: [...new Set([...server.equippedIds, ...local.equippedIds])] };
         saveLocalWallet(userId, merged);
         return { state: merged, source: "server" };
       }
@@ -191,4 +192,17 @@ export async function toggleEquipPersisted(
   }
   saveLocalWallet(userId, next);
   return { state: next, source: "device" };
+}
+
+/** Wave 115 unified buy: server path only when Arena coins alone
+ *  cover it; otherwise the device ledger spends study coins too. */
+export async function buyUnifiedPersisted(userId: string, current: CoinWalletState, itemId: string, studyCoinsEarned: number): Promise<BuyOutcome> {
+  const local = buyWithUnifiedCoins(current, itemId, studyCoinsEarned);
+  if (!local.ok) return local;
+  // If no study coins were needed, prefer the server-authoritative buy.
+  if (local.state.studyCoinsSpent === current.studyCoinsSpent) {
+    return buyWithCoins(userId, current, itemId);
+  }
+  saveLocalWallet(userId, local.state);
+  return { ok: true, state: local.state, source: "device" };
 }

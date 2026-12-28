@@ -61,7 +61,22 @@ returns int language sql immutable as $$
     ('egg-blanket', 30),
     ('egg-stickers', 25),
     ('egg-nightlight', 55),
-    ('egg-nest', 95)
+    ('egg-nest', 95),
+    ('raincoat', 95),
+    ('pajamas', 110),
+    ('backpack', 130),
+    ('sunglasses', 85),
+    ('flower-crown', 75),
+    ('medal', 200),
+    ('habitat-treehouse', 300),
+    ('habitat-pool', 280),
+    ('habitat-garden', 160),
+    ('habitat-bed', 140),
+    ('toy-ball', 45),
+    ('toy-kite', 90),
+    ('toy-blocks', 70),
+    ('toy-telescope', 220),
+    ('egg-mobile', 65)
   ) as c(id, price) where c.id = p_item_id;
 $$;
 

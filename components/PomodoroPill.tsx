@@ -13,7 +13,7 @@ import { focusTimerKeyForUser } from "@/components/FocusTimer";
  * is visible. Clicking it jumps to the Study Hub, where the full
  * timer lives. When no timer is running it shows "Focus" with the
  * Tab-Lock hint: staying on the tab for a whole session earns
- * double XP (50).
+ * double coins (50).
  */
 
 type Stored = { mode?: "focus" | "break" | "long-break"; endAt?: number };
@@ -71,7 +71,7 @@ export default function PomodoroPill({
       title={
         running
           ? "Focus timer — tap to open the Study Hub timer"
-          : "Start a 25-minute focus session — stay on this tab for the whole session (Tab-Lock) and earn double XP (50 instead of 25)"
+          : "Start a 25-minute focus session — stay on this tab for the whole session (Tab-Lock) and earn double coins (50 instead of 25)"
       }
       className="hidden min-h-11 items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700 sm:inline-flex"
     >
@@ -79,7 +79,7 @@ export default function PomodoroPill({
       <span className="tabular-nums">{label}</span>
       {!running && (
         <span className="inline-flex items-center gap-0.5 rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
-          <Lock className="h-3 w-3" /> 2x XP
+          <Lock className="h-3 w-3" /> 2x coins
         </span>
       )}
     </button>

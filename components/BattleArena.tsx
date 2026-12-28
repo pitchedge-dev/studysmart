@@ -66,7 +66,6 @@ import { arenaTypePipeline, threeArenaOptions } from "@/lib/arenaTypePipelines";
 import { applyCorrect, applyWrong, buyShopItem, coinsForCorrect, freshEconomy, shopItemCost, SHOP_ITEMS, type ArenaEconomyState, type ArenaShopItemId } from "@/lib/arenaEconomy";
 import { bankCoins } from "@/lib/coinWallet";
 import ArenaRealm from "./ArenaRealm";
-import { InfinitePracticeQuickStart } from "./InfinitePractice";
 /** The 3D world (Wave 17, Job 4) loads LAZILY — dynamic import,
  *  no SSR — so the three.js bundle never joins the Arena's (or
  *  the app's) initial load. It mounts only when the Realm opens
@@ -417,7 +416,7 @@ export default function BattleArena({
   initialSetup,
   /** Change this to re-apply initialSetup. */
   initialSetupKey,
-  /** Called for every answered trivia question (drives XP + streak). */
+  /** Called for every answered trivia question (drives coins + streak). */
   onAnswer,
   /** Called with the game's missed questions when the player asks to
    *  review them — the parent sends them into the Review queue. */
@@ -671,7 +670,7 @@ export default function BattleArena({
    *  guide's real content via /api/guide-extra kind "spot-the-lie"
    *  (the same kind GuideExtras uses) — four true, one lie. The
    *  player taps the lie; a correct pick scores exactly like a
-   *  correct trivia answer (same points path, same XP). */
+   *  correct trivia answer (same points path, same coins). */
   const [lieStatements, setLieStatements] = useState<Array<{
     text: string;
     isLie: boolean;
@@ -981,9 +980,9 @@ export default function BattleArena({
   // path is somehow reached twice.
   const playIdRef = useRef(0);
   const recordedPlayRef = useRef(-1);
-  // One play-through = one bounty XP award at most (same guard shape
+  // One play-through = one bounty coins award at most (same guard shape
   // as the leaderboard record above — finishGame's steal branch can
-  // only pay the +10 XP once per game).
+  // only pay the +10 coins once per game).
   const bountyXpAwardedForRef = useRef(-1);
 
   // ---- Battle Arena multiplayer (lobbies, Ghost, Wager, Sudden
@@ -2788,15 +2787,15 @@ export default function BattleArena({
         });
         const holder = { playerIndex: topIndex, score: topScore + bonus };
         setBountyHolder(holder);
-        // Bounty Hunter XP (Wave 2): the steal's double bonus was
-        // in-game points only — no account XP. A steal by Player 1
+        // Bounty Hunter coins (Wave 2): the steal's double bonus was
+        // in-game points only — no account coins. A steal by Player 1
         // (the signed-in account holder) now also awards ONE
-        // correct-answer equivalent of real XP (+10) through the
+        // correct-answer equivalent of real coins (+10) through the
         // same onAnswer/recordQuestion path every correct answer
         // already uses — exactly once per steal (play-id guard),
         // and only for Player 1: a steal by another local player
         // is their win, not the account holder's. The +100 in-game
-        // points stay: in-game score and account XP are separate
+        // points stay: in-game score and account coins are separate
         // currencies counted separately, and the +100 is the bounty
         // mechanic itself (the stored target is topScore + 100).
         const steal = bountyStealXp({
@@ -2814,7 +2813,7 @@ export default function BattleArena({
         ) {
           bountyXpAwardedForRef.current = playIdRef.current;
           onAnswer?.(true);
-          note += ` Bounty claimed: +${steal.xp} XP.`;
+          note += ` Bounty claimed: +${steal.xp} coins.`;
         }
         setBountyNote(note);
         try {
@@ -3436,7 +3435,7 @@ export default function BattleArena({
 
   /**
    * Pick the lie: the same scoring path as a correct trivia answer
-   * in pick() — onAnswer (the +10 XP path), the shared
+   * in pick() — onAnswer (the +10 coins path), the shared
    * correctAnswerAward formula (base 100, no speed bonus — no timer
    * in a lie round — streak combo, shield doubling), streak and
    * player stats, a power-up every 3-in-a-row streak. A wrong pick
@@ -3875,20 +3874,6 @@ export default function BattleArena({
               </button>
             </div>
           </div>)}
-          {/* Wave 43 Job J — Infinite Practice Endless Mode quick-start
-              (topic + Survival/Chill Zen) at the top of the Arena hub.
-              Self-contained in components/InfinitePractice.tsx; uses
-              the guide material / uploaded notes already loaded here. */}
-          {arenaScreen === "home" && arenaTab === "modes" && (<><div id="infinite-practice" /><InfinitePracticeQuickStart
-            guideTopic={guideTopic}
-            guideContent={guideContent}
-            uploadedText={arenaFiles
-              .map((f) => f.text)
-              .join("\n\n")
-              .slice(0, 12000)}
-            userId={user?.id ?? null}
-            ageTier={arenaAgeTier}
-          /></>)}
           {/* Wave 26 Job B — Your saved games: every arena game
               the account built is saved automatically, and this
               list opens one back into the Arena (a saved game's Q1
@@ -5197,7 +5182,7 @@ export default function BattleArena({
           )}
 
           {/* 60-Second Blitz (Batch 3, item 2): the same game questions,
-              rapid-fire — 60 seconds, +3s per 5-in-a-row streak. XP is
+              rapid-fire — 60 seconds, +3s per 5-in-a-row streak. coins are
               recorded per correct answer through onAnswer (the standard
               +10), and the round counts as a played game. */}
           {playMode === "blitz" && game && (
@@ -5220,7 +5205,7 @@ export default function BattleArena({
           {/* Spot the Lie (Wave 2): five statements from the guide's
               real content — four true, one lie the guide itself
               contradicts. Tap the lie. A correct pick scores exactly
-              like a correct trivia answer (same points, same +10 XP);
+              like a correct trivia answer (same points, same +10 coins);
               a wrong pick is a miss like any wrong answer (streak
               reset, a life lost). Played on this device — players
               take turns on the one screen, same as trivia, so it
@@ -5251,7 +5236,7 @@ export default function BattleArena({
                 lie the guide itself contradicts. Find it. A correct
                 pick scores like a correct trivia answer (
                 {SPOT_THE_LIE_BASE_POINTS} base points, streak bonus, +10
-                XP). Played on this device — players take turns, same
+                coins). Played on this device — players take turns, same
                 as trivia.
               </p>
               {lieStatements === null && !lieLoading && (
@@ -5313,7 +5298,7 @@ export default function BattleArena({
                     <div className="space-y-2 rounded-xl bg-ink-50 px-3 py-2">
                       <p className="text-sm font-bold text-ink-900">
                         {lieStatements[lieGuess]?.isLie
-                          ? `Correct — that was the lie! +${lastAward?.total ?? SPOT_THE_LIE_BASE_POINTS} pts (+10 XP).`
+                          ? `Correct — that was the lie! +${lastAward?.total ?? SPOT_THE_LIE_BASE_POINTS} pts (+10 coins).`
                           : "Wrong pick — the lie is marked in red above."}
                       </p>
                       {lives <= 0 ? (

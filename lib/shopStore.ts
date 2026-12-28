@@ -1,7 +1,7 @@
 /**
- * XP Shop store (Batch 3, items 1 + 17) — client localStorage only.
+ * coins Shop store (Batch 3, items 1 + 17) — client localStorage only.
  *
- * Earned XP only, never real money. The shop keeps its own ledger
+ * Earned coins only, never real money. The shop keeps its own ledger
  * of what the student has SPENT (accessories, themes, banners,
  * streak shields), so the effective balance is `xp - spentXp` and a
  * purchase can never push the balance below zero. The mascot and the
@@ -11,7 +11,7 @@
  * Wave 35 Job D — the ledger is PER ACCOUNT. It used to live under
  * one device-wide key, so the signed-out home and every other
  * account on the browser showed the last account's accessories,
- * equipped item, spent XP and shields. Now:
+ * equipped item, spent coins and shields. Now:
  *   - signed-in: `studysmart-shop:v1:<userId>` (same pattern as
  *     lib/activity.ts / lib/petEggStore.ts);
  *   - guest (no userId): the empty default, and saves are no-ops —
@@ -21,7 +21,7 @@
  *     handing it to whoever signs in next is exactly the leak.
  *     (An owner's accessories already live on their egg —
  *     accessoryIds, adopted at egg creation — so the mascot keeps
- *     wearing them; only the spent-XP ledger restarts, which can
+ *     wearing them; only the spent-coins ledger restarts, which can
  *     only ever refund, never charge.)
  */
 
@@ -80,7 +80,7 @@ function saveShop(state: ShopState, userId?: string | null): void {
   }
 }
 
-/** Buy an item with earned XP. Returns the new state, or null when unaffordable / already owned. */
+/** Buy an item with earned coins. Returns the new state, or null when unaffordable / already owned. */
 export function buyItem(
   state: ShopState,
   itemId: string,
@@ -107,7 +107,7 @@ export function equipItem(
   return next;
 }
 
-/** Spend XP without buying an item (e.g. a Streak Shield, whose count
+/** Spend coins without buying an item (e.g. a Streak Shield, whose count
  *  now lives on the egg — see lib/petEgg.ts). Returns the new state,
  *  or null when unaffordable. */
 export function spendXp(
@@ -123,7 +123,7 @@ export function spendXp(
   return next;
 }
 
-/** Buy one Streak Shield (50 XP). Returns the new state, or null when unaffordable. */
+/** Buy one Streak Shield (50 coins). Returns the new state, or null when unaffordable. */
 export function buyShield(
   state: ShopState,
   totalXp: number,

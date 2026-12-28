@@ -1,8 +1,8 @@
 /**
- * Streaks + XP + daily goal (Duolingo pattern, honest version).
+ * Streaks + coins + daily goal (Duolingo pattern, honest version).
  *
  * Every number here comes from the user's REAL activity only — a new user
- * sees 0 everywhere. XP is awarded only for correct answers, completed
+ * sees 0 everywhere. coins are awarded only for correct answers, completed
  * sections, and mastered concepts — never for clicks, page views, or
  * generating a guide. A "study day" (which builds the streak) is a day
  * with at least one answered question, one completed section, or one
@@ -31,7 +31,7 @@ export const XP_PER_MASTERY = 25;
 /** A completed 25-minute focus session (Pomodoro pattern). */
 export const XP_PER_FOCUS_SESSION = 25;
 /** A focus session finished without leaving the tab (Tab-Lock):
- *  double XP — 50 instead of 25. The session still counts once. */
+ *  double coins — 50 instead of 25. The session still counts once. */
 export const XP_PER_FOCUS_SESSION_TAB_LOCKED = 50;
 export const STREAK_MILESTONES = [3, 7, 14, 30];
 
@@ -78,7 +78,7 @@ export type ActivityState = {
 /**
  * Storage keys are scoped per user: signed-out play uses the legacy
  * key, and every signed-in account gets its own key. A brand-new
- * account therefore starts at 0 streak / 0 XP instead of inheriting
+ * account therefore starts at 0 streak / 0 coins instead of inheriting
  * the previous account's counters from this device — that leak was
  * the old behaviour, one shared key for everybody.
  *
@@ -99,7 +99,7 @@ const LEGACY_STORAGE_KEY = "studysmart-activity:v1";
  * signed-out session earned, including activity from before
  * per-user keys existed, so after a sign-out the next viewer is
  * an unknown guest and the signed-out home must read neutral
- * (0 XP, no streak, checklist unchecked) rather than the previous
+ * (0 coins, no streak, checklist unchecked) rather than the previous
  * account's numbers. Signed-in activity lives under the per-user
  * key and is untouched by this.
  */
@@ -209,7 +209,7 @@ export function totalTabLockedSessions(days: Record<string, ActivityDay>): numbe
 /** Pure day-mutation for one finished focus session — exported for
  *  tests (the hook itself is not unit-testable without a renderer).
  *  focusSessions increments once either way; tabLockedSessions
- *  increments only when the session stayed on the tab; XP is +50
+ *  increments only when the session stayed on the tab; coins are +50
  *  locked / +25 unlocked. */
 export function applyFocusSession(day: ActivityDay, tabLocked: boolean): ActivityDay {
   return {
@@ -222,17 +222,17 @@ export function applyFocusSession(day: ActivityDay, tabLocked: boolean): Activit
 
 /**
  * Pure day-mutation for one banked Infinite Practice Endless run
- * (Wave 43 Job J) — exported for tests. The run's whole XP pool
+ * (Wave 43 Job J) — exported for tests. The run's whole coins pool
  * (base + streak multipliers + booster + boss bonus + drops, computed
- * by lib/infinitePractice.ts) lands in the day's real XP in ONE
+ * by lib/infinitePractice.ts) lands in the day's real coins in ONE
  * credit at Cash Out / hearts-out; questions answered/correct and
  * the arena-game count land with it, so daily goal, streak, and
  * Achievements all see the run exactly once. Callers must go through
  * the once-only bankRun gate in lib/infinitePractice.ts — this
  * function itself just applies the numbers it is given.
  */
-/** Pure day-mutation for a verified bonus-XP award (Wave 43 Job N
- *  mascot study room +25%): XP only, no session/question counts —
+/** Pure day-mutation for a verified bonus-coins award (Wave 43 Job N
+ *  mascot study room +25%): coins only, no session/question counts —
  *  the underlying focus session was already recorded. Callers must
  *  only call this after the award ledger insert succeeds
  *  (migration 0070), never optimistically. */
@@ -339,7 +339,7 @@ export function recordActivityNow(
   try {
     // Scoped to the signed-in user (or the shared signed-out key) —
     // a question answered on one account must never land in another
-    // account's streak/XP.
+    // account's streak/coins.
     const storageKey = storageKeyFor(opts?.userId ?? null);
     const state = loadLocal(storageKey);
     const key = todayKey();
@@ -366,7 +366,7 @@ export function recordActivityNow(
 }
 
 /**
- * Bank one finished Infinite Practice Endless run into the real XP
+ * Bank one finished Infinite Practice Endless run into the real coins
  * system (Wave 43 Job J): loads the stored state for this user,
  * applies applyEndlessBank to today, saves, and best-effort syncs to
  * Supabase study_activity — the same path recordActivityNow uses, so
@@ -406,7 +406,7 @@ export type ActivityApi = {
    * header and Achievements show "…" instead of 0: the Home header
    * and Achievements read the same activity object, so they can only
    * disagree when one is observed before the async merge lands and
-   * the other after (the live "0 XP" vs "2,000 XP" disagreement).
+   * the other after (the live "0 coins" vs "2,000 coins" disagreement).
    * A slow or offline Supabase never blocks the UI — the timeout
    * settles it on local state, which is the source of truth then.
    */
@@ -444,9 +444,9 @@ export type ActivityApi = {
   /** Mark one finished Battle Arena game won at >= 70% accuracy (the
    *  app's own win line — see BattleArena's win fanfare / confetti). */
   recordArenaWin: () => void;
-  /** A completed 25-minute focus session (+25 XP, counts as a study day). */
+  /** A completed 25-minute focus session (+25 coins, counts as a study day). */
   recordFocusSession: (tabLocked?: boolean) => void;
-  /** Credit verified bonus XP (mascot study room). Only after the
+  /** Credit verified bonus coins (mascot study room). Only after the
    *  durable award insert succeeds — see applyBonusXp. */
   recordBonusXp: (bonusXp: number) => void;
   saveLastGuide: (guide: LastGuide) => void;
@@ -478,8 +478,8 @@ export function useActivity(userId: string | null): ActivityApi {
 
   // Load local state on mount AND whenever the signed-in user changes
   // (sign-in, sign-out, account switch): each account sees only its
-  // own days, streak, XP, and "continue where you left off" entry. A
-  // brand-new account loads an empty state — 0 streak, 0 XP.
+  // own days, streak, coins, and "continue where you left off" entry. A
+  // brand-new account loads an empty state — 0 streak, 0 coins.
   useEffect(() => {
     setState(loadLocal(keyRef.current));
     setLoaded(true);
@@ -490,8 +490,8 @@ export function useActivity(userId: string | null): ActivityApi {
     // Every (re)load starts unsettled until the remote merge is
     // attempted — otherwise the header and Achievements show
     // local-only zeros as if they were the user's real totals, then
-    // jump when the server days land (that was the live "0 XP" on
-    // Home vs "2,000 XP" on Achievements disagreement: same activity
+    // jump when the server days land (that was the live "0 coins" on
+    // Home vs "2,000 coins" on Achievements disagreement: same activity
     // object, observed before vs after the async merge).
     setRemoteReady(false);
     if (!userId || !loaded) {
@@ -660,12 +660,12 @@ export function useActivity(userId: string | null): ActivityApi {
     });
   }, []);
 
-  /** A completed 25-minute focus session: +25 XP, counts as a study day.
+  /** A completed 25-minute focus session: +25 coins, counts as a study day.
    *  focusSessions + tabLockedSessions are local-only (see ActivityDay)
    *  — the Supabase sync only sends the table's own columns, so it
    *  never breaks. Tab-Lock: when the student stayed on this tab for
    *  the whole session (no tab switch, measured by the FocusTimer),
-   *  the session is worth double XP (+50) AND counts toward the
+   *  the session is worth double coins (+50) AND counts toward the
    *  Tab-Lock streak — it still counts as one focus session. */
   const recordFocusSession = useCallback((tabLocked = false) => {
     mutate((day) => applyFocusSession(day, tabLocked));

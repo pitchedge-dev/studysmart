@@ -9,11 +9,13 @@ import {
   parseWallet,
   petStoreItem,
   toggleEquip,
+  buyWithUnifiedCoins,
+  unifiedCoinBalance,
 } from "./petStore";
 
 // Catalog: unique ids, all four categories, sane coin prices.
 assert.strictEqual(new Set(PET_STORE_ITEMS.map((i) => i.id)).size, PET_STORE_ITEMS.length);
-for (const cat of ["clothing", "accessory", "habitat", "egg"]) {
+for (const cat of ["clothing", "accessory", "habitat", "toys", "egg"]) {
   assert.ok(PET_STORE_ITEMS.some((i) => i.category === cat), `category ${cat}`);
 }
 for (const i of PET_STORE_ITEMS) assert.ok(i.coinPrice > 0 && i.coinPrice <= 300, i.id);
@@ -76,3 +78,19 @@ assert.deepStrictEqual(parseWallet("not json"), emptyWallet());
 assert.deepStrictEqual(parseWallet(null), emptyWallet());
 
 console.log("petStore.test.ts: all assertions passed");
+
+// Wave 115: coins = XP — one balance (Arena + study coins).
+{
+  const w = { ...emptyWallet(), balance: 30 };
+  assert.strictEqual(unifiedCoinBalance(w, 650), 680);
+  const bought = buyWithUnifiedCoins(w, "cap", 650); // 40 coins: 30 arena + 10 study
+  assert.ok(bought.ok);
+  if (bought.ok) {
+    assert.strictEqual(bought.state.balance, 0);
+    assert.strictEqual(bought.state.studyCoinsSpent, 10);
+    assert.strictEqual(unifiedCoinBalance(bought.state, 650), 640);
+    assert.ok(bought.state.equippedIds.includes("cap"));
+  }
+  const poor = buyWithUnifiedCoins(emptyWallet(), "crown", 100);
+  assert.ok(!poor.ok && poor.reason === "insufficient" && poor.shortBy === 200);
+}

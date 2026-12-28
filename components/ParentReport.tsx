@@ -9,7 +9,7 @@ import { totalXp, computeStreak } from "@/lib/activity";
  * Parent-Teacher 1-click report card (Batch 3, item 24).
  *
  * One click builds a printable report card from the student's real
- * activity days: XP, streak, questions answered/correct, focus
+ * activity days: coins, streak, questions answered/correct, focus
  * sessions, guides generated. No grades are invented — a field with
  * no data shows "—". Print opens the browser print dialog; the
  * report is the card itself, so what the parent sees is exactly
@@ -64,7 +64,7 @@ export default function ParentReport({
         </p>
         <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
           <div className="rounded-xl bg-ink-50 p-3">
-            <dt className="text-xs font-bold text-ink-400">XP earned</dt>
+            <dt className="text-xs font-bold text-ink-400">coins earned</dt>
             <dd className="text-lg font-extrabold text-ink-900">{xp.toLocaleString()}</dd>
           </div>
           <div className="rounded-xl bg-ink-50 p-3">
@@ -98,7 +98,7 @@ export default function ParentReport({
             <dd className="text-lg font-extrabold text-ink-900">{arenaWins}</dd>
           </div>
           <div className="rounded-xl bg-ink-50 p-3">
-            <dt className="text-xs font-bold text-ink-400">Total XP (all time)</dt>
+            <dt className="text-xs font-bold text-ink-400">Total coins (all time)</dt>
             <dd className="text-lg font-extrabold text-ink-900">{totalXp(Object.fromEntries(days.map((d) => [d.date, d]))).toLocaleString()}</dd>
           </div>
         </dl>

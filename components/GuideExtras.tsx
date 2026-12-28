@@ -854,7 +854,7 @@ export default function GuideExtras({
               >
                 {hintState.level === 0 ? "Reveal Hint 1" : hintState.exhausted ? "All hints revealed — finish it yourself" : `Reveal Hint ${hintState.level + 1}`}
               </button>
-              <p className="text-xs text-ink-500">Solving unaided earns full XP; each hint used lowers it — hints are help, not a shortcut.</p>
+              <p className="text-xs text-ink-500">Solving unaided earns full coins; each hint used lowers it — hints are help, not a shortcut.</p>
             </div>
           )}
         </Section>

@@ -134,7 +134,7 @@ export default function ClassLeaderboardPanel({ userId }: { userId: string }) {
         <Trophy className="h-5 w-5 text-amber-500" aria-hidden /> Class leaderboard
       </h3>
       <p className="mt-2 text-sm leading-relaxed text-ink-500">
-        This week&apos;s XP in your class, squad or school — only students
+        This week&apos;s coins in your class, squad or school — only students
         who choose to join appear, shown as first name + last initial.
         Resets every Monday. Off unless you turn it on.
       </p>
@@ -155,7 +155,7 @@ export default function ClassLeaderboardPanel({ userId }: { userId: string }) {
               {state.optedIn ? "You're on the board" : "Join the leaderboard"}
               <span className="block text-xs font-medium text-ink-500">
                 {state.optedIn
-                  ? "Classmates who joined can see your first name + last initial and this week's XP."
+                  ? "Classmates who joined can see your first name + last initial and this week's coins."
                   : "Nobody can see you until you turn this on."}
               </span>
             </span>
@@ -248,14 +248,14 @@ export default function ClassLeaderboardPanel({ userId }: { userId: string }) {
                         {r.studyDays}d
                       </span>
                       <span className="shrink-0 text-sm font-extrabold text-ink-900">
-                        {r.xp} XP
+                        {r.xp} coins
                       </span>
                     </li>
                   ))}
                 </ol>
               )}
               <p className="mt-3 text-xs text-ink-400">
-                XP, correct answers and study days from real studying this
+                coins, correct answers and study days from real studying this
                 week. Turn the switch off and you disappear instantly.
               </p>
             </>

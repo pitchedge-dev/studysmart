@@ -223,7 +223,7 @@ export default function ProgressDashboard({
           {shareError && <span className="text-xs font-medium text-red-600">{shareError}</span>}
         </div>
         <p className="mt-1.5 text-xs text-ink-400">
-          The link opens a read-only page with your XP, streak, accuracy, last 7 days, and the concepts you&apos;re still working on — as of right now. Anyone with the link can open it.
+          The link opens a read-only page with your coins, streak, accuracy, last 7 days, and the concepts you&apos;re still working on — as of right now. Anyone with the link can open it.
         </p>
       </div>
 
@@ -237,7 +237,7 @@ export default function ProgressDashboard({
           },
           {
             icon: <Zap className="h-5 w-5 text-brand-600" />,
-            label: "Total XP",
+            label: "Total coins",
             value: String(xp || totalX),
           },
           {
@@ -306,7 +306,7 @@ export default function ProgressDashboard({
                         (d.questions / maxDayQuestions) * 100
                       )}%`,
                     }}
-                    title={`${d.label}: ${d.questions} questions, ${d.xp} XP`}
+                    title={`${d.label}: ${d.questions} questions, ${d.xp} coins`}
                   />
                   <span className="text-[11px] font-semibold text-ink-400">
                     {d.label}

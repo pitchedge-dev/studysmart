@@ -3,7 +3,7 @@
  *
  * The pet is NOT controlled. No buttons, no joystick, no tap-to-walk,
  * no WASD — it is a little buddy living its own life in its home,
- * and studying (XP) is how you improve that life. It walks itself
+ * and studying (coins) is how you improve that life. It walks itself
  * between places and does things on its own: reads in the library,
  * eats, naps in the sun, explores the garden, plays, rests at home.
  */

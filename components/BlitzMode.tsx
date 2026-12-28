@@ -21,7 +21,7 @@ import {
  *  - Battle Arena: { prompt, choices, answer } — multiple choice.
  *
  * Every 5-in-a-row streak adds +3 seconds (capped at +30s). The
- * timer, score and XP come from lib/blitz.ts. Personal best is
+ * timer, score and coins come from lib/blitz.ts. Personal best is
  * stored per scope (localStorage) — a first round has no best yet,
  * and the leaderboard shows only scores the caller supplies.
  */
@@ -268,7 +268,7 @@ export default function BlitzMode({
           </p>
           <p className="mt-1 text-sm font-medium text-ink-600">
             {result.correct} correct of {result.answered} · {Math.round(result.accuracy * 100)}% accuracy · best
-            streak {result.bestStreak} · +{result.xp} XP
+            streak {result.bestStreak} · +{result.xp} coins
           </p>
           {(leaderboard ?? []).length > 0 && (
             <div className="mt-3">

@@ -31,7 +31,7 @@ type Phase = "question" | "teach" | "retry" | "feedback";
  * full-review generator (subject + topic they type) with five stage
  * nodes. Lessons are hard 1.2x open-ended questions, AI-graded; a miss
  * shows a teach card for the concept, then a retry variant re-tests it
- * a different way. Hearts, path XP, node unlocking, pet mood from the
+ * a different way. Hearts, path coins, node unlocking, pet mood from the
  * session question %. Nothing premade: every lesson is generated on
  * demand by /api/review-path.
  */
@@ -212,7 +212,7 @@ export default function ReviewPath({
           </p>
         </div>
         <div className="flex items-center gap-2 text-sm font-extrabold">
-          <span className="chip-amber"><Sparkles className="h-3.5 w-3.5" /> {progress.pathXp} path XP</span>
+          <span className="chip-amber"><Sparkles className="h-3.5 w-3.5" /> {progress.pathXp} path coins</span>
           <span className="chip"><Flame className="h-3.5 w-3.5" /> {progress.lessonsDone} lessons</span>
         </div>
       </div>
@@ -341,7 +341,7 @@ export default function ReviewPath({
             ? <Trophy className="mx-auto h-10 w-10 text-amber-500" />
             : <Heart className="mx-auto h-10 w-10 text-rose-400" />}
           <h3 className="mt-2 text-lg font-extrabold tracking-tight">
-            {lessonDone.passed ? `Lesson complete — +${lessonDone.xp} XP` : "Out of hearts"}
+            {lessonDone.passed ? `Lesson complete — +${lessonDone.xp} coins` : "Out of hearts"}
           </h3>
           <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-ink-500">
             {firstCorrect} of {questions.length} right first try. {mood.face} {mood.label}

@@ -2,10 +2,14 @@ import assert from "node:assert";
 import { HUBS, hashForScreen, isHubScreen, parseScreenHash, screenIsolationCss } from "./hubScreens";
 
 // Wave 111: every tool is owned by its proper section.
-for (const a of ["lab-simulator","mega-merge","bookmarklet","memorize-guide"])
+for (const a of ["practice-worksheet","brain-dump","panic-mode","infinite-practice","mega-merge","bookmarklet","lab-simulator"])
   assert.ok(isHubScreen("generate", a), a);
-for (const a of ["practice-worksheet","brain-dump","panic-mode","focus-timer","infinite-practice"])
-  assert.ok(isHubScreen("practice", a), a);
+// Wave 115: Memorize is a generator toggle, Focus is its own section.
+assert.equal(isHubScreen("generate", "memorize-guide"), false);
+assert.equal(isHubScreen("practice", "focus-timer"), false);
+// Lab is last in Study Guides.
+const gen = HUBS.find((h) => h.section === "generate")!;
+assert.equal(gen.screens[gen.screens.length - 1].anchor, "lab-simulator");
 for (const a of ["mascot-study-room","study-buddy"])
   assert.ok(isHubScreen("friends", a), a);
 for (const a of ["syllabus-scanner","your-path","exam-countdown","classroom"])
@@ -20,8 +24,8 @@ assert.deepEqual(parseScreenHash(hashForScreen("music","music-tuner")), {section
 assert.equal(parseScreenHash("#music/nope"), null);
 assert.equal(parseScreenHash("#friends/quests"), null);
 // Isolation CSS hides non-screen siblings, keeps tab bar.
-const css = screenIsolationCss("focus-timer");
-assert.ok(css.includes(":has(#focus-timer)"));
+const css = screenIsolationCss("brain-dump");
+assert.ok(css.includes(":has(#brain-dump)"));
 assert.ok(css.includes(".hub-screen-bar"));
 assert.equal(screenIsolationCss("x;evil"), "");
 console.log("hubScreens.test PASS");

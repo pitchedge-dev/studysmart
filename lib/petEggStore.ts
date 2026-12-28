@@ -17,7 +17,7 @@
  * are adopted onto the new egg, so a student who already bought a
  * Streak Shield does not lose it when the egg becomes the shield's
  * owner. After adoption the egg state is the only owner — the shop
- * ledger keeps only the XP spend.
+ * ledger keeps only the coins spend.
  */
 
 import { getSupabase } from "./supabase";

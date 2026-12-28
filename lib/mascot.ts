@@ -1,13 +1,13 @@
 /**
  * Evolving Mascot (Batch 3, item 1) — pure logic.
  *
- * The mascot evolves by TOTAL XP earned from real activity only
+ * The mascot evolves by TOTAL coins earned from real activity only
  * (guides, Pomodoro sessions, Brain Dumps, Music Studio scores —
  * all recorded through lib/activity.ts). A brand-new student starts
- * as an Egg at 0 XP. Accessories / themes unlock at XP thresholds
- * and are bought with earned XP only — never real money.
+ * as an Egg at 0 coins. Accessories / themes unlock at coins thresholds
+ * and are bought with earned coins only — never real money.
  *
- * Streak Shield: spend 50 XP to protect a streak through one missed
+ * Streak Shield: spend 50 coins to protect a streak through one missed
  * day. The shield is a stored count; whether a day counts as "missed"
  * is decided by the caller from real activity days.
  */
@@ -15,9 +15,9 @@
 export type MascotTier = "Egg" | "Rookie" | "Scholar" | "Sage" | "Grandmaster";
 
 export const MASCOT_TIERS: Array<{ tier: MascotTier; minXp: number; emoji: string; blurb: string }> = [
-  { tier: "Egg", minXp: 0, emoji: "🥚", blurb: "A brand-new mascot egg. Earn XP to hatch it!" },
+  { tier: "Egg", minXp: 0, emoji: "🥚", blurb: "A brand-new mascot egg. Earn coins to hatch it!" },
   { tier: "Rookie", minXp: 100, emoji: "🐣", blurb: "It hatched! A curious Rookie, ready to learn." },
-  { tier: "Scholar", minXp: 500, emoji: "🦉", blurb: "A wise Scholar — 500 XP of real studying." },
+  { tier: "Scholar", minXp: 500, emoji: "🦉", blurb: "A wise Scholar — 500 coins of real studying." },
   { tier: "Sage", minXp: 1500, emoji: "🦊", blurb: "A clever Sage. Few students ever get here." },
   { tier: "Grandmaster", minXp: 4000, emoji: "🐉", blurb: "A Grandmaster. The rarest mascot of all." },
 ];
@@ -62,7 +62,7 @@ export function canAffordAccessory(xp: number, accessoryId: string): boolean {
   return Boolean(a) && xp >= (a as MascotAccessory).xpCost;
 }
 
-/** XP cost of one Streak Shield. */
+/** coins cost of one Streak Shield. */
 export const STREAK_SHIELD_COST_XP = 50;
 
 /** True when the mascot is "sleepy": the last study day was before
@@ -77,17 +77,17 @@ export function isMascotSleepy(lastStudyDate: string | null, todayKey: string): 
   return lastStudyDate !== y;
 }
 
-/** Spend XP on a shield. Returns the new XP, or null when unaffordable. */
+/** Spend coins on a shield. Returns the new coins, or null when unaffordable. */
 export function buyStreakShield(xp: number, shieldsOwned: number): { xp: number; shieldsOwned: number } | null {
   if (xp < STREAK_SHIELD_COST_XP) return null;
   return { xp: xp - STREAK_SHIELD_COST_XP, shieldsOwned: shieldsOwned + 1 };
 }
 
 /** Which mascot story the widget is telling (Wave 35 Job D):
- *  "legacy" = no egg entity (XP tier alone), "unhatched" = the
+ *  "legacy" = no egg entity (coins tier alone), "unhatched" = the
  *  account's egg has not hatched, "hatched" = it has, "guest" =
  *  signed out (Wave 36 Job C — no account, no egg of their own, so
- *  a generic egg and no XP-tier story: the signed-out home used to
+ *  a generic egg and no coins-tier story: the signed-out home used to
  *  read "Evolved! A brand-new mascot egg." as if a pet had just
  *  evolved for a visitor who has none). */
 export type MascotPhase = "legacy" | "unhatched" | "hatched" | "guest";
@@ -100,26 +100,26 @@ export type MascotDisplay = {
 };
 
 /**
- * The ONE deterministic mascot display for a phase + XP balance
- * (Wave 35 Job D). The widget used to render the XP tier's blurb
+ * The ONE deterministic mascot display for a phase + coins balance
+ * (Wave 35 Job D). The widget used to render the coins tier's blurb
  * next to the egg's streak-based state, and the two contradicted
- * each other: a hatched pet under 100 XP read "A brand-new mascot
- * egg. Earn XP to hatch it!" above "Hatched … after a 1-day
- * streak", while an unhatched egg over 100 XP read "It hatched!"
- * above "study one day to hatch it" — alternating as XP and egg
+ * each other: a hatched pet under 100 coins read "A brand-new mascot
+ * egg. Earn coins to hatch it!" above "Hatched … after a 1-day
+ * streak", while an unhatched egg over 100 coins read "It hatched!"
+ * above "study one day to hatch it" — alternating as coins and egg
  * state loaded. Hatching is streak-based (1-day streak, Wave 34),
- * never XP-based, so:
+ * never coins-based, so:
  *   - unhatched: always the Egg tier/emoji and the streak
- *     instruction, whatever the XP balance; no XP-to-next-tier
- *     line (XP does not hatch the egg);
+ *     instruction, whatever the coins balance; no coins-to-next-tier
+ *     line (coins does not hatch the egg);
  *   - hatched: at least Rookie (never the egg again), blurb from
- *     the XP tier once past Rookie;
- *   - legacy (no egg): the XP tier exactly as before.
+ *     the coins tier once past Rookie;
+ *   - legacy (no egg): the coins tier exactly as before.
  */
 export function mascotDisplay(xp: number, phase: MascotPhase): MascotDisplay {
   const balance = Math.max(0, Math.floor(xp));
   if (phase === "guest") {
-    // Signed out: a generic egg, whatever XP the device happens to
+    // Signed out: a generic egg, whatever coins the device happens to
     // carry — the visitor has no mascot yet and nothing has evolved.
     return {
       tier: MASCOT_TIERS[0],

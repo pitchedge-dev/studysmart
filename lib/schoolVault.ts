@@ -20,10 +20,10 @@
  *     Sharing to the Vault does NOT publish to public Browse, and
  *     publishing does NOT share to the Vault.
  *
- * "Top students": DROPPED as a label. Real XP lives in
+ * "Top students": DROPPED as a label. Real coins lives in
  * study_activity, whose RLS lets only the owner (and same-school
  * staff, migration 0016) read it — a student viewer cannot verify
- * another student's XP, and ranking minors by XP in a school feed
+ * another student's coins, and ranking minors by coins in a school feed
  * is not a signal worth inventing a threshold for. Cards carry a
  * creator badge only (Teacher / Student / School admin / Tech
  * department), snapshotted server-side from the sharer's APPROVED

@@ -10,7 +10,7 @@ import { advanceWinner, buildBracket, pendingMatches, type Bracket } from "@/lib
 
 /**
  * Weekend Academic Cup (Batch 4, B3) — Friday 00:00 → Sunday 23:59.
- * Students' wins and points count toward their school's total XP.
+ * Students' wins and points count toward their school's total coins.
  * The leaderboard reads the real schools table; every school with no
  * cup points yet honestly shows zero — totals are never invented.
  * A school only counts points once migration 0018's school_id column

@@ -441,8 +441,8 @@ export function ArenaJoinCard({
         Got a code from your host? Type it or scan the QR — you are in
         the lobby in seconds, even mid-game.
       </p>
-      <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="min-w-44 flex-1">
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="block min-w-0">
           <span className="text-xs font-bold uppercase tracking-wide text-ink-400">
             Enter Battle Code
           </span>
@@ -458,7 +458,7 @@ export function ArenaJoinCard({
             autoComplete="off"
           />
         </label>
-        <label className="min-w-36 flex-1">
+        <label className="block min-w-0">
           <span className="text-xs font-bold uppercase tracking-wide text-ink-400">
             Nickname
           </span>
@@ -475,14 +475,14 @@ export function ArenaJoinCard({
           type="button"
           onClick={() => submit()}
           disabled={!parsed}
-          className="btn-primary disabled:opacity-50"
+          className="btn-primary min-h-12 justify-center disabled:opacity-50"
         >
           <Play className="h-4 w-4" /> Join battle
         </button>
         <button
           type="button"
           onClick={() => setScanning(true)}
-          className="btn-secondary"
+          className="btn-secondary min-h-12 justify-center"
         >
           <ScanLine className="h-4 w-4" /> Scan QR
         </button>

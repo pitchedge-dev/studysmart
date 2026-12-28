@@ -95,7 +95,7 @@ export default function ParentWeeklyReport({
     ["Guides made", String(r.guidesMade)],
     ["Arena games", String(r.arenaGames)],
     ["Arena wins", String(r.arenaWins)],
-    ["XP earned", String(r.xp)],
+    ["coins earned", String(r.xp)],
   ];
 
   return (

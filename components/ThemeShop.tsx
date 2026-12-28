@@ -6,13 +6,13 @@ import { MASCOT_ACCESSORIES } from "@/lib/mascot";
 import { buyItem, effectiveXp, equipItem, loadShop, type ShopState } from "@/lib/shopStore";
 
 /**
- * XP Theme & Soundpack Shop (Batch 3, item 17).
+ * coins Theme & Soundpack Shop (Batch 3, item 17).
  *
- * Earned XP only — no real money, ever. Retro arcade themes, dark
+ * Earned coins only — no real money, ever. Retro arcade themes, dark
  * neon boards, Battle Arena entrance banners and mascot outfits,
- * bought with XP the student actually earned. Shares one ledger
+ * bought with coins the student actually earned. Shares one ledger
  * with the Mascot widget (lib/shopStore.ts), so spending shows up in
- * both places. A student with 0 XP sees everything locked, honestly.
+ * both places. A student with 0 coins sees everything locked, honestly.
  */
 export default function ThemeShop({
   xp,
@@ -33,10 +33,10 @@ export default function ThemeShop({
   return (
     <div className="card p-4 sm:p-5">
       <p className="flex items-center gap-2 text-base font-extrabold tracking-tight text-ink-900">
-        <ShoppingBag className="h-5 w-5 text-brand-600" /> XP Shop — themes, banners &amp; outfits
+        <ShoppingBag className="h-5 w-5 text-brand-600" /> coins Shop — themes, banners &amp; outfits
       </p>
       <p className="mt-1 text-sm font-medium text-ink-500">
-        Balance: <span className="font-extrabold text-ink-900">{balance.toLocaleString()} XP</span> (earned only —
+        Balance: <span className="font-extrabold text-ink-900">{balance.toLocaleString()} coins</span> (earned only —
         no real money). Equipped items show on your mascot and Battle Arena entrance.
       </p>
       {note && <p className="mt-2 text-xs font-medium text-ink-500">{note}</p>}
@@ -49,7 +49,7 @@ export default function ThemeShop({
               <p className="text-2xl" aria-hidden>{a.emoji}</p>
               <p className="mt-1 text-xs font-bold text-ink-900">{a.name}</p>
               <p className="text-[11px] font-medium capitalize text-ink-400">
-                {a.kind} · {a.xpCost} XP
+                {a.kind} · {a.xpCost} coins
               </p>
               {owned ? (
                 <button
@@ -74,9 +74,9 @@ export default function ThemeShop({
                     const next = buyItem(shop, a.id, a.xpCost, xp, userId);
                     if (next) {
                       setShop(next);
-                      setNote(`${a.name} unlocked with XP!`);
+                      setNote(`${a.name} unlocked with coins!`);
                     } else {
-                      setNote("Not enough XP yet — keep studying to earn it.");
+                      setNote("Not enough coins yet — keep studying to earn it.");
                     }
                   }}
                   className="mt-2 rounded-full bg-ink-900 px-3 py-1 text-[11px] font-bold text-white disabled:opacity-40"

@@ -93,7 +93,7 @@ export default function Achievements({
   onSignIn?: () => void;
   /** False while the server days are still merging in — the stat
    *  cards show "…" instead of local-only zeros, so the page never
-   *  claims 0 XP / 0 focus time for an account whose real totals
+   *  claims 0 coins / 0 focus time for an account whose real totals
    *  have not arrived yet (see `ready` in lib/activity.ts). */
   statsReady?: boolean;
 }) {
@@ -183,7 +183,7 @@ export default function Achievements({
         </div>
         <div className="card p-4">
           <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-400">
-            <Zap className="h-3.5 w-3.5 text-accent-500" /> XP
+            <Zap className="h-3.5 w-3.5 text-accent-500" /> coins
           </p>
           <p className="mt-1 text-2xl font-extrabold text-ink-900">
             {statsReady ? stats.xp.toLocaleString() : "…"}

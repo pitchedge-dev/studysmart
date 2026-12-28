@@ -1100,12 +1100,12 @@ export function classifyGameError(err: unknown): GameErrorKind {
 }
 
 // ---------------------------------------------------------------------------
-// Spot the Lie Arena round + Bounty Hunter XP (Wave 2).
+// Spot the Lie Arena round + Bounty Hunter coins (Wave 2).
 //
 // Spot the Lie existed only as a guide extra (GuideExtras, kind
 // "spot-the-lie" on /api/guide-extra); Battle Arena had no round
 // type for it. And the Bounty Hunter steal's double bonus was
-// in-game points only — no account XP. Both are fixed here, in pure
+// in-game points only — no account coins. Both are fixed here, in pure
 // helpers the component reuses, so the node tests can prove them.
 // ---------------------------------------------------------------------------
 
@@ -1263,30 +1263,30 @@ export function correctAnswerAward(input: {
 }
 
 // ---------------------------------------------------------------------------
-// Bounty Hunter XP.
+// Bounty Hunter coins.
 //
 // The bounty steal's double bonus (+100) was in-game points only:
 // finishGame added it to the on-screen score and the stored holder
-// target, and nothing ever reached account XP. The steal now also
-// awards ONE correct-answer equivalent of real XP — +10, the same
+// target, and nothing ever reached account coins. The steal now also
+// awards ONE correct-answer equivalent of real coins — +10, the same
 // XP_PER_CORRECT in lib/activity.ts that every correct answer earns
 // through the onAnswer/recordQuestion path — exactly once per steal,
 // and only when Player 1 (the signed-in account holder) is the one
 // who steals it. A steal by another local player is their win, not
-// the account holder's, so it earns no account XP.
+// the account holder's, so it earns no account coins.
 //
 // The +100 in-game points STAY: in-game score (the leaderboard) and
-// account XP are separate currencies the code already counts
+// account coins are separate currencies the code already counts
 // separately, so keeping both is not double-counting the same
 // reward — and the +100 is the bounty mechanic itself (the stored
 // holder target is topScore + 100, the score the next round must
 // beat). Removing it would remove the bounty.
 // ---------------------------------------------------------------------------
 
-/** Real account XP for a bounty steal: one correct-answer equivalent. */
+/** Real account coins for a bounty steal: one correct-answer equivalent. */
 export const BOUNTY_STEAL_XP = 10;
 
-/** Inputs to the bounty-steal XP decision (mirrors finishGame's guards). */
+/** Inputs to the bounty-steal coins decision (mirrors finishGame's guards). */
 export type BountyStealInput = {
   bountyMode: boolean;
   playerCount: number;
@@ -1299,10 +1299,10 @@ export type BountyStealInput = {
 };
 
 /**
- * Whether a bounty steal awards real account XP, and how much.
+ * Whether a bounty steal awards real account coins, and how much.
  * Awards only on a STEAL (a holder exists and the top score beats
  * theirs — taking an unclaimed bounty earns no bonus, in-game or
- * XP) and only to Player 1. After a steal the stored holder score
+ * coins) and only to Player 1. After a steal the stored holder score
  * rises to topScore + 100, so the same finish can never award
  * twice: a repeat check with the same topScore finds the holder
  * unbeaten and returns award: false.

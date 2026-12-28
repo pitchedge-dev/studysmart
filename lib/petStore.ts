@@ -1,7 +1,7 @@
 /**
  * Wave 83 — ONE egg/pet store, ONE coin balance.
  *
- * Before this wave there were two disconnected shops spending XP
+ * Before this wave there were two disconnected shops spending coins
  * (MascotWidget accessories + ThemeShop, lib/mascot.ts) and a third
  * in the habitat (lib/petHabitat.ts PET_ACCESSORIES, duplicate ids
  * cap/glasses/crown at different prices), while Arena Coins
@@ -20,7 +20,7 @@
  * what a purchase costs.
  */
 
-export type PetStoreCategory = "clothing" | "accessory" | "habitat" | "egg";
+export type PetStoreCategory = "clothing" | "accessory" | "habitat" | "toys" | "egg";
 
 export type PetStoreItem = {
   id: string;
@@ -36,7 +36,8 @@ export type PetStoreItem = {
 export const PET_STORE_CATEGORIES: Array<{ id: PetStoreCategory; label: string }> = [
   { id: "clothing", label: "Clothing" },
   { id: "accessory", label: "Accessories" },
-  { id: "habitat", label: "Habitat" },
+  { id: "habitat", label: "Home & Habitat" },
+  { id: "toys", label: "Toys & Play" },
   { id: "egg", label: "Egg" },
 ];
 
@@ -68,6 +69,22 @@ export const PET_STORE_ITEMS: readonly PetStoreItem[] = [
   { id: "egg-stickers", name: "Egg Stickers", emoji: "⭐", category: "egg", coinPrice: 25, blurb: "Star stickers for the shell.", wearable: false },
   { id: "egg-nightlight", name: "Egg Nightlight", emoji: "🌙", category: "egg", coinPrice: 55, blurb: "A soft glow while your egg sleeps.", wearable: false },
   { id: "egg-nest", name: "Deluxe Nest", emoji: "🪺", category: "egg", coinPrice: 95, blurb: "The comfiest nest an egg could want.", wearable: false },
+  // Wave 115 — deeper shop
+  { id: "raincoat", name: "Raincoat", emoji: "🧥", category: "clothing", coinPrice: 95, blurb: "For puddle-day walks.", wearable: true },
+  { id: "pajamas", name: "Star Pajamas", emoji: "🌟", category: "clothing", coinPrice: 110, blurb: "Ready for story time.", wearable: true },
+  { id: "backpack", name: "School Backpack", emoji: "🎒", category: "clothing", coinPrice: 130, blurb: "Carries tiny books.", wearable: true },
+  { id: "sunglasses", name: "Cool Sunglasses", emoji: "🕶️", category: "accessory", coinPrice: 85, blurb: "Too cool for homework. Almost.", wearable: true },
+  { id: "flower-crown", name: "Flower Crown", emoji: "🌸", category: "accessory", coinPrice: 75, blurb: "Fresh from the garden.", wearable: true },
+  { id: "medal", name: "Gold Medal", emoji: "🏅", category: "accessory", coinPrice: 200, blurb: "For a true champion.", wearable: true },
+  { id: "habitat-treehouse", name: "Treehouse Corner", emoji: "🌳", category: "habitat", coinPrice: 300, blurb: "A lookout over the whole home.", wearable: false },
+  { id: "habitat-pool", name: "Splash Pool", emoji: "🏖️", category: "habitat", coinPrice: 280, blurb: "Cooling off after studying.", wearable: false },
+  { id: "habitat-garden", name: "Flower Garden", emoji: "🌻", category: "habitat", coinPrice: 160, blurb: "Sunflowers taller than your pet.", wearable: false },
+  { id: "habitat-bed", name: "Cloud Bed", emoji: "☁️", category: "habitat", coinPrice: 140, blurb: "The softest nap spot at home.", wearable: false },
+  { id: "toy-ball", name: "Bouncy Ball", emoji: "⚽", category: "toys", coinPrice: 45, blurb: "Chases it around the meadow.", wearable: false },
+  { id: "toy-kite", name: "Rainbow Kite", emoji: "🪁", category: "toys", coinPrice: 90, blurb: "Flies it on windy days.", wearable: false },
+  { id: "toy-blocks", name: "Building Blocks", emoji: "🧱", category: "toys", coinPrice: 70, blurb: "Builds towers, knocks them down.", wearable: false },
+  { id: "toy-telescope", name: "Telescope", emoji: "🔭", category: "toys", coinPrice: 220, blurb: "Stargazing from the library roof.", wearable: false },
+  { id: "egg-mobile", name: "Star Mobile", emoji: "💫", category: "egg", coinPrice: 65, blurb: "Spins slowly above the nest.", wearable: false },
 ] as const;
 
 export function petStoreItem(id: string): PetStoreItem | null {
@@ -84,10 +101,14 @@ export type CoinWalletState = {
   /** Idempotency keys of Arena games already banked (local guard;
    *  the server has its own unique key). */
   bankedGameKeys: string[];
+  /** Wave 115: coins = coins. Studying earns coins (activity total);
+   *  this tracks how many of those study coins the shop has spent,
+   *  so Arena-banked coins and study coins are ONE balance. */
+  studyCoinsSpent: number;
 };
 
 export function emptyWallet(): CoinWalletState {
-  return { balance: 0, ownedIds: [], equippedIds: [], bankedGameKeys: [] };
+  return { balance: 0, ownedIds: [], equippedIds: [], bankedGameKeys: [], studyCoinsSpent: 0 };
 }
 
 export function parseWallet(raw: string | null): CoinWalletState {
@@ -104,6 +125,7 @@ export function parseWallet(raw: string | null): CoinWalletState {
       bankedGameKeys: Array.isArray(p.bankedGameKeys)
         ? p.bankedGameKeys.filter((x): x is string => typeof x === "string").slice(-50)
         : [],
+      studyCoinsSpent: typeof p.studyCoinsSpent === "number" && Number.isFinite(p.studyCoinsSpent) ? Math.max(0, Math.floor(p.studyCoinsSpent)) : 0,
     };
   } catch {
     return emptyWallet();
@@ -165,4 +187,25 @@ export function toggleEquip(state: CoinWalletState, itemId: string): CoinWalletS
 /** Equipped wearables — what the 3D habitat draws on the pet. */
 export function equippedWearableIds(state: CoinWalletState): string[] {
   return state.equippedIds.filter((id) => petStoreItem(id)?.wearable);
+}
+
+/** ONE balance: Arena-banked coins + unspent study coins. */
+export function unifiedCoinBalance(state: CoinWalletState, studyCoinsEarned: number): number {
+  return state.balance + Math.max(0, Math.floor(studyCoinsEarned) - state.studyCoinsSpent);
+}
+
+/** Buy from the unified balance: Arena coins first, then study
+ *  coins. Pure; auto-equips; never negative. */
+export function buyWithUnifiedCoins(state: CoinWalletState, itemId: string, studyCoinsEarned: number): BuyResult {
+  const item = petStoreItem(itemId);
+  if (!item) return { ok: false, reason: "unknown-item" };
+  if (state.ownedIds.includes(itemId)) return { ok: false, reason: "already-owned" };
+  const total = unifiedCoinBalance(state, studyCoinsEarned);
+  if (total < item.coinPrice) return { ok: false, reason: "insufficient", shortBy: item.coinPrice - total };
+  const fromWallet = Math.min(state.balance, item.coinPrice);
+  return { ok: true, state: { ...state,
+    balance: state.balance - fromWallet,
+    studyCoinsSpent: state.studyCoinsSpent + (item.coinPrice - fromWallet),
+    ownedIds: [...state.ownedIds, itemId],
+    equippedIds: [...state.equippedIds, itemId] } };
 }

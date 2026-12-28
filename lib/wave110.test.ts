@@ -15,9 +15,9 @@ assert(cover.includes("Exact article first"), "cover exact-first");
 assert.equal(summarizeAiHealth({ services: [{ status: "up" }] }).state, "up");
 assert(read("components/HelpCenter.tsx").includes("bg-emerald-500"));
 
-// Duel answers report XP.
+// Duel answers report coins (Wave 115: MemorizeDuel removed from Arena).
 assert(read("components/MemorizeTool.tsx").includes("onAnswer?.(correct)"));
-assert(read("app/page.tsx").includes("MemorizeDuel onAnswer={activity.recordQuestion}"));
+assert(!read("app/page.tsx").includes("MemorizeDuel"));
 
 // Music profile local key scoped per user.
 const store = read("lib/musicProfileStore.ts");
@@ -31,7 +31,7 @@ assert(!header.includes('{ label: "My Pet", href'));
 assert(!header.includes('{ label: "My Plan", href'));
 
 // Pet egg icon only pre-hatch.
-assert(read("components/PetSection.tsx").includes('stage === "pet" ? <PawPrint'));
+assert(read("components/PetSection.tsx").includes('stage === "pet" ? <PetMark'));
 assert(read("components/MascotWidget.tsx").includes("egg?.hatched"));
 
 // Sticky sub-nav scroll margin + heading word spacing.

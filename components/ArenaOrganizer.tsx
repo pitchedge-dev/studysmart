@@ -77,7 +77,6 @@ const GROUPS: Array<{ level: string; title: string; cards: ModeCard[] }> = [
     cards: [
       { id: "blitz", name: "60-Second Blitz", how: "Rapid-fire: as many correct answers as you can in 60 seconds.", depth: "Streak flames + combo bonuses reward hot runs", gradient: "from-amber-500 to-orange-600", icon: <Zap className="h-5 w-5" /> },
       { id: "spot-the-lie", name: "Spot the Lie", how: "Five statements from your material — one is a lie. Find it.", depth: "The lie is built from a real misconception, not random", gradient: "from-fuchsia-500 to-pink-600", icon: <Flame className="h-5 w-5" /> },
-      { id: "infinite", name: "Infinite Practice", how: "Endless questions that adapt: Survival (3 hearts) or Chill Zen.", depth: "Difficulty climbs as you prove mastery", gradient: "from-emerald-500 to-green-700", icon: <Timer className="h-5 w-5" /> },
     ],
   },
   {
@@ -155,10 +154,10 @@ export default function ArenaOrganizer({
       {/* Wave 97 (Aarav Dec 27): JOIN first and prominent, then
           scroll to Generate with every game type as a card. */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-cyan-600 via-blue-600 to-indigo-700 p-5 text-white shadow-glow sm:p-6">
-        <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 select-none text-[150px] font-black leading-none text-white/10">👥</div>
+        <div aria-hidden className="pointer-events-none absolute right-3 top-3 select-none text-5xl opacity-25 sm:text-6xl">👥</div>
         <p className="text-xs font-black uppercase tracking-[0.2em] text-white/80">Live rooms · battle codes · QR join</p>
         <h3 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">Join Battle Arena</h3>
-        <p className="mt-1 max-w-xl text-sm text-white/85">
+        <p className="mt-1 max-w-xl pr-14 text-sm text-white/85">
           Someone already hosting? Enter their battle code or scan their QR
           and you are in the same game, live, on your own screen.
         </p>
@@ -172,14 +171,14 @@ export default function ArenaOrganizer({
       </div>
       {/* Generate: type cards are primary; dropdown is the quick picker. */}
       <div className="arena-hero relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 p-5 text-white shadow-glow sm:p-6">
-        <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 text-[150px] font-black leading-none text-white/10 select-none">⚔</div>
+        <div aria-hidden className="pointer-events-none absolute right-3 top-3 select-none text-5xl opacity-25 sm:text-6xl">⚔</div>
         <p className="text-xs font-black uppercase tracking-[0.2em] text-white/80">
           Battle Arena · {questionCount} questions · coins, shops, bosses &amp; live rooms
         </p>
         <h3 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">
           Generate a Battle Arena
         </h3>
-        <p className="mt-1 max-w-xl text-sm text-white/85">
+        <p className="mt-1 max-w-xl pr-14 text-sm text-white/85">
           Type any topic or paste your notes. You get a full game — speed
           points, streak flames, an Arena Coin shop, power-ups — built only
           from your material.
@@ -195,7 +194,7 @@ export default function ArenaOrganizer({
             aria-label="What type of game do you want to be generated?"
             className="mt-1.5 w-full rounded-2xl border-0 bg-white/95 px-4 py-3 text-base font-bold text-ink-900 focus:outline-none focus:ring-4 focus:ring-white/40"
           >
-            {arenaGameTypeGroups().map((g) => (
+            {arenaGameTypeGroups().map((g) => ({ ...g, types: g.types.filter((x) => x.id !== "infinite") })).filter((g) => g.types.length).map((g) => (
               <optgroup key={g.group} label={g.group}>
                 {g.types.map((t) => (
                   <option key={t.id} value={t.id}>{t.name}</option>
@@ -205,6 +204,9 @@ export default function ArenaOrganizer({
           </select>
           <span className="mt-1.5 block text-sm text-white/85">{chosenType.desc}</span>
         </label>
+        <a href="/arena-options" className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-white/15 px-4 py-2 text-sm font-extrabold text-white ring-1 ring-inset ring-white/40 transition hover:bg-white/25">
+          More about your options →
+        </a>
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <input
             value={topic}
@@ -236,7 +238,7 @@ export default function ArenaOrganizer({
         <h4 className="text-base font-extrabold tracking-tight">Pick a game type</h4>
         <p className="text-sm text-ink-500">Tap one and you go to its generation screen — your topic, level and options, then three game options to choose from.</p>
         <div className="mt-2 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {ARENA_GAME_TYPES.map((t) => (
+          {ARENA_GAME_TYPES.filter((t) => t.id !== "infinite").map((t) => (
             <button
               key={t.id}
               type="button"

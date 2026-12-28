@@ -267,7 +267,7 @@ export const HINT_LEVEL_LABELS: Record<1 | 2 | 3, string> = {
   3: "Hint 3 — First Step",
 };
 
-/** XP for solving a question unaided vs after hints: hints cost XP,
+/** coins for solving a question unaided vs after hints: hints cost coins,
  *  so the ladder is a help, not a shortcut. */
 export function xpForHintLevel(level: HintLevel, baseXp = 10): number {
   return Math.max(2, baseXp - level * 2);

@@ -3,7 +3,7 @@
  *
  * The pet GROWS: evolution stages at streak milestones (same species,
  * older/stronger form). The HABITAT starts as a small natural
- * enclosure with a little house and upgrades with earned XP only —
+ * enclosure with a little house and upgrades with earned coins only —
  * never real money, never monetary prizes.
  */
 
@@ -44,7 +44,7 @@ export function nextEvolutionStage(
 export type HabitatTier = {
   tier: number;
   label: string;
-  /** XP cost to upgrade TO this tier (tier 0 is the starting home). */
+  /** coins cost to upgrade TO this tier (tier 0 is the starting home). */
   upgradeCostXp: number;
   blurb: string;
 };
@@ -123,7 +123,7 @@ export const PET_MOOD_LABEL: Record<PetMood, string> = {
 };
 
 /** Character-specific accessories, unlocked by age stage + habitat
- *  level, priced in reasonable XP. Natural clothing only. */
+ *  level, priced in reasonable coins. Natural clothing only. */
 export type PetAccessory = {
   id: string; name: string; emoji: string; costXp: number;
   minStage: EvolutionStage["id"]; minHabitatTier: number;

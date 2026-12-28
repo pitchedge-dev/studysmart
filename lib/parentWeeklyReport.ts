@@ -242,7 +242,7 @@ export function renderWeeklyReportText(r: ParentWeeklyReport): string {
           : ""),
       `Study guides made: ${r.guidesMade} · Battle Arena games: ${r.arenaGames}` +
         (r.arenaWins ? ` (${r.arenaWins} won)` : ""),
-      `XP earned: ${r.xp}`
+      `coins earned: ${r.xp}`
     );
     if (r.topicsStudied.length)
       lines.push("", "Studied this week:", ...r.topicsStudied.map((t) => `  • ${t}`));
@@ -281,7 +281,7 @@ export function renderWeeklyReportHtml(r: ParentWeeklyReport): string {
         ${stat("Guides made", String(r.guidesMade))}
         ${stat("Arena games", String(r.arenaGames))}
         ${stat("Arena wins", String(r.arenaWins))}
-        ${stat("XP earned", String(r.xp))}
+        ${stat("coins earned", String(r.xp))}
       </tr></table>
       ${
         r.topicsStudied.length

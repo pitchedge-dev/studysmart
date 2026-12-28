@@ -43,8 +43,10 @@ assert.ok(group, "top-level Friends nav group exists");
 const plain = group.items.filter((i) => i.section === "friends" && !i.anchor);
 assert.equal(plain.length, 1, "exactly one plain Friends home");
 for (const p of FRIENDS_PANELS) {
+  // Wave 115: Quests lives under Study Guides in nav (panel still Friends-hosted).
+  const host = p.id === "friends-quests" ? NAV_GROUPS.find((g) => g.id === "learn")! : group;
   assert.ok(
-    group.items.some((i) => i.section === "friends" && i.anchor === p.id),
+    host.items.some((i) => i.section === "friends" && i.anchor === p.id),
     `nav deep-link for ${p.id}`,
   );
 }

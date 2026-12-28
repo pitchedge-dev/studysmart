@@ -93,7 +93,7 @@ function eventNotice(event: AnswerEvent): string | null {
     case "concept-mastered":
       return `Weak spot mastered: ${event.concept}.`;
     case "boss-bonus":
-      return `Boss Challenge cleared: +${event.amount} bonus XP.`;
+      return `Boss Challenge cleared: +${event.amount} bonus coins.`;
     default:
       return null;
   }
@@ -163,7 +163,7 @@ export default function InfinitePractice({
     }
     setLeaderboardNote(
       result.needsMigration
-        ? "Leaderboard storage isn't switched on yet — runs still play and bank XP, and your best is saved on this device."
+        ? "Leaderboard storage isn't switched on yet — runs still play and bank coins, and your best is saved on this device."
         : result.scopeNote
     );
   }, [userId]);
@@ -333,7 +333,7 @@ export default function InfinitePractice({
           });
         } else {
           setSaveNote(
-            "Signed out: XP banked on this device and your best is saved here only."
+            "Signed out: coins banked on this device and your best is saved here only."
           );
         }
       }
@@ -421,8 +421,8 @@ export default function InfinitePractice({
             <p className="text-xl font-extrabold">{summary.tierLabel}</p>
           </div>
           <div className="rounded-xl bg-white p-3">
-            <p className="text-xs font-bold uppercase tracking-wide text-ink-400">XP banked</p>
-            <p className="text-xl font-extrabold text-brand-700">+{summary.xp} XP</p>
+            <p className="text-xs font-bold uppercase tracking-wide text-ink-400">coins banked</p>
+            <p className="text-xl font-extrabold text-brand-700">+{summary.xp} coins</p>
           </div>
           <div className="rounded-xl bg-white p-3">
             <p className="text-xs font-bold uppercase tracking-wide text-ink-400">Mode</p>
@@ -446,7 +446,7 @@ export default function InfinitePractice({
         {personalBest && (
           <p className="mt-2 text-sm font-semibold text-ink-700">
             Personal Best: {personalBest.mostQuestions} questions in one run ·{" "}
-            {personalBest.bestStreak} best streak · {personalBest.bestXp} XP best run
+            {personalBest.bestStreak} best streak · {personalBest.bestXp} coins best run
             {!userId ? " (this device only — signed out)" : ""}
           </p>
         )}
@@ -460,7 +460,7 @@ export default function InfinitePractice({
           >
             <RotateCcw className="h-4 w-4" /> Play again
           </button>
-          {summary.xp>0&&(!personalBest||summary.xp>=personalBest.bestXp)&&<TrophyCard title="Infinite Practice High Score" score={`+${summary.xp} XP`} detail={`${summary.answered} questions • best streak ${summary.bestStreak}`} />}
+          {summary.xp>0&&(!personalBest||summary.xp>=personalBest.bestXp)&&<TrophyCard title="Infinite Practice High Score" score={`+${summary.xp} coins`} detail={`${summary.answered} questions • best streak ${summary.bestStreak}`} />}
           {onExit && (
             <button type="button" onClick={onExit} className="btn-secondary">
               <X className="h-4 w-4" /> Close
@@ -483,7 +483,7 @@ export default function InfinitePractice({
           no cap, never a repeat. Tiers rise every 10 correct: Level 1 Warmup →
           Level 2 Challenger → Honors → Boss. Missed concepts come back as new
           variations a few questions later. Mystery drops every 15 questions.
-          Cash Out any time to bank your XP.
+          Cash Out any time to bank your coins.
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <button
@@ -501,7 +501,7 @@ export default function InfinitePractice({
             </span>
             <span className="mt-1 block leading-relaxed text-ink-600">
               3 hearts. Wrong = −1 heart. Every 10-streak refills +1 heart
-              (max 3). Streak multipliers 1.5x / 2x / 3x / 5x XP.
+              (max 3). Streak multipliers 1.5x / 2x / 3x / 5x coins.
             </span>
           </button>
           <button
@@ -561,7 +561,7 @@ export default function InfinitePractice({
           <Flame className="h-4 w-4 text-orange-500" /> Streak {run.streak}
           {run.mode === "survival" && (
             <span className="text-brand-700">
-              · {streakMultiplier(Math.max(1, run.streak))}x XP
+              · {streakMultiplier(Math.max(1, run.streak))}x coins
             </span>
           )}
         </span>
@@ -569,7 +569,7 @@ export default function InfinitePractice({
           {run.answered} answered · {accuracy}%
         </span>
         <span className="rounded-full bg-ink-100 px-2.5 py-1">
-          {run.xpPool} XP in pool
+          {run.xpPool} coins in pool
         </span>
         {run.mode === "survival" && (
           <span
@@ -588,7 +588,7 @@ export default function InfinitePractice({
         )}
         {run.boosterQuestionsLeft > 0 && (
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-amber-800">
-            <Zap className="h-4 w-4" /> 2x XP · {run.boosterQuestionsLeft} left
+            <Zap className="h-4 w-4" /> 2x coins · {run.boosterQuestionsLeft} left
           </span>
         )}
         {run.hintShields > 0 && (
@@ -600,7 +600,7 @@ export default function InfinitePractice({
           type="button"
           onClick={handleCashOut}
           className="btn-secondary ml-auto px-3 py-1.5 text-sm"
-          title="End the run now and bank your XP pool into your real XP."
+          title="End the run now and bank your coins pool into your real coins."
         >
           Cash Out &amp; End Run
         </button>
@@ -624,7 +624,7 @@ export default function InfinitePractice({
                 Generating more fresh questions…
               </p>
               <p className="mt-1 text-xs text-ink-400">
-                Your run, streak, and XP pool are safe while this loads.
+                Your run, streak, and coins pool are safe while this loads.
               </p>
             </>
           ) : (
@@ -658,7 +658,7 @@ export default function InfinitePractice({
             )}
             {displayQuestion.isBossChallenge && (
               <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-rose-800">
-                <Crown className="h-3.5 w-3.5" /> Boss Challenge · +500 XP if right
+                <Crown className="h-3.5 w-3.5" /> Boss Challenge · +500 coins if right
               </span>
             )}
           </p>
@@ -701,7 +701,7 @@ export default function InfinitePractice({
             >
               <p className="font-extrabold">
                 {selected === displayQuestion.correctAnswer
-                  ? `Correct!${lastXp ? ` +${lastXp} XP` : ""}`
+                  ? `Correct!${lastXp ? ` +${lastXp} coins` : ""}`
                   : `Not quite — the answer is ${displayQuestion.correctAnswer}.`}
               </p>
               <p className="mt-1">
@@ -819,7 +819,7 @@ export function InfinitePracticeLaunch(
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="btn-secondary px-3 py-1.5 text-sm"
-        title="Endless fresh questions from this material — Survival or Chill Zen, cash out to bank XP."
+        title="Endless fresh questions from this material — Survival or Chill Zen, cash out to bank coins."
         aria-expanded={open}
       >
         <InfinityIcon className="h-4 w-4 text-brand-600" /> {label}
@@ -899,7 +899,7 @@ export function InfinitePracticeQuickStart({
       <p className="mt-1 text-sm leading-relaxed text-ink-600">
         Zero question cap. Fresh batches prefetch while you play, tiers rise
         every 10 correct, missed concepts recycle as new variations, mystery
-        drops every 15. Cash Out to bank XP.
+        drops every 15. Cash Out to bank coins.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <input

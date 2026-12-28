@@ -39,6 +39,7 @@ export type NavLabels = {
   tasks: string;
   pet: string;
   practice: string;
+  focus: string;
 };
 
 export type GuideLabels = {
@@ -80,6 +81,7 @@ const BASE_NAV: NavLabels = {
   tasks: "My Tasks",
   pet: "My Pet",
   practice: "Practice",
+  focus: "Focus Timer",
 };
 
 const BASE_GUIDE: GuideLabels = {

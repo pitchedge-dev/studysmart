@@ -1,9 +1,10 @@
 "use client";
 
-import { BookOpen, Egg, Flame, PawPrint, Sparkles, Target } from "lucide-react";
+import { BookOpen, Coins, Egg, Flame, Target } from "lucide-react";
 import MascotWidget from "@/components/MascotWidget";
 import PetPortrait from "@/components/PetPortrait";
 import PetStore from "@/components/PetStore";
+import PetMark from "@/components/PetMark";
 import { petStoreItem } from "@/lib/petStore";
 import type { PetEggState } from "@/lib/petEgg";
 import { companionName, petStage, petStatusLine, PET_LIFECYCLE } from "@/lib/petSection";
@@ -40,7 +41,7 @@ export default function PetSection({
       <header className="card grid items-center gap-6 p-5 sm:p-7 md:grid-cols-[1fr_auto]">
         <div>
         <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand-600">
-          <PawPrint className="h-4 w-4" /> My Pet
+          <PetMark className="h-6 w-6" /> My Pet
         </p>
         <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-ink-900">
           {stage === "pet" ? `${name}'s home` : "Your study pet"}
@@ -48,12 +49,12 @@ export default function PetSection({
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-500 sm:text-base">
           Your little buddy, living its own life in its home below — walking,
           reading in its library, eating, napping and playing, all by itself.
-          There are no controls: studying is how you help it. XP makes its home
+          There are no controls: studying is how you help it. Coins make its home
           bigger, its library fuller and its clothes better. It starts as an egg,
           hatches after one study day, and never dies.
         </p>
         <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand-50 px-3.5 py-1.5 text-sm font-bold text-brand-700 ring-1 ring-inset ring-brand-100">
-          {stage === "pet" ? <PawPrint className="h-4 w-4" /> : <Egg className="h-4 w-4" />} {petStatusLine(stage, name, displayStreak)}
+          {stage === "pet" ? <PetMark className="h-5 w-5" /> : <Egg className="h-4 w-4" />} {petStatusLine(stage, name, displayStreak)}
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={onStudy} className="btn-primary">
@@ -90,8 +91,8 @@ export default function PetSection({
               {displayStreak} day{displayStreak === 1 ? "" : "s"} streak
             </li>
             <li className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-brand-600" aria-hidden />
-              {xp.toLocaleString()} XP
+              <Coins className="h-4 w-4 text-amber-500" aria-hidden />
+              {xp.toLocaleString()} coins
             </li>
             {accuracyPct !== null && (
               <li className="flex items-center gap-2">
@@ -120,7 +121,7 @@ export default function PetSection({
         />
       ) : (
         <div className="card p-5 text-sm font-medium text-ink-500 sm:p-7">
-          No pet yet — pets belong to an account so your streak, XP and accessories
+          No pet yet — pets belong to an account so your streak, coins and accessories
           are saved. Make a free account, study one day, and your egg hatches.
         </div>
       )}
@@ -130,9 +131,11 @@ export default function PetSection({
           key={userId}
           userId={userId}
           petName={name}
-          onEquippedWearables={(ids) => {
+          studyCoins={xp}
+          ownedAccessoryIds={egg.accessoryIds}
+          onEquipped={(ids) => {
             const keep = egg.accessoryIds.filter((id) => !petStoreItem(id));
-            const next = [...keep, ...ids];
+            const next = [...new Set([...keep, ...ids])];
             if (next.join(",") !== egg.accessoryIds.join(",")) {
               onEggChange({ ...egg, accessoryIds: next });
             }
@@ -151,7 +154,7 @@ export default function PetSection({
           ))}
         </ol>
         <p className="mt-4 text-sm font-medium text-ink-500">
-          You never control your pet — it lives its life, and your studying improves it. Earn XP and coins, then spend them above on its home, clothes and egg things.
+          You never control your pet — it lives its life, and your studying improves it. Earn coins, then spend them in the shop on its home, clothes and egg things.
         </p>
       </div>
     </section>

@@ -2,7 +2,7 @@
  * Parent/Teacher progress snapshot (Batch 4, A9) — pure types + builder.
  *
  * A snapshot is a shareable, read-only summary of a student's real
- * progress: total XP, streak, questions answered/correct, focus
+ * progress: total coins, streak, questions answered/correct, focus
  * sessions, arena wins, and the concepts they are still weak on.
  * Nothing in it is invented — every number comes from the activity
  * state and error records the dashboard already shows.
@@ -21,7 +21,7 @@ export type ProgressSnapshot = {
   accuracyPct: number | null;
   focusSessions: number;
   arenaWins: number;
-  /** Last 7 days: questions + XP per day (for the mini chart). */
+  /** Last 7 days: questions + coins per day (for the mini chart). */
   last7Days: Array<{ date: string; questions: number; xp: number }>;
   /** Concepts the student is still weak on (from error records). */
   weakConcepts: string[];

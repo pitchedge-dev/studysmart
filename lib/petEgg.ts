@@ -73,7 +73,7 @@ export type PetEggState = {
    *  once chosen it never changes (accessories change the look,
    *  not the pet). */
   petSpeciesId: string | null;
-  /** Habitat upgrade tier 0–4 (lib/petHabitat.ts), bought with XP. */
+  /** Habitat upgrade tier 0–4 (lib/petHabitat.ts), bought with coins. */
   habitatTier: number;
   /** Extra pets adopted after maxing out (species ids). */
   adoptedSpeciesIds: string[];
@@ -435,7 +435,7 @@ export function canonicalPetSpecies(
   return isValidPetSpecies(profileAvatarChoice) ? profileAvatarChoice : null;
 }
 
-/** Upgrade the habitat one tier (XP spend is the caller's ledger —
+/** Upgrade the habitat one tier (coins spend is the caller's ledger —
  *  lib/shopStore.ts spendXp, same as shields). Null when dead,
  *  unhatched, or already at the top tier. */
 export function upgradeHabitat(state: PetEggState): PetEggState | null {

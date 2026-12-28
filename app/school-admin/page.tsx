@@ -1546,7 +1546,7 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
         ) : (
           <>
             <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">
-              {studentCount} students · {totalXp} XP earned this week · updates every 10 seconds
+              {studentCount} students · {totalXp} coins earned this week · updates every 10 seconds
               {syncedCount > 0 ? ` · ${syncedCount} student(s) synced Music / Teach-Back / Brain Dump / Tab-Lock / Pomodoro from their device` : ""}
             </p>
             <div className="mt-3 overflow-x-auto">
@@ -1554,7 +1554,7 @@ function TrackerSection({ school }: { school: RegisteredSchool }) {
                 <thead>
                   <tr className="text-left text-ink-500 dark:text-ink-400">
                     <th className="pb-1">Student</th>
-                    <th className="pb-1 text-right">XP</th>
+                    <th className="pb-1 text-right">coins</th>
                     <th className="pb-1 text-right">Quiz accuracy</th>
                     <th className="pb-1 text-right">Guides</th>
                     <th className="pb-1 text-right">Sections done</th>

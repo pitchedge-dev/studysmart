@@ -2,7 +2,7 @@
  * Achievements — milestones earned from REAL activity only.
  *
  * Every achievement below is backed by a number the app already measures
- * (see `computeAchievementStats`): focus-timer sessions, streak days, XP,
+ * (see `computeAchievementStats`): focus-timer sessions, streak days, coins,
  * guides generated, concepts mastered, correct answers, days the daily
  * goal was met, arena games played, and arena games won. Nothing here is
  * granted for opening the app, clicking around, or generating a guide
@@ -10,7 +10,7 @@
  *
  * STUDY HOURS, MEASURED HONESTLY: the only study duration the app can
  * actually observe is completed 25-minute focus-timer sessions
- * (lib/activity.ts `focusSessions` — one per finished Pomodoro, +25 XP).
+ * (lib/activity.ts `focusSessions` — one per finished Pomodoro, +25 coins).
  * Study hours = focus sessions x 25 minutes. Time spent reading a guide,
  * answering quiz questions, or having the app open is NOT counted, because
  * it is not measured — counting it would invent hours the user did not
@@ -115,10 +115,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: "streak-14", title: "Fortnight Focus", description: "Study 14 days in a row", category: "streak", tier: "gold", threshold: 14, icon: Flame },
   { id: "streak-30", title: "Monthly Master", description: "Study 30 days in a row", category: "streak", tier: "platinum", threshold: 30, icon: Crown },
   // ---- Experience ----
-  { id: "xp-100", title: "Century Club", description: "Earn 100 XP from real answers and completions", category: "xp", tier: "bronze", threshold: 100, icon: Zap },
-  { id: "xp-500", title: "XP Explorer", description: "Earn 500 XP from real answers and completions", category: "xp", tier: "silver", threshold: 500, icon: Zap },
-  { id: "xp-1000", title: "Thousand Club", description: "Earn 1,000 XP from real answers and completions", category: "xp", tier: "gold", threshold: 1000, icon: Medal },
-  { id: "xp-2500", title: "XP Legend", description: "Earn 2,500 XP from real answers and completions", category: "xp", tier: "platinum", threshold: 2500, icon: Crown },
+  { id: "xp-100", title: "Century Club", description: "Earn 100 coins from real answers and completions", category: "xp", tier: "bronze", threshold: 100, icon: Zap },
+  { id: "xp-500", title: "coins Explorer", description: "Earn 500 coins from real answers and completions", category: "xp", tier: "silver", threshold: 500, icon: Zap },
+  { id: "xp-1000", title: "Thousand Club", description: "Earn 1,000 coins from real answers and completions", category: "xp", tier: "gold", threshold: 1000, icon: Medal },
+  { id: "xp-2500", title: "coins Legend", description: "Earn 2,500 coins from real answers and completions", category: "xp", tier: "platinum", threshold: 2500, icon: Crown },
   // ---- Study guides ----
   { id: "guides-1", title: "First Guide", description: "Generate your first study guide", category: "guides", tier: "bronze", threshold: 1, icon: BookOpen },
   { id: "guides-5", title: "Guide Builder", description: "Generate 5 study guides", category: "guides", tier: "silver", threshold: 5, icon: BookOpen },

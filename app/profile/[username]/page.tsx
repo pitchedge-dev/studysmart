@@ -8,7 +8,7 @@ export async function generateMetadata(
   const handle = decodeURIComponent(username);
   return {
     title: handle === "me" ? "My Profile | StudySMART" : `@${handle} | StudySMART`,
-    description: "Study streaks, XP, badges and published guides on StudySMART.",
+    description: "Study streaks, coins, badges and published guides on StudySMART.",
     robots: { index: false, follow: false },
   };
 }

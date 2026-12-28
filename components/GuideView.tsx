@@ -737,7 +737,7 @@ export default function GuideView({
   // signed-in user; never shared with a published or shared copy.
   const guideErrors = useGuideErrors(guideKey, userId);
 
-  /** Record an answer: error tracking + XP/streak, and celebrate when a
+  /** Record an answer: error tracking + coins/streak, and celebrate when a
    *  concept crosses into Mastered (2 correct in a row after a miss). */
   function recordAnswer(answer: ErrorAnswerInput) {
     const title = answer.conceptTitle.trim() || "Practice Quiz";

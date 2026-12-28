@@ -98,7 +98,7 @@ export default function ReviewQueue({
    *  prop, resolveClientAgeTier reads the signed-in profile tier
    *  (same source as the app's effective tier) at click time. */
   ageTier?: AgeTierId;
-  /** Called for every answered review question (drives XP + streak). */
+  /** Called for every answered review question (drives coins + streak). */
   onActivity?: (correct: boolean) => void;
   /** Called by the empty state to send the user to Generate. */
   onGenerate: () => void;

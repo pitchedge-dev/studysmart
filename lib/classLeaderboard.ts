@@ -63,7 +63,7 @@ export function sameLeaderboardWeek(a: Date, b: Date): boolean {
 }
 
 /**
- * Rank by XP, then questions correct, then study days, then name.
+ * Rank by coins, then questions correct, then study days, then name.
  * Ties on all three numbers share a rank (competition ranking:
  * 1, 1, 3). Rows with negative/garbage numbers are clamped to 0.
  */

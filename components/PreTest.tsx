@@ -29,7 +29,7 @@ import OpenEndedAnswer from "./OpenEndedAnswer";
  * first guesses are wrong. So this card asks 3 questions from the
  * guide itself, before the student studies it, and lets them retake
  * the same 3 afterwards to see their own improvement. Guessing is
- * fine and expected; nothing here counts as a mistake, earns XP, or
+ * fine and expected; nothing here counts as a mistake, earns coins, or
  * touches the error records.
  */
 export default function PreTest({
@@ -107,7 +107,7 @@ export default function PreTest({
           <p className="mt-1 max-w-xl text-sm leading-relaxed text-ink-400">
             {total} quick questions from this guide — before you study it.
             Guessing is completely fine: trying first helps you learn more,
-            even when the guess is wrong. No XP, no penalty, and wrong
+            even when the guess is wrong. No coins, no penalty, and wrong
             guesses never land in your weak spots.
           </p>
         </div>

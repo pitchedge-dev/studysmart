@@ -4,7 +4,7 @@ import { Flame, Star } from "lucide-react";
 import { DAILY_GOAL_QUESTIONS } from "@/lib/activity";
 
 /**
- * Header widget: streak flame + total XP + today's daily-goal ring.
+ * Header widget: streak flame + total coins + today's daily-goal ring.
  * Every number comes from real activity (0 for a new user).
  * The ring is an SVG circle: today's answered questions / 5.
  */
@@ -20,7 +20,7 @@ export default function StreakWidget({
   todayAnswered: number;
   todayCorrect: number;
   /** True while the server days are still merging in — show "…"
-   *  instead of local-only zeros, so the header never claims 0 XP
+   *  instead of local-only zeros, so the header never claims 0 coins
    *  for an account whose real totals have not arrived yet. */
   loading?: boolean;
 }) {
@@ -56,8 +56,8 @@ export default function StreakWidget({
         className="inline-flex items-center gap-1 text-sm font-extrabold text-ink-800"
         title={
           loading
-            ? "Loading your XP…"
-            : `${xp} XP earned from correct answers, completed sections, and mastered concepts`
+            ? "Loading your coins…"
+            : `${xp} coins earned from correct answers, completed sections, and mastered concepts`
         }
       >
         <Star className="h-4 w-4 fill-accent-400 text-accent-500" />

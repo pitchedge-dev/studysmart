@@ -17,7 +17,7 @@
  * generated, nothing is premade, no AI call is made. Scores are stored
  * only in this browser (localStorage, per guide key): a before-score
  * and an after-score, so the student can see their own improvement.
- * Pretest answers are never recorded as errors and earn no XP — a
+ * Pretest answers are never recorded as errors and earn no coins — a
  * wrong guess before studying is not a mistake.
  */
 

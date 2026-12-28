@@ -291,7 +291,7 @@ export default function PublicProfile({ username }: { username: string }) {
               <Stat icon={<Flame className="h-5 w-5 text-orange-500" />} value={`${p.stats.streak}`}
                 label="day streak" />
               <Stat icon={<Zap className="h-5 w-5 text-amber-500" />} value={p.stats.xp.toLocaleString()}
-                label={`XP · Level ${level.level}`} />
+                label={`coins · Level ${level.level}`} />
               <Stat icon={<Target className="h-5 w-5 text-brand-600" />}
                 value={accuracy === null ? "—" : `${accuracy}%`} label="accuracy" />
               <Stat icon={<Trophy className="h-5 w-5 text-yellow-500" />} value={`${badges.length}`}
@@ -300,7 +300,7 @@ export default function PublicProfile({ username }: { username: string }) {
             <div className="mt-4">
               <div className="flex justify-between text-xs font-bold text-ink-500">
                 <span>Level {level.level}</span>
-                <span>{level.into} / {level.needed} XP to Level {level.level + 1}</span>
+                <span>{level.into} / {level.needed} coins to Level {level.level + 1}</span>
               </div>
               <div className="mt-1.5 h-2.5 overflow-hidden rounded-full bg-ink-100">
                 <div className="h-full rounded-full bg-gradient-to-r from-teal-500 to-brand-600 transition-[width] duration-700 ease-out"
@@ -313,7 +313,7 @@ export default function PublicProfile({ username }: { username: string }) {
               <div className="mt-3 flex h-24 items-end gap-2">
                 {bars.map((b) => (
                   <div key={b.date} className="flex flex-1 flex-col items-center gap-1.5"
-                    title={`${b.date}: ${b.xp} XP, ${b.questions} questions`}>
+                    title={`${b.date}: ${b.xp} coins, ${b.questions} questions`}>
                     <div className={`w-full rounded-t-lg transition-[height] duration-700 ease-out ${
                       b.xp > 0 ? "bg-gradient-to-t from-brand-600 to-teal-400" : "bg-ink-100"}`}
                       style={{ height: `${b.heightPct}%` }} />

@@ -327,7 +327,7 @@ export default function Flashcards({ userId }: { userId: string | null }) {
           scope="flashcards"
           onFinish={(r) => {
             // Record each correct Blitz answer through the normal path
-            // (+10 XP each — the standard per-correct rate, matching
+            // (+10 coins each — the standard per-correct rate, matching
             // lib/blitz.ts BLITZ_XP_PER_CORRECT).
             for (let i = 0; i < r.correct; i++) {
               recordActivityNow("question", { correct: true, userId });

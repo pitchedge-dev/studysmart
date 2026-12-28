@@ -9,7 +9,7 @@ import MotionPlayer from "@/components/MotionPlayer";
 import {humanizeNarration} from "@/lib/videoExplainer";
 import {playNaturalVoice} from "@/lib/naturalVoice";
 import {relativeTime,exactTimeTitle} from "@/lib/relativeTime";
-const TABS=[["read","Read",BookOpen],["watch","Watch",Video],["images","Images",Images],["play","Play",Gamepad2],["quiz","Quiz +50 XP",HelpCircle]] as const;
+const TABS=[["read","Read",BookOpen],["watch","Watch",Video],["images","Images",Images],["play","Play",Gamepad2],["quiz","Quiz +50 coins",HelpCircle]] as const;
 export default function NewsHub({story,others}:{story:NewsStory;others:NewsStory[]}){
  const [tab,setTab]=useState<string>("read");const [tier,setTier]=useState<AgeTierId>("middle");
  useEffect(()=>{try{const t=localStorage.getItem("studysmart-age-tier");if(t)setTier(t as AgeTierId)}catch{}},[]);
@@ -73,6 +73,6 @@ function QuizTab({story,quiz}:any){
  {(hints[i]||0)>0&&<p className="mt-2 text-sm font-semibold text-amber-700">Hint {(hints[i]||0)}: {q.hints[(hints[i]||1)-1]}</p>}
  <button className="mt-2 text-sm font-extrabold text-brand-700" onClick={()=>setHints(h=>({...h,[i]:Math.min(3,(h[i]||0)+1)}))}>Hint ladder ({hints[i]||0}/3)</button>
  {result&&<p className="mt-2 text-sm text-ink-500">{answers[i]===q.answer?"✓":"✗"} {q.explain}</p>}</fieldset>)}
- <button className="btn-primary" disabled={Object.keys(answers).length<5} onClick={submit}>Submit quiz for +50 XP</button>
+ <button className="btn-primary" disabled={Object.keys(answers).length<5} onClick={submit}>Submit quiz for +50 coins</button>
  {result&&<p className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3 font-extrabold">{result}</p>}</div>;
 }

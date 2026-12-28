@@ -10,8 +10,8 @@ import FocusSoundMixer from "@/components/FocusSoundMixer";
  * fades after roughly 25–50 minutes of continuous work, so short fixed
  * blocks with breaks keep focus up and make starting easier.
  *
- * A completed 25-minute focus session earns XP through onFocusComplete
- * (the parent records it — XP only for real completed work). The timer
+ * A completed 25-minute focus session earns coins through onFocusComplete
+ * (the parent records it — coins only for real completed work). The timer
  * survives a page reload: the end time is stored in localStorage and
  * the countdown resumes from it.
  */
@@ -167,7 +167,7 @@ export default function FocusTimer({
   /** Called once when a 25-minute focus block finishes. Receives
    *  true when the student stayed on this tab for the whole session
    *  (Tab-Lock — no tab switch, no reload): the parent awards
-   *  double XP for a locked session. */
+   *  double coins for a locked session. */
   onFocusComplete: (tabLocked: boolean) => void;
   /** All completed 25-minute focus sessions, across all days, from
    *  the recorded activity state (the same total the Achievements
@@ -270,7 +270,7 @@ export default function FocusTimer({
       setRemaining(stored.endAt - Date.now());
       // Reloading mid-session breaks the Tab-Lock: the student left
       // this page, so a resumed focus session can only earn the
-      // standard 25 XP.
+      // standard 25 coins.
       if (stored.mode === "focus") tabLeftRef.current = true;
     }
   }, [storageKey, userId]);
@@ -395,8 +395,8 @@ export default function FocusTimer({
       </div>
       <p className="mt-1 text-xs leading-relaxed text-ink-400">
         25 minutes of full focus, 5-minute break — long break after 4
-        rounds. A finished focus session earns 25 XP — stay on this tab
-        for the whole session (Tab-Lock) and it&apos;s worth double: 50 XP.
+        rounds. A finished focus session earns 25 coins — stay on this tab
+        for the whole session (Tab-Lock) and it&apos;s worth double: 50 coins.
       </p>
       <div className="mt-4 flex items-center gap-4">
         <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">

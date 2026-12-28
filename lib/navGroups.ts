@@ -57,6 +57,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
+import PetMark from "./PetMark";
+import type { ComponentType } from "react";
 import type { NavLabels } from "./ageLabels";
 
 /**
@@ -117,6 +119,7 @@ export type SectionId =
   | "pricing"
   | "tasks"
   | "pet"
+  | "focus"
   | "practice";
 
 export type ArenaSetup = {
@@ -148,7 +151,7 @@ export type NavAction = "give-feedback" | "sign-out" | "open-pet" | "open-calcul
 export type NavItem = {
   key: string;                    // unique within the whole nav (React key)
   label: string;
-  icon: LucideIcon;
+  icon: LucideIcon | ComponentType<{ className?: string }>;
   subheading?: string;            // small-caps heading rendered above this item in dropdowns
   section?: SectionId;            // section to open (omit for href/account-only items)
   href?: string;                  // real route: ONLY "/school-admin", "/schools", "/founder", or "/school-admin?tab=<valid tab id>"
@@ -170,7 +173,7 @@ export type NavGroup = {
   shortLabel: string;
   /** One-line "what's in here" shown under the dropdown header. */
   tagline: string;
-  icon: LucideIcon;
+  icon: LucideIcon | ComponentType<{ className?: string }>;
   items: NavItem[];
 };
 
@@ -271,7 +274,6 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: BookOpen,
     items: [
       { key: "study-hub", label: "Make a Study Guide", subheading: "Make", icon: Wand2, section: "generate" },
-      { key: "memorization", label: "Memorization Mode", icon: Repeat, subheading: "Make", section: "generate", anchor: "memorize-guide" },
       { key: "your-study-guides", label: "Your Study Guides", icon: Library, subheading: "My guides", section: "my-guides" },
       { key: "browse", label: "Browse Library", icon: Globe, subheading: "My guides", section: "browse" },
       { key: "flashcards", label: "Flashcards", icon: Layers, subheading: "Remember", section: "flashcards" },
@@ -279,9 +281,14 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "video-hub", label: "Video & Research Hub", icon: Clapperboard, subheading: "Explore", section: "video-hub" },
       { key: "daily-news", label: "Daily News", icon: Globe, subheading: "Explore", href: "/news" },
       { key: "all-features", label: "All Features", icon: LayoutDashboard, subheading: "Explore", href: "/features" },
-      { key: "hub-lab-simulator", label: "Lab Simulator", icon: FlaskConical, subheading: "Study tools", section: "generate", anchor: "lab-simulator" },
+      { key: "practice-worksheet", label: "Worksheets", icon: ClipboardList, subheading: "Practice", section: "generate", anchor: "practice-worksheet" },
+      { key: "friends-quests", label: "Quests & Challenges", icon: Trophy, subheading: "Practice", section: "friends", anchor: "friends-quests" },
+      { key: "brain-dump", label: "60-Second Brain Dump", icon: Zap, subheading: "Practice", section: "generate", anchor: "brain-dump" },
+      { key: "hub-panic-mode", label: "Panic Mode", icon: Siren, subheading: "Practice", section: "generate", anchor: "panic-mode" },
+      { key: "infinite-practice", label: "Infinite Practice", icon: Repeat, subheading: "Practice", section: "generate", anchor: "infinite-practice" },
       { key: "hub-mega-merge", label: "Mega-Merge", icon: Layers, subheading: "Study tools", section: "generate", anchor: "mega-merge" },
       { key: "hub-bookmarklet", label: "Bookmarklet", icon: Bookmark, subheading: "Study tools", section: "generate", anchor: "bookmarklet" },
+      { key: "hub-lab-simulator", label: "Lab Simulator", icon: FlaskConical, subheading: "Study tools", section: "generate", anchor: "lab-simulator" },
     ],
   },
   {
@@ -289,10 +296,9 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Battle Arena",
     navLabel: "Battle Arena",
     shortLabel: "Arena",
-    tagline: "Quiz battles, tests & worksheets",
+    tagline: "Quiz battles & live rooms",
     icon: Swords,
     items: [
-      { key: "practice-home", label: "Tests or Battle Arena — start here", icon: Swords, subheading: "Start", section: "practice" },
       { key: "battle-arena", label: "Battle Arena", icon: Swords, subheading: "Battle Arena", section: "arena" },
       { key: "arena-co-op-relay", label: "Co-Op Relay", icon: Handshake, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer", relay: true } },
       { key: "arena-blitz", label: "60-Second Blitz", icon: Zap, subheading: "Battle Arena", section: "arena", arenaSetup: { blitz: true } },
@@ -300,11 +306,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "arena-bounty-hunter", label: "Bounty Hunter", icon: Crosshair, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "Multiplayer", bounty: true } },
       { key: "arena-boss-battle", label: "Boss Battle", icon: Skull, subheading: "Battle Arena", section: "arena", arenaSetup: { mode: "1 Player", boss: true } },
       { key: "arena-tournament", label: "Tournament Bracket", icon: Crown, subheading: "Battle Arena", section: "arena", arenaSetup: { tournament: true } },
-      { key: "infinite-practice", label: "Infinite Practice", icon: Repeat, subheading: "Battle Arena", section: "arena", anchor: "infinite-practice" },
-      { key: "practice-worksheet", label: "Practice Worksheets", icon: ClipboardList, subheading: "Tests", section: "practice", anchor: "practice-worksheet" },
-      { key: "brain-dump", label: "60-Second Brain Dump", icon: Zap, subheading: "Tests", section: "practice", anchor: "brain-dump" },
-      { key: "hub-panic-mode", label: "Panic Mode", icon: Siren, subheading: "Tests", section: "practice", anchor: "panic-mode" },
-      { key: "hub-focus-timer", label: "Focus Timer", icon: Timer, subheading: "Tests", section: "practice", anchor: "focus-timer" },
     ],
   },
   {
@@ -360,7 +361,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "friends-people", label: "My Friends", icon: Users, subheading: "People", section: "friends", anchor: "friends-people" },
       { key: "friends-squads", label: "Squads & Pact", icon: Handshake, subheading: "People", section: "friends", anchor: "friends-squads" },
       { key: "friends-messages", label: "Messages", icon: MessageCircle, subheading: "People", section: "friends", anchor: "friends-messages" },
-      { key: "friends-quests", label: "Quests & Challenges", icon: Trophy, subheading: "Together", section: "friends", anchor: "friends-quests" },
       { key: "friends-leaderboard", label: "Class Leaderboard", icon: Trophy, subheading: "Together", section: "friends", anchor: "friends-leaderboard" },
       { key: "friends-invite", label: "Invite a Friend", icon: Sparkles, subheading: "Together", section: "friends", anchor: "friends-invite" },
       { key: "hub-study-buddy", label: "Study Buddy & Pacts", icon: Handshake, subheading: "Together", section: "friends", anchor: "study-buddy" },
@@ -372,9 +372,20 @@ export const NAV_GROUPS: NavGroup[] = [
     navLabel: "My Pet",
     shortLabel: "My Pet",
     tagline: "Your pet, its home & store",
-    icon: PawPrint,
+    icon: PetMark,
     items: [
-      { key: "my-pet", label: "My Pet", icon: PawPrint, subheading: "My Pet", section: "pet" },
+      { key: "my-pet", label: "My Pet", icon: PetMark, subheading: "My Pet", section: "pet" },
+    ],
+  },
+  {
+    id: "focus",
+    label: "Focus Timer",
+    navLabel: "Focus",
+    shortLabel: "Focus",
+    tagline: "Timed focus, coins while you study",
+    icon: Timer,
+    items: [
+      { key: "focus-timer", label: "Focus Timer", icon: Timer, subheading: "Focus", section: "focus" },
     ],
   },
   {
@@ -433,13 +444,16 @@ export const NAV_GROUPS: NavGroup[] = [
  *  the Study Hub / Play dropdowns list "generate" / "arena" / "music"
  *  once per deep-link. */
 export const ALL_NAV_SECTIONS: SectionId[] = Array.from(
-  new Set(
-    NAV_GROUPS.flatMap((g) =>
+  new Set<SectionId>([
+    // Legacy "practice" (old Choose screen) still resolves — it
+    // renders Battle Arena now (Wave 115).
+    "practice",
+    ...NAV_GROUPS.flatMap((g) =>
       g.items
         .filter((i) => i.section !== undefined)
         .map((i) => i.section as SectionId),
     ),
-  ),
+  ]),
 );
 
 /** The group a section belongs to (every section belongs to exactly one). */

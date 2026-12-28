@@ -24,7 +24,7 @@ export function petGuideNextStep(input: {
   const upgrade = nextHabitatUpgrade(habitatTier);
   if (upgrade && xpBalance >= upgrade.costXp) {
     return {
-      message: `You have enough XP! Upgrade my home to ${speciesHabitatLabel(speciesId, upgrade.next.tier)}?`,
+      message: `You have enough coins! Upgrade my home to ${speciesHabitatLabel(speciesId, upgrade.next.tier)}?`,
       cta: "Upgrade my home →",
       action: "upgrade",
     };
@@ -47,7 +47,7 @@ export function petGuideNextStep(input: {
   if (upgrade) {
     const need = upgrade.costXp - xpBalance;
     return {
-      message: `${need.toLocaleString()} more XP and my home becomes ${speciesHabitatLabel(speciesId, upgrade.next.tier)}. Let's earn it!`,
+      message: `${need.toLocaleString()} more coins and my home becomes ${speciesHabitatLabel(speciesId, upgrade.next.tier)}. Let's earn it!`,
       cta: "Jump to studying →",
       action: "study",
     };

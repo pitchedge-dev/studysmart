@@ -26,24 +26,18 @@ export interface Hub {
 
 export const HUBS: Hub[] = [
   {
+    // Wave 115: Study Guides owns its study tools. Memorize is a
+    // toggle inside the generator (no section); Lab is LAST.
     section: "generate",
     mainLabel: "Make a Guide", mainShort: "Guide",
     screens: [
-      { anchor: "memorize-guide", label: "Memorize" },
-      { anchor: "lab-simulator", label: "Lab Simulator", short: "Lab" },
+      { anchor: "practice-worksheet", label: "Worksheets", short: "Sheets" },
+      { anchor: "brain-dump", label: "Brain Dump", short: "Dump" },
+      { anchor: "panic-mode", label: "Panic Mode", short: "Panic" },
+      { anchor: "infinite-practice", label: "Infinite Practice", short: "Infinite" },
       { anchor: "mega-merge", label: "Mega-Merge", short: "Merge" },
-      { anchor: "bookmarklet", label: "Bookmarklet" },
-    ],
-  },
-  {
-    section: "practice",
-    mainLabel: "Battle Arena", mainShort: "Arena",
-    screens: [
-      { anchor: "practice-worksheet", label: "Worksheets", host: "generate" },
-      { anchor: "brain-dump", label: "Brain Dump", host: "generate" },
-      { anchor: "panic-mode", label: "Panic Mode", short: "Panic", host: "generate" },
-      { anchor: "focus-timer", label: "Focus Timer", host: "generate" },
-      { anchor: "infinite-practice", label: "Infinite Practice", short: "Infinite", host: "arena" },
+      { anchor: "bookmarklet", label: "Bookmarklet", short: "Clip" },
+      { anchor: "lab-simulator", label: "Lab Simulator", short: "Lab" },
     ],
   },
   {

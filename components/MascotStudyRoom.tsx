@@ -31,14 +31,14 @@ import {
  *     presence. Friend presence arrives via Job D; null until then
  *     (the desk shows the empty seat, honestly "Not here yet").
  *   - `evaluation` once both sessions are done (`evaluatePairBonus`)
- *     — the bonus verdict + plain message. XP is awarded by the
+ *     — the bonus verdict + plain message. coins are awarded by the
  *     parent through lib/activity.ts under `evaluation.awardKey`;
- *     this component never touches XP.
+ *     this component never touches coins.
  *   - `reducedMotion`: defaults to the OS preference; when true (or
  *     the OS asks), no animation runs — status is text + icons only.
  *
  * Leaving the tab is stated plainly before it happens and after:
- * the +25% bonus is lost for both, normal session XP still counts.
+ * the +25% bonus is lost for both, normal session coins still counts.
  */
 
 export type MascotStudyRoomProps = {
@@ -277,9 +277,9 @@ export default function MascotStudyRoom({
               <Lock className="h-3.5 w-3.5" aria-hidden /> +25% bonus alive
             </>
           ) : lost ? (
-            "Bonus lost — normal XP still counts"
+            "Bonus lost — normal coins still counts"
           ) : (
-            "+25% XP together"
+            "+25% coins together"
           )}
         </span>
       </div>

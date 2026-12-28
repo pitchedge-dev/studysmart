@@ -15,32 +15,30 @@ export type HubGroup={id:string;label:string;blurb:string;items:HubItem[]};
 export const HUB_GROUPS:HubGroup[]=[
 {id:"learn",label:"Study Guides",blurb:"Guides, flashcards & review",items:[
 {label:"Make a Study Guide",desc:"Notes or a topic become a full study guide with a final test",section:"generate",anchor:"study-input",keywords:"create generate guide notes topic study hub"},
-{label:"Memorization Mode",desc:"Guide built for actually remembering it, recall-first",section:"generate",anchor:"memorize-guide",keywords:"memorize memorization remember recall"},
 {label:"Your Study Guides",desc:"Saved guides and your Class Binder, all in one place",section:"my-guides",keywords:"saved binder library my guides"},
 {label:"Browse Library",desc:"Public guides other students chose to share, with likes and views",section:"browse",keywords:"discover search public library browse"},
 {label:"Flashcards",desc:"Decks built from your own guides",section:"flashcards",keywords:"cards deck memorize flashcards"},
 {label:"Review",desc:"Spaced review queue of what is due today",section:"review",keywords:"review spaced repetition due test"},
 {label:"Video & Research Hub",desc:"Learn from videos and sources, then turn them into guides",section:"video-hub",keywords:"video research watch sources"},
-{label:"Daily News",desc:"Today's news with a quiz for +50 XP",href:"/news",keywords:"news current events daily"},
+{label:"Daily News",desc:"Today's news with a quiz for +50 coins",href:"/news",keywords:"news current events daily"},
 {label:"All Features",desc:"Search everything StudySMART can do",href:"/features",keywords:"all features directory search everything sitemap"},
 
-{label:"Lab Simulator",desc:"Virtual science labs you can run in the browser",section:"generate",anchor:"lab-simulator",keywords:"lab science simulation experiment"},
+{label:"Worksheets",desc:"Printable worksheets with answer keys",section:"generate",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
+{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"},
+{label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"generate",anchor:"brain-dump",keywords:"brain dump recall timer"},
+{label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"generate",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
+{label:"Infinite Practice",desc:"Endless questions on one topic until it sticks",section:"generate",anchor:"infinite-practice",keywords:"infinite endless practice questions"},
 {label:"Mega-Merge",desc:"Combine several guides into one master guide",section:"generate",anchor:"mega-merge",keywords:"merge combine guides"},
-{label:"Bookmarklet",desc:"Save any web page straight into StudySMART",section:"generate",anchor:"bookmarklet",keywords:"bookmarklet import save page"}]},
-{id:"practice",label:"Battle Arena",blurb:"Quiz battles, tests & worksheets",items:[
-{label:"Tests or Battle Arena — start here",desc:"Choose a practice test or a Battle Arena game",section:"practice",keywords:"practice choose study guides battle arena start"},
+{label:"Bookmarklet",desc:"Save any web page straight into StudySMART",section:"generate",anchor:"bookmarklet",keywords:"bookmarklet import save page"},
+{label:"Lab Simulator",desc:"Virtual science labs you can run in the browser",section:"generate",anchor:"lab-simulator",keywords:"lab science simulation experiment"}]},
+{id:"practice",label:"Battle Arena",blurb:"Quiz battles & live rooms",items:[
 {label:"Battle Arena",desc:"Quiz battles, boss fights, coins and a shop",section:"arena",keywords:"arena game battle quiz multiplayer coins gimkit"},
 {label:"Co-Op Relay",desc:"Team relay battles in Battle Arena",section:"arena",keywords:"arena coop relay team multiplayer"},
 {label:"60-Second Blitz",desc:"As many correct answers as you can in a minute",section:"arena",keywords:"arena blitz speed timer"},
 {label:"Multiplayer",desc:"Battle classmates live in Battle Arena",section:"arena",keywords:"arena multiplayer live class"},
 {label:"Bounty Hunter",desc:"Hunt bounties on correct answers in Battle Arena",section:"arena",keywords:"arena bounty hunter coins"},
 {label:"Boss Battle",desc:"Take down a boss with correct answers",section:"arena",keywords:"arena boss battle fight"},
-{label:"Tournament Bracket",desc:"Bracket-style Battle Arena tournament",section:"arena",keywords:"arena tournament bracket"},
-{label:"Infinite Practice",desc:"Endless questions on one topic until it sticks",section:"arena",anchor:"infinite-practice",keywords:"infinite endless practice questions"},
-{label:"Practice Worksheets",desc:"Printable worksheets with answer keys",section:"practice",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
-{label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"practice",anchor:"brain-dump",keywords:"brain dump recall timer"},
-{label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"practice",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
-{label:"Focus Timer",desc:"Pomodoro focus sessions with your pet nearby",section:"practice",anchor:"focus-timer",keywords:"timer pomodoro focus"}]},
+{label:"Tournament Bracket",desc:"Bracket-style Battle Arena tournament",section:"arena",keywords:"arena tournament bracket"}]},
 {id:"help",label:"Homework",blurb:"AI Tutor, Calculator & homework helpers",items:[
 {label:"AI Tutor",desc:"Talk it through on AI Video or type in AI Text — hints first, never just the answer",section:"homework",keywords:"homework tutor ai video text help ask question assistant"},
 {label:"Calculator",desc:"Graphing and scientific calculator, opens anywhere",href:"/?action=open-calculator",keywords:"calculator graph math scientific desmos"},
@@ -69,10 +67,11 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Squads & Pact",desc:"Study squads and your daily pact with a friend",section:"friends",anchor:"friends-squads",keywords:"squads pact accountability daily goal"},
 {label:"Messages",desc:"Group chats with your accepted friends",section:"friends",anchor:"friends-messages",keywords:"messages chat group friends"},
 {label:"Class Leaderboard",desc:"Opt-in leaderboard for your class",section:"friends",anchor:"friends-leaderboard",keywords:"leaderboard class ranking opt in"},
-{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"},
 {label:"Invite a Friend",desc:"You both get a free Scholar week",section:"friends",anchor:"friends-invite",keywords:"invite referral friend scholar week"}]},
 {id:"pet",label:"My Pet",blurb:"Your pet, its home & store",items:[
 {label:"My Pet",desc:"Your study pet — egg, 3D habitat, streaks and outfits; it never dies",section:"pet",keywords:"pet mascot habitat animal egg streak 3d"}]},
+{id:"focus",label:"Focus Timer",blurb:"Timed focus, coins while you study",items:[
+{label:"Focus Timer",desc:"Simple timed focus sessions that earn coins",section:"focus",keywords:"timer pomodoro focus coins"}]},
 {id:"tasks",label:"My Plan",blurb:"Your plan & tasks",items:[
 {label:"My Tasks",desc:"Your Path plan, plus teacher work for school accounts",section:"tasks",keywords:"tasks assignments homework due teacher path"},
 {label:"My Classroom",desc:"Teacher tasks, messages and study squads",section:"tasks",anchor:"classroom",keywords:"classroom teacher tasks squads school assignments"},
@@ -82,7 +81,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {id:"you",label:"Profile",blurb:"Progress, badges & settings",items:[
 {label:"My Profile",desc:"Your public profile, followers and badges",href:"/profile/me",keywords:"profile followers badges public"},
 {label:"Help Center",desc:"Answers, common issues and contact the founder",href:"/help-center",keywords:"help support contact bug issue"},
-{label:"Progress",desc:"XP, streaks and mastery across subjects",section:"progress",keywords:"progress xp streak stats mastery"},
+{label:"Progress",desc:"coins, streaks and mastery across subjects",section:"progress",keywords:"progress xp streak stats mastery"},
 {label:"Achievements",desc:"Badges you have earned so far",section:"achievements",keywords:"achievements badges trophies"},
 {label:"What's New",desc:"New features the moment they go live",href:"/whats-new",keywords:"whats new changelog updates features newsletter"},
 {label:"Pricing — Free vs Scholar",desc:"Free, Scholar, Family and School plans compared",section:"pricing",keywords:"pricing upgrade plan cost scholar family"},

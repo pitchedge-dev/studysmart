@@ -502,7 +502,7 @@ function AnalyticsSection({ school }: { school: RegisteredSchool }) {
               </dd>
             </div>
             <div className="rounded-xl bg-ink-50 p-3 dark:bg-ink-900">
-              <dt className="text-ink-500 dark:text-ink-400">Total XP (7 days)</dt>
+              <dt className="text-ink-500 dark:text-ink-400">Total coins (7 days)</dt>
               <dd className="text-lg font-extrabold">{totalXp}</dd>
             </div>
           </dl>

@@ -6,10 +6,10 @@
  * ZERO chat: there is no message type, no input, and no free text
  * anywhere in this module's contracts — presence carries only a
  * mascot snapshot and a timer state. If both stay on-tab for the
- * whole session they each earn +25% bonus XP on that session's XP;
+ * whole session they each earn +25% bonus coins on that session's coins;
  * if either leaves the tab while their timer is running, the bonus
- * is lost for BOTH (normal session XP still counts — leaving never
- * takes away XP already earned by finishing).
+ * is lost for BOTH (normal session coins still counts — leaving never
+ * takes away coins already earned by finishing).
  *
  * This file is the pure core + component contract only. Its two
  * dependencies are being built in parallel and are NOT in this tree:
@@ -21,9 +21,9 @@
  *     defines the payload (`buildPresencePayload` /
  *     `parsePresencePayload`) and the channel name; Job D moves the
  *     bytes. Presence is ephemeral — nothing here needs a table.
- * XP itself stays with lib/activity.ts: a finished focus session is
- * +25 XP, or +50 tab-locked (`applyFocusSession`). The room bonus is
- * +25% of THAT session XP (rounded to the nearest XP, capped), and
+ * coins itself stays with lib/activity.ts: a finished focus session is
+ * +25 coins, or +50 tab-locked (`applyFocusSession`). The room bonus is
+ * +25% of THAT session coins (rounded to the nearest coins, capped), and
  * integration adds it through the same activity mutation — see
  * `BonusEvaluation.awardKey` for the idempotency contract and
  * migration 0070 for the durable award ledger.
@@ -64,10 +64,10 @@ import { isPetEggDead, mascotDisplayName, type PetEggState } from "./petEgg";
 /** The real Pomodoro focus length (components/FocusTimer.tsx FOCUS_MS).
  *  A room session shorter than this can never earn the bonus. */
 export const ROOM_MIN_SESSION_MS = 25 * 60 * 1000;
-/** Bonus rate: +25% of the session's XP. */
+/** Bonus rate: +25% of the session's coins. */
 export const ROOM_BONUS_RATE = 0.25;
-/** Hard cap on one session's bonus XP. 25% of the tab-locked 50 XP
- *  session is 12.5 → 13 rounded; the cap keeps any future base-XP
+/** Hard cap on one session's bonus coins. 25% of the tab-locked 50 coins
+ *  session is 12.5 → 13 rounded; the cap keeps any future base-coins
  *  change from inflating the bonus past that. */
 export const ROOM_MAX_BONUS_XP = 13;
 /** Both friends must start within this window to count as paired. */
@@ -522,7 +522,7 @@ export type BonusRejection =
 
 export type BonusEvaluation = {
   eligible: boolean;
-  /** Bonus XP for EACH student when eligible, else 0. */
+  /** Bonus coins for EACH student when eligible, else 0. */
   bonusXp: number;
   /** Every rule that failed (empty when eligible). */
   rejections: BonusRejection[];
@@ -531,14 +531,14 @@ export type BonusEvaluation = {
   /**
    * Idempotency key for the award: one per room session per student.
    * Integration must record it (migration 0070 unique constraint)
-   * BEFORE/with adding XP, so a remount, reload, or second device
+   * BEFORE/with adding coins, so a remount, reload, or second device
    * can never pay the same bonus twice.
    */
   awardKey: string;
 };
 
 const REJECTION_MESSAGES: Record<BonusRejection, string> = {
-  "no-pact": "No Study Pact — solo sessions earn their normal XP.",
+  "no-pact": "No Study Pact — solo sessions earn their normal coins.",
   "pact-not-accepted": "This pact has not been accepted by both friends yet.",
   "not-friends": "Study Pacts are for accepted friends only.",
   "not-pact-participants": "This session is not part of your pact.",
@@ -552,18 +552,18 @@ const REJECTION_MESSAGES: Record<BonusRejection, string> = {
   "session-not-full":
     "The full session was not completed, so there is no room bonus.",
   "left-tab":
-    "Someone left the tab during the session, so the +25% bonus is lost for both. Normal session XP still counts.",
+    "Someone left the tab during the session, so the +25% bonus is lost for both. Normal session coins still counts.",
   "paused-too-long":
-    "The session was paused too long to earn the room bonus. Normal session XP still counts.",
+    "The session was paused too long to earn the room bonus. Normal session coins still counts.",
   "session-too-long":
-    "The session ran too long to earn the room bonus. Normal session XP still counts.",
+    "The session ran too long to earn the room bonus. Normal session coins still counts.",
   "daily-cap-reached":
-    "Daily study-room bonus limit reached — normal session XP still counts.",
+    "Daily study-room bonus limit reached — normal session coins still counts.",
   "already-awarded": "This session's room bonus was already awarded.",
-  "no-base-xp": "No session XP was earned, so there is no bonus on top.",
+  "no-base-xp": "No session coins was earned, so there is no bonus on top.",
 };
 
-/** +25% of the session XP, rounded to the nearest XP, capped. */
+/** +25% of the session coins, rounded to the nearest coins, capped. */
 export function bonusXpForBase(baseXp: number): number {
   if (!Number.isFinite(baseXp) || baseXp <= 0) return 0;
   return Math.min(
@@ -577,7 +577,7 @@ export type PairBonusInput = {
   /** The friend's finished record, null while they are still going. */
   friend: CompletedSessionRecord | null;
   pact: PactRef | null;
-  /** XP this session earned through lib/activity.ts (25, or 50
+  /** coins this session earned through lib/activity.ts (25, or 50
    *  tab-locked). The bonus is +25% of this. */
   baseXp: number;
   /** Room bonuses already awarded to THIS student today (cap check). */
@@ -662,7 +662,7 @@ export function evaluatePairBonus(input: PairBonusInput): BonusEvaluation {
     bonusXp: eligible ? bonusXp : 0,
     rejections,
     message: eligible
-      ? `You both stayed locked in — +${bonusXp} bonus XP each (+25%).`
+      ? `You both stayed locked in — +${bonusXp} bonus coins each (+25%).`
       : REJECTION_MESSAGES[rejections[0]],
     awardKey,
   };
@@ -721,9 +721,9 @@ function presenceLabel(p: ParticipantPresence, now: number): string {
 }
 
 const BONUS_ALIVE_DETAIL =
-  "Stay on this tab until you both finish for +25% bonus XP each. If either of you leaves the tab while the timer runs, the bonus is lost for both — normal session XP still counts.";
+  "Stay on this tab until you both finish for +25% bonus coins each. If either of you leaves the tab while the timer runs, the bonus is lost for both — normal session coins still counts.";
 const BONUS_LOST_DETAIL =
-  "Someone left the tab while the timer was running, so the +25% bonus is lost for both. Finish anyway — your normal session XP still counts.";
+  "Someone left the tab while the timer was running, so the +25% bonus is lost for both. Finish anyway — your normal session coins still counts.";
 
 /**
  * Derive what the desk shows from the two presences. `friend` is
@@ -827,7 +827,7 @@ export function deriveRoomView(input: {
       bothLockedIn: false,
       headline: "Waiting for your pact friend",
       detail:
-        "When you are both running a Pomodoro, your mascots study side by side here. No chat — just company. Finish a full session together, both staying on-tab, for +25% bonus XP each.",
+        "When you are both running a Pomodoro, your mascots study side by side here. No chat — just company. Finish a full session together, both staying on-tab, for +25% bonus coins each.",
       selfLabel,
       friendLabel,
     };
