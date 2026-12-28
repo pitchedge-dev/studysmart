@@ -28,7 +28,7 @@ const PetHabitat3D = dynamic(() => import("./PetHabitat3D"), {
 /**
  * Wave 104 autonomous pet home: full-screen 3D, NO controls. The pet
  * lives its own life — walks, reads in its library, eats, naps,
- * plays, explores. Studying earns XP, and XP improves its life
+ * plays, explores. Studying earns coins, and coins improve its life
  * (bigger home, more books, better clothes). You just watch.
  */
 export default function PetHabitat({
@@ -171,7 +171,7 @@ export default function PetHabitat({
               key={a.id}
               type="button"
               disabled
-              title={owned ? `${a.name} — equipped from the store below` : `${a.name} — buy it with Arena Coins in the store below`}
+              title={owned ? `${a.name} — equipped from the store below` : `${a.name} — buy it with coins in the store below`}
               className="shrink-0 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-ink-700 shadow-sm ring-1 ring-ink-100 disabled:opacity-45 dark:bg-ink-800 dark:text-ink-100"
             >
               {a.emoji} {a.name} · {owned ? "Equipped ✓" : "in the store ↓"}
@@ -188,7 +188,7 @@ export default function PetHabitat({
         <p className="flex-1 text-sm font-semibold text-ink-600 dark:text-ink-300">
           <Home className="mr-1 inline h-4 w-4" />
           {speciesHabitatLabel(speciesId, habitatTier)}: {home.blurb}{" "}
-          <span className="text-ink-400">You have {xpBalance.toLocaleString()} XP.</span>
+          <span className="text-ink-400">You have {xpBalance.toLocaleString()} coins.</span>
         </p>
         {canAdopt && onAdopt ? (
           <button type="button" onClick={onAdopt} className="btn-primary">
@@ -202,7 +202,7 @@ export default function PetHabitat({
             className="btn-primary disabled:opacity-40"
           >
             <Sparkles className="h-4 w-4" />
-            Upgrade to {speciesHabitatLabel(speciesId, upgrade.next.tier)} — {upgrade.costXp.toLocaleString()} XP
+            Upgrade to {speciesHabitatLabel(speciesId, upgrade.next.tier)} — {upgrade.costXp.toLocaleString()} coins
             {!canAfford && ` (need ${(upgrade.costXp - xpBalance).toLocaleString()} more)`}
           </button>
         ) : (
