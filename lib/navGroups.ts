@@ -38,6 +38,7 @@ import {
   RotateCcw,
   School,
   ScrollText,
+  Search,
   ShieldCheck,
   Sigma,
   Siren,
@@ -318,6 +319,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: "homework-ask", label: "AI Tutor", icon: NotebookPen, subheading: "Everyday helpers", section: "homework" },
       { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Everyday helpers", action: "open-calculator" },
+      { key: "homework-research", label: "Research Help", icon: Search, subheading: "Write", section: "homework", homeworkTool: "research" },
       { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Write", section: "homework", homeworkTool: "roast-essay" },
       { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Write", section: "homework", homeworkTool: "thesis" },
       { key: "homework-citation", label: "Citation Builder", icon: Quote, subheading: "Write", section: "homework", homeworkTool: "citation" },

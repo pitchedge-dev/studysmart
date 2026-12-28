@@ -15,6 +15,7 @@ import {
   Quote,
   FlaskConical,
   ScrollText,
+  Search,
   Sigma,
   Sparkles,
   Wand2,
@@ -35,6 +36,7 @@ import {
   parseDataTable,
 } from "@/lib/labGraph";
 import type { AgeTierId } from "@/lib/ageTier";
+import { SOURCE_CHECKLIST } from "@/lib/researchHelp";
 
 /** POST to /api/guide-extra and return the parsed JSON. */
 async function callExtra(kind: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -88,6 +90,99 @@ function GenerateButton({ loading, disabled, onClick, children }: {
     <button type="button" onClick={onClick} disabled={loading || disabled} className="btn-primary btn-sm">
       {loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Working…</> : children}
     </button>
+  );
+}
+
+
+/* ---------------- Wave 116: Research Help ---------------- */
+type ResearchResult = {
+  sources: Array<{ title: string; url: string }>;
+  summary: string | null;
+  keyPoints?: string[];
+  researchQuestions?: string[];
+  outline?: string[];
+  message?: string;
+};
+function ResearchHelpTool({ ageTier }: { ageTier?: AgeTierId }) {
+  const [question, setQuestion] = useState("");
+  const [result, setResult] = useState<ResearchResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function run() {
+    if (!question.trim() || loading) return;
+    setLoading(true); setError(null);
+    try {
+      const res = await fetch("/api/research-help", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, ageTier }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Research Help could not respond.");
+      setResult(data as ResearchResult);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally { setLoading(false); }
+  }
+  return (
+    <ToolShell title="Research Help" blurb="Ask a research question. You get a summary built only from real sources — every fact cited [1], [2]… — plus sharper questions and an outline to write from yourself.">
+      <div className="flex gap-2">
+        <input value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void run()} placeholder="e.g. Why did the Roman Empire fall?" aria-label="Research question" className="min-w-0 flex-1 rounded-xl border border-ink-200 px-3 py-2 text-sm" />
+        <GenerateButton loading={loading} disabled={!question.trim()} onClick={() => void run()}>
+          <Search className="h-4 w-4" /> Research it
+        </GenerateButton>
+      </div>
+      <ErrorLine error={error} />
+      {result?.message && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-200">{result.message}</p>}
+      {result?.summary && (
+        <div className="space-y-3">
+          <p className="text-sm leading-relaxed">{result.summary}</p>
+          {result.keyPoints && (
+            <div>
+              <p className="text-sm font-bold">Key points</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed">
+                {result.keyPoints.map((k, i) => <li key={i}>{k}</li>)}
+              </ul>
+            </div>
+          )}
+          {result.researchQuestions && (
+            <div>
+              <p className="text-sm font-bold">Sharper questions to research next</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-sm leading-relaxed">
+                {result.researchQuestions.map((q, i) => <li key={i}>{q}</li>)}
+              </ul>
+            </div>
+          )}
+          {result.outline && (
+            <div>
+              <p className="text-sm font-bold">Outline to write from</p>
+              <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm leading-relaxed">
+                {result.outline.map((o, i) => <li key={i}>{o}</li>)}
+              </ol>
+            </div>
+          )}
+        </div>
+      )}
+      {result && result.sources.length > 0 && (
+        <div>
+          <p className="text-sm font-bold">Sources</p>
+          <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">
+            {result.sources.map((src, i) => (
+              <li key={i}>
+                <a href={src.url} target="_blank" rel="noreferrer" className="font-semibold text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-800 dark:text-brand-300">{src.title}</a>
+                <span className="text-ink-400"> — Wikipedia</span>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-3 rounded-xl bg-ink-50 px-3 py-2 dark:bg-ink-800">
+            <p className="text-xs font-bold uppercase tracking-wide text-ink-500">Before you trust a source, check</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm leading-relaxed">
+              {SOURCE_CHECKLIST.map((c) => <li key={c}>{c}</li>)}
+            </ul>
+          </div>
+        </div>
+      )}
+    </ToolShell>
   );
 }
 
@@ -698,11 +793,12 @@ function CalculatorTool({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) =
 }
 
 export type HomeworkToolId =
-  | "mnemonics" | "citation" | "scratchpad" | "roast-essay" | "thesis"
+  | "research" | "mnemonics" | "citation" | "scratchpad" | "roast-essay" | "thesis"
   | "word-problem" | "bug-hunter" | "roleplay" | "lab-graph" | "source-decode" | "unit-conversion"
   | "calculator";
 
 export const HOMEWORK_TOOLS: Array<{ id: HomeworkToolId; label: string; icon: typeof Lightbulb }> = [
+  { id: "research", label: "Research Help", icon: Search },
   { id: "mnemonics", label: "Memory Tricks", icon: Lightbulb },
   { id: "citation", label: "Citation Builder", icon: Quote },
   { id: "scratchpad", label: "Step-by-Step Scratchpad", icon: PenLine },
@@ -768,6 +864,7 @@ export default function HomeworkSubTools({
           </button>
         ))}
       </div>
+      {tool === "research" && <ResearchHelpTool ageTier={ageTier} />}
       {tool === "mnemonics" && <MnemonicsTool studyGuide={studyGuide} ageTier={ageTier} />}
       {tool === "citation" && <CitationTool />}
       {tool === "scratchpad" && <ScratchpadTool ageTier={ageTier} />}

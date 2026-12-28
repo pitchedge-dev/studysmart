@@ -1194,9 +1194,15 @@ export default function Home() {
     // sub-tool) and ?action=open-calculator so a directory tap lands
     // on the exact tool, not the section top.
     const toolParam = params.get("tool");
-    const validTools = ["mnemonics","citation","scratchpad","roast-essay","thesis","word-problem","bug-hunter","roleplay","lab-graph","source-decode","unit-conversion","calculator"];
+    const validTools = ["research","mnemonics","citation","scratchpad","roast-essay","thesis","word-problem","bug-hunter","roleplay","lab-graph","source-decode","unit-conversion","calculator"];
     if (toolParam && validTools.includes(toolParam)) {
-      setHomeworkToolRequest({ tool: toolParam as HomeworkToolId, nonce: 1 });
+      // Wave 116: defer past the signed-out session reset, which
+      // clears homeworkToolRequest on load and used to swallow
+      // ?tool= deep links entirely (panel never opened).
+      window.setTimeout(
+        () => setHomeworkToolRequest({ tool: toolParam as HomeworkToolId, nonce: Date.now() }),
+        800
+      );
     }
     if (params.get("action") === "open-calculator") {
       window.setTimeout(() => window.dispatchEvent(new Event("calculator-open")), 600);

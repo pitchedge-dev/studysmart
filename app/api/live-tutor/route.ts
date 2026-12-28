@@ -64,7 +64,7 @@ async function callServerChain(messages: Msg[], image?: string) {
     });
     try {
       const { text } = await attemptWithService("tutor-chat", tier, model, () =>
-        generateText({ model, system: SOCRATIC_SYSTEM, messages: core, maxTokens: 600, maxRetries: 0,
+        generateText({ model, system: SOCRATIC_SYSTEM, messages: core, maxTokens: 260, maxRetries: 0,
           abortSignal: AbortSignal.timeout(Math.min(chatAttemptCapMs(label), remaining)) }),
         { isRetryable: isRetryableProviderError });
       if (text?.trim()) return { text: safetyFilter(text), tier: tierLabel("studysmart"), latencyMs: Date.now() - startedAt };
@@ -76,7 +76,7 @@ async function callServerChain(messages: Msg[], image?: string) {
 export async function POST(req: NextRequest) {
   try {
     const b = await req.json();
-    const messages: Msg[] = (Array.isArray(b.messages) ? b.messages : []).slice(-12)
+    const messages: Msg[] = (Array.isArray(b.messages) ? b.messages : []).slice(-8)
       .filter((m: { content?: unknown }) => typeof m?.content === "string")
       .map((m: { role?: string; content: string }) => ({ role: m.role === "assistant" ? "assistant" as const : "user" as const, content: m.content.slice(0, 2000) }));
     if (!messages.length) return NextResponse.json({ error: "Say something to your tutor first." }, { status: 400 });
