@@ -52,6 +52,7 @@ export default function LiveTutor() {
   >(null);
   const [badge, setBadge] = useState("StudySMART AI · not checked yet");
   const [keysOpen, setKeysOpen] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(false);
   const [keys, setKeys] = useState<
     Record<string, { provider: string; key: string }>
   >({});
@@ -60,6 +61,14 @@ export default function LiveTutor() {
   const msgsRef = useRef<Msg[]>([]);
   msgsRef.current = msgs;
   const recogRef = useRef<{ stop: () => void } | null>(null);
+  const circleRef = useRef<HTMLDivElement>(null);
+  const ringRef = useRef<HTMLDivElement>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const levelRef = useRef(0);
+  const stateRef = useRef({ listening: false, speaking: false, sending: false });
+  stateRef.current = { listening, speaking, sending };
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptMobileRef = useRef<HTMLDivElement>(null);
 
@@ -70,9 +79,73 @@ export default function LiveTutor() {
     return () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
       recogRef.current?.stop();
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
       stopNaturalVoice();
     };
   }, []);
+
+  useEffect(() => {
+    document.body.dataset.callScreen = "1";
+    return () => { delete document.body.dataset.callScreen; };
+  }, []);
+
+  // Standard voice circle (Gemini/Claude style): scale + shake are
+  // driven by real amplitude — mic analyser while listening, TTS
+  // analyser while speaking. Idle = gentle breathing, thinking =
+  // slow pulse. Applied via refs, no re-render per frame.
+  useEffect(() => {
+    let raf = 0;
+    const buf = new Uint8Array(256);
+    const tick = (t: number) => {
+      let target = 0;
+      const an = analyserRef.current;
+      if (an) {
+        an.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+        target = Math.min(1, Math.sqrt(sum / buf.length) * 3.2);
+      } else if (stateRef.current.sending) {
+        target = 0.18 + 0.12 * Math.sin(t / 280);
+      } else if (stateRef.current.listening || stateRef.current.speaking) {
+        target = 0.12 + 0.08 * Math.sin(t / 160);
+      } else {
+        target = 0.05 + 0.035 * Math.sin(t / 900);
+      }
+      const lvl = levelRef.current + (target - levelRef.current) * (target > levelRef.current ? 0.55 : 0.12);
+      levelRef.current = lvl;
+      const c = circleRef.current;
+      if (c) {
+        const jx = Math.sin(t / 47) * lvl * 5;
+        const jy = Math.cos(t / 39) * lvl * 5;
+        c.style.transform = `translate(${jx.toFixed(1)}px,${jy.toFixed(1)}px) scale(${(1 + lvl * 0.32).toFixed(3)},${(1 + lvl * 0.26).toFixed(3)})`;
+      }
+      const r = ringRef.current;
+      if (r) {
+        r.style.transform = `scale(${(1.08 + lvl * 0.55).toFixed(3)})`;
+        r.style.opacity = String(0.14 + lvl * 0.5);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  function ensureAnalyser(): AnalyserNode | null {
+    try {
+      if (!audioCtxRef.current) audioCtxRef.current = new AudioContext();
+      void audioCtxRef.current.resume();
+      if (!analyserRef.current) {
+        analyserRef.current = audioCtxRef.current.createAnalyser();
+        analyserRef.current.fftSize = 512;
+      }
+      return analyserRef.current;
+    } catch { return null; }
+  }
+
+  function stopMicMeter() {
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
+  }
 
   useEffect(() => {
     for (const el of [transcriptRef.current, transcriptMobileRef.current]) {
@@ -127,9 +200,18 @@ export default function LiveTutor() {
   async function speak(text: string) {
     // Natural neural voice (Gemini TTS via /api/tts) — never robotic speechSynthesis.
     setSpeaking(true);
-    const r = await playNaturalVoice(text);
-    if (r.audio) r.audio.onended = () => setSpeaking(false);
-    else setSpeaking(false);
+    const r = await playNaturalVoice(text, 1, undefined, (audio) => {
+      const an = ensureAnalyser();
+      const ctx = audioCtxRef.current;
+      if (an && ctx) {
+        try {
+          const src = ctx.createMediaElementSource(audio);
+          src.connect(an);
+          an.connect(ctx.destination);
+        } catch { /* already routed; circle falls back to pulse */ }
+      }
+    });
+    void r.done.then(() => setSpeaking(false));
     if (!r.ok && r.error) setBadge(r.error);
   }
 
@@ -202,6 +284,7 @@ export default function LiveTutor() {
   function listen() {
     if (listening) {
       recogRef.current?.stop();
+      stopMicMeter();
       setListening(false);
       return;
     }
@@ -229,13 +312,21 @@ export default function LiveTutor() {
     const rec = new SR();
     recogRef.current = rec;
     setListening(true);
+    // Real mic amplitude drives the voice circle while listening.
+    navigator.mediaDevices?.getUserMedia({ audio: true }).then((stream) => {
+      micStreamRef.current = stream;
+      const an = ensureAnalyser();
+      const ctx = audioCtxRef.current;
+      if (an && ctx) { try { ctx.createMediaStreamSource(stream).connect(an); } catch {} }
+    }).catch(() => { /* recognition may still work; circle pulses */ });
     rec.onresult = (e) => {
       const t = e.results[0][0].transcript;
+      stopMicMeter();
       setListening(false);
       send(t);
     };
-    rec.onend = () => setListening(false);
-    rec.onerror = () => setListening(false);
+    rec.onend = () => { stopMicMeter(); setListening(false); };
+    rec.onerror = () => { stopMicMeter(); setListening(false); };
     rec.start();
   }
 
@@ -253,15 +344,15 @@ export default function LiveTutor() {
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && void send(input)}
-        placeholder="Type to Ms. Nova…"
-        aria-label="Type to Ms. Nova"
+        placeholder="Type your message…"
+        aria-label="Type your message"
         className="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm text-ink-900 outline-none placeholder:text-ink-400 dark:text-white"
       />
       <button
         type="button"
         onClick={() => void send(input)}
         disabled={sending || !input.trim()}
-        aria-label="Send to Ms. Nova"
+        aria-label="Send message"
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 via-brand-600 to-accent-500 text-white shadow-glow transition hover:brightness-110 active:scale-95 disabled:opacity-40 disabled:shadow-none"
       >
         {sending ? (
@@ -277,7 +368,7 @@ export default function LiveTutor() {
     <div
       ref={ref}
       className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4"
-      aria-label="Conversation with Ms. Nova"
+      aria-label="Conversation"
     >
       {msgs.map((m, i) =>
         m.role === "user" ? (
@@ -299,27 +390,26 @@ export default function LiveTutor() {
       )}
       {sending && (
         <p className="flex items-center gap-2 pl-9 text-sm font-medium text-ink-400">
-          <Loader2 className="h-4 w-4 animate-spin" /> Ms. Nova is thinking…
+          <Loader2 className="h-4 w-4 animate-spin" /> Thinking…
         </p>
       )}
     </div>
   );
 
   const controlBtn =
-    "flex flex-col items-center gap-1 rounded-2xl px-3 py-2 text-[11px] font-bold text-ink-600 transition hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700 dark:hover:text-white sm:px-4";
+    "flex min-w-0 flex-col items-center gap-1 rounded-2xl px-1 py-2 text-[10px] font-bold leading-tight text-ink-600 transition hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700 dark:hover:text-white sm:px-3 sm:text-[11px]";
   const controlIcon =
-    "flex h-11 w-11 items-center justify-center rounded-full bg-ink-100 text-ink-700 dark:bg-ink-700 dark:text-ink-100";
+    "flex h-10 w-10 items-center justify-center rounded-full bg-ink-100 text-ink-700 dark:bg-ink-700 dark:text-ink-100 sm:h-11 sm:w-11";
 
   return (
     <section
       aria-label="AI Video tutor"
       className="flex h-full min-h-0 flex-col gap-3"
     >
-      <style>{`@keyframes nova-ring{0%{transform:scale(.92);opacity:.55}100%{transform:scale(1.35);opacity:0}}@keyframes nova-wave{from{transform:scaleY(.25)}to{transform:scaleY(1)}}`}</style>
 
       <div className="flex min-h-0 flex-1 gap-4">
         {/* Stage */}
-        <div className="relative min-w-0 flex-1 overflow-hidden rounded-[1.75rem] bg-[#0b1026] shadow-card">
+        <div className="relative min-h-[320px] min-w-0 flex-1 overflow-hidden rounded-[1.75rem] bg-[#0b1026] shadow-card sm:min-h-0">
           {/* Ambient backdrop: deep ink, brand glow, fine grid. */}
           <div
             aria-hidden
@@ -349,7 +439,7 @@ export default function LiveTutor() {
               <span
                 className={`h-2 w-2 rounded-full ${listening ? "animate-pulse bg-rose-400" : speaking || sending ? "animate-pulse bg-amber-300" : "bg-emerald-400"}`}
               />
-              Ms. Nova · {status}
+              {status}
             </span>
             <div className="flex items-center gap-2">
               <span className="hidden rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/85 ring-1 ring-inset ring-white/15 backdrop-blur sm:inline">
@@ -433,71 +523,34 @@ export default function LiveTutor() {
             </div>
           )}
 
-          {/* Tutor presence */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center px-6 pb-20 pt-14 text-center sm:pr-60">
-            <div className="relative flex aspect-square w-32 shrink-0 items-center justify-center sm:w-40">
-              {(speaking || listening) && (
-                <>
-                  <span
-                    aria-hidden
-                    className="absolute inset-0 rounded-full border-2 border-brand-300/60"
-                    style={{ animation: "nova-ring 1.6s ease-out infinite" }}
-                  />
-                  <span
-                    aria-hidden
-                    className="absolute inset-0 rounded-full border-2 border-accent-300/50"
-                    style={{
-                      animation: "nova-ring 1.6s ease-out .55s infinite",
-                    }}
-                  />
-                </>
-              )}
-              <span
+          {/* Voice circle — amplitude-driven, no name, no avatar. */}
+          <div className="absolute inset-0 flex flex-col items-center justify-center px-6 pb-44 pt-16 text-center sm:pb-16 sm:pr-56">
+            <div className="relative flex aspect-square w-36 shrink-0 items-center justify-center sm:w-44">
+              <div
+                ref={ringRef}
                 aria-hidden
-                className="absolute inset-3 rounded-full bg-gradient-to-br from-brand-400 via-brand-600 to-accent-500 opacity-90 shadow-glow"
+                className="absolute inset-0 rounded-full border border-white/50"
+                style={{ opacity: 0.18 }}
               />
-              <span
+              <div
+                ref={circleRef}
                 aria-hidden
-                className="absolute inset-3 rounded-full"
+                className="absolute inset-4 rounded-full shadow-glow will-change-transform"
                 style={{
                   background:
-                    "radial-gradient(60% 45% at 32% 24%, rgba(255,255,255,.55), transparent 70%)",
+                    "radial-gradient(62% 48% at 32% 24%, rgba(255,255,255,.75), rgba(255,255,255,0) 70%), linear-gradient(140deg,#2dd4bf 0%,#0d9488 45%,#2563eb 100%)",
                 }}
               />
-              <GraduationCap
-                className="relative h-14 w-14 text-white sm:h-16 sm:w-16"
-                strokeWidth={1.6}
-              />
             </div>
-            <p className="mt-5 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
-              Ms. Nova
+            <p className="mt-6 max-w-sm text-sm font-medium leading-relaxed text-white/75" aria-live="polite">
+              {listening
+                ? "Listening — talk naturally."
+                : speaking
+                  ? "Speaking…"
+                  : sending
+                    ? "Thinking…"
+                    : "Show your homework, or tap Talk. Guiding questions — never just the answer."}
             </p>
-            <p className="mt-1 max-w-sm text-sm font-medium leading-relaxed text-white/70">
-              Show your homework, talk naturally. I ask guiding questions —
-              never just the answer.
-            </p>
-            <div
-              className="mt-4 flex h-6 items-center gap-1"
-              aria-hidden
-            >
-              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-                <span
-                  key={i}
-                  className="w-1 rounded-full bg-emerald-300"
-                  style={{
-                    height: 20,
-                    transformOrigin: "center",
-                    animation:
-                      speaking || listening
-                        ? `nova-wave ${0.32 + i * 0.07}s ease-in-out infinite alternate`
-                        : undefined,
-                    transform:
-                      speaking || listening ? undefined : "scaleY(.22)",
-                    opacity: speaking || listening ? 1 : 0.45,
-                  }}
-                />
-              ))}
-            </div>
             {snapshot && (
               <p
                 className={`mt-3 rounded-full px-3 py-1.5 text-xs font-bold ring-1 ring-inset backdrop-blur ${
@@ -508,23 +561,42 @@ export default function LiveTutor() {
                 role="status"
               >
                 {attachKind === "sample"
-                  ? "SAMPLE sheet attached — Ms. Nova sees the sample, not your page"
-                  : "Your page is attached — Ms. Nova can see it"}
+                  ? "SAMPLE sheet attached — not your page"
+                  : "Your page is attached and visible in this conversation"}
               </p>
             )}
           </div>
 
+          {/* Conversation overlay (phone/tablet) */}
+          {showTranscript && (
+            <div className="absolute inset-x-3 bottom-3 top-16 z-30 flex flex-col overflow-hidden rounded-3xl bg-white shadow-lift dark:bg-ink-800 lg:hidden">
+              <div className="flex shrink-0 items-center justify-between border-b border-ink-100 px-4 py-2.5 dark:border-ink-700">
+                <p className="text-sm font-extrabold tracking-tight">Conversation</p>
+                <button type="button" onClick={() => setShowTranscript(false)} className="rounded-full px-3 py-1 text-xs font-bold text-ink-500 hover:bg-ink-100 dark:hover:bg-ink-700">Close</button>
+              </div>
+              {renderTranscript(transcriptMobileRef)}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowTranscript((v) => !v)}
+            aria-expanded={showTranscript}
+            className="absolute bottom-4 left-4 z-20 rounded-full bg-white/10 px-3.5 py-2 text-xs font-bold text-white ring-1 ring-inset ring-white/15 backdrop-blur transition hover:bg-white/20 lg:hidden"
+          >
+            Conversation
+          </button>
+
           {/* Your homework camera, picture-in-picture */}
-          <div className="absolute bottom-4 right-4 z-20 w-36 overflow-hidden rounded-2xl bg-slate-900 ring-1 ring-white/25 shadow-lift sm:w-52">
+          <div className="absolute bottom-4 right-4 z-20 w-24 overflow-hidden rounded-2xl bg-slate-900 ring-1 ring-white/25 shadow-lift sm:w-48">
             <video
               ref={videoRef}
               autoPlay
               playsInline
               muted
-              className={`aspect-[4/3] w-full object-cover ${camOn ? "" : "hidden"}`}
+              className={`aspect-[3/4] w-full object-cover sm:aspect-video ${camOn ? "" : "hidden"}`}
             />
             {!camOn && (
-              <div className="flex aspect-[4/3] flex-col items-center justify-center gap-1.5 px-3 text-center">
+              <div className="flex aspect-[3/4] flex-col items-center justify-center gap-1.5 px-2 text-center sm:aspect-video sm:px-3">
                 <VideoOff className="h-5 w-5 text-white/50" />
                 <p className="text-[11px] font-semibold leading-snug text-white/70">
                   {sample
@@ -533,15 +605,13 @@ export default function LiveTutor() {
                 </p>
               </div>
             )}
-            <p className="bg-black/60 px-2.5 py-1.5 text-[11px] font-bold text-white">
-              Your homework camera
-            </p>
+            <p className="bg-black/60 px-2.5 py-1.5 text-[10px] font-bold text-white sm:text-[11px]">Your camera</p>
           </div>
 
           {camMsg && (
             <p
               role="alert"
-              className="absolute bottom-4 left-4 z-20 max-w-[min(24rem,calc(100%-11rem))] rounded-2xl border border-amber-300/30 bg-amber-400/15 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-amber-100 backdrop-blur sm:max-w-sm sm:text-sm"
+              className="absolute bottom-16 left-4 z-20 max-w-[min(24rem,calc(100%-9rem))] rounded-2xl border border-amber-300/30 bg-amber-400/15 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-amber-100 backdrop-blur sm:max-w-sm sm:text-sm"
             >
               {camMsg}
             </p>
@@ -555,7 +625,7 @@ export default function LiveTutor() {
               Conversation
             </p>
             <p className="text-xs font-medium text-ink-400">
-              Talk, or type — Ms. Nova answers out loud.
+              Talk, or type — answers come out loud.
             </p>
           </div>
           {renderTranscript(transcriptRef)}
@@ -564,13 +634,15 @@ export default function LiveTutor() {
       </div>
 
       {/* Transcript + composer (phone / tablet) */}
-      <div className="flex max-h-44 shrink-0 flex-col overflow-hidden rounded-[1.75rem] border border-ink-200/80 bg-white shadow-card dark:border-ink-700 dark:bg-ink-800 lg:hidden">
-        {renderTranscript(transcriptMobileRef)}
-        <div className="shrink-0 p-3 pt-1">{composer}</div>
+      <div className="shrink-0 rounded-[1.75rem] border border-ink-200/80 bg-white p-3 shadow-card dark:border-ink-700 dark:bg-ink-800 lg:hidden">
+        <p className="mb-2 line-clamp-2 max-h-[45px] overflow-hidden px-1 text-sm leading-relaxed text-ink-700 dark:text-ink-100" aria-live="polite">
+          {sending ? "Thinking…" : msgs[msgs.length - 1]?.content}
+        </p>
+        {composer}
       </div>
 
       {/* Control bar */}
-      <div className="flex shrink-0 flex-wrap items-stretch justify-center gap-1 rounded-[1.75rem] border border-ink-200/80 bg-white px-2 py-2 shadow-card dark:border-ink-700 dark:bg-ink-800 sm:gap-2 sm:px-4">
+      <div className="grid shrink-0 grid-cols-5 items-stretch gap-0.5 rounded-[1.75rem] border border-ink-200/80 bg-white px-1.5 py-1.5 shadow-card dark:border-ink-700 dark:bg-ink-800 sm:gap-2 sm:px-4 sm:py-2">
         <button
           type="button"
           onClick={camOn ? stopCam : startCam}
@@ -588,7 +660,7 @@ export default function LiveTutor() {
           <span className={controlIcon}>
             <Camera className="h-5 w-5" />
           </span>
-          Show this page
+          Show page
         </button>
         <button
           type="button"
@@ -607,7 +679,7 @@ export default function LiveTutor() {
           <span className={controlIcon}>
             <FileImage className="h-5 w-5" />
           </span>
-          Upload snapshot
+          Upload
           <input
             type="file"
             accept="image/*"
@@ -632,7 +704,7 @@ export default function LiveTutor() {
           <span className={controlIcon}>
             <FileImage className="h-5 w-5" />
           </span>
-          Sample sheet
+          Sample
         </button>
       </div>
     </section>

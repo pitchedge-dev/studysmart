@@ -1034,3 +1034,6 @@ header{backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturat
   body{font-size:15px}
   .section-title{font-size:1.25rem}
 }
+
+/* AI Video call screen: dock would overlap call controls. */
+body[data-call-screen="1"] .corner-dock{display:none}

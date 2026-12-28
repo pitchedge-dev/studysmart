@@ -30,7 +30,7 @@ export default function CornerDock({
   return (
     <div
       aria-label="Quick tools: Calculator, AI Tutor and My Pet"
-      className="fixed bottom-[5.75rem] right-2.5 z-40 flex flex-col items-end gap-2 md:bottom-5 md:right-5"
+      className="corner-dock fixed bottom-[5.75rem] right-2.5 z-40 flex flex-col items-end gap-2 md:bottom-5 md:right-5"
     >
       {showBackToTop && (
         <button

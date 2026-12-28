@@ -40,7 +40,8 @@ export function prefetchNaturalVoice(text: string) {
 export async function playNaturalVoice(
   text: string,
   rate = 1,
-  onChunk?: (index: number, total: number, chunk: string) => void
+  onChunk?: (index: number, total: number, chunk: string) => void,
+  onAudio?: (audio: HTMLAudioElement) => void
 ): Promise<{ ok: boolean; error?: string; audio?: HTMLAudioElement; done: Promise<void> }> {
   stopNaturalVoice();
   const gen = generation;
@@ -66,6 +67,7 @@ export async function playNaturalVoice(
         audio.playbackRate = rate;
         (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
         current = audio;
+        onAudio?.(audio);
         await new Promise<void>((resolve) => {
           audio.onended = () => resolve();
           audio.onerror = () => resolve();
