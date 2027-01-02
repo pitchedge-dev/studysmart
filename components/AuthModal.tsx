@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, LogOut, Mail, ShieldCheck, User, Wrench, X } from "lucide-react";
 import { authedFetch } from "@/lib/authedFetch";
+import { checkNewPassword } from "@/lib/passwordPolicy";
 import { ShareACodeButton } from "@/components/FamilyCall";
 import { isParentCodeFormat, normalizeFamilyCode } from "@/lib/familyPortal";
 import { PRIVACY_REASSURANCE } from "@/lib/privacy";
@@ -1634,7 +1635,15 @@ export default function AuthModal({
       setMessage("Enter your email and password.");
       return;
     }
-    if (password.length < 6) {
+    // Wave 121 (Supabase security email): new passwords only —
+    // sign-in is never blocked, existing accounts unaffected.
+    if (mode === "signup") {
+      const check = checkNewPassword(password);
+      if (!check.ok) {
+        setMessage(check.message);
+        return;
+      }
+    } else if (password.length < 6) {
       setMessage("Your password needs at least 6 characters.");
       return;
     }
@@ -2846,7 +2855,7 @@ export default function AuthModal({
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 6 characters"
+                placeholder={mode === "signup" ? "At least 8 characters — a phrase works" : "Your password"}
                 className="input mt-1"
               />
             </div>
