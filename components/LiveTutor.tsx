@@ -44,6 +44,8 @@ export default function LiveTutor() {
   const [preparingVoice, setPreparingVoice] = useState(false);
   const [spokenCaption, setSpokenCaption] = useState("");
   const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState("");
+  const [failedText, setFailedText] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [camOn, setCamOn] = useState(false);
   const [snapshot, setSnapshot] = useState<string | null>(null);
@@ -142,11 +144,6 @@ export default function LiveTutor() {
       }
       return analyserRef.current;
     } catch { return null; }
-  }
-
-  function stopMicMeter() {
-    micStreamRef.current?.getTracks().forEach((t) => t.stop());
-    micStreamRef.current = null;
   }
 
   useEffect(() => {
@@ -273,17 +270,21 @@ export default function LiveTutor() {
     setBadge("Connecting…");
     setSending(true);
     try {
+      // Wave 120: hard client timeout — a hung provider used to
+      // leave "Thinking…" forever (Aarav: "will not respond").
       const r = await fetch("/api/live-tutor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(35000),
         body: JSON.stringify({
-          messages: next,
+          messages: next.slice(-8),
           image: snapshot ?? undefined,
           keys,
         }),
       });
       const j = await r.json();
-      if (!r.ok) {
+      if (!r.ok || !j.text?.trim()) {
+        setFailedText(text);
         setMsgs([
           ...next,
           {
@@ -294,13 +295,15 @@ export default function LiveTutor() {
         setBadge(j.notConnected ? "Not connected — add a key" : "Connection issue");
         return;
       }
+      setFailedText(null);
       setBadge(`${j.tier} · ${j.latencyMs}ms`);
       setMsgs([...next, { role: "assistant", content: j.text }]);
       speak(j.text);
     } catch {
+      setFailedText(text);
       setMsgs([
         ...next,
-        { role: "assistant", content: "Connection dropped — say that again?" },
+        { role: "assistant", content: "That took too long or the connection dropped. Tap Retry — or type it and I'll answer right away." },
       ]);
       setBadge("Connection issue");
     } finally {
@@ -312,50 +315,76 @@ export default function LiveTutor() {
     primeAudio();
     if (listening) {
       recogRef.current?.stop();
-      stopMicMeter();
       setListening(false);
       return;
     }
-    const SR = (
-      window as unknown as {
-        webkitSpeechRecognition?: new () => {
-          onresult: (e: {
-            results: { [i: number]: { [j: number]: { transcript: string } } };
-          }) => void;
-          onend: () => void;
-          onerror: () => void;
-          start: () => void;
-          stop: () => void;
-        };
-      }
-    ).webkitSpeechRecognition;
+    // Wave 120 mic fix: (1) accept unprefixed SpeechRecognition too;
+    // (2) do NOT open a parallel getUserMedia stream for the meter —
+    // holding the mic while recognition starts makes it fail/hear
+    // nothing on phones; (3) interim results shown live so the
+    // student sees it hearing them; (4) real error messages.
+    const w = window as unknown as {
+      SpeechRecognition?: new () => Recog;
+      webkitSpeechRecognition?: new () => Recog;
+    };
+    type Recog = {
+      lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number;
+      onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+      onend: (() => void) | null;
+      onerror: ((e: { error?: string }) => void) | null;
+      start: () => void; stop: () => void;
+    };
+    const SR = w.SpeechRecognition ?? w.webkitSpeechRecognition;
     if (!SR) {
       setCamMsg(
-        "Voice input isn't supported in this browser — type instead, I'll still talk back."
+        "Voice input isn't supported in this browser (Safari on iPhone blocks it) — type below instead, I'll still talk back out loud."
       );
       return;
     }
     stopNaturalVoice();
-    setSpeaking(false); setPreparingVoice(false); setSpokenCaption(""); // barge-in
-    const rec = new SR();
+    setSpeaking(false); setPreparingVoice(false); setSpokenCaption(""); setHeard(""); setCamMsg("");
+    const rec = new SR() as Recog;
+    rec.lang = "en-US";
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
     recogRef.current = rec;
-    setListening(true);
-    // Real mic amplitude drives the voice circle while listening.
-    navigator.mediaDevices?.getUserMedia({ audio: true }).then((stream) => {
-      micStreamRef.current = stream;
-      const an = ensureAnalyser();
-      const ctx = audioCtxRef.current;
-      if (an && ctx) { try { ctx.createMediaStreamSource(stream).connect(an); } catch {} }
-    }).catch(() => { /* recognition may still work; circle pulses */ });
+    let gotFinal = false;
     rec.onresult = (e) => {
-      const t = e.results[0][0].transcript;
-      stopMicMeter();
-      setListening(false);
-      send(t);
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal) {
+          const text = res[0].transcript.trim();
+          if (text) { gotFinal = true; setHeard(text); setListening(false); void send(text); }
+        } else interim += res[0].transcript;
+      }
+      if (interim) setHeard(interim);
     };
-    rec.onend = () => { stopMicMeter(); setListening(false); };
-    rec.onerror = () => { stopMicMeter(); setListening(false); };
-    rec.start();
+    rec.onerror = (e) => {
+      setListening(false);
+      const code = e.error ?? "";
+      setCamMsg(
+        code === "not-allowed" || code === "service-not-allowed"
+          ? "Microphone permission is blocked — allow the mic for this site in your browser settings, or type below."
+          : code === "no-speech"
+            ? "I didn't hear anything — tap Talk and speak right away, or type below."
+            : code === "audio-capture"
+              ? "No microphone found on this device — type below instead."
+              : "Voice input stopped (" + (code || "unknown") + ") — tap Talk to try again, or type below."
+      );
+    };
+    rec.onend = () => {
+      setListening(false);
+      if (!gotFinal) setHeard((h) => h);
+    };
+    try {
+      rec.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setCamMsg("Voice input couldn't start — tap Talk again, or type below.");
+    }
   }
 
   const status = listening
@@ -439,7 +468,7 @@ export default function LiveTutor() {
 
       <div className="flex min-h-0 flex-1 gap-4">
         {/* Stage */}
-        <div className="relative min-h-[320px] min-w-0 flex-1 overflow-hidden rounded-[1.75rem] bg-[#0b1026] shadow-card sm:min-h-0">
+        <div className="relative min-h-[300px] min-w-0 flex-1 overflow-hidden rounded-[1.75rem] bg-[#0b1026] shadow-card sm:min-h-0">
           {/* Ambient backdrop: deep ink, brand glow, fine grid. */}
           <div
             aria-hidden
@@ -554,8 +583,8 @@ export default function LiveTutor() {
           )}
 
           {/* Voice circle — amplitude-driven, no name, no avatar. */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center px-6 pb-44 pt-16 text-center sm:pb-16 sm:pr-56">
-            <div className="relative flex aspect-square w-36 shrink-0 items-center justify-center sm:w-44">
+          <div className="absolute inset-0 flex flex-col items-center justify-center px-5 pb-36 pt-14 text-center sm:pb-16">
+            <div className="relative flex aspect-square w-[min(9rem,38vw)] shrink-0 items-center justify-center sm:w-44">
               <div
                 ref={ringRef}
                 aria-hidden
@@ -572,9 +601,9 @@ export default function LiveTutor() {
                 }}
               />
             </div>
-            <p className="mt-5 w-[64%] -translate-x-[16%] text-sm font-medium leading-relaxed text-white/80 sm:mt-6 sm:w-auto sm:max-w-sm sm:translate-x-0" aria-live="polite">
+            <p className="mt-5 w-full max-w-[17rem] text-sm font-medium leading-relaxed text-white/85 sm:mt-6 sm:max-w-sm" aria-live="polite">
               {listening
-                ? "Listening — talk naturally."
+                ? heard ? `\u201c${heard}\u201d` : "Listening — talk naturally."
                 : speaking && spokenCaption
                   ? spokenCaption
                   : preparingVoice
@@ -583,6 +612,11 @@ export default function LiveTutor() {
                       ? "Thinking…"
                       : "Show your homework, or tap Talk. Guiding questions — never just the answer."}
             </p>
+            {failedText && !sending && (
+              <button type="button" onClick={() => void send(failedText)} className="mt-3 rounded-full bg-white px-4 py-2 text-xs font-extrabold text-ink-900 shadow hover:bg-white/90">
+                Retry my last message
+              </button>
+            )}
             {snapshot && (
               <p
                 className={`mt-3 rounded-full px-3 py-1.5 text-xs font-bold ring-1 ring-inset backdrop-blur ${
@@ -619,7 +653,7 @@ export default function LiveTutor() {
           </button>
 
           {/* Your homework camera, picture-in-picture */}
-          <div className="absolute bottom-4 right-4 z-20 w-24 overflow-hidden rounded-2xl bg-slate-900 ring-1 ring-white/25 shadow-lift sm:w-48">
+          <div className="absolute bottom-3 right-3 z-20 w-20 overflow-hidden rounded-2xl bg-slate-900 ring-1 ring-white/25 shadow-lift sm:bottom-4 sm:right-4 sm:w-44">
             <video
               ref={videoRef}
               autoPlay

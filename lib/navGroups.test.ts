@@ -248,7 +248,7 @@ check("action items keep their own name in every tier; plain home items take the
   // Spot checks on the exact rows the live test caught.
   const middle = AGE_LABELS["middle"].nav;
   const studyHub = NAV_GROUPS.find((g) => g.id === "learn")!;
-  assert.strictEqual(navItemDisplayLabel(NAV_GROUPS.find((g) => g.id === "friends")!.items.find(i=>i.key==="hub-study-buddy")!, middle), "Study Buddy & Pacts");
+  assert.strictEqual(NAV_GROUPS.find((g) => g.id === "friends")!.items.find(i=>i.key==="hub-study-buddy"), undefined, "Wave 120: duplicate Study Buddy nav entry removed");
   assert.strictEqual(navItemDisplayLabel(NAV_GROUPS.find((g) => g.id === "focus")!.items.find(i=>i.key==="focus-timer")!, middle), "Focus Timer");
   const play = NAV_GROUPS.find((g) => g.id === "practice")!;
   assert.strictEqual(navItemDisplayLabel(play.items.find(i=>i.key==="arena-co-op-relay")!, middle), "Co-Op Relay");

@@ -1,6 +1,7 @@
 "use client";
 
-import { BookOpen, Coins, Egg, Flame, Target } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowDown, ArrowRight, BookOpen, Coins, Egg, Flame, Target, X } from "lucide-react";
 import MascotWidget from "@/components/MascotWidget";
 import PetPortrait from "@/components/PetPortrait";
 import PetStore from "@/components/PetStore";
@@ -8,6 +9,17 @@ import PetMark from "@/components/PetMark";
 import { petStoreItem } from "@/lib/petStore";
 import type { PetEggState } from "@/lib/petEgg";
 import { companionName, petStage, petStatusLine, PET_LIFECYCLE } from "@/lib/petSection";
+
+const PET_TOUR: { title: string; body: string; where: string; target?: string }[] = [
+  { title: "This is your pet's home", body: "It lives here on its own — walking, reading in its library, eating, napping and playing. There are no controls, ever. You just watch.", where: "The 3D home is right below this pop-up", target: "pet-home-anchor" },
+  ...PET_LIFECYCLE.map((s, i) => ({
+    title: s.title, body: s.body,
+    where: i === 2 ? "Coins you earn upgrade this home" : i === 3 ? "Your streak is at the top of this page" : "Keep going — one more spot to see",
+    target: "pet-home-anchor",
+  })),
+  { title: "Spend coins in the shop", body: "Clothes, accessories, home upgrades and toys are all in one shop with one coin balance. Everything you buy and equip shows up in your pet's world.", where: "The shop is below the home — scroll there", target: "pet-shop-anchor" },
+  { title: "Studying is how you help", body: "Make a study guide, finish a test, or focus — coins and streak days make your pet grow and its life better. It never dies.", where: "Tap \u201cMake a study guide\u201d at the top to start" },
+];
 
 /**
  * Wave 71 — My Pet section. The pet Aarav already likes, given its
@@ -34,6 +46,24 @@ export default function PetSection({
 }) {
   const stage = petStage(userId, egg);
   const name = companionName(egg);
+  // Wave 120: "How your pet works" is an interactive pop-up on
+  // first My Pet open (Aarav), pointing at where things are —
+  // not a static card at the bottom. Reopenable any time.
+  const [tourStep, setTourStep] = useState<number | null>(null);
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem("studysmart-pet-tour-v1")) setTourStep(0);
+    } catch { /* private mode: skip */ }
+  }, []);
+  const closeTour = () => {
+    setTourStep(null);
+    try { localStorage.setItem("studysmart-pet-tour-v1", "1"); } catch {}
+  };
+  const goStep = (i: number) => {
+    setTourStep(i);
+    const target = PET_TOUR[i]?.target;
+    if (target) document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
   return (
     <section aria-label="My Pet" className="mx-auto mt-6 max-w-4xl space-y-4">
       {/* Wave 102: hero balanced — copy left, pet portrait + real
@@ -105,7 +135,7 @@ export default function PetSection({
       </header>
 
       {userId ? (
-        <MascotWidget
+        <div id="pet-home-anchor"><MascotWidget
           key={userId}
           embedded
           userId={userId}
@@ -118,7 +148,7 @@ export default function PetSection({
           onEggChange={onEggChange}
           onChoosePet={onChoosePet}
           accuracyPct={accuracyPct}
-        />
+        /></div>
       ) : (
         <div className="card p-5 text-sm font-medium text-ink-500 sm:p-7">
           No pet yet — pets belong to an account so your streak, coins and accessories
@@ -127,7 +157,7 @@ export default function PetSection({
       )}
 
       {userId && egg && (
-        <PetStore
+        <div id="pet-shop-anchor"><PetStore
           key={userId}
           userId={userId}
           petName={name}
@@ -140,23 +170,42 @@ export default function PetSection({
               onEggChange({ ...egg, accessoryIds: next });
             }
           }}
-        />
+        /></div>
       )}
 
-      <div className="card p-5 sm:p-7">
-        <h3 className="text-base font-extrabold tracking-tight text-ink-900">How your pet works</h3>
-        <ol className="mt-3 grid gap-3 sm:grid-cols-2">
-          {PET_LIFECYCLE.map((step) => (
-            <li key={step.title} className="rounded-2xl bg-ink-50 p-4 dark:bg-ink-800">
-              <p className="text-sm font-extrabold text-ink-900 dark:text-white">{step.title}</p>
-              <p className="mt-1 text-sm leading-relaxed text-ink-500">{step.body}</p>
-            </li>
-          ))}
-        </ol>
-        <p className="mt-4 text-sm font-medium text-ink-500">
-          You never control your pet — it lives its life, and your studying improves it. Earn coins, then spend them in the shop on its home, clothes and egg things.
-        </p>
+      <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
+        <p className="text-sm font-bold text-ink-700">New here? See how {name} works.</p>
+        <button type="button" onClick={() => goStep(0)} className="btn-secondary">
+          How your pet works
+        </button>
       </div>
+
+      {tourStep !== null && (
+        <div className="fixed inset-0 z-[120] flex items-end justify-center bg-ink-950/50 p-3 sm:items-center" role="dialog" aria-modal="true" aria-label="How your pet works">
+          <div className="w-full max-w-md rounded-3xl bg-white p-5 shadow-lift dark:bg-ink-800">
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand-600">
+                How your pet works · {tourStep + 1} of {PET_TOUR.length}
+              </p>
+              <button type="button" onClick={closeTour} aria-label="Close" className="rounded-full p-1 text-ink-400 hover:bg-ink-100"><X className="h-5 w-5" /></button>
+            </div>
+            <h3 className="mt-2 text-xl font-extrabold tracking-tight text-ink-900 dark:text-white">{PET_TOUR[tourStep].title}</h3>
+            <p className="mt-1.5 text-sm leading-relaxed text-ink-500">{PET_TOUR[tourStep].body}</p>
+            <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1.5 text-xs font-extrabold text-brand-700">
+              <ArrowDown className="h-3.5 w-3.5 animate-bounce" /> {PET_TOUR[tourStep].where}
+            </p>
+            <div className="mt-4 flex items-center justify-between gap-2">
+              <button type="button" disabled={tourStep === 0} onClick={() => goStep(tourStep - 1)} className="btn-secondary disabled:opacity-40">Back</button>
+              <span className="flex gap-1.5" aria-hidden>{PET_TOUR.map((_, i) => (<span key={i} className={`h-2 w-2 rounded-full ${i === tourStep ? "bg-brand-600" : "bg-ink-200"}`} />))}</span>
+              {tourStep < PET_TOUR.length - 1 ? (
+                <button type="button" onClick={() => goStep(tourStep + 1)} className="btn-primary">Next <ArrowRight className="h-4 w-4" /></button>
+              ) : (
+                <button type="button" onClick={closeTour} className="btn-primary">Got it</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

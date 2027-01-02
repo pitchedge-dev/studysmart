@@ -381,7 +381,6 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "friends-leaderboard", label: "Class Leaderboard", icon: Trophy, subheading: "Together", section: "friends", anchor: "friends-leaderboard" },
       { key: "friends-invite", label: "Invite a Friend", icon: Sparkles, subheading: "Together", section: "friends", anchor: "friends-invite" },
       { key: "friends-quests", label: "Quests & Challenges", icon: Trophy, subheading: "Together", section: "friends", anchor: "friends-quests" },
-      { key: "hub-study-buddy", label: "Study Buddy & Pacts", icon: Handshake, subheading: "Together", section: "friends", anchor: "study-buddy" },
     ],
   },
   {
