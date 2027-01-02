@@ -23,15 +23,15 @@ import {
   type PetEggState,
 } from "@/lib/petEgg";
 import {
-  buyItem,
-  buyShield,
-  effectiveXp,
   equipItem,
   loadShop,
-  spendXp,
+  recordOwnedItem,
+  recordShield,
   useShield,
   type ShopState,
 } from "@/lib/shopStore";
+import { spendCoinsUnified } from "@/lib/coinWallet";
+import { useCoinBalance } from "@/lib/coinBalance";
 
 /**
  * Evolving Mascot (Batch 3, item 1) — Study Hub widget.
@@ -108,7 +108,9 @@ export default function MascotWidget({
   // Wave 71: the pet never dies — legacy diedAt is cleared by the daily check; a break only makes it sleepy.
   const dead = false;
 
-  const balance = effectiveXp(xp, shop);
+  // Wave 118: ONE spendable balance (Arena wallet + study coins
+  // minus every spend) — same number as header, pet card and shop.
+  const balance = useCoinBalance(userId ?? null, xp);
   // Wave 35 Job D: tier/emoji/blurb/next come from ONE
   // deterministic display (lib/mascot.ts mascotDisplay) keyed on
   // the egg's hatched state — the coins tier alone contradicted it.
@@ -162,12 +164,11 @@ export default function MascotWidget({
       setNote("Sign in to keep accessories — they belong to your account's mascot.");
       return;
     }
-    const nextShop = buyItem(shop, id, cost, xp, userId);
-    if (!nextShop) {
+    if (!spendCoinsUnified(userId, cost, xp, shop.spentXp)) {
       setNote("Not enough coins yet — keep studying to earn it.");
       return;
     }
-    setShop(nextShop);
+    setShop(recordOwnedItem(shop, id, userId));
     // The accessory attaches to the SAME egg — it is never re-issued
     // on a fresh egg, because there is no fresh egg.
     if (eggActive && egg && onEggChange) {
@@ -183,8 +184,7 @@ export default function MascotWidget({
       return;
     }
     if (eggActive && egg && onEggChange) {
-      const nextShop = spendXp(shop, STREAK_SHIELD_COST_XP, xp, userId);
-      if (!nextShop) {
+      if (!spendCoinsUnified(userId, STREAK_SHIELD_COST_XP, xp, shop.spentXp)) {
         setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} coins — keep studying to earn it.`);
         return;
       }
@@ -193,19 +193,17 @@ export default function MascotWidget({
         setNote("That did not work — try again in a moment.");
         return;
       }
-      setShop(nextShop);
       onEggChange(nextEgg);
       setNote(
         "Streak Shield bought! If you miss a day, it is used automatically to protect your streak — no button to remember."
       );
       return;
     }
-    const nextShop = buyShield(shop, xp, STREAK_SHIELD_COST_XP, userId);
-    if (!nextShop) {
+    if (!spendCoinsUnified(userId, STREAK_SHIELD_COST_XP, xp, shop.spentXp)) {
       setNote(`A Streak Shield costs ${STREAK_SHIELD_COST_XP} coins — keep studying to earn it.`);
       return;
     }
-    setShop(nextShop);
+    setShop(recordShield(shop, userId));
     setNote("Streak Shield bought! Use Wake Up after a missed day to protect your streak.");
   }
 
@@ -223,14 +221,12 @@ export default function MascotWidget({
     if (!egg || !onEggChange || !userId) return;
     const upgrade = nextHabitatUpgrade(egg.habitatTier);
     if (!upgrade) return;
-    const nextShop = spendXp(shop, upgrade.costXp, xp, userId);
-    if (!nextShop) {
+    if (!spendCoinsUnified(userId, upgrade.costXp, xp, shop.spentXp)) {
       setNote(`Upgrading to ${upgrade.next.label} costs ${upgrade.costXp} coins — keep studying to earn it.`);
       return;
     }
     const nextEgg = upgradeHabitat(egg);
     if (!nextEgg) return;
-    setShop(nextShop);
     onEggChange(nextEgg);
     setNote(`Habitat upgraded to ${upgrade.next.label}!`);
   }
@@ -238,9 +234,7 @@ export default function MascotWidget({
   function onBuyPetAccessory(id: string, cost: number) {
     if (!egg || !onEggChange || !userId) return;
     if (egg.accessoryIds.includes(id)) return;
-    const nextShop = spendXp(shop, cost, xp, userId);
-    if (!nextShop) { setNote(`That accessory costs ${cost} coins — keep studying!`); return; }
-    setShop(nextShop);
+    if (!spendCoinsUnified(userId, cost, xp, shop.spentXp)) { setNote(`That accessory costs ${cost} coins — keep studying!`); return; }
     onEggChange({ ...egg, accessoryIds: [...egg.accessoryIds, id] });
     setNote("Accessory unlocked and equipped!");
   }

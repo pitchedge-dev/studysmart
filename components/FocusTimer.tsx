@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Coffee, Pause, Play, RotateCcw, Timer, Zap } from "lucide-react";
 import FocusSoundMixer from "@/components/FocusSoundMixer";
+import { FOCUS_PRESET_MINUTES, clampFocusMinutes, focusCoinsEarnedSoFar, focusCoinsForMinutes } from "@/lib/focusCoins";
+import { Coins } from "lucide-react";
 
 /**
  * Focus timer (Pomodoro pattern): 25 minutes of full focus, 5-minute
@@ -79,6 +81,11 @@ export type FocusTimerStoredState = {
   endAt: number | null;
   rounds: number;
   pausedMs: number | null;
+  /** Wave 118: chosen session length (custom durations). */
+  plannedMs?: number;
+  /** Wave 118: award claim id — section + clock modal instances
+   *  share storage; only the first to claim pays coins. */
+  sessionId?: string;
 };
 
 /** Parse one stored timer value. Null when there is nothing to
@@ -94,6 +101,8 @@ export function parseStoredFocusTimer(
     endAt?: unknown;
     rounds?: unknown;
     pausedMs?: unknown;
+    plannedMs?: unknown;
+    sessionId?: unknown;
   };
   try {
     parsed = JSON.parse(raw) as typeof parsed;
@@ -108,12 +117,16 @@ export function parseStoredFocusTimer(
     return null;
   }
   // Paused timer: no end time, but the remaining time is stored.
+  const plannedMs = typeof parsed.plannedMs === "number" && parsed.plannedMs > 0 ? parsed.plannedMs : undefined;
+  const sessionId = typeof parsed.sessionId === "string" ? parsed.sessionId : undefined;
   if (typeof parsed.pausedMs === "number" && parsed.pausedMs > 0) {
     return {
       mode: parsed.mode,
       endAt: null,
       rounds: typeof parsed.rounds === "number" ? parsed.rounds : 0,
       pausedMs: parsed.pausedMs,
+      ...(plannedMs ? { plannedMs } : {}),
+      ...(sessionId ? { sessionId } : {}),
     };
   }
   if (typeof parsed.endAt !== "number" || parsed.endAt <= now) return null;
@@ -122,6 +135,8 @@ export function parseStoredFocusTimer(
     endAt: parsed.endAt,
     rounds: typeof parsed.rounds === "number" ? parsed.rounds : 0,
     pausedMs: null,
+    ...(plannedMs ? { plannedMs } : {}),
+    ...(sessionId ? { sessionId } : {}),
   };
 }
 
@@ -137,6 +152,8 @@ export function serializeFocusTimer(
     endAt: state.endAt,
     rounds: state.rounds,
     pausedMs: state.pausedMs,
+    plannedMs: state.plannedMs,
+    sessionId: state.sessionId,
   });
 }
 
@@ -168,7 +185,7 @@ export default function FocusTimer({
    *  true when the student stayed on this tab for the whole session
    *  (Tab-Lock — no tab switch, no reload): the parent awards
    *  double coins for a locked session. */
-  onFocusComplete: (tabLocked: boolean) => void;
+  onFocusComplete: (tabLocked: boolean, minutes: number) => void;
   /** All completed 25-minute focus sessions, across all days, from
    *  the recorded activity state (the same total the Achievements
    *  section shows). The card must never keep its own count: a
@@ -201,6 +218,11 @@ export default function FocusTimer({
    *  countdown from exactly this value, so pausing never throws
    *  away the minutes already focused. */
   const [pausedMs, setPausedMs] = useState<number | null>(null);
+  /** Wave 118: chosen focus length in minutes (10 coins/minute). */
+  const [durationMin, setDurationMin] = useState(25);
+  const durationRef = useRef(25);
+  durationRef.current = durationMin;
+  const sessionIdRef = useRef<string | null>(null);
   const completedRef = useRef(false);
   const onFocusCompleteRef = useRef(onFocusComplete);
   onFocusCompleteRef.current = onFocusComplete;
@@ -259,6 +281,8 @@ export default function FocusTimer({
     if (!stored) return;
     setMode(stored.mode);
     setRounds(stored.rounds);
+    if (stored.plannedMs) setDurationMin(clampFocusMinutes(stored.plannedMs / 60000));
+    sessionIdRef.current = stored.sessionId ?? null;
     if (stored.pausedMs !== null) {
       setEndAt(null);
       setRemaining(stored.pausedMs);
@@ -268,9 +292,7 @@ export default function FocusTimer({
     if (stored.endAt !== null) {
       setEndAt(stored.endAt);
       setRemaining(stored.endAt - Date.now());
-      // Reloading mid-session breaks the Tab-Lock: the student left
-      // this page, so a resumed focus session can only earn the
-      // standard 25 coins.
+      // Reloading mid-session breaks the Tab-Lock.
       if (stored.mode === "focus") tabLeftRef.current = true;
     }
   }, [storageKey, userId]);
@@ -283,6 +305,8 @@ export default function FocusTimer({
           endAt: end,
           rounds: r,
           pausedMs: paused,
+          plannedMs: m === "focus" ? durationRef.current * 60000 : MODE_MS[m],
+          sessionId: sessionIdRef.current ?? undefined,
         });
         if (serialised === null) window.localStorage.removeItem(storageKey);
         else window.localStorage.setItem(storageKey, serialised);
@@ -295,7 +319,8 @@ export default function FocusTimer({
 
   const start = useCallback(
     (m: Mode, r: number, fromMs?: number, resetTabLock: boolean = true) => {
-      const duration = fromMs ?? MODE_MS[m];
+      const duration = fromMs ?? (m === "focus" ? durationRef.current * 60000 : MODE_MS[m]);
+      if (fromMs === undefined) sessionIdRef.current = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const end = Date.now() + duration;
       setMode(m);
       setEndAt(end);
@@ -345,12 +370,19 @@ export default function FocusTimer({
             mode: "focus",
             state: "done",
             remainingMs: 0,
-            plannedMs: FOCUS_MS,
+            plannedMs: durationRef.current * 60000,
           });
           const nextRounds = rounds + 1;
           setRounds(nextRounds);
-          // Tab-Lock: the lock is measured for this session only.
-          onFocusCompleteRef.current(!tabLeftRef.current);
+          // Wave 118 award claim: section + clock-modal instances
+          // share storage; only the first claim pays (10/min).
+          let claimed = true;
+          try {
+            const claimKey = `${storageKey}:claimed:${sessionIdRef.current ?? "legacy"}`;
+            if (window.localStorage.getItem(claimKey)) claimed = false;
+            else window.localStorage.setItem(claimKey, "1");
+          } catch { /* in-memory guard above still applies */ }
+          if (claimed) onFocusCompleteRef.current(!tabLeftRef.current, durationRef.current);
           // Auto-start the break so the rhythm keeps going.
           const nextMode: Mode =
             nextRounds % 4 === 0 ? "long-break" : "break";
@@ -365,7 +397,7 @@ export default function FocusTimer({
     tick();
     const id = window.setInterval(tick, 500);
     return () => window.clearInterval(id);
-  }, [endAt, mode, rounds, persist, start]);
+  }, [endAt, mode, rounds, persist, start, storageKey]);
 
   const running = endAt !== null;
   const paused = endAt === null && pausedMs !== null;
@@ -376,14 +408,17 @@ export default function FocusTimer({
       mode,
       state: running ? "running" : paused ? "paused" : "idle",
       remainingMs: remaining,
-      plannedMs: MODE_MS[mode],
+      plannedMs: mode === "focus" ? durationMin * 60000 : MODE_MS[mode],
     });
-  }, [mode, running, paused, remaining]);
-  const progress =
-    1 - remaining / MODE_MS[mode];
+  }, [mode, running, paused, remaining, durationMin]);
+  const plannedMs = mode === "focus" ? durationMin * 60000 : MODE_MS[mode];
+  const progress = Math.min(1, Math.max(0, 1 - remaining / plannedMs));
+  const elapsedMs = Math.max(0, plannedMs - remaining);
+  const coinsTotal = focusCoinsForMinutes(durationMin);
+  const coinsEarned = mode === "focus" ? focusCoinsEarnedSoFar(elapsedMs, durationMin) : 0;
 
   return (
-    <div className="card p-4 sm:p-5">
+    <div className="card p-4 sm:p-6">
       <div className="flex items-center justify-between gap-2">
         <p className="flex items-center gap-2 text-sm font-extrabold tracking-tight text-ink-900">
           <Timer className="h-4 w-4 text-brand-600" /> Focus timer
@@ -393,115 +428,105 @@ export default function FocusTimer({
           {completedSessions === 1 ? "session" : "sessions"} done
         </span>
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-ink-400">
-        25 minutes of full focus, 5-minute break — long break after 4
-        rounds. A finished focus session earns 25 coins — stay on this tab
-        for the whole session (Tab-Lock) and it&apos;s worth double: 50 coins.
-      </p>
-      <div className="mt-4 flex items-center gap-4">
-        <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
-          <svg viewBox="0 0 100 100" className="h-24 w-24 -rotate-90">
+
+      {/* Wave 118: big centered circle. Coins for the chosen length
+          at the top of the circle — 10 per minute, 60 min = 600. */}
+      <div className="mt-4 flex flex-col items-center">
+        <p className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-4 py-1.5 text-base font-black text-amber-800 ring-1 ring-inset ring-amber-200" aria-live="polite">
+          <Coins className="h-5 w-5" aria-hidden />
+          {mode === "focus"
+            ? running || paused
+              ? `${coinsEarned} of ${coinsTotal} coins earned`
+              : `${coinsTotal} coins for ${durationMin} minutes`
+            : "Break time"}
+        </p>
+        <div className="relative mt-3 flex items-center justify-center" style={{ width: "min(78vw, 320px)", height: "min(78vw, 320px)" }}>
+          <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" aria-hidden>
+            <circle cx="50" cy="50" r="45" fill="none" strokeWidth="5" className="stroke-ink-100" />
             <circle
-              cx="50"
-              cy="50"
-              r="44"
-              fill="none"
-              strokeWidth="8"
-              className="stroke-ink-100"
-            />
-            <circle
-              cx="50"
-              cy="50"
-              r="44"
-              fill="none"
-              strokeWidth="8"
-              strokeLinecap="round"
-              className={
-                mode === "focus" ? "stroke-brand-500" : "stroke-emerald-500"
-              }
-              strokeDasharray={2 * Math.PI * 44}
-              strokeDashoffset={2 * Math.PI * 44 * (1 - progress)}
+              cx="50" cy="50" r="45" fill="none" strokeWidth="5" strokeLinecap="round"
+              className={mode === "focus" ? "stroke-brand-500" : "stroke-emerald-500"}
+              strokeDasharray={2 * Math.PI * 45}
+              strokeDashoffset={2 * Math.PI * 45 * (1 - progress)}
+              style={{ transition: "stroke-dashoffset 0.5s linear" }}
             />
           </svg>
-          <span className="absolute text-lg font-extrabold tabular-nums text-ink-900">
-            {formatMs(remaining)}
-          </span>
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-ink-900">
-            {running
-              ? mode === "focus"
-                ? "Focusing — no peeking at other tabs."
-                : "Break — stretch, drink some water."
-              : paused
-                ? "Paused — your time is saved. Resume when you're ready."
-                : mode === "focus"
-                  ? "Ready when you are."
-                  : "Break over — back to focus."}
-          </p>
-          <p className="mt-0.5 text-xs font-medium text-ink-400">
-            {/* rounds counts COMPLETED sessions, so the session in
-                progress (or about to start) is completed+1 within the
-                4-cycle — a fresh account shows round 1, not 4. */}
-            {MODE_LABEL[mode]} · round {(rounds % 4) + 1} of 4 before a long
-            break
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {running ? (
-              <button
-                type="button"
-                onClick={pause}
-                className="btn-secondary"
-              >
-                <Pause className="h-4 w-4" /> Pause
-              </button>
-            ) : paused ? (
-              <button
-                type="button"
-                onClick={resume}
-                className="btn-primary"
-              >
-                <Play className="h-4 w-4" />{" "}
-                Resume {mode === "focus" ? "focus" : "break"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => start(mode, rounds)}
-                className="btn-primary"
-              >
-                <Play className="h-4 w-4" />{" "}
-                {mode === "focus" ? "Start 25-min focus" : "Start break"}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setMode("focus");
-                setRounds(0);
-                setEndAt(null);
-                setPausedMs(null);
-                setRemaining(FOCUS_MS);
-                persist("focus", null, 0);
-              }}
-              className="btn-secondary"
-            >
-              <RotateCcw className="h-4 w-4" /> Reset
-            </button>
-            {!running && mode !== "focus" && (
-              <button
-                type="button"
-                onClick={() => start("focus", rounds)}
-                className="btn-secondary"
-              >
-                <Coffee className="h-4 w-4" /> Skip break
-              </button>
-            )}
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+            <span className="text-6xl font-black tabular-nums tracking-tight text-ink-900 sm:text-7xl">
+              {formatMs(remaining)}
+            </span>
+            <span className="mt-1 px-6 text-sm font-bold text-ink-500">
+              {running
+                ? mode === "focus" ? "Focusing — you've got this." : "Break — stretch, drink some water."
+                : paused
+                  ? "Paused — your time is saved."
+                  : mode === "focus" ? "Pick a length, then start." : "Break over — back to focus."}
+            </span>
+            <span className="mt-1 text-xs font-semibold text-ink-400">
+              {MODE_LABEL[mode]} · round {(rounds % 4) + 1} of 4 · 10 coins per minute
+            </span>
           </div>
         </div>
+
+        {!running && !paused && mode === "focus" && (
+          <div className="mt-4 w-full max-w-md">
+            <div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Focus length in minutes">
+              {FOCUS_PRESET_MINUTES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={durationMin === m}
+                  onClick={() => { setDurationMin(m); setRemaining(m * 60000); }}
+                  className={`min-h-11 rounded-full px-4 py-2 text-sm font-extrabold ring-1 ring-inset transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 ${durationMin === m ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-ink-700 ring-ink-200 hover:ring-brand-300"}`}
+                >
+                  {m} min
+                </button>
+              ))}
+            </div>
+            <label className="mt-4 block text-center text-sm font-bold text-ink-700">
+              {durationMin} minutes = {coinsTotal} coins
+              <input
+                type="range" min={5} max={120} step={5} value={Math.min(120, durationMin)}
+                aria-label="Focus length in minutes"
+                onChange={(e) => { const m = clampFocusMinutes(Number(e.target.value)); setDurationMin(m); setRemaining(m * 60000); }}
+                className="mt-2 w-full accent-brand-600"
+              />
+            </label>
+          </div>
+        )}
+
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          {running ? (
+            <button type="button" onClick={pause} className="btn-secondary">
+              <Pause className="h-4 w-4" /> Pause
+            </button>
+          ) : paused ? (
+            <button type="button" onClick={resume} className="btn-primary">
+              <Play className="h-4 w-4" /> Resume {mode === "focus" ? "focus" : "break"}
+            </button>
+          ) : (
+            <button type="button" onClick={() => start(mode, rounds)} className="btn-primary">
+              <Play className="h-4 w-4" /> {mode === "focus" ? `Start ${durationMin}-min focus` : "Start break"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setMode("focus"); setRounds(0); setEndAt(null); setPausedMs(null);
+              setRemaining(durationMin * 60000); sessionIdRef.current = null;
+              persist("focus", null, 0);
+            }}
+            className="btn-secondary"
+          >
+            <RotateCcw className="h-4 w-4" /> Reset
+          </button>
+          {!running && mode !== "focus" && (
+            <button type="button" onClick={() => start("focus", rounds)} className="btn-secondary">
+              <Coffee className="h-4 w-4" /> Skip break
+            </button>
+          )}
+        </div>
       </div>
-      {/* Focus Sound Mixer (Batch 3, item 5): synthesised rain, library,
-          lo-fi and brown noise, right inside the Pomodoro pill. */}
       <FocusSoundMixer />
     </div>
   );

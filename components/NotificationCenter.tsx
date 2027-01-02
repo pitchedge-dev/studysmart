@@ -15,6 +15,9 @@ import {
   OPEN_NOTIFICATION_SETTINGS_EVENT,
   categoryInfo,
   enableBrowserNotifications,
+  INBOX_CHANGED_EVENT,
+  loadInbox,
+  markInboxRead,
   loadPrefs,
   notificationSupport,
   notificationsMasterOn,
@@ -33,6 +36,7 @@ export default function NotificationCenter() {
   const [masterOn, setMasterOn] = useState(true);
   const [status, setStatus] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  const [inbox, setInbox] = useState<AppNotification[]>([]);
   const timers = useRef<Map<number, number>>(new Map());
 
   const dismiss = useCallback((id: number) => {
@@ -54,13 +58,17 @@ export default function NotificationCenter() {
     const onOpen = () => {
       setPrefs(loadPrefs());
       setMasterOn(notificationsMasterOn());
+      setInbox(loadInbox());
       setPanelOpen(true);
     };
+    const onInbox = () => setInbox(loadInbox());
+    window.addEventListener(INBOX_CHANGED_EVENT, onInbox);
     window.addEventListener(NOTIFY_EVENT, onNotify);
     window.addEventListener(OPEN_NOTIFICATION_SETTINGS_EVENT, onOpen);
     return () => {
       window.removeEventListener(NOTIFY_EVENT, onNotify);
       window.removeEventListener(OPEN_NOTIFICATION_SETTINGS_EVENT, onOpen);
+      window.removeEventListener(INBOX_CHANGED_EVENT, onInbox);
     };
   }, [dismiss]);
 
@@ -147,7 +155,7 @@ export default function NotificationCenter() {
           className="fixed inset-0 z-[97] flex items-end justify-center bg-ink-950/50 p-0 sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Notification settings"
+          aria-label="Notifications"
           onClick={() => setPanelOpen(false)}
         >
           <div
@@ -166,12 +174,55 @@ export default function NotificationCenter() {
               </div>
               <button
                 type="button"
-                aria-label="Close notification settings"
+                aria-label="Close notifications"
                 onClick={() => setPanelOpen(false)}
                 className="rounded-xl p-2 text-ink-500 transition hover:bg-ink-100"
               >
                 <X className="h-5 w-5" aria-hidden />
               </button>
+            </div>
+
+            {/* Wave 118: the actual notifications — minimal list.
+                The badge is exactly the unread count here. */}
+            <div className="mt-4">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-extrabold text-ink-900">
+                  {inbox.some((n) => !n.read) ? `${inbox.filter((n) => !n.read).length} new` : "All caught up"}
+                </p>
+                {inbox.some((n) => !n.read) && (
+                  <button type="button" onClick={() => { markInboxRead(); setInbox(loadInbox()); }} className="text-sm font-bold text-brand-700 hover:underline">
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              {inbox.length === 0 ? (
+                <p className="mt-2 rounded-xl bg-ink-50 p-3 text-sm text-ink-500">
+                  No notifications yet. Only important things land here — friend messages, streak reminders, assignments due, guides ready, pet milestones and your weekly report.
+                </p>
+              ) : (
+                <ul className="mt-2 divide-y divide-ink-100 rounded-2xl border border-ink-100">
+                  {inbox.slice(0, 20).map((n) => {
+                    const info = categoryInfo(n.category);
+                    return (
+                      <li key={n.id}>
+                        <button
+                          type="button"
+                          onClick={() => { markInboxRead(n.id); setInbox(loadInbox()); setPanelOpen(false); if (n.url) window.location.assign(n.url); }}
+                          className={`flex w-full items-start gap-3 p-3 text-left transition hover:bg-ink-50 ${n.read ? "opacity-60" : ""}`}
+                        >
+                          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r ${info.gradient} text-base`} aria-hidden>{info.emoji}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-extrabold text-ink-900">{n.title}</span>
+                            <span className="block text-sm text-ink-500">{n.body}</span>
+                            <span className="mt-0.5 block text-xs text-ink-400">{new Date(n.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+                          </span>
+                          {!n.read && <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500" aria-label="Unread" />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
 
             <button

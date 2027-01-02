@@ -14,6 +14,7 @@
 import { getSupabase } from "./supabase";
 import {
   bankArenaCoins,
+  spendUnifiedCoins,
   buyPetStoreItem,
   buyWithUnifiedCoins,
   emptyWallet,
@@ -23,6 +24,10 @@ import {
 } from "./petStore";
 
 const KEY = "studysmart-coins:v1";
+
+/** Fired after every wallet write so every coin display on the
+ *  page re-reads the same balance (Wave 118 sync). */
+export const COINS_CHANGED_EVENT = "studysmart:coins-changed";
 
 export function coinWalletKeyFor(userId: string | null | undefined): string | null {
   if (!userId) return null;
@@ -45,6 +50,7 @@ function saveLocalWallet(userId: string, state: CoinWalletState): void {
   if (!key) return;
   try {
     window.localStorage.setItem(key, JSON.stringify(state));
+    window.dispatchEvent(new Event(COINS_CHANGED_EVENT));
   } catch {
     /* in-memory only this session */
   }
@@ -196,13 +202,31 @@ export async function toggleEquipPersisted(
 
 /** Wave 115 unified buy: server path only when Arena coins alone
  *  cover it; otherwise the device ledger spends study coins too. */
-export async function buyUnifiedPersisted(userId: string, current: CoinWalletState, itemId: string, studyCoinsEarned: number): Promise<BuyOutcome> {
-  const local = buyWithUnifiedCoins(current, itemId, studyCoinsEarned);
+export async function buyUnifiedPersisted(userId: string, current: CoinWalletState, itemId: string, studyCoinsEarned: number, legacyShopSpent: number = 0): Promise<BuyOutcome> {
+  const local = buyWithUnifiedCoins(current, itemId, studyCoinsEarned, legacyShopSpent);
   if (!local.ok) return local;
   // If no study coins were needed, prefer the server-authoritative buy.
-  if (local.state.studyCoinsSpent === current.studyCoinsSpent) {
+  if (local.state.studyCoinsSpent === current.studyCoinsSpent && legacyShopSpent === 0) {
     return buyWithCoins(userId, current, itemId);
   }
   saveLocalWallet(userId, local.state);
   return { ok: true, state: local.state, source: "device" };
 }
+
+
+  /** Wave 118: spend through the ONE unified balance (habitat
+   *  upgrades, shields, mascot accessories). Returns the new wallet
+   *  state, or null when unaffordable. Device ledger until
+   *  migration 0105; the event keeps every display in sync. */
+  export function spendCoinsUnified(
+    userId: string,
+    cost: number,
+    studyCoinsEarned: number,
+    legacyShopSpent: number = 0
+  ): CoinWalletState | null {
+    const current = loadLocalWallet(userId);
+    const next = spendUnifiedCoins(current, cost, studyCoinsEarned, legacyShopSpent);
+    if (!next) return null;
+    if (next !== current) saveLocalWallet(userId, next);
+    return next;
+  }

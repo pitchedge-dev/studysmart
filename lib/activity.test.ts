@@ -156,12 +156,12 @@ assert.equal(
 const unlocked = applyFocusSession(emptyDay(keyOffset(0)), false);
 assert.equal(unlocked.focusSessions, 1, "one session either way");
 assert.equal(unlocked.tabLockedSessions, 0, "unlocked session adds no lock");
-assert.equal(unlocked.xp, XP_PER_FOCUS_SESSION, "+25 XP unlocked");
+assert.equal(unlocked.xp, XP_PER_FOCUS_SESSION, "+250 coins unlocked (25 min x 10)");
 
 const locked = applyFocusSession(emptyDay(keyOffset(0)), true);
 assert.equal(locked.focusSessions, 1, "one session either way");
 assert.equal(locked.tabLockedSessions, 1, "locked session adds one lock");
-assert.equal(locked.xp, XP_PER_FOCUS_SESSION_TAB_LOCKED, "+50 XP locked");
+assert.equal(locked.xp, XP_PER_FOCUS_SESSION_TAB_LOCKED, "+250 coins locked (flat 10/min)");
 
 // Accumulation on a day that already has sessions.
 const mixed = applyFocusSession(applyFocusSession(locked, false), true);
@@ -170,7 +170,7 @@ assert.equal(mixed.tabLockedSessions, 2, "two of the three were locked");
 assert.equal(
   mixed.xp,
   XP_PER_FOCUS_SESSION_TAB_LOCKED * 2 + XP_PER_FOCUS_SESSION,
-  "XP adds per session, +50 locked / +25 unlocked"
+  "coins add per session at 10/minute"
 );
 // The input day is not mutated.
 assert.equal(locked.focusSessions, 1);

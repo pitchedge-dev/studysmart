@@ -6,16 +6,19 @@ import {
   PET_STORE_CATEGORIES,
   PET_STORE_ITEMS,
   emptyWallet,
-  unifiedCoinBalance,
+  unifiedSpendableCoins,
   type CoinWalletState,
   type PetStoreCategory,
 } from "@/lib/petStore";
 import {
   buyUnifiedPersisted,
+  COINS_CHANGED_EVENT,
+  loadLocalWallet,
   loadWallet,
   toggleEquipPersisted,
   type WalletSource,
 } from "@/lib/coinWallet";
+import { loadShop } from "@/lib/shopStore";
 
 /**
  * Wave 115 — ONE shop, ONE currency. Coins are what studying earns
@@ -61,7 +64,14 @@ export default function PetStore({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  const balance = unifiedCoinBalance(wallet, studyCoins);
+  const [legacySpent, setLegacySpent] = useState(0);
+  useEffect(() => {
+    const read = () => { setWallet(loadLocalWallet(userId)); setLegacySpent(loadShop(userId).spentXp); };
+    read();
+    window.addEventListener(COINS_CHANGED_EVENT, read);
+    return () => window.removeEventListener(COINS_CHANGED_EVENT, read);
+  }, [userId]);
+  const balance = unifiedSpendableCoins(wallet, studyCoins, legacySpent);
   const owned = useMemo(
     () => new Set([...wallet.ownedIds, ...ownedAccessoryIds]),
     [wallet.ownedIds, ownedAccessoryIds]
@@ -75,7 +85,7 @@ export default function PetStore({
 
   async function onBuy(itemId: string, name: string, price: number) {
     setBusyId(itemId);
-    const result = await buyUnifiedPersisted(userId, wallet, itemId, studyCoins);
+    const result = await buyUnifiedPersisted(userId, wallet, itemId, studyCoins, legacySpent);
     setBusyId(null);
     if (!result.ok) {
       setNote(

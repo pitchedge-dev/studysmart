@@ -196,11 +196,11 @@ export function unifiedCoinBalance(state: CoinWalletState, studyCoinsEarned: num
 
 /** Buy from the unified balance: Arena coins first, then study
  *  coins. Pure; auto-equips; never negative. */
-export function buyWithUnifiedCoins(state: CoinWalletState, itemId: string, studyCoinsEarned: number): BuyResult {
+export function buyWithUnifiedCoins(state: CoinWalletState, itemId: string, studyCoinsEarned: number, legacyShopSpent: number = 0): BuyResult {
   const item = petStoreItem(itemId);
   if (!item) return { ok: false, reason: "unknown-item" };
   if (state.ownedIds.includes(itemId)) return { ok: false, reason: "already-owned" };
-  const total = unifiedCoinBalance(state, studyCoinsEarned);
+  const total = unifiedSpendableCoins(state, studyCoinsEarned, legacyShopSpent);
   if (total < item.coinPrice) return { ok: false, reason: "insufficient", shortBy: item.coinPrice - total };
   const fromWallet = Math.min(state.balance, item.coinPrice);
   return { ok: true, state: { ...state,
@@ -208,4 +208,43 @@ export function buyWithUnifiedCoins(state: CoinWalletState, itemId: string, stud
     studyCoinsSpent: state.studyCoinsSpent + (item.coinPrice - fromWallet),
     ownedIds: [...state.ownedIds, itemId],
     equippedIds: [...state.equippedIds, itemId] } };
+}
+
+/**
+ * Wave 118 — THE one spendable balance, everywhere.
+ * Root cause of Aarav's 200-vs-650 screenshot: three ledgers were
+ * displayed as "coins" — gross study coins earned (activity total),
+ * study coins minus legacy mascot-shop spends (habitat), and Arena
+ * wallet + unspent study coins (shop). Spendable = Arena-banked
+ * wallet + study coins earned − shop study-spends − legacy
+ * mascot-shop spends. Every coin display must use this.
+ */
+export function unifiedSpendableCoins(
+  state: CoinWalletState,
+  studyCoinsEarned: number,
+  legacyShopSpent: number = 0
+): number {
+  const studyLeft =
+    Math.floor(studyCoinsEarned || 0) - state.studyCoinsSpent - Math.max(0, Math.floor(legacyShopSpent || 0));
+  return Math.max(0, state.balance + Math.max(0, studyLeft));
+}
+
+/** Spend from the unified balance (Arena wallet first, then study
+ *  coins). Pure; null when unaffordable. Legacy spends already
+ *  happened, so they only reduce what's available. */
+export function spendUnifiedCoins(
+  state: CoinWalletState,
+  cost: number,
+  studyCoinsEarned: number,
+  legacyShopSpent: number = 0
+): CoinWalletState | null {
+  const amount = Math.max(0, Math.floor(cost) || 0);
+  if (amount <= 0) return state;
+  if (unifiedSpendableCoins(state, studyCoinsEarned, legacyShopSpent) < amount) return null;
+  const fromWallet = Math.min(state.balance, amount);
+  return {
+    ...state,
+    balance: state.balance - fromWallet,
+    studyCoinsSpent: state.studyCoinsSpent + (amount - fromWallet),
+  };
 }

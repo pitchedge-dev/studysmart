@@ -183,7 +183,7 @@ export default function Achievements({
         </div>
         <div className="card p-4">
           <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-ink-400">
-            <Zap className="h-3.5 w-3.5 text-accent-500" /> coins
+            <Zap className="h-3.5 w-3.5 text-accent-500" /> coins earned all-time
           </p>
           <p className="mt-1 text-2xl font-extrabold text-ink-900">
             {statsReady ? stats.xp.toLocaleString() : "…"}
