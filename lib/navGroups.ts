@@ -280,7 +280,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: "learn",
     label: "Study Guides",
-    navLabel: "Study Guides",
+    navLabel: "Guides",
     shortLabel: "Guides",
     tagline: "Guides, flashcards & review",
     icon: BookOpen,
@@ -299,7 +299,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: "practice",
     label: "Battle Arena",
-    navLabel: "Battle Arena",
+    navLabel: "Arena",
     shortLabel: "Arena",
     tagline: "Quiz battles & live rooms",
     icon: Swords,
@@ -326,6 +326,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: "homework-ask", label: "AI Tutor", icon: NotebookPen, subheading: "Everyday helpers", section: "homework" },
       { key: "calculator", label: "Calculator", icon: Calculator, subheading: "Everyday helpers", action: "open-calculator" },
+      { key: "homework-video-studio", label: "Video Generation Studio", icon: Clapperboard, subheading: "Make", section: "homework", homeworkTool: "video-studio" },
       { key: "homework-research", label: "Research Help", icon: Search, subheading: "Additional features — Write", section: "homework", homeworkTool: "research" },
       { key: "homework-roast-essay", label: "Roast My Essay", icon: ClipboardCheck, subheading: "Additional features — Write", section: "homework", homeworkTool: "roast-essay" },
       { key: "homework-thesis", label: "Thesis Outliner", icon: BookOpen, subheading: "Additional features — Write", section: "homework", homeworkTool: "thesis" },
@@ -360,7 +361,7 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: "video", label: "Video Studio", navLabel: "Video Studio", shortLabel: "Video",
+    id: "video", label: "Video Studio", navLabel: "Video", shortLabel: "Video",
     tagline: "Make study videos", icon: Clapperboard,
     items: [
       { key: "video-studio", label: "Video Studio", icon: Clapperboard, subheading: "Video", section: "video-studio" },
@@ -410,7 +411,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: "tasks",
     label: "My Plan",
-    navLabel: "My Plan",
+    navLabel: "Plan",
     shortLabel: "Plan",
     tagline: "Your plan & tasks",
     icon: ClipboardList,

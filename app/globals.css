@@ -973,9 +973,9 @@ input,select,textarea{max-width:100%}
   h1{overflow-wrap:break-word}
 }
 /* Desktop: use the width — wider main column, two-col hub blocks */
-@media(min-width:1280px){
-  main.shell-xl{max-width:80rem}
-}
+@media(min-width:1024px){main.shell-xl{max-width:72rem}}
+@media(min-width:1280px){main.shell-xl{max-width:80rem}}
+@media(min-width:1536px){main.shell-xl{max-width:90rem}}
 /* Hub blocks: single column phone, two columns desktop */
 .hub-grid{display:flex;flex-direction:column;gap:1.25rem}
 @media(min-width:1024px){.hub-grid{display:grid;grid-template-columns:1fr 1fr;align-items:start}.hub-grid>*{min-width:0}}

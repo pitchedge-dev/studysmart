@@ -795,7 +795,7 @@ function CalculatorTool({ onInsertGraph }: { onInsertGraph?: (dataUrl: string) =
 export type HomeworkToolId =
   | "research" | "mnemonics" | "citation" | "scratchpad" | "roast-essay" | "thesis"
   | "word-problem" | "bug-hunter" | "roleplay" | "lab-graph" | "source-decode" | "unit-conversion"
-  | "calculator";
+  | "calculator" | "video-studio";
 
 export const HOMEWORK_TOOLS: Array<{ id: HomeworkToolId; label: string; icon: typeof Lightbulb }> = [
   { id: "research", label: "Research Help", icon: Search },
