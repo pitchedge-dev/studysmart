@@ -182,7 +182,7 @@ import ReviewQueue, { BrainSaverDrip } from "@/components/ReviewQueue";
 import FocusTimer, { FOCUS_TIMER_STORAGE_KEY } from "@/components/FocusTimer";
 import PomodoroPill from "@/components/PomodoroPill";
 import type { HomeworkToolId } from "@/components/HomeworkSubTools";
-import { StudyPactCard, StudyPactTopBanner } from "@/components/StudyPact";
+import { StudyPactTopBanner } from "@/components/StudyPact";
 import { recordStudyPactActivity } from "@/lib/studyPactClient";
 import GuideExtras from "@/components/GuideExtras";
 import FloatingCalculator from "@/components/FloatingCalculator";
@@ -8695,7 +8695,7 @@ window.scrollTo({ top: 0 });
       {/* Hub tools below the fold (Wave 68 declutter): focus timer +
           pet study room, Panic Mode, Study Pact, mascot, syllabus
           scanner — same anchors, no longer above the generator. */}
-      {(section === "focus" || section === "friends" || section === "tasks" || section === "home") && (
+      {(section === "focus" || section === "tasks" || section === "home") && (
         <div className="mt-10">
         <CollapsibleBlock title="Focus, pet & study tools" hint="Timer, Panic Mode, Study Pact, syllabus scanner">
         <div className="hub-grid">
@@ -8711,7 +8711,6 @@ window.scrollTo({ top: 0 });
           {/* Wave 45 Part 5 — Call Parent card by the mascot room
               (linked family children only). */}
           {section === "home" && <CallParentButton userId={user?.id ?? null} variant="card" />}
-{section === "friends" && (<div id="study-buddy"><StudyPactCard key={user?.id ?? "signed-out"} userId={user?.id ?? null} /></div>)}
           {/* Evolving Mascot (Batch 3, item 1) + Syllabus Scanner
               (item 3) — on the Study Hub, next to the focus timer. */}
           {section === "home" && (<MascotWidget

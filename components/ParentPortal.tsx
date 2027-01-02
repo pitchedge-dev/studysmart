@@ -31,6 +31,7 @@ import Confetti from "@/components/Confetti";
 import { QuickStart } from "@/components/EmptyState";
 import { ParentCallReceiver } from "@/components/FamilyCall";
 import ParentWeeklyReport from "@/components/ParentWeeklyReport";
+import FamilyEventCreator from "@/components/FamilyEventCreator";
 import { AGE_TIERS, type AgeTierId } from "@/lib/ageTier";
 import {
   connectLink,
@@ -245,6 +246,19 @@ export default function ParentPortal() {
         <ParentCallReceiver enabled />
       </div>
 
+      <section aria-label="Family overview" className="mb-4 grid grid-cols-3 gap-2 text-center">
+        {[
+          { n: data.family.seats.filter((x) => x.linked).length, label: "family members linked" },
+          { n: (data.quests ?? []).filter((q) => q.complete).length, label: "quests done this week" },
+          { n: pendingRequests.length, label: "requests waiting for you" },
+        ].map((x) => (
+          <div key={x.label} className="card px-2 py-3">
+            <p className="text-2xl font-extrabold">{x.n}</p>
+            <p className="text-xs font-semibold text-ink-500">{x.label}</p>
+          </div>
+        ))}
+      </section>
+
       <nav aria-label="Parent Portal sections" className="mb-5 grid grid-cols-3 gap-2 sm:grid-cols-6">
         {TABS.map((t) => (
           <button
@@ -322,6 +336,7 @@ export default function ParentPortal() {
           quests={data.quests ?? []}
           leaderboard={data.leaderboard ?? []}
           hasChildren={children.length > 0}
+          memberNames={data.family.seats.filter((x) => x.linked).map((x) => x.name ?? x.label)}
         />
       )}
       {tab === "call" && (
@@ -795,14 +810,17 @@ function QuestsTab({
   quests,
   leaderboard,
   hasChildren,
+  memberNames,
 }: {
   quests: FamilyQuest[];
   leaderboard: LeaderboardEntry[];
   hasChildren: boolean;
+  memberNames: string[];
 }) {
   const medals = ["🥇", "🥈", "🥉"];
   return (
     <section className="space-y-5">
+      <FamilyEventCreator memberNames={memberNames} />
       <div>
         <h3 className="text-lg font-extrabold">This week&apos;s family quests</h3>
         <p className="text-sm text-ink-500">

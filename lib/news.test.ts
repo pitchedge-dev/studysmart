@@ -49,3 +49,6 @@ assert.deepEqual(dedupeStories([dupA,dupB,other]).map(s=>s.slug),[dupA.slug,othe
 assert.equal(isK12Safe({title:"No colonoscopy needed? New stool test detects 90% of colorectal cancer cases",summary:"Scientists have discovered that subtle differences in gut bacteria can reveal the presence of colorectal cancer with remarkable accuracy using simple stool samples."}),false);
 assert.ok(SEED_STORIES.every(s=>isK12Safe(s)),"seeds still safe after medical blocklist");
 assert.equal(isK12Safe({title:"Hardly anyone uses this surprisingly simple way to lower blood pressure",summary:"A simple swap for regular table salt could help millions of people better control their blood pressure, despite its potential cardiovascular benefits for U.S. adults."}),false);
+// Jan 2: adult mental-health medical story is not uplifting K-12 news
+assert.equal(isK12Safe({title:"For the first time, scientists pinpoint two types of brain cells linked to depression",summary:"Scientists have identified two types of brain cells with altered gene activity in people with depression, revealing disruptions in systems that regulate mood, stress, and inflammation."}),false);
+assert.ok(SEED_STORIES.every(s=>isK12Safe(s)),"seeds still safe after depression blocklist");

@@ -47,6 +47,7 @@ export default function Friends({
   staffOnlyIds,
   roster,
   showGroupChats = true,
+  variant = "all",
 }: {
   user: AppUser;
   onFriendsChanged: (friends: FriendEntry[]) => void;
@@ -70,6 +71,10 @@ export default function Friends({
   /** Wave 95: Friends hub gives group chats their own Messages
       screen, so the people screen hides the embedded copy. */
   showGroupChats?: boolean;
+  /** Wave 120: "people" = your friends + requests only;
+      "invite" = search people's names and friend them only.
+      "all" = legacy combined (Staff Lounge). */
+  variant?: "all" | "people" | "invite";
 }) {
   const [rows, setRows] = useState<FriendshipRow[]>([]);
   const [profiles, setProfiles] = useState<Record<string, Profile>>({});
@@ -458,7 +463,7 @@ export default function Friends({
     <div className="card p-5 sm:p-6">
       <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
         <Users className="h-5 w-5 text-brand-600" />{" "}
-        {staffOnlyIds != null ? "Staff friends" : "Friends"}
+        {staffOnlyIds != null ? "Staff friends" : variant === "invite" ? "Invite a friend" : variant === "people" ? "My friends" : "Friends"}
       </h2>
       <p className="mt-1 text-sm text-ink-400">
         {staffOnlyIds != null ? (
@@ -470,7 +475,7 @@ export default function Friends({
           </>
         ) : (
           <>
-            Find friends by username — emails are never shown. Only accepted
+            Search for someone by name or username and send them a friend request — emails are never shown. Only accepted
             friends can receive guides from you.
           </>
         )}
@@ -571,6 +576,7 @@ export default function Friends({
         </div>
       )}
 
+      {variant !== "people" && (<>
       <div className="mt-4 flex flex-wrap gap-2">
         <div className="relative min-w-0 flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
@@ -803,6 +809,8 @@ export default function Friends({
         </div>
       )}
 
+      </>)}
+
       {outgoing.length > 0 && (
         <div className="mt-5">
           <h3 className="text-sm font-bold tracking-tight">
@@ -822,6 +830,7 @@ export default function Friends({
         </div>
       )}
 
+      {variant !== "invite" && (
       <div className="mt-5">
         <h3 className="text-sm font-bold tracking-tight">
           {staffOnlyIds != null ? "Your staff friends" : "Your friends"}
@@ -903,6 +912,8 @@ export default function Friends({
           })}
         </div>
       </div>
+
+      )}
 
       {showGroupChats && (
         <div className="mt-6 border-t border-ink-100 pt-5">

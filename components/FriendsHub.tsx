@@ -15,15 +15,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Crown, Crosshair, Flame, Gift, Handshake, MessageCircle, Swords,
+  Crown, Crosshair, Flame, Handshake, MessageCircle, Swords,
   Trophy, Users,
 } from "lucide-react";
 import Friends, { type FriendEntry } from "@/components/Friends";
 import GroupChats from "@/components/GroupChats";
 import ClassLeaderboardPanel from "@/components/ClassLeaderboardPanel";
-import { openInvitePopup } from "@/lib/invitePopup";
 import { StudyPactCard } from "@/components/StudyPact";
-import ReferralPanel from "@/components/ReferralPanel";
 import {
   DEFAULT_FRIENDS_PANEL, FRIENDS_PANELS, friendsPanel,
   friendsPanelFromHash, hashForFriendsPanel, type FriendsPanelId,
@@ -103,8 +101,8 @@ export default function FriendsHub({
         <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-ink-500">
           Sign in to find friends, join study squads, keep a daily
           Study Pact quest going with a friend, battle in multiplayer
-          Arena challenges, message your group chats, and invite
-          friends for a free Scholar week.
+          Arena challenges, message your group chats, and search for
+          people to friend.
         </p>
         <button type="button" onClick={onSignIn} className="btn-primary mt-4 px-5 py-2.5">
           Sign in
@@ -153,12 +151,12 @@ export default function FriendsHub({
 
       {active === "friends-people" && (
         <section id="friends-people" aria-label="My friends" className="mt-6">
-          <Friends user={user} onFriendsChanged={onFriendsChanged} showGroupChats={false} />
+          <Friends user={user} onFriendsChanged={onFriendsChanged} showGroupChats={false} variant="people" />
         </section>
       )}
 
       {active === "friends-squads" && (
-        <section id="friends-squads" aria-label="Squads and Study Pact" className="mt-6 space-y-4">
+        <section id="study-buddy" data-panel="friends-squads" aria-label="Squads and Study Pact" className="mt-6 space-y-4">
           <div className="card p-5">
             <h3 className="flex items-center gap-2 text-base font-bold text-ink-900">
               <Users className="h-5 w-5 text-brand-600" aria-hidden /> My Study Squads
@@ -252,11 +250,15 @@ export default function FriendsHub({
 
       {active === "friends-invite" && (
         <section id="friends-invite" aria-label="Invite a friend" className="mt-6">
-          <h3 className="sr-only">
-            <Gift className="h-4 w-4" aria-hidden /> Invite
-          </h3>
-          <button type="button" onClick={openInvitePopup} className="btn-primary mb-3 px-4 py-2.5">Invite a friend</button>
-          <ReferralPanel />
+          {/* Wave 120 (Aarav): Invite-a-friend = search people's
+              names and friend them ON the site. The join-and-get-
+              a-free-Scholar-week referral is a separate page. */}
+          <Friends user={user} onFriendsChanged={onFriendsChanged} showGroupChats={false} variant="invite" />
+          <p className="mt-3 text-sm text-ink-500">
+            Friend not on StudySMART yet?{" "}
+            <a href="/invite" className="font-bold text-brand-700 underline">Invite them to join</a>{" "}
+            — you both get a week of Scholar free.
+          </p>
         </section>
       )}
 

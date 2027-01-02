@@ -64,7 +64,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Video Studio",desc:"Make your own explainer videos",section:"video-studio",keywords:"video create explainer make"}]},
 {id:"friends",label:"Friends",blurb:"Friends, chats & squads",items:[
 {label:"My Friends",desc:"Your friends, squads, group chats and challenges",section:"friends",keywords:"friends pact social squads chat"},
-{label:"Study Buddy & Pacts",desc:"A daily goal you keep with a friend",section:"friends",anchor:"study-buddy",keywords:"buddy pact accountability daily goal"},
+{label:"Invite to Join (free Scholar week)",desc:"Send a join link — you both get a week of Scholar free",section:"friends",anchor:"friends-invite",keywords:"referral join scholar free week invite link"},
 {label:"Squads & Pact",desc:"Study squads and your daily pact with a friend",section:"friends",anchor:"friends-squads",keywords:"squads pact accountability daily goal"},
 {label:"Messages",desc:"Group chats with your accepted friends",section:"friends",anchor:"friends-messages",keywords:"messages chat group friends"},
 {label:"Class Leaderboard",desc:"Opt-in leaderboard for your class",section:"friends",anchor:"friends-leaderboard",keywords:"leaderboard class ranking opt in"},

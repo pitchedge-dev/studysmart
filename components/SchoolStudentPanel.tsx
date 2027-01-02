@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Flag, HelpCircle, Lightbulb, Loader2, MessageSquareText, Users } from "lucide-react";
 import type { SchoolFeedback, SchoolTask, StudySquad, TaskProgress } from "@/lib/schoolSupabase";
 import { schoolTasksListState } from "@/lib/schoolSupabase";
 import { decodeAssignmentDescription } from "@/lib/assignmentBuilder";
 import AssignmentStudentView from "@/components/AssignmentStudentView";
 import MessageTeacherCard from "@/components/MessageTeacherCard";
+import TaskCalendar, { useTaskFilters } from "@/components/TaskCalendar";
+import { getStudentDisplayNames } from "@/lib/schoolSupabase";
+import { teacherColor } from "@/lib/taskCalendar";
 
 /**
  * "From Your Teachers" — the Custom School Student Version's assigned
@@ -55,6 +58,21 @@ export default function SchoolStudentPanel({
   const [askingFor, setAskingFor] = useState<string | null>(null);
   const [questionText, setQuestionText] = useState("");
   const [openAssignmentFor, setOpenAssignmentFor] = useState<string | null>(null);
+  // Wave 121: Canvas-style filter by teacher + due date, calendar view.
+  const taskFilters = useTaskFilters(tasks);
+  const [teacherNames, setTeacherNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const ids = [...new Set(tasks.map((t) => t.created_by))];
+    if (!ids.length) return;
+    let live = true;
+    void getStudentDisplayNames(ids).then((m) => {
+      if (!live) return;
+      const out: Record<string, string> = {};
+      for (const [id, v] of m) out[id] = v.displayName || v.username || "Teacher";
+      setTeacherNames(out);
+    });
+    return () => { live = false; };
+  }, [tasks]);
 
   // Wave 33 Job F — computed once: loading / empty / list (see the
   // helper's contract — the empty state is only earned by a
@@ -92,8 +110,13 @@ export default function SchoolStudentPanel({
             No assigned tasks yet. When a teacher assigns work, it shows up here with its due date.
           </p>
         ) : (
+          <>
+          <TaskCalendar tasks={tasks} teacherNames={teacherNames} filters={taskFilters} />
+          {taskFilters.filtered.length === 0 ? (
+            <p className="mt-3 text-sm text-ink-500 dark:text-ink-400">No tasks match those filters — try All teachers / All dates.</p>
+          ) : (
           <ul className="mt-3 space-y-3">
-            {tasks.map((t) => {
+            {taskFilters.filtered.map((t) => {
               const p = progressByTask[t.id];
               const done = p?.status === "done";
               const feedback = feedbackByTask[t.id] ?? [];
@@ -111,6 +134,10 @@ export default function SchoolStudentPanel({
                     {t.class_name && (
                       <span className="text-xs text-ink-500 dark:text-ink-400">{t.class_name}</span>
                     )}
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink-500 dark:text-ink-400">
+                      <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: teacherColor(t.created_by) }} />
+                      {teacherNames[t.created_by] ?? "Teacher"}
+                    </span>
                     {t.hint_only && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-800 dark:bg-violet-900/40 dark:text-violet-200">
                         <Lightbulb className="h-3 w-3" aria-hidden /> Hint-Only
@@ -224,6 +251,8 @@ export default function SchoolStudentPanel({
               );
             })}
           </ul>
+          )}
+          </>
         )}
       </div>
 
