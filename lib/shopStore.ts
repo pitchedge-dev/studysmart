@@ -147,3 +147,20 @@ export function useShield(state: ShopState, userId?: string | null): ShopState |
 export function effectiveXp(totalXp: number, state: ShopState): number {
   return Math.max(0, totalXp - state.spentXp);
 }
+
+/** Wave 118: record ownership WITHOUT spending here — the spend
+ *  already went through the unified coin wallet (lib/coinWallet.ts),
+ *  so adding to spentXp too would charge twice. */
+export function recordOwnedItem(state: ShopState, itemId: string, userId?: string | null): ShopState {
+  if (state.ownedIds.includes(itemId)) return state;
+  const next = { ...state, ownedIds: [...state.ownedIds, itemId] };
+  saveShop(next, userId);
+  return next;
+}
+
+/** Wave 118: record a shield bought through the unified wallet. */
+export function recordShield(state: ShopState, userId?: string | null): ShopState {
+  const next = { ...state, shieldsOwned: state.shieldsOwned + 1 };
+  saveShop(next, userId);
+  return next;
+}

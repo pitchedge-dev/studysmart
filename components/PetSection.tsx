@@ -28,7 +28,7 @@ const PET_TOUR: { title: string; body: string; where: string; target?: string }[
  * Egg = pet: one companion, one name, never dies.
  */
 export default function PetSection({
-  userId, egg, onEggChange, onChoosePet, xp, streak, displayStreak,
+  userId, egg, onEggChange, onChoosePet, xp, coinBalance, streak, displayStreak,
   lastStudyDate, todayKey, accuracyPct, onStudy, onSignUp,
 }: {
   userId: string | null;
@@ -36,6 +36,8 @@ export default function PetSection({
   onEggChange: (next: PetEggState) => void;
   onChoosePet: () => void;
   xp: number;
+  /** Wave 118: the one spendable balance (same as shop/header). */
+  coinBalance?: number;
   streak: number;
   displayStreak: number;
   lastStudyDate: string | null;
@@ -122,7 +124,7 @@ export default function PetSection({
             </li>
             <li className="flex items-center gap-2">
               <Coins className="h-4 w-4 text-amber-500" aria-hidden />
-              {xp.toLocaleString()} coins
+              {(coinBalance ?? xp).toLocaleString()} coins
             </li>
             {accuracyPct !== null && (
               <li className="flex items-center gap-2">

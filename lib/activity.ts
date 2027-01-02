@@ -29,10 +29,12 @@ export const XP_PER_CORRECT = 10;
 export const XP_PER_SECTION = 15;
 export const XP_PER_MASTERY = 25;
 /** A completed 25-minute focus session (Pomodoro pattern). */
-export const XP_PER_FOCUS_SESSION = 25;
+/** Wave 118: focus pays 10 coins/minute (lib/focusCoins.ts);
+ *  a default 25-minute session is 250 coins. */
+export const XP_PER_FOCUS_SESSION = 250;
 /** A focus session finished without leaving the tab (Tab-Lock):
  *  double coins — 50 instead of 25. The session still counts once. */
-export const XP_PER_FOCUS_SESSION_TAB_LOCKED = 50;
+export const XP_PER_FOCUS_SESSION_TAB_LOCKED = 250;
 export const STREAK_MILESTONES = [3, 7, 14, 30];
 
 export type ActivityDay = {
@@ -211,12 +213,14 @@ export function totalTabLockedSessions(days: Record<string, ActivityDay>): numbe
  *  focusSessions increments once either way; tabLockedSessions
  *  increments only when the session stayed on the tab; coins are +50
  *  locked / +25 unlocked. */
-export function applyFocusSession(day: ActivityDay, tabLocked: boolean): ActivityDay {
+export function applyFocusSession(day: ActivityDay, tabLocked: boolean, minutes: number = 25): ActivityDay {
+  const mins = Math.min(180, Math.max(1, Math.round(minutes) || 25));
   return {
     ...day,
     focusSessions: (day.focusSessions ?? 0) + 1,
     tabLockedSessions: (day.tabLockedSessions ?? 0) + (tabLocked ? 1 : 0),
-    xp: day.xp + (tabLocked ? XP_PER_FOCUS_SESSION_TAB_LOCKED : XP_PER_FOCUS_SESSION),
+    // Wave 118: flat 10 coins per minute set (60 min = 600).
+    xp: day.xp + mins * 10,
   };
 }
 
@@ -444,8 +448,8 @@ export type ActivityApi = {
   /** Mark one finished Battle Arena game won at >= 70% accuracy (the
    *  app's own win line — see BattleArena's win fanfare / confetti). */
   recordArenaWin: () => void;
-  /** A completed 25-minute focus session (+25 coins, counts as a study day). */
-  recordFocusSession: (tabLocked?: boolean) => void;
+  /** A completed focus session (10 coins/minute set, counts as a study day). */
+  recordFocusSession: (tabLocked?: boolean, minutes?: number) => void;
   /** Credit verified bonus coins (mascot study room). Only after the
    *  durable award insert succeeds — see applyBonusXp. */
   recordBonusXp: (bonusXp: number) => void;
@@ -667,8 +671,8 @@ export function useActivity(userId: string | null): ActivityApi {
    *  the whole session (no tab switch, measured by the FocusTimer),
    *  the session is worth double coins (+50) AND counts toward the
    *  Tab-Lock streak — it still counts as one focus session. */
-  const recordFocusSession = useCallback((tabLocked = false) => {
-    mutate((day) => applyFocusSession(day, tabLocked));
+  const recordFocusSession = useCallback((tabLocked = false, minutes = 25) => {
+    mutate((day) => applyFocusSession(day, tabLocked, minutes));
   }, [mutate]);
 
   const recordBonusXp = useCallback((bonusXp: number) => {

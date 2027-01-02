@@ -158,6 +158,9 @@ export function setNotificationsMasterOn(on: boolean): void {
 
 export interface AppNotification {
   id: number;
+  /** Wave 118 inbox: read state; stable key for upserts (e.g. unread chats). */
+  read?: boolean;
+  key?: string;
   category: NotificationCategory;
   title: string;
   body: string;
@@ -197,13 +200,15 @@ export function notify(
     return false;
   }
   const detail: AppNotification = {
-    id: nextId++,
+    id: Date.now() * 1000 + (nextId++ % 1000),
     category,
     title: title.slice(0, 90),
     body: body.slice(0, 180),
     url,
     at: Date.now(),
+    read: false,
   };
+  appendToInbox(detail);
   window.dispatchEvent(
     new CustomEvent<AppNotification>(NOTIFY_EVENT, { detail }),
   );
@@ -352,4 +357,73 @@ export async function enableBrowserNotifications(
         "Browser notifications are on. Closed-browser push isn't active yet.",
     };
   }
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Wave 118 — real notification inbox.                                 */
+/* Before: the bell badge counted unread chats + review-due cards,    */
+/* but tapping the bell showed only settings — "it just makes up a    */
+/* random number and it's not actually showing notifications". Now:   */
+/* every notification that fires is stored here (newest first, cap    */
+/* 50), the badge is exactly the unread count in this list, and the   */
+/* bell opens the list. Only the 7 important categories above ever    */
+/* enter it — review-due cards are not notifications.                 */
+/* ------------------------------------------------------------------ */
+
+const INBOX_KEY = "studysmart-notification-inbox:v1";
+export const INBOX_CHANGED_EVENT = "studysmart:inbox-changed";
+const INBOX_CAP = 50;
+
+export function loadInbox(): AppNotification[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(INBOX_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (n): n is AppNotification =>
+        !!n && typeof n === "object" && typeof (n as AppNotification).title === "string"
+    ).slice(0, INBOX_CAP);
+  } catch { return []; }
+}
+
+function saveInbox(list: AppNotification[]): void {
+  try {
+    window.localStorage.setItem(INBOX_KEY, JSON.stringify(list.slice(0, INBOX_CAP)));
+    window.dispatchEvent(new Event(INBOX_CHANGED_EVENT));
+  } catch { /* private mode */ }
+}
+
+export function appendToInbox(n: AppNotification): void {
+  saveInbox([n, ...loadInbox().filter((x) => x.id !== n.id)]);
+}
+
+/** Upsert one standing notification (e.g. "3 unread messages"):
+ *  updates in place instead of stacking duplicates; count 0 removes
+ *  it. Unread again only when the count grows. */
+export function syncStandingNotification(
+  key: string, category: NotificationCategory, title: string, body: string, url: string, active: boolean
+): void {
+  const list = loadInbox();
+  const existing = list.find((n) => n.key === key);
+  if (!active) {
+    if (existing) saveInbox(list.filter((n) => n.key !== key));
+    return;
+  }
+  if (existing && existing.title === title && existing.body === body) return;
+  const grew = !existing || existing.body !== body;
+  const item: AppNotification = {
+    id: existing?.id ?? Date.now() * 1000 + 7,
+    key, category, title, body, url, at: Date.now(),
+    read: grew ? false : existing?.read ?? false,
+  };
+  saveInbox([item, ...list.filter((n) => n.key !== key)]);
+}
+
+export function unreadInboxCount(list: AppNotification[] = loadInbox()): number {
+  return list.filter((n) => !n.read).length;
+}
+
+export function markInboxRead(id?: number): void {
+  saveInbox(loadInbox().map((n) => (id === undefined || n.id === id ? { ...n, read: true } : n)));
 }

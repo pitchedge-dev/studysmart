@@ -103,7 +103,8 @@ import Achievements from "@/components/Achievements";
 import { clearGuestBrainSaverOptIn, dueCount as dueCountOf, loadAllErrors } from "@/lib/review";
 import { listMyGroups } from "@/lib/groupChats";
 import { loadReads, totalUnreadGroups } from "@/lib/messaging";
-import { notify, OPEN_NOTIFICATION_SETTINGS_EVENT } from "@/lib/notifications";
+import { notify, OPEN_NOTIFICATION_SETTINGS_EVENT, INBOX_CHANGED_EVENT, loadInbox, syncStandingNotification, unreadInboxCount } from "@/lib/notifications";
+import { useCoinBalance } from "@/lib/coinBalance";
 import {
   ALL_NAV_SECTIONS,
   isDropdownGroup,
@@ -1957,6 +1958,27 @@ export default function Home() {
   // the bell badge showed review-due cards and new messages had
   // no badge anywhere.
   const [unreadChats, setUnreadChats] = useState(0);
+  // Wave 118: badge = unread in the real notification inbox only.
+  const [inboxUnread, setInboxUnread] = useState(0);
+  useEffect(() => {
+    const read = () => setInboxUnread(unreadInboxCount(loadInbox()));
+    read();
+    window.addEventListener(INBOX_CHANGED_EVENT, read);
+    return () => window.removeEventListener(INBOX_CHANGED_EVENT, read);
+  }, []);
+  useEffect(() => {
+    syncStandingNotification("unread-chats", "friend-message",
+      unreadChats === 1 ? "1 unread message" : `${unreadChats} unread messages`,
+      "A friend sent you a message.", "/#friends/messages", unreadChats > 0);
+  }, [unreadChats]);
+  // Wave 118: one spendable coin balance for header/pet/shop.
+  const coinBalance = useCoinBalance(user?.id ?? null, activity.xp);
+  const [focusClockOpen, setFocusClockOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setFocusClockOpen(true);
+    window.addEventListener("focus-clock-open", open);
+    return () => window.removeEventListener("focus-clock-open", open);
+  }, []);
   const prevUnreadRef = useRef<number | null>(null);
   useEffect(() => {
     if (prevUnreadRef.current !== null && unreadChats > prevUnreadRef.current) {
@@ -5736,7 +5758,7 @@ window.scrollTo({ top: 0 });
             <div className="hidden shrink-0 xl:block">
               <StreakWidget
                 streak={activity.streak}
-                xp={activity.xp}
+                xp={coinBalance}
                 todayAnswered={activity.today.questionsAnswered}
                 todayCorrect={activity.today.questionsCorrect}
                 loading={!activity.ready}
@@ -5751,10 +5773,10 @@ window.scrollTo({ top: 0 });
                 the header — tap it to jump to the Study Hub timer. */}
             {/* Wave 45 Part 5 — Call Parent (linked family children
                 only; renders nothing otherwise). */}
-            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS_EVENT))} className="relative inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-ink-200 bg-white text-ink-700 shadow-sm"><Bell className="h-6 w-6" strokeWidth={2.4}/>{(unreadChats+dueCount)>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{unreadChats+dueCount}</span>}</button><span className="hidden sm:inline-flex"><ClassroomMute /></span><CallParentButton userId={user?.id ?? null} />
+            <span className="hidden sm:inline-flex"><NextTestPill /></span><button type="button" aria-label="Notifications" title="Notifications" onClick={()=>window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS_EVENT))} className="relative inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-ink-200 bg-white text-ink-700 shadow-sm"><Bell className="h-6 w-6" strokeWidth={2.4}/>{inboxUnread>0&&<span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{inboxUnread}</span>}</button><span className="hidden sm:inline-flex"><ClassroomMute /></span><CallParentButton userId={user?.id ?? null} />
             <span className="hidden shrink-0 xl:inline-flex">
               <PomodoroPill
-                onOpen={() => goToSection("focus")}
+                onOpen={() => setFocusClockOpen(true)}
                 userId={user?.id ?? null}
               />
             </span>
@@ -6118,8 +6140,9 @@ window.scrollTo({ top: 0 });
         />
       )}
 
-      {!activeStudyMode && <div className="hidden sm:block"><NewsTicker /></div>}
-      <FocusTimerBar userId={user?.id ?? null} onOpen={() => goToSection("focus")} />
+      {/* Wave 118: news bar back at the top on every screen, auto-rotating. */}
+      {!activeStudyMode && <NewsTicker />}
+      <FocusTimerBar userId={user?.id ?? null} onOpen={() => setFocusClockOpen(true)} />
       <main
         data-hub-screen={hubScreen ?? undefined}
         className="shell-xl mx-auto w-full max-w-5xl px-4 pb-28 sm:px-6 lg:pb-10"
@@ -8279,7 +8302,7 @@ window.scrollTo({ top: 0 });
       {section === "focus" && (
         <section aria-label="Focus Timer" className="mx-auto mt-8 max-w-3xl animate-fade-up">
           <h2 className="text-3xl font-extrabold tracking-tight text-ink-900">Focus Timer</h2>
-          <p className="mt-1 text-base text-ink-500">One simple timer. Press start, study, earn coins — 25 for a full session, 50 if you stay on this tab.</p>
+          <p className="mt-1 text-base text-ink-500">Pick how long you will study — you earn 10 coins for every minute. 60 minutes = 600 coins.</p>
           <div className="mt-5">
       <div id="focus-timer">
         {/* Wave 16 Job D(c): remounted per account, so the
@@ -8308,15 +8331,11 @@ window.scrollTo({ top: 0 });
           userId={user?.id ?? null}
           onTimerStateChange={onTimerStateChange}
           completedSessions={activity.totalFocusSessions}
-          onFocusComplete={(tabLocked) => {
-            activity.recordFocusSession(tabLocked);
+          onFocusComplete={(tabLocked, minutes) => {
+            activity.recordFocusSession(tabLocked, minutes);
             // Study Pact: a completed Pomodoro is real progress.
             recordStudyPactActivity("pomodoro");
-            setCelebration(
-              tabLocked
-                ? "Focus session done — +50 coins (Tab-Lock!)"
-                : "Focus session done — +25 coins",
-            );
+            setCelebration(`Focus session done — +${minutes * 10} coins!`);
             // Automatic feedback prompt (Wave 9 item 5): a
             // completed focus session is a study session ending —
             // ask once for it, 1.5s after the celebration lands.
@@ -8495,6 +8514,7 @@ window.scrollTo({ top: 0 });
           onEggChange={handlePetEggChange}
           onChoosePet={() => { setAdoptRequested(true); setPetChoiceDismissed(false); }}
           xp={activity.xp}
+          coinBalance={coinBalance}
           streak={activity.streak}
           displayStreak={protectedStreak.streak}
           lastStudyDate={lastStudyDate}
@@ -8843,6 +8863,27 @@ window.scrollTo({ top: 0 });
           the popup asks once per account, ever). */}
       <ReviewPromptHost />
 
+
+      {/* Wave 118: big centered Focus Timer clock (dock clock button). */}
+      {focusClockOpen && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-ink-950/60 p-3" role="dialog" aria-modal="true" aria-label="Focus Timer clock" onClick={() => setFocusClockOpen(false)}>
+          <div className="max-h-[94dvh] w-full max-w-lg overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 flex justify-end">
+              <button type="button" onClick={() => setFocusClockOpen(false)} aria-label="Close Focus Timer clock" className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white text-lg font-black text-ink-700 shadow">✕</button>
+            </div>
+            <FocusTimer
+              key={`clock-${user?.id ?? "signed-out"}`}
+              userId={user?.id ?? null}
+              completedSessions={activity.totalFocusSessions}
+              onFocusComplete={(tabLocked, minutes) => {
+                activity.recordFocusSession(tabLocked, minutes);
+                recordStudyPactActivity("pomodoro");
+                setCelebration(`Focus session done — +${minutes * 10} coins!`);
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <CornerDock
         showBackToTop={showBackToTop}

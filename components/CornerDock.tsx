@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { Bot, Calculator, ChevronUp, PawPrint } from "lucide-react";
+import { Bot, Calculator, ChevronUp, Clock, PawPrint } from "lucide-react";
 
 /**
  * CornerDock — THE one tidy corner dock (Waves 88/89, Aarav Dec 27).
@@ -29,7 +29,7 @@ export default function CornerDock({
     "pointer-events-none absolute right-full mr-2 hidden whitespace-nowrap rounded-full bg-ink-900 px-2.5 py-1 text-[11px] font-bold text-white opacity-0 transition group-hover:opacity-100 md:block";
   return (
     <div
-      aria-label="Quick tools: Calculator, AI Tutor and My Pet"
+      aria-label="Quick tools: Focus Timer clock, Calculator, AI Tutor and My Pet"
       className="corner-dock fixed bottom-[5.75rem] right-2.5 z-40 flex flex-col items-end gap-2 md:bottom-5 md:right-5"
     >
       {showBackToTop && (
@@ -43,6 +43,18 @@ export default function CornerDock({
           <span className={tip}>Back to top</span>
         </button>
       )}
+      {/* Wave 118: round clock button (Aarav Dec 29) — opens the
+          big centered Focus Timer circle. */}
+      <button
+        type="button"
+        aria-label="Open Focus Timer clock"
+        title="Focus Timer"
+        onClick={() => window.dispatchEvent(new Event("focus-clock-open"))}
+        className={`${btn} !rounded-full bg-amber-500 text-white hover:bg-amber-600`}
+      >
+        <Clock className="h-5 w-5 md:h-6 md:w-6" aria-hidden />
+        <span className={tip}>Focus Timer</span>
+      </button>
       <button
         type="button"
         aria-label="Open calculator"

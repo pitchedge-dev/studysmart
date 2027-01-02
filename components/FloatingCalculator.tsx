@@ -26,8 +26,9 @@ export default function FloatingCalculator({
   permission?: "full" | "scientific" | "none";
 }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ x: 16, y: 16 });
-  const [size, setSize] = useState({ w: 560, h: 560 });
+  const [pos, setPos] = useState({ x: 8, y: 96 });
+  // Wave 118: 560x560 filled the whole phone screen ("looks funny").
+  const [size, setSize] = useState(() => typeof window === "undefined" ? { w: 400, h: 520 } : { w: Math.min(400, window.innerWidth - 16), h: Math.min(540, window.innerHeight - 120) });
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const resizeRef = useRef<{ startX: number; startY: number; origW: number; origH: number } | null>(null);
 
@@ -62,7 +63,7 @@ export default function FloatingCalculator({
   function onResizeMove(e: React.PointerEvent) {
     if (!resizeRef.current) return;
     setSize({
-      w: Math.max(340, Math.min(window.innerWidth - 16, resizeRef.current.origW + (e.clientX - resizeRef.current.startX))),
+      w: Math.max(300, Math.min(window.innerWidth - 16, resizeRef.current.origW + (e.clientX - resizeRef.current.startX))),
       h: Math.max(300, Math.min(window.innerHeight - 16, resizeRef.current.origH + (e.clientY - resizeRef.current.startY))),
     });
   }
@@ -116,7 +117,7 @@ export default function FloatingCalculator({
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
             <Calculator permission={permission} />
           </div>
           <div
