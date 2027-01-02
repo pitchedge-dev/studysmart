@@ -27,6 +27,7 @@ import { authedFetch } from "@/lib/authedFetch";
 import type { AgeTierId } from "@/lib/ageTier";
 import MusicStudioExtras from "@/components/MusicStudioExtras";
 import MusicInstrumentHub from "@/components/MusicInstrumentHub";
+import MusicExplorer from "@/components/MusicExplorer";
 import MusicOnboarding from "@/components/MusicOnboarding";
 import type { MusicProfile } from "@/lib/musicProfile";
 import {
@@ -1309,6 +1310,7 @@ export default function MusicStudio({
         )}
       </div>
 
+      <div className="mt-5"><MusicExplorer /></div>
       {showOnboarding ? (
         <div className="mt-5">
           <MusicOnboarding initial={musicProfile}
@@ -1334,8 +1336,10 @@ export default function MusicStudio({
       </div>
 
       {studioTab === "instrument" && (
-        <MusicInstrumentHub instrument={instrument} musicProfile={musicProfile}
-          onEditProfile={() => setShowOnboarding(true)} />
+        <div className="space-y-5">
+          <MusicInstrumentHub instrument={instrument} musicProfile={musicProfile}
+            onEditProfile={() => setShowOnboarding(true)} />
+        </div>
       )}
 
       {studioTab === "learn" && (

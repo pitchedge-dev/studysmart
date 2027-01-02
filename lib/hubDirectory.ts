@@ -13,6 +13,10 @@ export type HubGroup={id:string;label:string;blurb:string;items:HubItem[]};
  * lib/iaCatalogue.test.ts pins catalogue ↔ nav completeness.
  */
 export const HUB_GROUPS:HubGroup[]=[
+{id:"home",label:"Home",blurb:"Start here — your day at a glance",items:[
+{label:"Home",desc:"Your day at a glance — streak, path and what's next",section:"home",keywords:"home start dashboard today"},
+{label:"Exam Countdown",desc:"Day-by-day plan to your test date",section:"home",anchor:"exam-countdown",keywords:"exam countdown test date plan"},
+{label:"Your Path",desc:"Map of what you have mastered and what to fix next",section:"home",anchor:"your-path",keywords:"path progress mastered weak topics map"}]},
 {id:"learn",label:"Study Guides",blurb:"Guides, flashcards & review",items:[
 {label:"Make a Study Guide",desc:"Notes or a topic become a full study guide with a final test",section:"generate",anchor:"study-input",keywords:"create generate guide notes topic study hub"},
 {label:"Your Study Guides",desc:"Saved guides and your Class Binder, all in one place",section:"my-guides",keywords:"saved binder library my guides"},
@@ -23,15 +27,11 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Daily News",desc:"Today's news with a quiz for +50 coins",href:"/news",keywords:"news current events daily"},
 {label:"All Features",desc:"Search everything StudySMART can do",href:"/features",keywords:"all features directory search everything sitemap"},
 
-{label:"Worksheets",desc:"Printable worksheets with answer keys",section:"arena",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
-{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"},
-{label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"arena",anchor:"brain-dump",keywords:"brain dump recall timer"},
-{label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"focus",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
-{label:"Infinite Practice",desc:"Endless questions on one topic until it sticks",section:"arena",anchor:"infinite-practice",keywords:"infinite endless practice questions"},
-{label:"Mega-Merge",desc:"Combine several guides into one master guide",section:"generate",anchor:"mega-merge",keywords:"merge combine guides"},
-{label:"Bookmarklet",desc:"Save any web page straight into StudySMART",section:"homework",anchor:"bookmarklet",keywords:"bookmarklet import save page"},
-{label:"Lab Simulator",desc:"Virtual science labs you can run in the browser",section:"homework",anchor:"lab-simulator",keywords:"lab science simulation experiment"}]},
+{label:"Mega-Merge",desc:"Combine several guides into one master guide",section:"generate",anchor:"mega-merge",keywords:"merge combine guides"}]},
 {id:"practice",label:"Battle Arena",blurb:"Quiz battles & live rooms",items:[
+{label:"Infinite Practice",desc:"Endless questions on one topic until it sticks",section:"arena",anchor:"infinite-practice",keywords:"infinite endless practice questions"},
+{label:"60-Second Brain Dump",desc:"Recall everything you know, fast, against the clock",section:"arena",anchor:"brain-dump",keywords:"brain dump recall timer"},
+{label:"Worksheets",desc:"Printable worksheets with answer keys",section:"arena",anchor:"practice-worksheet",keywords:"worksheet print answer key notability"},
 {label:"Battle Arena",desc:"Quiz battles, boss fights, coins and a shop",section:"arena",keywords:"arena game battle quiz multiplayer coins gimkit"},
 {label:"Co-Op Relay",desc:"Team relay battles in Battle Arena",section:"arena",keywords:"arena coop relay team multiplayer"},
 {label:"60-Second Blitz",desc:"As many correct answers as you can in a minute",section:"arena",keywords:"arena blitz speed timer"},
@@ -42,6 +42,7 @@ export const HUB_GROUPS:HubGroup[]=[
 {id:"help",label:"Homework",blurb:"AI Tutor, Calculator & homework helpers",items:[
 {label:"AI Tutor",desc:"Talk it through on AI Video or type in AI Text — hints first, never just the answer",section:"homework",keywords:"homework tutor ai video text help ask question assistant"},
 {label:"Calculator",desc:"Graphing and scientific calculator, opens anywhere",href:"/?action=open-calculator",keywords:"calculator graph math scientific desmos"},
+{label:"Video Generation Studio",desc:"Turn a topic into a narrated explainer video, inside Homework",href:"/?section=homework&tool=video-studio",keywords:"video generation studio explainer make homework"},
 {label:"Research Help",desc:"Real sources, cited summary, outline to write from",href:"/?section=homework&tool=research",keywords:"research sources citations bibliography project essay facts"},
 {label:"Roast My Essay",desc:"Honest, funny feedback on your draft",href:"/?section=homework&tool=roast-essay",keywords:"essay roast writing feedback"},
 {label:"Thesis Outliner",desc:"Turn a rough idea into a thesis and outline",href:"/?section=homework&tool=thesis",keywords:"thesis outline essay structure"},
@@ -53,16 +54,23 @@ export const HUB_GROUPS:HubGroup[]=[
 {label:"Source Decoder",desc:"Understand primary sources and historical documents",href:"/?section=homework&tool=source-decode",keywords:"source decoder history document primary"},
 {label:"Unit Converter",desc:"Convert units without the arithmetic slips",href:"/?section=homework&tool=unit-conversion",keywords:"unit converter convert measurement"},
 {label:"Roleplay Café",desc:"Practise a language by chatting in character",href:"/?section=homework&tool=roleplay",keywords:"language roleplay spanish french speaking"},
-{label:"Lab Graph Builder",desc:"Graph lab results properly for science reports",href:"/?section=homework&tool=lab-graph",keywords:"lab graph science report chart"}]},
+{label:"Lab Graph Builder",desc:"Graph lab results properly for science reports",href:"/?section=homework&tool=lab-graph",keywords:"lab graph science report chart"},
+{label:"Lab Simulator",desc:"Virtual science labs you can run in the browser",section:"homework",anchor:"lab-simulator",keywords:"lab science simulation experiment"},
+{label:"Bookmarklet",desc:"Save any web page straight into StudySMART",section:"homework",anchor:"bookmarklet",keywords:"bookmarklet import save page"},
+]},
 {id:"music",label:"Music",blurb:"Music studio & practice tools",items:[
+{label:"Instrument Finder",desc:"Search every instrument and open its page for your level — fingerings, mouth and hand positions",section:"music",keywords:"instrument search finder cello saxophone tabla fingering embouchure"},
 {label:"Music Studio",desc:"Practice for your instrument and level — tuner, scales, duets",section:"music",keywords:"music tuner instrument practice violin piano flute"},
 {label:"Smart Tuner",desc:"Tune your instrument with your microphone",section:"music",anchor:"music-tuner",keywords:"tuner tune pitch microphone"},
 {label:"Sight-Reading Challenge",desc:"Read new music against the clock",section:"music",anchor:"music-sight-reading",keywords:"sight reading sheet music challenge"},
 {label:"Warmup & Scale Builder",desc:"Warmups and scales matched to your level",section:"music",anchor:"music-warmup",keywords:"warmup scales practice music"},
 {label:"Tricky Measure Loop",desc:"Loop the hard bars until they are easy",section:"music",anchor:"music-tricky-loop",keywords:"tricky measure loop practice music"},
 {label:"Duet Accompaniment",desc:"Play along with an accompaniment track",section:"music",anchor:"music-duet",keywords:"duet accompaniment play along music"},
+]},
+{id:"video",label:"Video Studio",blurb:"Make study videos",items:[
 {label:"Video Studio",desc:"Make your own explainer videos",section:"video-studio",keywords:"video create explainer make"}]},
 {id:"friends",label:"Friends",blurb:"Friends, chats & squads",items:[
+{label:"Quests & Challenges",desc:"Friend quests and head-to-head challenges",section:"friends",anchor:"friends-quests",keywords:"quests challenges compete friends"},
 {label:"My Friends",desc:"Your friends, squads, group chats and challenges",section:"friends",keywords:"friends pact social squads chat"},
 {label:"Invite to Join (free Scholar week)",desc:"Send a join link — you both get a week of Scholar free",section:"friends",anchor:"friends-invite",keywords:"referral join scholar free week invite link"},
 {label:"Squads & Pact",desc:"Study squads and your daily pact with a friend",section:"friends",anchor:"friends-squads",keywords:"squads pact accountability daily goal"},
@@ -72,13 +80,12 @@ export const HUB_GROUPS:HubGroup[]=[
 {id:"pet",label:"My Pet",blurb:"Your pet, its home & store",items:[
 {label:"My Pet",desc:"Your study pet — egg, 3D habitat, streaks and outfits; it never dies",section:"pet",keywords:"pet mascot habitat animal egg streak 3d"}]},
 {id:"focus",label:"Focus Timer",blurb:"Timed focus, coins while you study",items:[
+{label:"Panic Mode",desc:"Test in 15 minutes? Cram the essentials here",section:"focus",anchor:"panic-mode",keywords:"panic cram emergency test soon"},
 {label:"Focus Timer",desc:"Simple timed focus sessions that earn coins",section:"focus",keywords:"timer pomodoro focus coins"}]},
 {id:"tasks",label:"My Plan",blurb:"Your plan & tasks",items:[
 {label:"My Tasks",desc:"Your Path plan, plus teacher work for school accounts",section:"tasks",keywords:"tasks assignments homework due teacher path"},
 {label:"My Classroom",desc:"Teacher tasks, messages and study squads",section:"tasks",anchor:"classroom",keywords:"classroom teacher tasks squads school assignments"},
-{label:"Exam Countdown",desc:"Day-by-day plan to your test date",section:"tasks",anchor:"exam-countdown",keywords:"exam countdown test date plan"},
-{label:"Syllabus Scanner",desc:"Turn a syllabus into a dated study plan",section:"tasks",anchor:"syllabus-scanner",keywords:"syllabus plan dates schedule"},
-{label:"Your Path",desc:"Map of what you have mastered and what to fix next",section:"tasks",anchor:"your-path",keywords:"path progress mastered weak topics map"}]},
+{label:"Syllabus Scanner",desc:"Turn a syllabus into a dated study plan",section:"tasks",anchor:"syllabus-scanner",keywords:"syllabus plan dates schedule"}]},
 {id:"you",label:"Profile",blurb:"Progress, badges & settings",items:[
 {label:"My Profile",desc:"Your public profile, followers and badges",href:"/profile/me",keywords:"profile followers badges public"},
 {label:"Help Center",desc:"Answers, common issues and contact the founder",href:"/help-center",keywords:"help support contact bug issue"},

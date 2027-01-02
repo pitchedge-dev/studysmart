@@ -254,7 +254,7 @@ export default function SectionNav({
       {/* Eight headings fit on one row at 1366px (tight lg padding) without scrolling, so no overflow-x
           here — an overflow container would clip the dropdown panels
           below. */}
-      <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-center gap-0.5 overflow-visible px-4 py-1.5 sm:px-6 xl:gap-1">
+      <div className="mx-auto flex max-w-[90rem] flex-nowrap items-center justify-center gap-0 overflow-visible px-2 py-1.5 xl:gap-1 xl:px-6">
         {visibleGroups.map((group, groupIndex) => {
           const GroupIcon = group.icon;
           // Single-item groups are a direct button, not a dropdown.
@@ -263,7 +263,7 @@ export default function SectionNav({
             const Icon = item.icon;
             const isCurrent =
               isPlainNavItem(item) && section === item.section;
-            const className = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2.5 xl:px-2.5 text-sm font-semibold transition ${
+            const className = `inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-1.5 py-2.5 xl:px-2.5 text-[13px] xl:text-sm font-semibold transition ${
               isCurrent
                 ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100"
                 : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
@@ -275,7 +275,7 @@ export default function SectionNav({
                   href={item.href}
                   className={className}
                 >
-                  <Icon className="h-4 w-4" /> {navItemDisplayLabel(item, labels.nav)}
+                  <Icon className="hidden h-4 w-4 xl:block" /> {navItemDisplayLabel(item, labels.nav)}
                 </a>
               );
             }
@@ -287,7 +287,7 @@ export default function SectionNav({
                 aria-current={isCurrent ? "page" : undefined}
                 className={className}
               >
-                <Icon className="h-4 w-4" /> {navItemDisplayLabel(item, labels.nav)}
+                <Icon className="hidden h-4 w-4 xl:block" /> {navItemDisplayLabel(item, labels.nav)}
               </button>
             );
           }
@@ -335,13 +335,13 @@ export default function SectionNav({
                 aria-haspopup="true"
                 aria-expanded={isOpen}
                 aria-current={groupActive ? "page" : undefined}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2.5 xl:px-2.5 text-sm font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-1.5 py-2.5 xl:px-2.5 text-[13px] xl:text-sm font-semibold transition ${
                   groupActive
                     ? "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100"
                     : "text-ink-500 hover:bg-ink-100/70 hover:text-ink-900"
                 }`}
               >
-                <GroupIcon className="h-4 w-4" /> {groupLabel}
+                <GroupIcon className="hidden h-4 w-4 xl:block" /> {groupLabel}
                 {groupDue && (
                   <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                     {dueCount}

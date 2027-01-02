@@ -1195,7 +1195,7 @@ export default function Home() {
     // sub-tool) and ?action=open-calculator so a directory tap lands
     // on the exact tool, not the section top.
     const toolParam = params.get("tool");
-    const validTools = ["research","mnemonics","citation","scratchpad","roast-essay","thesis","word-problem","bug-hunter","roleplay","lab-graph","source-decode","unit-conversion","calculator"];
+    const validTools = ["research","mnemonics","citation","scratchpad","roast-essay","thesis","word-problem","bug-hunter","roleplay","lab-graph","source-decode","unit-conversion","calculator","video-studio"];
     if (toolParam && validTools.includes(toolParam)) {
       // Wave 116: defer past the signed-out session reset, which
       // clears homeworkToolRequest on load and used to swallow
@@ -6122,7 +6122,7 @@ window.scrollTo({ top: 0 });
       <FocusTimerBar userId={user?.id ?? null} onOpen={() => goToSection("focus")} />
       <main
         data-hub-screen={hubScreen ?? undefined}
-        className="shell-xl mx-auto w-full max-w-5xl px-4 pb-28 sm:px-6 md:pb-10"
+        className="shell-xl mx-auto w-full max-w-5xl px-4 pb-28 sm:px-6 lg:pb-10"
         // Study Mode (Batch 4, B6): when the teacher blocked copy /
         // paste & right-click, the main content blocks them (browser
         // events only — a student can still screenshot or retype, and
@@ -8763,7 +8763,7 @@ window.scrollTo({ top: 0 });
           </div>
         </div>
       )}
-      <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-6 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      <nav aria-label="Mobile" className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-7 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         {([
           ["home","Home",HomeIcon],["generate","Guides",BookOpen],["arena","Arena",Swords],
         ] as const).map(([sec,label,Icon])=>(
@@ -8772,6 +8772,9 @@ window.scrollTo({ top: 0 });
           </button>))}
         <button type="button" onClick={()=>setHelpSheetOpen((v)=>!v)} aria-expanded={helpSheetOpen} aria-current={section==="homework"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="homework"?"text-brand-700":"text-ink-500"}`}>
           <NotebookPen className="h-5 w-5"/><span className="whitespace-nowrap text-[10px]">Homework</span>
+        </button>
+        <button type="button" onClick={()=>goToSection("music")} aria-current={section==="music"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="music"?"text-brand-700":"text-ink-500"}`}>
+          <Music className="h-5 w-5"/>Music
         </button>
         <button type="button" onClick={()=>goToSection("friends")} aria-current={section==="friends"?"page":undefined} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${section==="friends"?"text-brand-700":"text-ink-500"}`}>
           <Users className="h-5 w-5"/>Friends
