@@ -65,8 +65,9 @@ export default function PetHabitat3D({
     // shadows was the lag/glitch. Cap at 1.5 (1.25 on small/coarse
     // screens) and adapt down further if frames run long (below).
     const coarse = window.matchMedia?.("(pointer: coarse)").matches || window.innerWidth < 640;
-    let dpr = Math.min(coarse ? 1.25 : 1.5, window.devicePixelRatio || 1);
+    const dpr = Math.min(coarse ? 1.25 : 1.5, window.devicePixelRatio || 1);
     renderer.setPixelRatio(dpr);
+    renderer.setClearColor(0x7ed6ff, 1);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -555,7 +556,10 @@ export default function PetHabitat3D({
     let lastW = 0, lastH = 0;
     const resize = () => {
       const w = mount.clientWidth || 640, h = mount.clientHeight || 420;
-      if (w === lastW && h === lastH) return;
+      // Wave 120 flicker fix: mobile URL-bar show/hide fires resize
+      // with tiny height deltas; reallocating the canvas each time
+      // flashes. Ignore sub-24px height-only jitter.
+      if (w === lastW && Math.abs(h - lastH) < 24) return;
       lastW = w; lastH = h;
       renderer.setSize(w, h);
       camera.aspect = w / h;
@@ -591,16 +595,10 @@ export default function PetHabitat3D({
       const dt = Math.min(0.05, rawDt);
       simTime += dt;
       const t = simTime;
-      // Adaptive quality: sustained long frames -> step DPR down.
-      frameMsEma = frameMsEma * 0.95 + Math.min(rawDt * 1000, 100) * 0.05;
-      if (++framesSinceAdapt >= 150) {
-        framesSinceAdapt = 0;
-        if (frameMsEma > 24 && dpr > 1) {
-          dpr = Math.max(1, dpr - 0.25);
-          renderer.setPixelRatio(dpr);
-          lastW = 0; resize();
-        }
-      }
+      // Wave 120: NO adaptive DPR — setPixelRatio+resize reallocates
+      // the drawing buffer and visibly flickers on phones (Aarav).
+      // Fixed capped DPR above is the perf/quality balance.
+      void frameMsEma; void framesSinceAdapt;
       azimuth += dt * 0.045;
       camera.position.set(
         Math.sin(polar) * Math.sin(azimuth) * radius,

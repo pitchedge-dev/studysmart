@@ -335,12 +335,6 @@ export default function MascotWidget({
               Hatched {egg.hatchedAt} after a 1-day streak — same pet since {egg.createdAt}, egg first.
             </p>
           )}
-          {eggActive && egg && egg.petSpeciesId && !dead && (
-            <p className="mt-1 text-xs font-semibold text-ink-400">
-              {petSpeciesById(egg.petSpeciesId)?.label} — your logo everywhere,
-              same pet as your 3D habitat.
-            </p>
-          )}
           {!embedded && eggActive && egg && egg.petSpeciesId && !dead && (
             <button type="button" onClick={() => setHabitatOpen(true)} className="btn-primary mt-2 text-xs">
               🏡 Visit {displayName}&rsquo;s habitat

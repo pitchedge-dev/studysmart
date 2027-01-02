@@ -32,7 +32,7 @@ export const FRIENDS_PANELS: FriendsPanel[] = [
     id: "friends-people",
     slug: "people",
     label: "My friends",
-    blurb: "Find friends, requests and guides shared with you.",
+    blurb: "Your friends and friend requests.",
   },
   {
     id: "friends-squads",
@@ -55,8 +55,8 @@ export const FRIENDS_PANELS: FriendsPanel[] = [
   {
     id: "friends-invite",
     slug: "invite",
-    label: "Invite",
-    blurb: "Invite a friend — you both get a week of Scholar.",
+    label: "Invite a friend",
+    blurb: "Search for someone by name and send them a friend request.",
   },
   {
     id: "friends-messages",
